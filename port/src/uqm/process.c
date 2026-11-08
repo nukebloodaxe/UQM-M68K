@@ -1067,6 +1067,12 @@ RedrawQueue (BOOLEAN clear)
 		BYTE skip_frames;
 
 		skip_frames = HIBYTE (nth_frame);
+#ifdef __ATARI__
+		extern int atari_norender;
+		if (atari_norender)
+			;	/* real-time mode is behind: logic only */
+		else
+#endif
 		if (skip_frames != (BYTE)~0
 			&& (skip_frames == 0 || (--nth_frame & 0x00FF) == 0))
 		{

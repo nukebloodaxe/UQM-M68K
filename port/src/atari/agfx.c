@@ -99,6 +99,11 @@ extern void **pt_list, **pt_lend;
 extern char pt_ovf;
 extern void aerase_list (void **list, long n, long p01, long p23);
 static unsigned long *mark_rows;	/* where draws to mainc are recorded */
+/* arena draws: group-aligned rectangles per buffer (erased with afill);
+ * the row masks above take over when the list is full */
+#define RECT_MAX 160
+static struct drect { short g0, ng, y, h; } drects[NBUF][RECT_MAX];
+static int drect_n[NBUF];
 
 static void
 set_full_clear (void)
@@ -132,6 +137,15 @@ mark (int x, int y, int w, int h)
 	}
 	else
 	{
+		if (drect_n[back] < RECT_MAX)
+		{
+			struct drect *d = &drects[back][drect_n[back]++];
+			d->g0 = x >> 4;
+			d->ng = ((x + w - 1) >> 4) - d->g0 + 1;
+			d->y = y;
+			d->h = h;
+			return;
+		}
 		if (y < dirty_lo[back]) dirty_lo[back] = y;
 		if (y + h > dirty_hi[back]) dirty_hi[back] = y + h;
 	}
@@ -566,21 +580,29 @@ blt_masked (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy,
 {
 	int dg0 = dx >> 4, dg1 = (dx + w - 1) >> 4, nd = dg1 - dg0 + 1;
 	int sg0 = sx >> 4, sg1 = (sx + w - 1) >> 4, ns = sg1 - sg0 + 1;
-	/* nd >= 2 here: with X count 1 the blitter would apply the Y
-	 * increment after the FXSR prefetch (found by blt_selftest) */
+	unsigned short lm = 0xffff >> (dx & 15);
+	unsigned short rm = 0xffff << (15 - ((dx + w - 1) & 15));
+	/* with X count 1 the blitter applies the Y increment after an FXSR
+	 * prefetch (found by blt_selftest): make such blits 2 words wide,
+	 * the second one masked off entirely */
+	if (nd == 1)
+	{
+		lm &= rm;
+		if ((sx & 15) > (dx & 15))
+		{
+			nd = 2;
+			rm = 0;
+		}
+	}
 	int fxsr = (sx & 15) > (dx & 15);
 	int nfsr = nd + fxsr > ns;
 	int reads = nd + fxsr - nfsr;
 	int skew = ((dx & 15) - (sx & 15)) & 15;
-	unsigned short lm = 0xffff >> (dx & 15);
-	unsigned short rm = 0xffff << (15 - ((dx + w - 1) & 15));
 	unsigned short *d = dst->pl + ((long) dy * dst->wpl + dg0) * 4;
 	unsigned short *sp = src->pl + ((long) sy * src->wpl + sg0) * 4;
 	int p;
 
 	atari_stat_blits++;
-	if (nd == 1)
-		lm &= rm;
 	BW (0x28) = lm;
 	BW (0x2a) = 0xffff;
 	BW (0x2c) = rm;
@@ -617,6 +639,25 @@ blt_masked (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy,
 	}
 }
 
+/* group-aligned rectangle to all-0 (pen 0) or all-1 (pen 15) planes:
+ * one blit, the 4 planes as consecutive words */
+static void
+blt_fill (unsigned short *d, int ng, int h, long dstride, int ones)
+{
+	BW (0x28) = 0xffff;
+	BW (0x2a) = 0xffff;
+	BW (0x2c) = 0xffff;
+	BW (0x2e) = 2;
+	BW (0x30) = dstride - (ng * 4 - 1) * 2;
+	BW (0x36) = ng * 4;
+	BB (0x3a) = 0;		/* HOP: all ones */
+	BB (0x3b) = ones ? 15 : 0;
+	BB (0x3d) = 0;
+	BL (0x32) = (unsigned long) d;
+	BW (0x38) = h;
+	blt_go ();
+}
+
 static void
 blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 		int mode, int col, unsigned short *xmask, int xwpl)
@@ -633,8 +674,8 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 		return;
 	}
 	if (mode == 0 && src && !dst->mask && atari_blitter
-			&& ((dx + w - 1) >> 4) - (dx >> 4) + 1 >= 2 && h >= 4)
-	{	/* hardware: big enough to pay for 8 blitter starts */
+			&& (((dx + w - 1) >> 4) - (dx >> 4) + 1) * h >= 3)
+	{	/* hardware (tiny ones are cheaper on the CPU) */
 		blt_masked (dst, dx, dy, src, sx, sy, w, h);
 		return;
 	}
@@ -765,8 +806,8 @@ blt_selftest (int n)
 		if (dx < 0) { csx -= dx; cw += dx; dx = 0; }
 		if (dx + cw > 320) cw = 320 - dx;
 		if (dy + ch > 48) ch = 48 - dy;
-		if (cw <= 0 || ((dx + cw - 1) >> 4) == (dx >> 4))
-			continue;	/* one destination word: always done by the CPU */
+		if (cw <= 0)
+			continue;
 		atari_blitter = 0;
 		blit (a, dx, dy, sp, csx, csy, cw, ch, 0, 0, NULL, 0);
 		blt_masked (b, dx, dy, sp, csx, csy, cw, ch);
@@ -1085,6 +1126,19 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 			p23 = ((col & 4) ? 0xffff0000L : 0) | ((col & 8) ? 0xffffL : 0);
 			aerase_list (star_list[back], star_n[back], p01, p23);
 			star_n[back] = 0;
+			{
+				struct drect *d = drects[back];
+				int k;
+				int hw = atari_blitter && (col == 0 || col == 15);
+				for (k = drect_n[back]; --k >= 0; d++)
+					if (hw && d->ng * d->h >= 8)
+						blt_fill (t->pl + d->y * 80 + d->g0 * 4, d->ng, d->h,
+								160L, col);
+					else
+						afill (t->pl + d->y * 80 + d->g0 * 4, d->h, d->ng, 160L,
+								0xffffL, 0xffffL, col);
+				drect_n[back] = 0;
+			}
 			if (pt_ovf)
 			{	/* the star list overflowed: rows were marked anywhere */
 				pt_ovf = 0;
@@ -1101,6 +1155,7 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 		atari_stat_full++;
 		full_clear[back] = 0;
 		star_n[back] = 0;
+		drect_n[back] = 0;
 		memset (dirty[back], 0, sizeof dirty[back]);
 		dirty_lo[back] = 240;
 		dirty_hi[back] = 0;

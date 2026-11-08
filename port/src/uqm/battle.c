@@ -261,6 +261,10 @@ FreeBattleSong (void)
 #ifdef __ATARI__
 int atari_bench;
 int atari_fpslog;
+int atari_realtime;	/* RTIME.TST: fixed game speed, frames skipped */
+int atari_norender;	/* read by RedrawQueue */
+static TimeCount rt_sched;
+static long rt_drawn;	/* frames actually drawn */
 unsigned long atari_bench_seed = 0x5eed1234;
 #endif
 
@@ -276,7 +280,7 @@ DoBattle (BATTLE_STATE *bs)
 	{	/* benchmark: time frames 100..700 of a seeded battle */
 		static long bframe;
 		static TimeCount bt0;
-		static long blate0;
+		static long blate0, bdrawn0;
 		static unsigned long bhash[3];
 		static int bcount[3];
 		if (atari_bench)
@@ -287,6 +291,7 @@ DoBattle (BATTLE_STATE *bs)
 				extern volatile long hw_tb_late;
 				bt0 = GetTimeCounter ();
 				blate0 = hw_tb_late;
+				bdrawn0 = rt_drawn;
 			}
 			if (bframe == 250 && atari_test_flag ("FREEZE.TST"))
 				for (;;)	/* hold this frame for a screenshot */
@@ -318,6 +323,9 @@ DoBattle (BATTLE_STATE *bs)
 						" (border misses %ld)",
 						(long) d, 600L * ONE_SECOND / d,
 						(6000L * ONE_SECOND / d) % 10, hw_tb_late - blate0);
+				log_add (log_Info, "BENCH: drawn %ld = %ld.%ld fps",
+						rt_drawn - bdrawn0, (rt_drawn - bdrawn0) * ONE_SECOND / d,
+						((rt_drawn - bdrawn0) * ONE_SECOND * 10 / d) % 10);
 				log_add (log_Info, "BENCH: state at 300/500/700: %d %08lx, %d %08lx, %d %08lx",
 						bcount[0], bhash[0], bcount[1], bhash[1], bcount[2], bhash[2]);
 			}
@@ -342,11 +350,15 @@ DoBattle (BATTLE_STATE *bs)
 					atari_stat_full);
 			atari_stat_rect = atari_stat_rect_px = atari_stat_img = atari_stat_rebuild = 0;
 			atari_stat_full = 0;
-			log_add (log_Info, "battle: %d frames in %ld ticks = %ld.%ld fps",
+			log_add (log_Info, "battle: %d frames in %ld ticks = %ld.%ld fps"
+					" (%ld drawn = %ld.%ld fps)",
 					frames, (long) (now - t0),
 					(long) frames * ONE_SECOND / (now - t0),
-					((long) frames * ONE_SECOND * 10 / (now - t0)) % 10);
+					((long) frames * ONE_SECOND * 10 / (now - t0)) % 10,
+					rt_drawn, rt_drawn * ONE_SECOND / (now - t0),
+					(rt_drawn * ONE_SECOND * 10 / (now - t0)) % 10);
 			frames = 0;
+			rt_drawn = 0;
 			t0 = now;
 		}
 	}
@@ -404,7 +416,26 @@ DoBattle (BATTLE_STATE *bs)
 	if (bs->frame_cb)
 		bs->frame_cb ();
 
+#ifdef __ATARI__
+	/* real-time mode: logic keeps a fixed 24 Hz schedule; the drawing is
+	 * skipped (at most 2 frames running) while behind it */
+	if (atari_realtime)
+	{
+		static int skipped;
+		TimeCount now = GetTimeCounter ();
+		if (!rt_sched || (long) (now - rt_sched) > 8 * BATTLE_FRAME_RATE)
+			rt_sched = now;		/* (re)start the schedule */
+		atari_norender = (long) (now - rt_sched) > BATTLE_FRAME_RATE / 2
+				&& skipped < 2 && !bs->first_time;
+		skipped = atari_norender ? skipped + 1 : 0;
+	}
+	if (!atari_norender)
+		rt_drawn++;
+#endif
 	RedrawQueue (TRUE);
+#ifdef __ATARI__
+	atari_norender = 0;
+#endif
 
 	if (bs->first_time)
 	{
@@ -424,6 +455,13 @@ DoBattle (BATTLE_STATE *bs)
 		Async_process ();
 		TaskSwitch ();
 	}
+#ifdef __ATARI__
+	else if (atari_realtime)
+	{
+		rt_sched += BATTLE_FRAME_RATE;
+		SleepThreadUntil (rt_sched);
+	}
+#endif
 	else
 	{
 		SleepThreadUntil (bs->NextTime
@@ -506,6 +544,9 @@ Battle (BattleFrameCallback *callback)
 		extern int atari_noswept;
 		if (atari_test_flag ("FPSLOG.TST"))
 			atari_fpslog = 1;
+		if (atari_test_flag ("RTIME.TST"))
+			atari_realtime = 1;
+		rt_sched = 0;
 		if (atari_test_flag ("NOSWEPT.TST"))
 			atari_noswept = 1;
 		if (atari_test_flag ("BENCH.TST"))
