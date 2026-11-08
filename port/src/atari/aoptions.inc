@@ -1,0 +1,90 @@
+/* aoptions.inc - Atari versions of the directory set-up in options.c
+ * (included from options.c inside #ifdef __ATARI__).
+ *
+ * Game folder layout:  UQM.PRG  UQM.PAK  UQM.CFG  SAVE\  TEAMS\
+ */
+#include <mint/osbind.h>
+
+void
+prepareContentDir (const char *contentDirName, const char *addonDirName,
+		const char *execFile)
+{
+	(void) contentDirName; (void) addonDirName; (void) execFile;
+	if (auio_pack_open ("UQM.PAK") != 0)
+	{
+		log_add (log_Fatal, "Fatal error: Could not open UQM.PAK.");
+		exit (EXIT_FAILURE);
+	}
+	strcpy (baseContentPath, "UQM.PAK");
+	contentDir = uio_openDir (repository, "/", 0);
+}
+
+void
+prepareConfigDir (const char *configDirName)
+{
+	(void) configDirName;
+	configDir = uio_openDir (repository, "@host", 0);
+}
+
+void
+prepareSaveDir (void)
+{
+	saveDir = uio_openDirRelative (configDir, "save", 0);
+}
+
+void
+prepareMeleeDir (void)
+{
+	meleeDir = uio_openDirRelative (configDir, "teams", 0);
+}
+
+int
+loadIndices (uio_DirHandle *dir)
+{
+	uio_DirList *indices;
+	int numLoaded = 0;
+	int i;
+
+	indices = uio_getDirList (dir, "", "\\.[rR][mM][pP]$",
+			match_MATCH_REGEX);
+	if (indices != NULL)
+	{
+		for (i = 0; i < indices->numNames; i++)
+		{
+			log_add (log_Debug, "Loading resource index '%s'",
+					indices->names[i]);
+			LoadResourceIndex (dir, indices->names[i], NULL);
+			numLoaded++;
+		}
+	}
+	uio_DirList_free (indices);
+	return numLoaded;
+}
+
+BOOLEAN
+loadAddon (const char *addon)
+{
+	(void) addon;
+	return FALSE;
+}
+
+void
+prepareShadowAddons (const char **addons)
+{
+	(void) addons;
+}
+
+void
+prepareAddons (const char **addons)
+{
+	(void) addons;
+}
+
+void
+unprepareAllDirs (void)
+{
+	if (saveDir) { uio_closeDir (saveDir); saveDir = 0; }
+	if (meleeDir) { uio_closeDir (meleeDir); meleeDir = 0; }
+	if (contentDir) { uio_closeDir (contentDir); contentDir = 0; }
+	if (configDir) { uio_closeDir (configDir); configDir = 0; }
+}

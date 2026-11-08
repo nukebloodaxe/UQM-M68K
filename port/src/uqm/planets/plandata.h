@@ -215,7 +215,7 @@ typedef struct
 			 *           deposits), one of FEW, MODERATE, or NUMEROUS
 			 * bits 4-7: quality of the deposit, one of LOW, MEDIUM, or HEAVY
 			 */
-} ELEMENT_ENTRY;
+} ATARI_ALIGN2 ELEMENT_ENTRY;
 
 // PlanetFrame describes a type of planet. It is not used to describe
 // individual planets.

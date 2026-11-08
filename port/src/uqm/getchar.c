@@ -36,7 +36,7 @@ struct joy_char
 	unsigned char len;
 	char enc[7];
 		// 1+7 is a nice round number
-};
+} ATARI_ALIGN2;
 
 static int
 ReadOneChar (joy_char_t *ch, const UNICODE *str)

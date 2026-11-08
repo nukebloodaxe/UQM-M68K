@@ -21,7 +21,12 @@
 #define LIBS_TIME_TIMECOMMON_H_
 
 
-#if TIMELIB == SDL
+#ifdef __ATARI__
+#include "libs/timelib.h"
+void NativeInitTimeSystem (void);
+void NativeUnInitTimeSystem (void);
+TimeCount NativeGetTimeCounter (void);
+#elif TIMELIB == SDL
 #include "sdl/sdltime.h"
 #endif  /* TIMELIB == SDL */
 

@@ -191,6 +191,9 @@ log_addV (log_Level level, const char *fmt, va_list list)
 	if ((int)level <= maxStreamLevel)
 	{
 		fprintf (streamOut, "%s\n", full_msg);
+#ifdef __ATARI__
+		fflush (streamOut);
+#endif
 	}
 
 	if ((int)level <= maxLevel)

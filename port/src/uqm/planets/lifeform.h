@@ -64,7 +64,7 @@ extern "C" {
 typedef struct
 {
 	BYTE Attributes, ValueAndHitPoints;
-} LIFEFORM_DESC;
+} ATARI_ALIGN2 LIFEFORM_DESC;
 
 extern const LIFEFORM_DESC CreatureData[];
 

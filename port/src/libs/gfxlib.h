@@ -28,7 +28,7 @@ struct Color {
 	BYTE g;
 	BYTE b;
 	BYTE a;
-};
+} ATARI_ALIGN2;
 
 #include "libs/reslib.h"
 

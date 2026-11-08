@@ -18,7 +18,12 @@
 
 #include "alarm.h"
 
+#ifdef __ATARI__
+#include "atari/atari.h"
+#define SDL_GetTicks atari_ms
+#else
 #include SDL_INCLUDE(SDL.h)
+#endif
 #include "libs/heap.h"
 
 #include <assert.h>

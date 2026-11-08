@@ -25,7 +25,9 @@
 extern "C" {
 #endif
 
+#ifndef __ATARI__
 #include "uio/utils.h"
+#endif
 
 #if defined(__cplusplus)
 }

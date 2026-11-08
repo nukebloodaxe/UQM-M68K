@@ -1,0 +1,4 @@
+obj/
+dist/*.elf0
+dist/*.map
+triage.err

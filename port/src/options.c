@@ -74,6 +74,9 @@ extern uio_DirHandle *rootDir;
 
 INPUT_TEMPLATE input_templates[6];
 
+#ifdef __ATARI__
+#include "atari/aoptions.inc"
+#else
 static const char *findFileInDirs (const char *locs[], int numLocs,
 		const char *file);
 static uio_MountHandle *mountContentDir (uio_Repository *repository,
@@ -634,6 +637,8 @@ unprepareAllDirs (void)
 		configDir = 0;
 	}
 }
+
+#endif /* __ATARI__ */
 
 bool
 setGammaCorrection (float gamma)

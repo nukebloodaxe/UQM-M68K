@@ -55,6 +55,9 @@
 #endif
 #include "uqm/setup.h"
 #include "uqm/starcon.h"
+#ifdef __ATARI__
+#include "atari/atari.h"
+#endif
 
 
 #if defined (GFXMODULE_SDL)
@@ -66,7 +69,7 @@ struct bool_option
 {
 	bool value;
 	bool set;
-};
+} ATARI_ALIGN2;
 
 struct int_option
 {
@@ -276,9 +279,26 @@ main (int argc, char *argv[])
 	// NOTE: we cannot use the logging facility yet because we may have to
 	//   log to a file, and we'll only get the log file name after parsing
 	//   the options.
+#ifdef __ATARI__
+	atari_startup ();
+	options.meleeScale.value = TFB_SCALE_STEP;
+	options.use3doMusic.value = false;
+	options.useSpeech.value = false;
+	options.whichFonts.value = OPT_PC;
+	options.whichShield.value = OPT_PC;
+	options.whichCoarseScan.value = OPT_PC;
+	options.whichMenu.value = OPT_PC;
+	options.whichIntro.value = OPT_PC;
+	optionsResult = EXIT_SUCCESS;
+	(void) argc; (void) argv;
+#else
 	optionsResult = parseOptions (argc, argv, &options);
+#endif
 
 	log_init (15);
+#ifdef __ATARI__
+	log_setOutput (fopen ("UQM.LOG", "w"));
+#endif
 
 	if (options.logFile != NULL)
 	{
@@ -442,9 +462,16 @@ main (int argc, char *argv[])
 			(volatile int *)ImmediateInputState.key, NUM_TEMPLATES, NUM_KEYS);
 	TFB_InitInput (TFB_INPUTDRIVER_SDL, 0);
 
+#ifdef __ATARI__
+	atari_pump_hook = atari_main_pump;
+	Starcon2Main (NULL);
+	MainExited = TRUE;
+	for (i = 0; i < 0; )
+#else
 	StartThread (Starcon2Main, NULL, 1024, "Starcon2Main");
 
 	for (i = 0; i < 2000 && !MainExited; )
+#endif
 	{
 		if (QuitPosted)
 		{	/* Try to stop the main thread, but limited number of times */
