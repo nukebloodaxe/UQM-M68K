@@ -36,7 +36,8 @@
 // on slower machines.  Even there, it's seems nonexistent outside of
 // communications screens.  --Michael
 
-#ifdef DCQ_OF_DOOM
+#if defined (DCQ_OF_DOOM) || defined (__ATARI__)
+/* Atari: commands execute immediately; the queue is only a formality */
 #define DCQ_MAX 512
 #define DCQ_FORCE_SLOWDOWN_SIZE 128
 #define DCQ_FORCE_BREAK_SIZE 512

@@ -20,11 +20,15 @@
 #include "libs/graphics/drawcmd.h"
 #include "libs/graphics/cmap.h"
 #include "libs/graphics/bbox.h"
+#include "libs/graphics/context.h"
+#include "libs/graphics/drawable.h"
 #include "libs/log.h"
 #include "libs/memlib.h"
 #include "libs/uio.h"
 #include "atari/atari.h"
 #include "atari/agfx.h"
+
+#define SPACE_W 256	/* battle arena width (SPACE_WIDTH) */
 
 enum { CV_PLANAR = 1, CV_IDX, CV_RGB };
 
@@ -48,10 +52,78 @@ typedef struct Canvas
 	short own_mem;		/* free pl on delete */
 	short ncolors;		/* IDX: palette entries used */
 	unsigned char *cache_pens;	/* IDX: pens the cache was built with */
+	unsigned char *used;	/* IDX: palette indices present (nused) */
+	short nused;
+	long cache_pserial;	/* pen serial of cmap_pens the cache matches */
 } Canvas;
 
 static struct Canvas *screens[TFB_GFX_NUMSCREENS];
+static struct Canvas *mainc;	/* == screens[TFB_SCREEN_MAIN] */
 long atari_stat_rect, atari_stat_rect_px, atari_stat_img, atari_stat_rebuild;
+long atari_stat_full;
+
+/* ------------------------------------------------------------ battle
+ * triple buffering with dirty-row erase.
+ *
+ * During a battle frame ("arena" drawing, between atari_arena_begin and
+ * atari_arena_end) the main screen canvas points at a free buffer (not on
+ * display, not waiting to be shown) and every draw ORs the 16-pixel
+ * groups it touches into that buffer's per-line mask (bit 31 = group 0).
+ * The arena's ClearDrawable then only erases what was drawn into that
+ * buffer the last time it was used. Three buffers let the next frame be
+ * drawn while the last one waits for its VBL.
+ *
+ * Draws outside the arena phase (status panel, menus) go to the newest
+ * finished buffer ("front") and are recorded in sync_rows; each other
+ * buffer collects those marks (acc_rows) and copies the groups from the
+ * front before it is drawn into again. */
+#define NBUF 3
+static unsigned short *buf[NBUF];	/* display buffers (290 lines) */
+static int back;			/* buffer being drawn (arena phase) */
+static int front;			/* newest finished buffer */
+static int dbuf_on;
+static int arena_rec, arena_clear_pending;
+static unsigned long dirty[NBUF][240];
+static unsigned long sync_rows[240];
+static int sync_lo = 240, sync_hi;	/* rows [lo, hi) may be marked */
+static unsigned long acc_rows[NBUF][240];
+static int acc_lo[NBUF], acc_hi[NBUF];
+static char full_clear[NBUF];
+static unsigned long *mark_rows;	/* where draws to mainc are recorded */
+
+static void
+set_full_clear (void)
+{
+	int i;
+	for (i = 0; i < NBUF; i++)
+		full_clear[i] = 1;
+}
+
+static inline unsigned long
+group_mask (int x, int w)
+{
+	int g0 = x >> 4, g1 = (x + w - 1) >> 4;
+	return (0xffffffffUL >> g0) & ~(0xffffffffUL >> (g1 + 1));
+}
+
+static void
+mark (int x, int y, int w, int h)
+{
+	unsigned long m, *r;
+	if (w <= 0 || h <= 0)
+		return;
+	m = group_mask (x, w);
+	r = mark_rows + y;
+	if (!arena_rec)
+	{
+		if (x < SPACE_W)
+			set_full_clear ();
+		if (y < sync_lo) sync_lo = y;
+		if (y + h > sync_hi) sync_hi = y + h;
+	}
+	while (h--)
+		*r++ |= m;
+}
 
 /* ------------------------------------------------------------ palette */
 Color atari_pal[16];
@@ -207,6 +279,7 @@ free_canvas (Canvas *c)
 	free (c->pal);
 	free (c->rgb);
 	free (c->cache_pens);
+	free (c->used);
 	free_canvas (c->cache);
 	free (c);
 }
@@ -259,7 +332,9 @@ get_clip (Canvas *c, int *x0, int *y0, int *x1, int *y1)
 }
 
 /* pens of a colormap, cached per (index, version, palette) */
-static struct { long ver, palver; unsigned char pens[256]; } cmp_cache[256];
+static struct { long ver, palver, pserial; unsigned char pens[256]; }
+		cmp_cache[256];
+static long pserial_next = 1;
 
 static const unsigned char *
 cmap_pens (TFB_ColorMap *cmap)
@@ -269,9 +344,20 @@ cmap_pens (TFB_ColorMap *cmap)
 			|| cmp_cache[k].palver != atari_pal_version)
 	{
 		Color cols[256];
+		int changed = cmp_cache[k].palver != atari_pal_version;
 		GetColorMapColors (cols, cmap);
 		for (i = 0; i < 256; i++)
-			cmp_cache[k].pens[i] = pen (cols[i]);
+		{
+			int pn = pen (cols[i]);
+			if (cmp_cache[k].pens[i] != pn)
+			{
+				cmp_cache[k].pens[i] = pn;
+				changed = 1;
+			}
+		}
+		/* the serial only moves when the pens really changed */
+		if (changed || !cmp_cache[k].pserial)
+			cmp_cache[k].pserial = pserial_next++;
 		cmp_cache[k].ver = cmap->version;
 		cmp_cache[k].palver = atari_pal_version;
 	}
@@ -293,6 +379,16 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 	if (p && c->cache_pal == atari_pal_version && c->cache_cmap == cmv
 			&& (!cmap || c->cache_cmapidx == cmap->index))
 		return p;
+	if (p && cmap && c->cache_pal == atari_pal_version
+			&& c->cache_cmapidx == cmap->index && c->cache_pserial)
+	{	/* new colormap version: same pens as when the cache was built? */
+		cmap_pens (cmap);
+		if (cmp_cache[cmap->index & 255].pserial == c->cache_pserial)
+		{
+			c->cache_cmap = cmv;
+			return p;
+		}
+	}
 	if (!p)
 	{
 		p = new_planar (c->w, c->h, 1);
@@ -303,7 +399,33 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 	{	/* colormap changed: rebuild only if the pens actually differ */
 		const unsigned char *pens = cmap ? cmap_pens (cmap) : NULL;
 		int i, same = 1;
-		if (pens)
+		if (pens && !c->used)
+		{	/* list the indices the image actually uses (once) */
+			unsigned char seen[256];
+			long k, n = (long) c->w * c->h;
+			memset (seen, 0, sizeof seen);
+			for (k = 0; k < n; k++)
+				seen[c->idx[k]] = 1;
+			if (c->trans >= 0)
+				seen[c->trans & 255] = 0;
+			c->used = malloc (256);
+			c->nused = 0;
+			if (c->used)
+				for (i = 0; i < 256; i++)
+					if (seen[i])
+						c->used[c->nused++] = i;
+		}
+		if (pens && c->used)
+		{
+			const unsigned char *u = c->used;
+			for (i = c->nused; --i >= 0; u++)
+				if (pens[*u] != c->cache_pens[*u])
+				{
+					same = 0;
+					break;
+				}
+		}
+		else if (pens)
 		{
 			for (i = 0; i < c->ncolors; i++)
 				if (pens[i] != c->cache_pens[i])
@@ -318,6 +440,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		{
 			c->cache_cmap = cmv;
 			c->cache_cmapidx = cmap->index;
+			c->cache_pserial = cmp_cache[cmap->index & 255].pserial;
 			return p;
 		}
 	}
@@ -375,6 +498,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 	c->cache_pal = atari_pal_version;
 	c->cache_cmap = cmv;
 	c->cache_cmapidx = cmap ? cmap->index : -1;
+	c->cache_pserial = cmap ? cmp_cache[cmap->index & 255].pserial : 0;
 	return p;
 }
 
@@ -389,6 +513,10 @@ invalidate (Canvas *c)
  * Generic planar blit: copy src rect (sx,sy,w,h) to dst at (dx,dy).
  * mode 0 = masked copy (src->mask or opaque), 1 = fill mask with colour
  * 'col', 2 = copy using an external mask. Clipped by the caller. */
+extern void aerase (unsigned short *base, unsigned long *rows, long nrows,
+		long p01, long p23);
+extern void async_rows (unsigned short *dst, const unsigned short *src,
+		unsigned long *rows, long nrows);
 extern void afill (unsigned short *d, long h, long ng, long dstride,
 		long lmask, long rmask, long col);
 extern void ablit_mask (unsigned short *d, const unsigned short *s,
@@ -400,6 +528,8 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 		int mode, int col, unsigned short *xmask, int xwpl)
 {
 	int y;
+	if (dst == mainc && mark_rows)
+		mark (dx, dy, w, h);
 	if (mode == 1 && !dst->mask)
 	{	/* fast path: assembler solid fill */
 		int dg0 = dx >> 4, dg1 = (dx + w - 1) >> 4;
@@ -638,6 +768,46 @@ out:
 	(void) scaleMode;
 }
 
+/* Stamp straight onto the main screen (TFB_Prim_Stamp, unscaled):
+ * clipped to the current context, no draw command. */
+void
+atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
+		DrawMode mode, const RECT *clip)
+{
+	Canvas *src;
+	int sx = 0, sy = 0, w, h, x0 = 0, y0 = 0, x1 = 320, y1 = 240;
+	atari_stat_img++;
+	if (mode.kind != DRAW_REPLACE && mode_skips (mode))
+		goto out;
+	src = img->NormalImg;
+	x -= img->NormalHs.x;
+	y -= img->NormalHs.y;
+	w = src->w;
+	h = src->h;
+	if (clip && clip->extent.width)
+	{
+		if (clip->corner.x > 0) x0 = clip->corner.x;
+		if (clip->corner.y > 0) y0 = clip->corner.y;
+		if (clip->corner.x + clip->extent.width < 320)
+			x1 = clip->corner.x + clip->extent.width;
+		if (clip->corner.y + clip->extent.height < 240)
+			y1 = clip->corner.y + clip->extent.height;
+	}
+	if (x < x0) { sx = x0 - x; w -= sx; x = x0; }
+	if (y < y0) { sy = y0 - y; h -= sy; y = y0; }
+	if (x + w > x1) w = x1 - x;
+	if (y + h > y1) h = y1 - y;
+	if (w > 0 && h > 0)
+	{	/* only now (visible) make sure the planar version is current */
+		src = planar_of (src, cmap);
+		if (src)
+			blit (mainc, x, y, src, sx, sy, w, h, 0, 0, NULL, 0);
+	}
+out:
+	if (cmap)
+		TFB_ReturnColorMap (cmap);
+}
+
 void
 TFB_DrawCanvas_FilledImage (TFB_Image *img, int x, int y, int scale,
 		int scaleMode, Color color, DrawMode mode, TFB_Canvas target)
@@ -736,22 +906,218 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 	}
 	if (!clip_rect (t, &x, &y, &w, &h, &sx, &sy))
 		return;
+	if (t == mainc && arena_clear_pending)
+	{	/* the arena's ClearDrawable: erase what this buffer last showed */
+		arena_clear_pending = 0;
+		if (!full_clear[back] && x == 0 && y == 0 && h == 240 && w == SPACE_W)
+		{
+			long p01, p23;
+			int col = pen (color);
+			p01 = ((col & 1) ? 0xffff0000L : 0) | ((col & 2) ? 0xffffL : 0);
+			p23 = ((col & 4) ? 0xffff0000L : 0) | ((col & 8) ? 0xffffL : 0);
+			aerase (t->pl, dirty[back], 240, p01, p23);
+			return;
+		}
+		atari_stat_full++;
+		full_clear[back] = 0;
+		memset (dirty[back], 0, sizeof dirty[back]);
+		/* the full clear itself must not be recorded */
+		{
+			unsigned long *mr = mark_rows;
+			mark_rows = NULL;
+			blit (t, x, y, NULL, 0, 0, w, h, 1, pen (color), NULL, 0);
+			mark_rows = mr;
+		}
+		return;
+	}
 	blit (t, x, y, NULL, 0, 0, w, h, 1, pen (color), NULL, 0);
 }
 
+/* ------------------------------------------------------------ arena API */
+extern void * volatile hw_shown;
+
 void
-atari_point (int x, int y, Color c, DrawMode mode)
+atari_arena_begin (void)
 {
-	Canvas *t = screens[TFB_SCREEN_MAIN];
-	if (mode_skips (mode))
+	int i, y;
+	void *pend, *shown;
+	if (!dbuf_on)
+	{
+		/* buffers are fixed once made; buf[0] is the boot display */
+		while (hw_flip_addr)
+			;
+		if (!buf[0])
+			buf[0] = mainc->pl;
+		for (i = 1; i < NBUF; i++)
+			if (!buf[i])
+			{
+				unsigned char *m = calloc (160L * 290 + 256, 1);
+				if (!m)
+				{
+					log_add (log_Warning, "arena: no memory for buffer %d", i);
+					return;		/* no memory: stay single-buffered */
+				}
+				buf[i] = (unsigned short *) (((long) m + 255) & ~255L);
+			}
+		for (front = 0; front < NBUF; front++)
+			if (buf[front] == mainc->pl)
+				break;
+		if (front == NBUF)
+		{
+			log_add (log_Warning, "arena: display %p not a buffer",
+					(void *) mainc->pl);
+			return;
+		}
+		for (i = 0; i < NBUF; i++)
+			if (i != front)
+				memcpy (buf[i], buf[front], 160L * 240);
+		memset (sync_rows, 0, sizeof sync_rows);
+		memset (acc_rows, 0, sizeof acc_rows);
+		sync_lo = 240;
+		sync_hi = 0;
+		for (i = 0; i < NBUF; i++)
+		{
+			acc_lo[i] = 240;
+			acc_hi[i] = 0;
+		}
+		set_full_clear ();
+		dbuf_on = 1;
+	}
+	/* hand the front's recent non-arena draws to the other buffers */
+	if (sync_hi > sync_lo)
+	{
+		for (i = 0; i < NBUF; i++)
+		{
+			if (i == front)
+				continue;
+			for (y = sync_lo; y < sync_hi; y++)
+				acc_rows[i][y] |= sync_rows[y];
+			if (sync_lo < acc_lo[i]) acc_lo[i] = sync_lo;
+			if (sync_hi > acc_hi[i]) acc_hi[i] = sync_hi;
+		}
+		memset (sync_rows + sync_lo, 0, (sync_hi - sync_lo) * 4L);
+		sync_lo = 240;
+		sync_hi = 0;
+	}
+	/* a buffer neither on display nor waiting for its VBL */
+	pend = hw_flip_addr;
+	shown = hw_shown;
+	for (i = 0; i < NBUF; i++)
+		if (i != front && buf[i] != pend && buf[i] != shown)
+			break;
+	if (i == NBUF)
+	{	/* (cannot happen with one pending flip) */
+		while (hw_flip_addr)
+			;
+		for (i = 0; i < NBUF; i++)
+			if (i != front && buf[i] != hw_shown)
+				break;
+	}
+	back = i;
+	if (acc_hi[back] > acc_lo[back])
+		async_rows (buf[back] + acc_lo[back] * 80,
+				buf[front] + acc_lo[back] * 80,
+				acc_rows[back] + acc_lo[back], acc_hi[back] - acc_lo[back]);
+	acc_lo[back] = 240;
+	acc_hi[back] = 0;
+	mainc->pl = buf[back];
+	arena_rec = 1;
+	arena_clear_pending = 1;
+	mark_rows = dirty[back];
+}
+
+void
+atari_arena_end (void)
+{
+	if (!arena_rec)
 		return;
-	if (x < 0 || y < 0 || x >= t->w || y >= t->h)
+	arena_rec = 0;
+	arena_clear_pending = 0;
+	while (hw_flip_addr)	/* one pending flip at a time */
+		;
+	hw_flip (buf[back]);
+	front = back;
+	mainc->pl = buf[front];
+	mark_rows = sync_rows;
+}
+
+/* leave double buffering (battle over): keep drawing on the front */
+void
+atari_arena_stop (void)
+{
+	if (!dbuf_on)
 		return;
-	if (t->has_clip && (x < t->clip.corner.x || y < t->clip.corner.y
-			|| x >= t->clip.corner.x + t->clip.extent.width
-			|| y >= t->clip.corner.y + t->clip.extent.height))
+	atari_arena_end ();
+	while (hw_flip_addr)
+		;
+	dbuf_on = 0;
+	mark_rows = NULL;
+}
+
+/* Fast star plotting for DrawBatch in the arena phase (see frame.c).
+ * Returns 0 if the fast path cannot be used. */
+struct atari_pt atari_pt;
+
+int
+atari_points_prepare (const RECT *clip, DrawMode mode)
+{
+	if (!arena_rec || mode.kind != DRAW_REPLACE || _CurFramePtr->Type
+			!= SCREEN_DRAWABLE)
+		return 0;
+	atari_pt.x0 = 0; atari_pt.y0 = 0; atari_pt.x1 = 320; atari_pt.y1 = 240;
+	if (clip && clip->extent.width)
+	{
+		atari_pt.x0 = clip->corner.x;
+		atari_pt.y0 = clip->corner.y;
+		atari_pt.x1 = clip->corner.x + clip->extent.width;
+		atari_pt.y1 = clip->corner.y + clip->extent.height;
+		if (atari_pt.x0 < 0) atari_pt.x0 = 0;
+		if (atari_pt.y0 < 0) atari_pt.y0 = 0;
+		if (atari_pt.x1 > 320) atari_pt.x1 = 320;
+		if (atari_pt.y1 > 240) atari_pt.y1 = 240;
+	}
+	atari_pt.pl = mainc->pl;
+	atari_pt.rows = mark_rows;
+	atari_pt.lut = lut;
+	return 1;
+}
+
+/* battle stars: straight to the main screen, clipped to the context */
+void
+atari_point (int x, int y, Color c, DrawMode mode, const RECT *clip)
+{
+	unsigned short *p, b, nb;
+	int col;
+	if (mode.kind != DRAW_REPLACE && mode_skips (mode))
 		return;
-	pset (t, x, y, pen (c));
+	if (clip && clip->extent.width)
+	{
+		if ((unsigned) (x - clip->corner.x) >= (unsigned) clip->extent.width
+				|| (unsigned) (y - clip->corner.y)
+				>= (unsigned) clip->extent.height)
+			return;
+	}
+	if ((unsigned) x >= 320 || (unsigned) y >= 240)
+		return;
+	col = lut[((c.r & 0xf0) << 4) | (c.g & 0xf0) | (c.b >> 4)];
+	p = mainc->pl + y * 80 + ((x >> 4) << 2);
+	b = 0x8000 >> (x & 15);
+	nb = ~b;
+	if (col & 1) p[0] |= b; else p[0] &= nb;
+	if (col & 2) p[1] |= b; else p[1] &= nb;
+	if (col & 4) p[2] |= b; else p[2] &= nb;
+	if (col & 8) p[3] |= b; else p[3] &= nb;
+	if (mark_rows)
+	{
+		if (!arena_rec)
+		{
+			if (x < SPACE_W)
+				set_full_clear ();
+			if (y < sync_lo) sync_lo = y;
+			if (y + 1 > sync_hi) sync_hi = y + 1;
+		}
+		mark_rows[y] |= 0x80000000UL >> (x >> 4);
+	}
 }
 
 void
@@ -765,6 +1131,16 @@ TFB_DrawCanvas_Line (int x1, int y1, int x2, int y2, Color color,
 	if (mode_skips (mode))
 		return;
 	get_clip (t, &cx0, &cy0, &cx1, &cy1);
+	if (t == mainc && mark_rows)
+	{
+		int bx0 = x1 < x2 ? x1 : x2, bx1 = x1 < x2 ? x2 : x1;
+		int by0 = y1 < y2 ? y1 : y2, by1 = y1 < y2 ? y2 : y1;
+		if (bx0 < cx0) bx0 = cx0;
+		if (by0 < cy0) by0 = cy0;
+		if (bx1 >= cx1) bx1 = cx1 - 1;
+		if (by1 >= cy1) by1 = cy1 - 1;
+		mark (bx0, by0, bx1 - bx0 + 1, by1 - by0 + 1);
+	}
 	for (;;)
 	{
 		if (x1 >= cx0 && y1 >= cy0 && x1 < cx1 && y1 < cy1)
@@ -1090,6 +1466,8 @@ TFB_DrawCanvas_SetTransparentIndex (TFB_Canvas canvas, int i, BOOLEAN rle)
 	if (c->kind == CV_IDX)
 	{
 		c->trans = i;
+		free (c->used);
+		c->used = NULL;
 		invalidate (c);
 	}
 }
@@ -1163,21 +1541,75 @@ int TFB_DrawCanvas_GetStride (TFB_Canvas c) { return ((Canvas *) c)->w; }
 void *TFB_DrawCanvas_GetLine (TFB_Canvas c, int line) { (void) c; (void) line; return NULL; }
 Color TFB_DrawCanvas_GetPixel (TFB_Canvas c, int x, int y) { return get_any (c, x, y); }
 
+/* 16 opacity bits of a planar canvas from pixel (x, y) on (bit 15 = x) */
+static unsigned short
+mask16 (Canvas *c, int x, int y)
+{
+	unsigned long t;
+	int g, sh;
+	unsigned short w0, w1;
+	if (y < 0 || y >= c->h || x >= c->w || x <= -16)
+		return 0;
+	g = x >> 4;		/* floor, x may be negative */
+	sh = x & 15;
+	if (!c->mask)
+	{	/* opaque: pixels [0, w) */
+		int lo = x < 0 ? -x : 0, hi = c->w - x;
+		if (hi > 16)
+			hi = 16;
+		if (hi <= lo)
+			return 0;
+		return (unsigned short) ((0xffffU >> lo) & (0xffffU << (16 - hi)));
+	}
+	else
+	{
+		const unsigned short *m = c->mask + (long) y * c->wpl;
+		w0 = (g >= 0) ? m[g] : 0;
+		w1 = (g + 1 < c->wpl) ? m[g + 1] : 0;
+	}
+	t = ((unsigned long) w0 << 16) | w1;
+	return (unsigned short) (t >> (16 - sh));
+}
+
+static Canvas *
+mask_source (Canvas *c)
+{
+	if (c->kind == CV_PLANAR)
+		return c;
+	if (c->cache && c->cache_pal != -1)
+		return c->cache;
+	return NULL;
+}
+
 BOOLEAN
 TFB_DrawCanvas_Intersect (TFB_Canvas canvas1, POINT c1org,
 		TFB_Canvas canvas2, POINT c2org, const RECT *r)
 {
-	Canvas *a = canvas1, *b = canvas2;
+	Canvas *a = canvas1, *b = canvas2, *ma, *mb;
 	int x, y;
 	int ax = r->corner.x - c1org.x, ay = r->corner.y - c1org.y;
 	int bx = r->corner.x - c2org.x, by = r->corner.y - c2org.y;
-	/* use planar masks where available: fast enough for small overlaps */
-	if (a->kind != CV_PLANAR && a->cache && a->cache_pal != -1)
-		a = a->cache;
-	if (b->kind != CV_PLANAR && b->cache && b->cache_pal != -1)
-		b = b->cache;
-	for (y = 0; y < r->extent.height; y++)
-		for (x = 0; x < r->extent.width; x++)
+	int w = r->extent.width, h = r->extent.height;
+	ma = mask_source (a);
+	mb = mask_source (b);
+	if (ma && mb)
+	{	/* 16 pixels at a time through the 1-bit masks */
+		for (y = 0; y < h; y++)
+			for (x = 0; x < w; x += 16)
+			{
+				unsigned short m = mask16 (ma, ax + x, ay + y)
+						& mask16 (mb, bx + x, by + y);
+				if (w - x < 16)
+					m &= (unsigned short) (0xffff << (16 - (w - x)));
+				if (m)
+					return TRUE;
+			}
+		return FALSE;
+	}
+	if (ma) a = ma;
+	if (mb) b = mb;
+	for (y = 0; y < h; y++)
+		for (x = 0; x < w; x++)
 			if (opaque_any (a, ax + x, ay + y) && opaque_any (b, bx + x, by + y))
 				return TRUE;
 	return FALSE;
@@ -1234,6 +1666,8 @@ TFB_DrawCanvas_SetPixelIndexes (TFB_Canvas canvas, const BYTE *data, int w,
 		return FALSE;
 	for (y = 0; y < h && y < c->h; y++)
 		memcpy (c->idx + (long) y * c->w, data + y * w, w < c->w ? w : c->w);
+	free (c->used);
+	c->used = NULL;
 	invalidate (c);
 	return TRUE;
 }
@@ -1309,6 +1743,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		c->pl = (unsigned short *) d;
 		c->trans = -1;
 		screens[TFB_SCREEN_MAIN] = c;
+		mainc = c;
 		hw_set_screen (d);
 		log_add (log_Info, "display at %p", d);
 	}

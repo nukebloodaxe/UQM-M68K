@@ -6,6 +6,8 @@
 extern void hw_init (void);
 extern void hw_exit (void);
 extern void hw_set_screen (void *addr);
+extern void hw_flip (void *addr);
+extern void * volatile hw_flip_addr;
 extern void hw_border (int on);
 extern long hw_ticks (void);
 extern volatile long hw_vbl_count;
@@ -27,6 +29,9 @@ unsigned long atari_ms (void);
 
 /* agfx.c */
 void atari_gfx_present (void);
+void atari_arena_begin (void);
+void atari_arena_end (void);
+void atari_arena_stop (void);
 
 /* amain.c */
 void atari_startup (void);

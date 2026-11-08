@@ -6,4 +6,35 @@ extern Color atari_pal[16];
 extern long atari_pal_version;
 void atari_set_palette (const Color *p);
 void atari_set_default_palette (void);
+/* fast arena point plotting (agfx.c / frame.c) */
+struct atari_pt
+{
+	short x0, y0, x1, y1;
+	unsigned short *pl;
+	unsigned long *rows;
+	const unsigned char *lut;
+};
+extern struct atari_pt atari_pt;
+int atari_points_prepare (const RECT *clip, DrawMode mode);
+long apoints (void *prims, long index, unsigned short *screen,
+		unsigned long *rows, const unsigned char *lut, long ox, long oy,
+		long x0, long y0, long x1, long y1);
+
+static inline void
+atari_plot (int x, int y, Color c)
+{
+	unsigned short *p, b;
+	int col;
+	if (x < atari_pt.x0 || x >= atari_pt.x1 || y < atari_pt.y0
+			|| y >= atari_pt.y1)
+		return;
+	col = atari_pt.lut[((c.r & 0xf0) << 4) | (c.g & 0xf0) | (c.b >> 4)];
+	p = atari_pt.pl + (short) y * (short) 80 + ((x >> 3) & ~1) * 2;
+	b = 0x8000 >> (x & 15);
+	if (col & 1) p[0] |= b; else p[0] &= ~b;
+	if (col & 2) p[1] |= b; else p[1] &= ~b;
+	if (col & 4) p[2] |= b; else p[2] &= ~b;
+	if (col & 8) p[3] |= b; else p[3] &= ~b;
+	atari_pt.rows[y] |= 0x80000000UL >> (x >> 4);
+}
 #endif

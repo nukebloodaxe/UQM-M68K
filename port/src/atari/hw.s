@@ -17,8 +17,8 @@
 
 	section	.text,code
 
-	xdef	hw_init,hw_exit,hw_set_screen,hw_border,hw_ticks
-	xdef	hw_vbl_count,hw_pal_shadow,hw_pal_dirty
+	xdef	hw_init,hw_exit,hw_set_screen,hw_border,hw_ticks,hw_flip,hw_flip_addr,hw_shown
+	xdef	hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
 	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state
 	xdef	hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last
 
@@ -122,6 +122,7 @@ hw_ticks:
 ; void hw_set_screen(void *addr)
 hw_set_screen:
 	move.l	4(sp),d0
+	move.l	d0,hw_shown
 	move.l	d0,-(sp)
 	add.l	#199*160,d0
 	move.l	d0,border_target
@@ -131,6 +132,12 @@ hw_set_screen:
 	move.b	d0,VBASEM.w
 	lsr.l	#8,d0
 	move.b	d0,VBASEH.w
+	rts
+
+; void hw_flip(void *addr): show addr from the next VBL on (hw_flip_addr
+; reads non-zero until then)
+hw_flip:
+	move.l	4(sp),hw_flip_addr
 	rts
 
 ; void hw_border(int on)
@@ -143,6 +150,26 @@ hw_border:
 vbl:
 	movem.l	d0-d7/a0-a1,-(sp)
 	addq.l	#1,hw_vbl_count
+	; screen flip, two VBLs: the base registers are copied into the video
+	; counter before this handler runs, so a write here shows from the
+	; NEXT frame on; Timer B's border target follows one VBL later.
+	move.l	flip_armed,d0
+	beq.s	.na
+	add.l	#199*160,d0
+	move.l	d0,border_target
+	move.l	hw_flip_addr,hw_shown
+	clr.l	flip_armed
+	clr.l	hw_flip_addr		; done: the new screen is on display
+	bra.s	.nf
+.na:	move.l	hw_flip_addr,d0
+	beq.s	.nf
+	move.l	d0,flip_armed
+	move.b	d0,VBASEL.w
+	lsr.l	#8,d0
+	move.b	d0,VBASEM.w
+	lsr.l	#8,d0
+	move.b	d0,VBASEH.w
+.nf:
 	tst.b	hw_pal_dirty
 	beq.s	.np
 	clr.b	hw_pal_dirty
@@ -227,6 +254,7 @@ acia:
 	btst	#0,d0
 	beq	.done			; receive register empty
 	move.b	ACIA+2.w,d0
+	addq.l	#1,hw_input_seq		; anything from the IKBD: inputs may change
 	move.b	pkt_left,d1
 	bne	.inpkt
 	cmp.b	#$f6,d0
@@ -300,6 +328,10 @@ hw_border_line:	dc.w	197
 	section	.bss,bss
 	even
 hw_vbl_count:	ds.l	1
+hw_flip_addr:	ds.l	1
+hw_shown:	ds.l	1
+hw_input_seq:	ds.l	1
+flip_armed:	ds.l	1
 hw_vbl_hook:	ds.l	1
 hw_tb_hook:	ds.l	1
 hw_tb_ok:	ds.l	1

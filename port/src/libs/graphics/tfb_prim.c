@@ -41,10 +41,10 @@ TFB_Prim_Point (POINT *p, Color color, DrawMode mode, POINT ctxOrigin)
 #ifdef __ATARI__
 	if (_CurFramePtr->Type == SCREEN_DRAWABLE)
 	{	/* points (battle stars) bypass the command path */
-		extern void atari_sync_scissor (void);
-		extern void atari_point (int x, int y, Color c, DrawMode mode);
-		atari_sync_scissor ();
-		atari_point (r.corner.x, r.corner.y, color, mode);
+		extern void atari_point (int x, int y, Color c, DrawMode mode,
+				const RECT *clip);
+		atari_point (r.corner.x, r.corner.y, color, mode,
+				_pCurContext ? &_pCurContext->ClipRect : NULL);
 		return;
 	}
 #endif
@@ -151,6 +151,23 @@ TFB_Prim_Stamp (STAMP *stmp, DrawMode mode, POINT ctxOrigin)
 		log_add (log_Warning, "Non-existent image to TFB_Prim_Stamp()");
 		return;
 	}
+#ifdef __ATARI__
+	/* cull stamps outside the context before any colormap work */
+	if (_CurFramePtr->Type == SCREEN_DRAWABLE && _pCurContext
+			&& _pCurContext->ClipRect.extent.width
+			&& (GetGraphicScale () == 0
+			|| GetGraphicScale () == GSCALE_IDENTITY))
+	{
+		const RECT *c = &_pCurContext->ClipRect;
+		int l = stmp->origin.x + ctxOrigin.x - SrcFramePtr->HotSpot.x;
+		int t = stmp->origin.y + ctxOrigin.y - SrcFramePtr->HotSpot.y;
+		if (l >= c->corner.x + c->extent.width
+				|| t >= c->corner.y + c->extent.height
+				|| l + SrcFramePtr->Bounds.width <= c->corner.x
+				|| t + SrcFramePtr->Bounds.height <= c->corner.y)
+			return;
+	}
+#endif
 
 	LockMutex (img->mutex);
 
@@ -169,8 +186,26 @@ TFB_Prim_Stamp (STAMP *stmp, DrawMode mode, POINT ctxOrigin)
 
 	if (_CurFramePtr->Type == SCREEN_DRAWABLE)
 	{
+#ifdef __ATARI__
+		/* immediate mode: skip the draw-command round trip */
+		extern void atari_sync_scissor (void);
+		extern void atari_stamp (TFB_Image *img, int x, int y,
+				TFB_ColorMap *cmap, DrawMode mode, const RECT *clip);
+		int sc = GetGraphicScale ();
+		if (sc == 0 || sc == GSCALE_IDENTITY)
+		{
+			atari_stamp (img, x, y, cmap, mode,
+					_pCurContext ? &_pCurContext->ClipRect : NULL);
+			return;
+		}
+		atari_sync_scissor ();
+		TFB_DrawCanvas_Image (img, x, y, sc == GSCALE_IDENTITY ? 0 : sc,
+				GetGraphicScaleMode (), cmap, mode,
+				TFB_GetScreenCanvas (TFB_SCREEN_MAIN));
+#else
 		TFB_DrawScreen_Image (img, x, y, GetGraphicScale (),
 				GetGraphicScaleMode (), cmap, mode, TFB_SCREEN_MAIN);
+#endif
 	}
 	else
 	{

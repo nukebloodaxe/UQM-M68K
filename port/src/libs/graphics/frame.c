@@ -17,6 +17,18 @@
  */
 
 #include "gfxintrn.h"
+#ifdef __ATARI__
+#include "atari/agfx.h"
+#include "atari/atari.h"
+#include "libs/log.h"
+#include <stddef.h>
+/* apoints (ablit.s) walks PRIMITIVEs directly */
+_Static_assert (sizeof (PRIMITIVE) == 24, "PRIMITIVE size");
+_Static_assert (offsetof (PRIMITIVE, Type) == 4, "PRIMITIVE.Type");
+_Static_assert (offsetof (PRIMITIVE, color) == 6, "PRIMITIVE.color");
+_Static_assert (offsetof (PRIMITIVE, Object) == 10, "PRIMITIVE.Object");
+_Static_assert (POINT_PRIM == 0 && sizeof (GRAPHICS_PRIM) == 1, "POINT_PRIM");
+#endif
 #include "gfx_common.h"
 #include "tfb_draw.h"
 #include "tfb_prim.h"
@@ -110,6 +122,14 @@ DrawBatch (PRIMITIVE *lpBasePrim, PRIM_LINKS PrimLinks,
 		DrawMode mode = _get_context_draw_mode ();
 
 		BatchGraphics ();
+#ifdef __ATARI__
+		static int nofast = -1;
+		int fastpt;
+		if (nofast < 0)
+			nofast = atari_test_flag ("NOFAST.TST");
+		fastpt = !nofast && atari_points_prepare (
+				_pCurContext ? &_pCurContext->ClipRect : NULL, mode);
+#endif
 
 		if (BatchFlags & BATCH_BUILD_PAGE)
 		{
@@ -126,6 +146,9 @@ DrawBatch (PRIMITIVE *lpBasePrim, PRIM_LINKS PrimLinks,
 			RECT ClipRect;
 			Color color;
 
+#ifdef __ATARI__
+atari_again:
+#endif
 			lpPrim = &lpBasePrim[CurIndex];
 			PrimType = GetPrimType (lpPrim);
 			if (!ValidPrimType (PrimType))
@@ -137,6 +160,48 @@ DrawBatch (PRIMITIVE *lpBasePrim, PRIM_LINKS PrimLinks,
 			{
 				case POINT_PRIM:
 					color = GetPrimColor (lpWorkPrim);
+#ifdef __ATARI__
+					if (fastpt)
+					{	/* the whole run of points in assembler */
+						static int chk = -1;
+						extern long pt_count;
+						long want = 0;
+						if (chk < 0)
+							chk = atari_test_flag ("CHKPT.TST");
+						if (chk)
+						{
+							COUNT i = CurIndex;
+							pt_count = 0;
+							while (i != END_OF_LIST
+									&& GetPrimType (&lpBasePrim[i]) == POINT_PRIM)
+							{
+								PRIMITIVE *q = &lpBasePrim[i];
+								int px = q->Object.Point.x + origin.x;
+								int py = q->Object.Point.y + origin.y;
+								if (px >= atari_pt.x0 && px < atari_pt.x1
+										&& py >= atari_pt.y0 && py < atari_pt.y1)
+									want++;
+								i = GetSuccLink (GetPrimLinks (q));
+							}
+						}
+						CurIndex = (COUNT) apoints (lpBasePrim, CurIndex,
+								atari_pt.pl, atari_pt.rows, atari_pt.lut,
+								origin.x, origin.y, atari_pt.x0, atari_pt.y0,
+								atari_pt.x1, atari_pt.y1);
+						if (chk && want != pt_count)
+							log_add (log_Warning, "apoints: %ld plotted, %ld expected",
+									pt_count, want);
+						else if (chk)
+						{
+							static int n;
+							if (!(n++ & 63))
+								log_add (log_Info, "apoints ok: %ld", want);
+						}
+						if (CurIndex == END_OF_LIST)
+							goto atari_done;
+						goto atari_again;
+					}
+#endif
 					TFB_Prim_Point (&lpWorkPrim->Object.Point, color,
 							mode, origin);
 					break;
@@ -172,6 +237,9 @@ DrawBatch (PRIMITIVE *lpBasePrim, PRIM_LINKS PrimLinks,
 			}
 		}
 
+#ifdef __ATARI__
+atari_done:
+#endif
 		UnbatchGraphics ();
 	}
 }

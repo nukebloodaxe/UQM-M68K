@@ -17,6 +17,9 @@
  */
 
 #include "process.h"
+#ifdef __ATARI__
+#include "atari/atari.h"
+#endif
 
 #include "races.h"
 #include "collide.h"
@@ -1034,6 +1037,11 @@ RedrawQueue (BOOLEAN clear)
 			&& (skip_frames == 0 || (--nth_frame & 0x00FF) == 0))
 		{
 			nth_frame += skip_frames;
+#ifdef __ATARI__
+			/* double-buffered arena with dirty-row erase (agfx.c) */
+			if (clear && (GLOBAL (CurrentActivity) & IN_BATTLE))
+				atari_arena_begin ();
+#endif
 			if (clear)
 				ClearDrawable (); // this is for BATCH_BUILD_PAGE effect, but not scaled by SetGraphicScale
 
@@ -1047,6 +1055,9 @@ RedrawQueue (BOOLEAN clear)
 
 			DrawBatch (DisplayArray, DisplayLinks, 0);//BATCH_BUILD_PAGE);
 			SetGraphicScale (0);
+#ifdef __ATARI__
+			atari_arena_end ();
+#endif
 		}
 
 		FlushSounds ();

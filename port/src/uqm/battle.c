@@ -17,6 +17,9 @@
  */
 
 #include "battle.h"
+#ifdef __ATARI__
+#include "atari/atari.h"
+#endif
 
 #include "battlecontrols.h"
 #include "controls.h"
@@ -274,11 +277,13 @@ DoBattle (BATTLE_STATE *bs)
 		else if (now - t0 >= 5 * ONE_SECOND)
 		{
 			extern long atari_stat_rect, atari_stat_rect_px, atari_stat_img,
-					atari_stat_rebuild;
-			log_add (log_Info, "per frame: rects %ld (%ld px) images %ld rebuilds %ld",
+					atari_stat_rebuild, atari_stat_full;
+			log_add (log_Info, "per frame: rects %ld (%ld px) images %ld rebuilds %ld; full clears %ld",
 					atari_stat_rect / frames, atari_stat_rect_px / frames,
-					atari_stat_img / frames, atari_stat_rebuild / frames);
+					atari_stat_img / frames, atari_stat_rebuild / frames,
+					atari_stat_full);
 			atari_stat_rect = atari_stat_rect_px = atari_stat_img = atari_stat_rebuild = 0;
+			atari_stat_full = 0;
 			log_add (log_Info, "battle: %d frames in %ld ticks = %ld.%ld fps",
 					frames, (long) (now - t0),
 					(long) frames * ONE_SECOND / (now - t0),
@@ -493,6 +498,9 @@ Battle (BattleFrameCallback *callback)
 		DoInput (&bs, FALSE);
 
 AbortBattle:
+#ifdef __ATARI__
+		atari_arena_stop ();
+#endif
 		if (LOBYTE (GLOBAL (CurrentActivity)) == SUPER_MELEE)
 		{
 			if (GLOBAL (CurrentActivity) & CHECK_ABORT)

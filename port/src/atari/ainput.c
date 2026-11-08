@@ -197,8 +197,15 @@ poll_chars (void)
 void
 TFB_ProcessEvents (void)
 {
+	extern volatile long hw_input_seq;
+	static long seen = -1;
 	int i, t;
 	poll_chars ();
+	/* the controls only change when the IKBD sent something: set_ctl is
+	 * idempotent otherwise */
+	if (hw_input_seq == seen)
+		return;
+	seen = hw_input_seq;
 	if (menu_vec)
 		for (i = 0; i < num_menu; i++)
 			set_ctl (&menu_vec[i], menu_down (i));
@@ -215,6 +222,8 @@ void
 TFB_SetInputVectors (volatile int menu[], int nm, volatile int flight[],
 		int nt, int nf)
 {
+	extern volatile long hw_input_seq;
+	hw_input_seq++;		/* re-evaluate everything at the next pump */
 	menu_vec = menu;
 	num_menu = nm;
 	flight_vec = flight;
@@ -240,7 +249,9 @@ BeginInputFrame (void)
 void
 TFB_ResetControls (void)
 {
+	extern volatile long hw_input_seq;
 	int i;
+	hw_input_seq++;
 	if (menu_vec)
 		for (i = 0; i < num_menu; i++)
 			menu_vec[i] = 0;

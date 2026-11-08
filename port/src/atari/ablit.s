@@ -210,3 +210,336 @@ afill:
 	or.w	(sp)+,d0
 	move.w	d0,(a0)+
 	rts
+
+; void aerase(uint16 *base, uint32 *rows, long nrows, long p01, long p23)
+; For each screen line y (160 bytes apart, from base) and each set bit of
+; rows[y] (bit 31 = 16-pixel group 0), fill that group with the plane
+; patterns p01/p23; rows[] are cleared on the way.
+	section	.text,code
+	xdef	aerase
+aerase:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	48(sp),a2
+	move.l	52(sp),a1
+	move.l	56(sp),d7
+	move.l	60(sp),d4
+	move.l	64(sp),d5
+	move.l	d4,a3
+	move.l	d5,a4
+	move.l	d4,a5
+	move.l	d5,a6
+	subq.w	#1,d7
+	bmi	.eout
+.erow:	move.l	(a1),d0
+	beq.w	.enext
+	clr.l	(a1)
+	move.l	a2,a0
+	cmp.l	#$fffff000,d0
+	bne.w	.ebit
+	; whole line (20 groups = 160 bytes)
+	movem.l	d4-d5/a3-a6,(a0)
+	movem.l	d4-d5/a3-a6,24(a0)
+	movem.l	d4-d5/a3-a6,48(a0)
+	movem.l	d4-d5/a3-a6,72(a0)
+	movem.l	d4-d5/a3-a6,96(a0)
+	movem.l	d4-d5/a3-a6,120(a0)
+	movem.l	d4-d5/a3-a4,144(a0)
+	bra.w	.enext
+	; four groups per step: dispatch on the top nibble
+.ebit:	rol.l	#4,d0
+	moveq	#15,d1
+	and.w	d0,d1
+	add.w	d1,d1
+	move.w	.etab(pc,d1.w),d1
+	jmp	.etab(pc,d1.w)
+.etab:
+	dc.w	.en0-.etab
+	dc.w	.en1-.etab
+	dc.w	.en2-.etab
+	dc.w	.en3-.etab
+	dc.w	.en4-.etab
+	dc.w	.en5-.etab
+	dc.w	.en6-.etab
+	dc.w	.en7-.etab
+	dc.w	.en8-.etab
+	dc.w	.en9-.etab
+	dc.w	.en10-.etab
+	dc.w	.en11-.etab
+	dc.w	.en12-.etab
+	dc.w	.en13-.etab
+	dc.w	.en14-.etab
+	dc.w	.en15-.etab
+.en0:
+	bra.w	.ecnt
+.en1:
+	move.l	d4,24(a0)
+	move.l	d5,28(a0)
+	bra.w	.ecnt
+.en2:
+	move.l	d4,16(a0)
+	move.l	d5,20(a0)
+	bra.w	.ecnt
+.en3:
+	move.l	d4,16(a0)
+	move.l	d5,20(a0)
+	move.l	d4,24(a0)
+	move.l	d5,28(a0)
+	bra.w	.ecnt
+.en4:
+	move.l	d4,8(a0)
+	move.l	d5,12(a0)
+	bra.w	.ecnt
+.en5:
+	move.l	d4,8(a0)
+	move.l	d5,12(a0)
+	move.l	d4,24(a0)
+	move.l	d5,28(a0)
+	bra.w	.ecnt
+.en6:
+	move.l	d4,8(a0)
+	move.l	d5,12(a0)
+	move.l	d4,16(a0)
+	move.l	d5,20(a0)
+	bra.w	.ecnt
+.en7:
+	move.l	d4,8(a0)
+	move.l	d5,12(a0)
+	move.l	d4,16(a0)
+	move.l	d5,20(a0)
+	move.l	d4,24(a0)
+	move.l	d5,28(a0)
+	bra.w	.ecnt
+.en8:
+	move.l	d4,(a0)
+	move.l	d5,4(a0)
+	bra.w	.ecnt
+.en9:
+	move.l	d4,(a0)
+	move.l	d5,4(a0)
+	move.l	d4,24(a0)
+	move.l	d5,28(a0)
+	bra.w	.ecnt
+.en10:
+	move.l	d4,(a0)
+	move.l	d5,4(a0)
+	move.l	d4,16(a0)
+	move.l	d5,20(a0)
+	bra.w	.ecnt
+.en11:
+	move.l	d4,(a0)
+	move.l	d5,4(a0)
+	move.l	d4,16(a0)
+	move.l	d5,20(a0)
+	move.l	d4,24(a0)
+	move.l	d5,28(a0)
+	bra.w	.ecnt
+.en12:
+	move.l	d4,(a0)
+	move.l	d5,4(a0)
+	move.l	d4,8(a0)
+	move.l	d5,12(a0)
+	bra.w	.ecnt
+.en13:
+	move.l	d4,(a0)
+	move.l	d5,4(a0)
+	move.l	d4,8(a0)
+	move.l	d5,12(a0)
+	move.l	d4,24(a0)
+	move.l	d5,28(a0)
+	bra.w	.ecnt
+.en14:
+	move.l	d4,(a0)
+	move.l	d5,4(a0)
+	move.l	d4,8(a0)
+	move.l	d5,12(a0)
+	move.l	d4,16(a0)
+	move.l	d5,20(a0)
+	bra.w	.ecnt
+.en15:
+	move.l	d4,(a0)
+	move.l	d5,4(a0)
+	move.l	d4,8(a0)
+	move.l	d5,12(a0)
+	move.l	d4,16(a0)
+	move.l	d5,20(a0)
+	move.l	d4,24(a0)
+	move.l	d5,28(a0)
+
+.ecnt:	lea	32(a0),a0
+	and.b	#$f0,d0
+	tst.l	d0
+	bne.w	.ebit
+.enext:	lea	160(a2),a2
+	addq.l	#4,a1
+	dbf	d7,.erow
+.eout:	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+; void async_rows(uint16 *dst, const uint16 *src, uint32 *rows, long nrows)
+; Copy the marked 16-pixel groups (same layout as aerase) from src to dst
+; and clear rows[].
+	xdef	async_rows
+async_rows:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	48(sp),a2		; dst line
+	move.l	52(sp),a3		; src line
+	move.l	56(sp),a4		; rows
+	move.l	60(sp),d7
+	subq.w	#1,d7
+	bmi.s	.sout
+.srow:	move.l	(a4),d0
+	beq.s	.snext
+	clr.l	(a4)
+	move.l	a2,a0
+	move.l	a3,a1
+.sbit:	add.l	d0,d0
+	bcc.s	.sz
+	move.l	(a1),(a0)
+	move.l	4(a1),4(a0)
+.sz:	addq.l	#8,a0
+	addq.l	#8,a1
+	tst.l	d0
+	bne.s	.sbit
+.snext:	lea	160(a2),a2
+	lea	160(a3),a3
+	addq.l	#4,a4
+	dbf	d7,.srow
+.sout:	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+; long apoints(void *prims, long index, uint16 *screen, uint32 *rows,
+;              const uint8 *lut, long ox, long oy, long x0, long y0,
+;              long x1, long y1)
+; Plots the run of POINT_PRIMs (Type byte 0) of a UQM primitive list
+; starting at index, onto the 320-wide planar screen, clipped to
+; [x0,x1) x [y0,y1), marking rows[] (bit 31 = group 0). Returns the
+; index of the first primitive that is not a point (or $ffff).
+; PRIMITIVE: 24 bytes; +0 Links (succ = high word), +4 Type.b,
+; +6 r,g,b, +10 x.w, +12 y.w (checked in agfx.c).
+	xdef	apoints,pt_count
+apoints:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	48(sp),a0		; prims
+	move.l	52(sp),d0		; index
+	move.l	56(sp),a1		; screen
+	move.l	60(sp),a2		; rows
+	move.l	64(sp),a3		; lut
+	lea	pt_ytab,a5
+	lea	pt_gtab,a6
+	move.w	70(sp),d6		; ox
+	swap	d6
+	move.w	74(sp),d6		; oy (low), ox (high)
+	move.w	78(sp),pt_x0
+	move.w	82(sp),pt_y0
+	move.w	86(sp),pt_x1
+	move.w	90(sp),pt_y1
+	tst.b	pt_init
+	bne.s	.pnext
+	bsr	pt_mktab
+.pnext:	cmp.w	#$ffff,d0
+	beq	.pdone
+	move.w	d0,d1
+	lsl.w	#3,d1
+	move.w	d1,d2
+	add.w	d1,d1
+	add.w	d2,d1			; index * 24
+	lea	(a0,d1.w),a4
+	tst.b	4(a4)
+	bne	.pdone			; not a point
+	move.w	(a4),d0			; successor
+	move.w	10(a4),d2
+	swap	d6
+	add.w	d6,d2			; + ox
+	swap	d6
+	cmp.w	pt_x0,d2
+	blt.s	.pnext
+	cmp.w	pt_x1,d2
+	bge.s	.pnext
+	move.w	12(a4),d3
+	add.w	d6,d3			; + oy
+	cmp.w	pt_y0,d3
+	blt.s	.pnext
+	cmp.w	pt_y1,d3
+	bge.s	.pnext
+	; pen = lut[(r & $f0) << 4 | (g & $f0) | b >> 4]
+	move.b	6(a4),d4
+	and.w	#$f0,d4
+	lsl.w	#4,d4
+	move.b	7(a4),d5
+	and.w	#$f0,d5
+	or.w	d5,d4
+	move.b	8(a4),d5
+	lsr.b	#4,d5
+	or.w	d5,d4
+	move.b	(a3,d4.w),d4
+	; address
+	add.w	d3,d3
+	add.w	d3,d3			; y * 4
+	move.l	(a5,d3.w),a4		; y * 160
+	add.l	a1,a4
+	move.w	d2,d5
+	lsr.w	#4,d5
+	add.w	d5,d5
+	add.w	d5,d5			; group * 4
+	move.l	(a6,d5.w),d7
+	or.l	d7,(a2,d3.w)		; mark the row
+	addq.l	#1,pt_count
+	add.w	d5,d5
+	add.w	d5,a4			; + group * 8
+	moveq	#15,d5
+	and.w	d2,d5
+	move.w	#$8000,d1
+	lsr.w	d5,d1			; pixel bit
+	move.w	d1,d7
+	not.w	d7
+	lsr.b	#1,d4
+	bcc.s	.c0
+	or.w	d1,(a4)+
+	bra.s	.p1
+.c0:	and.w	d7,(a4)+
+.p1:	lsr.b	#1,d4
+	bcc.s	.c1
+	or.w	d1,(a4)+
+	bra.s	.p2
+.c1:	and.w	d7,(a4)+
+.p2:	lsr.b	#1,d4
+	bcc.s	.c2
+	or.w	d1,(a4)+
+	bra.s	.p3
+.c2:	and.w	d7,(a4)+
+.p3:	lsr.b	#1,d4
+	bcc.s	.c3
+	or.w	d1,(a4)
+	bra	.pnext
+.c3:	and.w	d7,(a4)
+	bra	.pnext
+.pdone:	and.l	#$ffff,d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+pt_mktab:
+	lea	pt_ytab,a4
+	moveq	#0,d1
+	move.w	#239,d2
+.y:	move.l	d1,(a4)+
+	add.l	#160,d1
+	dbf	d2,.y
+	lea	pt_gtab,a4
+	move.l	#$80000000,d1
+	moveq	#19,d2
+.g:	move.l	d1,(a4)+
+	lsr.l	#1,d1
+	dbf	d2,.g
+	st	pt_init
+	rts
+
+	section	.bss,bss
+pt_ytab:	ds.l	240
+pt_gtab:	ds.l	20
+pt_x0:		ds.w	1
+pt_y0:		ds.w	1
+pt_x1:		ds.w	1
+pt_y1:		ds.w	1
+pt_count:	ds.l	1
+pt_init:	ds.b	1
+	even
