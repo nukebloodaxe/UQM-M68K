@@ -34,6 +34,9 @@ static long xbios_blitmode (int m) { return Blitmode (m); }
 
 enum { CV_PLANAR = 1, CV_IDX, CV_RGB };
 
+/* 16 x 16 -> 32 bit product (one muls.w instead of __mulsi3) */
+#define MUL16(a, b) ((long) (short) (a) * (short) (b))
+
 typedef struct Canvas
 {
 	short kind;
@@ -257,9 +260,9 @@ new_planar (int w, int h, int withmask)
 	c->w = w;
 	c->h = h;
 	c->wpl = (w + 15) >> 4;
-	c->pl = calloc ((long) h * c->wpl * 4, 2);
+	c->pl = calloc (MUL16 (h, c->wpl) * 4, 2);
 	if (withmask)
-		c->mask = calloc ((long) h * c->wpl, 2);
+		c->mask = calloc (MUL16 (h, c->wpl), 2);
 	if (!c->pl || (withmask && !c->mask))
 		log_add (log_Fatal, "out of memory: planar %dx%d", w, h);
 	c->own_mem = 1;
@@ -274,7 +277,7 @@ new_rgb (int w, int h)
 	c->kind = CV_RGB;
 	c->w = w;
 	c->h = h;
-	c->rgb = calloc ((long) w * h, sizeof (Color));
+	c->rgb = calloc (MUL16 (w, h), sizeof (Color));
 	if (!c->rgb)
 		log_add (log_Fatal, "out of memory: rgb %dx%d", w, h);
 	c->trans = -1;
@@ -288,7 +291,7 @@ new_idx (int w, int h)
 	c->kind = CV_IDX;
 	c->w = w;
 	c->h = h;
-	c->idx = calloc ((long) w * h, 1);
+	c->idx = calloc (MUL16 (w, h), 1);
 	c->pal = calloc (256, sizeof (Color));
 	c->ncolors = 256;
 	c->trans = -1;
@@ -316,7 +319,7 @@ free_canvas (Canvas *c)
 static inline int
 pget (Canvas *c, int x, int y)
 {
-	unsigned short *p = c->pl + ((long) y * c->wpl + (x >> 4)) * 4;
+	unsigned short *p = c->pl + (MUL16 (y, c->wpl) + (x >> 4)) * 4;
 	unsigned short b = 0x8000 >> (x & 15);
 	return ((p[0] & b) ? 1 : 0) | ((p[1] & b) ? 2 : 0) | ((p[2] & b) ? 4 : 0)
 			| ((p[3] & b) ? 8 : 0);
@@ -325,14 +328,14 @@ pget (Canvas *c, int x, int y)
 static inline void
 pset (Canvas *c, int x, int y, int col)
 {
-	unsigned short *p = c->pl + ((long) y * c->wpl + (x >> 4)) * 4;
+	unsigned short *p = c->pl + (MUL16 (y, c->wpl) + (x >> 4)) * 4;
 	unsigned short b = 0x8000 >> (x & 15), nb = ~b;
 	p[0] = (col & 1) ? (p[0] | b) : (p[0] & nb);
 	p[1] = (col & 2) ? (p[1] | b) : (p[1] & nb);
 	p[2] = (col & 4) ? (p[2] | b) : (p[2] & nb);
 	p[3] = (col & 8) ? (p[3] | b) : (p[3] & nb);
 	if (c->mask)
-		c->mask[(long) y * c->wpl + (x >> 4)] |= b;
+		c->mask[MUL16 (y, c->wpl) + (x >> 4)] |= b;
 }
 
 static inline int
@@ -340,7 +343,7 @@ mget (Canvas *c, int x, int y)
 {
 	if (!c->mask)
 		return 1;
-	return (c->mask[(long) y * c->wpl + (x >> 4)] >> (15 - (x & 15))) & 1;
+	return (c->mask[MUL16 (y, c->wpl) + (x >> 4)] >> (15 - (x & 15))) & 1;
 }
 
 /* effective clip of a target canvas */
@@ -430,7 +433,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		if (pens && !c->used)
 		{	/* list the indices the image actually uses (once) */
 			unsigned char seen[256];
-			long k, n = (long) c->w * c->h;
+			long k, n = MUL16 (c->w, c->h);
 			memset (seen, 0, sizeof seen);
 			for (k = 0; k < n; k++)
 				seen[c->idx[k]] = 1;
@@ -473,8 +476,8 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		}
 	}
 	atari_stat_rebuild++;
-	memset (p->pl, 0, (long) p->h * p->wpl * 8);
-	memset (p->mask, 0, (long) p->h * p->wpl * 2);
+	memset (p->pl, 0, MUL16 (p->h, p->wpl) * 8);
+	memset (p->mask, 0, MUL16 (p->h, p->wpl) * 2);
 	if (c->kind == CV_IDX)
 	{
 		unsigned char pens[256];
@@ -490,9 +493,9 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 			memcpy (c->cache_pens, pens, 256);
 		for (y = 0; y < c->h; y++)
 		{
-			const unsigned char *s = c->idx + (long) y * c->w;
-			unsigned short *d = p->pl + (long) y * p->wpl * 4;
-			unsigned short *m = p->mask + (long) y * p->wpl;
+			const unsigned char *s = c->idx + MUL16 (y, c->w);
+			unsigned short *d = p->pl + MUL16 (y, p->wpl) * 4;
+			unsigned short *m = p->mask + MUL16 (y, p->wpl);
 			for (x = 0; x < c->w; x++)
 			{
 				int v = s[x];
@@ -514,7 +517,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 	{
 		for (y = 0; y < c->h; y++)
 		{
-			const Color *s = c->rgb + (long) y * c->w;
+			const Color *s = c->rgb + MUL16 (y, c->w);
 			for (x = 0; x < c->w; x++)
 			{
 				if (s[x].a < 128)
@@ -598,8 +601,8 @@ blt_masked (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy,
 	int nfsr = nd + fxsr > ns;
 	int reads = nd + fxsr - nfsr;
 	int skew = ((dx & 15) - (sx & 15)) & 15;
-	unsigned short *d = dst->pl + ((long) dy * dst->wpl + dg0) * 4;
-	unsigned short *sp = src->pl + ((long) sy * src->wpl + sg0) * 4;
+	unsigned short *d = dst->pl + (MUL16 (dy, dst->wpl) + dg0) * 4;
+	unsigned short *sp = src->pl + (MUL16 (sy, src->wpl) + sg0) * 4;
 	int p;
 
 	atari_stat_blits++;
@@ -613,7 +616,7 @@ blt_masked (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy,
 	BB (0x3d) = skew | (fxsr ? 0x80 : 0) | (nfsr ? 0x40 : 0);
 	if (src->mask)
 	{
-		unsigned short *mp = src->mask + (long) sy * src->wpl + sg0;
+		unsigned short *mp = src->mask + MUL16 (sy, src->wpl) + sg0;
 		BW (0x20) = 2;
 		BW (0x22) = src->wpl * 2 - (reads - 1) * 2;
 		BB (0x3b) = 4;	/* ~s & d */
@@ -668,7 +671,7 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 	if (mode == 1 && !dst->mask)
 	{	/* fast path: assembler solid fill */
 		int dg0 = dx >> 4, dg1 = (dx + w - 1) >> 4;
-		afill (dst->pl + ((long) dy * dst->wpl + dg0) * 4, h, dg1 - dg0 + 1,
+		afill (dst->pl + (MUL16 (dy, dst->wpl) + dg0) * 4, h, dg1 - dg0 + 1,
 				dst->wpl * 8L, 0xffff >> (dx & 15),
 				(0xffff << (15 - ((dx + w - 1) & 15))) & 0xffff, col);
 		return;
@@ -684,9 +687,9 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 		int dg0 = dx >> 4, dg1 = (dx + w - 1) >> 4;
 		long sbit0 = ((long) dg0 << 4) - dx + sx;
 		int sg0 = (int) (sbit0 >> 4), sh = (int) (sbit0 & 15);
-		ablit_mask (dst->pl + ((long) dy * dst->wpl + dg0) * 4,
-				src->pl + ((long) sy * src->wpl + sg0) * 4,
-				src->mask ? src->mask + (long) sy * src->wpl + sg0 : NULL,
+		ablit_mask (dst->pl + (MUL16 (dy, dst->wpl) + dg0) * 4,
+				src->pl + (MUL16 (sy, src->wpl) + sg0) * 4,
+				src->mask ? src->mask + MUL16 (sy, src->wpl) + sg0 : NULL,
 				h, dg1 - dg0 + 1, sh, dst->wpl * 8L, src->wpl * 8L,
 				src->wpl * 2L, 0xffff >> (dx & 15),
 				(0xffff << (15 - ((dx + w - 1) & 15))) & 0xffff);
@@ -699,15 +702,15 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 
 	for (y = 0; y < h; y++)
 	{
-		unsigned short *drow = dst->pl + ((long) (dy + y) * dst->wpl) * 4;
-		unsigned short *dmrow = dst->mask ? dst->mask + (long) (dy + y) * dst->wpl : NULL;
-		unsigned short *srow = src ? src->pl + ((long) (sy + y) * src->wpl) * 4 : NULL;
+		unsigned short *drow = dst->pl + (MUL16 ((dy + y), dst->wpl)) * 4;
+		unsigned short *dmrow = dst->mask ? dst->mask + MUL16 ((dy + y), dst->wpl) : NULL;
+		unsigned short *srow = src ? src->pl + (MUL16 ((sy + y), src->wpl)) * 4 : NULL;
 		unsigned short *mrow = NULL;
 		int g;
 		if (mode == 2)
-			mrow = xmask + (long) (sy + y) * xwpl;
+			mrow = xmask + MUL16 ((sy + y), xwpl);
 		else if (src && src->mask)
-			mrow = src->mask + (long) (sy + y) * src->wpl;
+			mrow = src->mask + MUL16 ((sy + y), src->wpl);
 
 		for (g = dg0; g <= dg1; g++)
 		{
@@ -719,8 +722,8 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 			unsigned long t;
 
 #define FETCH(row, stride, off, out) do { \
-	unsigned long a_ = (sg >= 0 && sg < src_wpl) ? (row)[(long) sg * (stride) + (off)] : 0; \
-	unsigned long b_ = (sg + 1 >= 0 && sg + 1 < src_wpl) ? (row)[(long) (sg + 1) * (stride) + (off)] : 0; \
+	unsigned long a_ = (sg >= 0 && sg < src_wpl) ? (row)[MUL16 (sg, (stride)) + (off)] : 0; \
+	unsigned long b_ = (sg + 1 >= 0 && sg + 1 < src_wpl) ? (row)[MUL16 ((sg + 1), (stride)) + (off)] : 0; \
 	t = (a_ << 16) | b_; out = (unsigned short) (t >> (16 - sh)); } while (0)
 
 			int src_wpl = mode == 2 ? xwpl : (src ? src->wpl : 0);
@@ -858,7 +861,7 @@ put_any (Canvas *t, int x, int y, Color c)
 	if (t->kind == CV_PLANAR)
 		pset (t, x, y, pen (c));
 	else if (t->kind == CV_RGB)
-		t->rgb[(long) y * t->w + x] = c;
+		t->rgb[MUL16 (y, t->w) + x] = c;
 	else
 	{	/* IDX target: nearest palette entry (rare) */
 		int i, best = 0;
@@ -870,7 +873,7 @@ put_any (Canvas *t, int x, int y, Color c)
 			long d = dr * dr + dg * dg + db * db;
 			if (i != t->trans && d < bd) { bd = d; best = i; }
 		}
-		t->idx[(long) y * t->w + x] = best;
+		t->idx[MUL16 (y, t->w) + x] = best;
 	}
 	invalidate (t);
 }
@@ -882,10 +885,10 @@ get_any (Canvas *c, int x, int y)
 	if (x < 0 || y < 0 || x >= c->w || y >= c->h)
 		return z;
 	if (c->kind == CV_RGB)
-		return c->rgb[(long) y * c->w + x];
+		return c->rgb[MUL16 (y, c->w) + x];
 	if (c->kind == CV_IDX)
 	{
-		int v = c->idx[(long) y * c->w + x];
+		int v = c->idx[MUL16 (y, c->w) + x];
 		z = c->pal[v];
 		z.a = (v == c->trans) ? 0 : 255;
 		return z;
@@ -901,9 +904,9 @@ opaque_any (Canvas *c, int x, int y)
 	if (x < 0 || y < 0 || x >= c->w || y >= c->h)
 		return 0;
 	if (c->kind == CV_RGB)
-		return c->rgb[(long) y * c->w + x].a >= 128;
+		return c->rgb[MUL16 (y, c->w) + x].a >= 128;
 	if (c->kind == CV_IDX)
-		return c->idx[(long) y * c->w + x] != c->trans;
+		return c->idx[MUL16 (y, c->w) + x] != c->trans;
 	return mget (c, x, y);
 }
 
@@ -1070,13 +1073,13 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
 	}
 	/* build a 1-bit mask of the glyph */
 	wpl = (w + 15) >> 4;
-	if ((long) wpl * h > mbuf_size)
+	if (MUL16 (wpl, h) > mbuf_size)
 	{
 		free (mbuf);
-		mbuf_size = (long) wpl * h;
+		mbuf_size = MUL16 (wpl, h);
 		mbuf = malloc (mbuf_size * 2);
 	}
-	memset (mbuf, 0, (long) wpl * h * 2);
+	memset (mbuf, 0, MUL16 (wpl, h) * 2);
 	for (j = 0; j < h; j++)
 	{
 		const BYTE *s = fc->data + j * fc->pitch;
@@ -1097,7 +1100,7 @@ void
 TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 {
 	atari_stat_rect++;
-	atari_stat_rect_px += (long) rect->extent.width * rect->extent.height;
+	atari_stat_rect_px += MUL16 (rect->extent.width, rect->extent.height);
 	Canvas *t = target;
 	int x = rect->corner.x, y = rect->corner.y;
 	int w = rect->extent.width, h = rect->extent.height, sx = 0, sy = 0;
@@ -1548,7 +1551,7 @@ nearest_scale (Canvas *src, Canvas *dst, int w, int h)
 			if (x < w && y < h)
 				c = get_any (src, (int) ((x * fx + 0x8000) >> 16),
 						(int) ((y * fy + 0x8000) >> 16));
-			dst->rgb[(long) y * dst->w + x] = c;
+			dst->rgb[MUL16 (y, dst->w) + x] = c;
 		}
 	invalidate (dst);
 }
@@ -1663,7 +1666,7 @@ TFB_DrawCanvas_Rotate (TFB_Canvas src, TFB_Canvas dst, int angle, EXTENT size)
 			long rx = x - d->w / 2, ry = y - d->h / 2;
 			long sx = (rx * c + ry * n + cx) >> 14;
 			long sy = (-rx * n + ry * c + cy) >> 14;
-			d->rgb[(long) y * d->w + x] = get_any (s, (int) sx, (int) sy);
+			d->rgb[MUL16 (y, d->w) + x] = get_any (s, (int) sx, (int) sy);
 		}
 	invalidate (d);
 }
@@ -1740,7 +1743,7 @@ TFB_DrawCanvas_SetTransparentColor (TFB_Canvas canvas, Color color,
 	(void) rle;
 	if (c->kind == CV_RGB)
 	{
-		for (i = 0; i < (long) c->w * c->h; i++)
+		for (i = 0; i < MUL16 (c->w, c->h); i++)
 			if (c->rgb[i].r == color.r && c->rgb[i].g == color.g
 					&& c->rgb[i].b == color.b)
 				c->rgb[i].a = 0;
@@ -1810,7 +1813,7 @@ mask16 (Canvas *c, int x, int y)
 	}
 	else
 	{
-		const unsigned short *m = c->mask + (long) y * c->wpl;
+		const unsigned short *m = c->mask + MUL16 (y, c->wpl);
 		w0 = (g >= 0) ? m[g] : 0;
 		w1 = (g + 1 < c->wpl) ? m[g + 1] : 0;
 	}
@@ -1883,7 +1886,7 @@ TFB_DrawCanvas_SetPixelColors (TFB_Canvas canvas, const Color *pixels,
 		for (x = 0; x < w && x < c->w; x++)
 		{
 			if (c->kind == CV_RGB)
-				c->rgb[(long) y * c->w + x] = pixels[y * w + x];
+				c->rgb[MUL16 (y, c->w) + x] = pixels[y * w + x];
 			else
 				put_any (c, x, y, pixels[y * w + x]);
 		}
@@ -1899,7 +1902,7 @@ TFB_DrawCanvas_GetPixelIndexes (TFB_Canvas canvas, BYTE *data, int w, int h)
 	if (c->kind != CV_IDX)
 		return FALSE;
 	for (y = 0; y < h && y < c->h; y++)
-		memcpy (data + y * w, c->idx + (long) y * c->w, w < c->w ? w : c->w);
+		memcpy (data + y * w, c->idx + MUL16 (y, c->w), w < c->w ? w : c->w);
 	return TRUE;
 }
 
@@ -1912,7 +1915,7 @@ TFB_DrawCanvas_SetPixelIndexes (TFB_Canvas canvas, const BYTE *data, int w,
 	if (c->kind != CV_IDX)
 		return FALSE;
 	for (y = 0; y < h && y < c->h; y++)
-		memcpy (c->idx + (long) y * c->w, data + y * w, w < c->w ? w : c->w);
+		memcpy (c->idx + MUL16 (y, c->w), data + y * w, w < c->w ? w : c->w);
 	free (c->used);
 	c->used = NULL;
 	invalidate (c);
@@ -1953,7 +1956,7 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 		c->pal[i].b = f[14 + i * 3];
 		c->pal[i].a = 255;
 	}
-	memcpy (c->idx, f + 12 + n * 3, (long) w * h);
+	memcpy (c->idx, f + 12 + n * 3, MUL16 (w, h));
 	free (f);
 	return c;
 }

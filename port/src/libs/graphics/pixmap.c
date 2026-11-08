@@ -85,7 +85,13 @@ SetAbsFrameIndex (FRAME FramePtr, COUNT FrameIndex)
 
 		DrawablePtr = GetFrameParentDrawable (FramePtr);
 
+#ifdef __ATARI__
+		/* 16-bit unsigned: divu.w instead of __modsi3 */
+		FrameIndex = (COUNT) ((unsigned short) FrameIndex
+				% (unsigned short) (DrawablePtr->MaxIndex + 1));
+#else
 		FrameIndex = FrameIndex	% (DrawablePtr->MaxIndex + 1);
+#endif
 		FramePtr = &DrawablePtr->Frame[FrameIndex];
 	}
 
