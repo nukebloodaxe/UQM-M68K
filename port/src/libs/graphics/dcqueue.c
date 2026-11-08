@@ -249,6 +249,46 @@ checkExclusiveThread (TFB_DrawCommand* DrawCommand)
 #endif
 }
 
+#ifdef __ATARI__
+/* bring the screen scissor in line with the current context */
+void
+atari_sync_scissor (void)
+{
+	static RECT scissor_rect;
+
+	// Set the clipping region.
+	// We allow drawing with no current context set, so the whole screen
+	if ((_pCurContext && !rectsEqual (scissor_rect, _pCurContext->ClipRect))
+			|| (!_pCurContext && scissor_rect.extent.width != 0))
+	{
+		// Enqueue command to set the glScissor spec
+		TFB_DrawCommand DC;
+
+		if (_pCurContext)
+			scissor_rect = _pCurContext->ClipRect;
+		else
+			scissor_rect.extent.width = 0;
+
+		if (scissor_rect.extent.width)
+		{
+			DC.Type = TFB_DRAWCOMMANDTYPE_SCISSORENABLE;
+			DC.data.scissor.rect = scissor_rect;
+		}
+		else
+		{
+			DC.Type = TFB_DRAWCOMMANDTYPE_SCISSORDISABLE;
+		}
+			
+		TFB_EnqueueDrawCommand(&DC);
+	}
+}
+#endif
+
+#ifdef __ATARI__
+static void TFB_ExecuteDrawCommand (TFB_DrawCommand *pDC);
+int atari_dcq_dirty;
+#endif
+
 void
 TFB_EnqueueDrawCommand (TFB_DrawCommand* DrawCommand)
 {
@@ -259,6 +299,11 @@ TFB_EnqueueDrawCommand (TFB_DrawCommand* DrawCommand)
 
 	checkExclusiveThread (DrawCommand);
 
+#ifdef __ATARI__
+	if (DrawCommand->Type <= TFB_DRAWCOMMANDTYPE_COPYTOIMAGE
+			&& _CurFramePtr->Type == SCREEN_DRAWABLE)
+		atari_sync_scissor ();
+#else
 	if (DrawCommand->Type <= TFB_DRAWCOMMANDTYPE_COPYTOIMAGE
 			&& _CurFramePtr->Type == SCREEN_DRAWABLE)
 	{
@@ -290,7 +335,19 @@ TFB_EnqueueDrawCommand (TFB_DrawCommand* DrawCommand)
 			TFB_EnqueueDrawCommand(&DC);
 		}
 	}
+#endif
 
+#ifdef __ATARI__
+	/* single thread: execute now (the screen is drawn directly anyway) */
+	if (DrawCommand->Type == TFB_DRAWCOMMANDTYPE_SCISSORENABLE
+			|| DrawCommand->Type == TFB_DRAWCOMMANDTYPE_SCISSORDISABLE
+			|| !TFB_DEBUG_HALT)
+	{
+		TFB_ExecuteDrawCommand (DrawCommand);
+		atari_dcq_dirty = 1;
+		return;
+	}
+#endif
 	TFB_DrawCommandQueue_Push (DrawCommand);
 }
 
@@ -319,6 +376,232 @@ computeFPS (void)
 }
 
 // Only call from main() thread!!
+static void
+TFB_ExecuteDrawCommand (TFB_DrawCommand *pDC)
+{
+	TFB_DrawCommand DC = *pDC;
+	switch (DC.Type)
+	{
+		case TFB_DRAWCOMMANDTYPE_SETMIPMAP:
+		{
+			TFB_DrawCommand_SetMipmap *cmd = &DC.data.setmipmap;
+			TFB_DrawImage_SetMipmap (cmd->image, cmd->mipmap,
+					cmd->hotx, cmd->hoty);
+			break;
+		}
+
+		case TFB_DRAWCOMMANDTYPE_IMAGE:
+		{
+			TFB_DrawCommand_Image *cmd = &DC.data.image;
+			TFB_Image *DC_image = cmd->image;
+			const int x = cmd->x;
+			const int y = cmd->y;
+
+			TFB_DrawCanvas_Image (DC_image, x, y,
+					cmd->scale, cmd->scaleMode, cmd->colormap,
+					cmd->drawMode,
+					TFB_GetScreenCanvas (cmd->destBuffer));
+
+			if (cmd->destBuffer == TFB_SCREEN_MAIN)
+			{
+				LockMutex (DC_image->mutex);
+				if (cmd->scale)
+					TFB_BBox_RegisterCanvas (DC_image->ScaledImg,
+							x - DC_image->last_scale_hs.x,
+							y - DC_image->last_scale_hs.y);
+				else
+					TFB_BBox_RegisterCanvas (DC_image->NormalImg,
+							x - DC_image->NormalHs.x,
+							y - DC_image->NormalHs.y);
+				UnlockMutex (DC_image->mutex);
+			}
+
+			break;
+		}
+		
+		case TFB_DRAWCOMMANDTYPE_FILLEDIMAGE:
+		{
+			TFB_DrawCommand_FilledImage *cmd = &DC.data.filledimage;
+			TFB_Image *DC_image = cmd->image;
+			const int x = cmd->x;
+			const int y = cmd->y;
+
+			TFB_DrawCanvas_FilledImage (DC_image, x, y,
+					cmd->scale, cmd->scaleMode, cmd->color,
+					cmd->drawMode,
+					TFB_GetScreenCanvas (cmd->destBuffer));
+
+			if (cmd->destBuffer == TFB_SCREEN_MAIN)
+			{
+				LockMutex (DC_image->mutex);
+				if (cmd->scale)
+					TFB_BBox_RegisterCanvas (DC_image->ScaledImg,
+							x - DC_image->last_scale_hs.x,
+							y - DC_image->last_scale_hs.y);
+				else
+					TFB_BBox_RegisterCanvas (DC_image->NormalImg,
+							x - DC_image->NormalHs.x,
+							y - DC_image->NormalHs.y);
+				UnlockMutex (DC_image->mutex);
+			}
+
+			break;
+		}
+		
+		case TFB_DRAWCOMMANDTYPE_FONTCHAR:
+		{
+			TFB_DrawCommand_FontChar *cmd = &DC.data.fontchar;
+			TFB_Char *DC_char = cmd->fontchar;
+			const int x = cmd->x;
+			const int y = cmd->y;
+
+			TFB_DrawCanvas_FontChar (DC_char, cmd->backing, x, y,
+					cmd->drawMode, TFB_GetScreenCanvas (cmd->destBuffer));
+
+			if (cmd->destBuffer == TFB_SCREEN_MAIN)
+			{
+				RECT r;
+				
+				r.corner.x = x - DC_char->HotSpot.x;
+				r.corner.y = y - DC_char->HotSpot.y;
+				r.extent.width = DC_char->extent.width;
+				r.extent.height = DC_char->extent.height;
+
+				TFB_BBox_RegisterRect (&r);
+			}
+
+			break;
+		}
+		
+		case TFB_DRAWCOMMANDTYPE_LINE:
+		{
+			TFB_DrawCommand_Line *cmd = &DC.data.line;
+
+			if (cmd->destBuffer == TFB_SCREEN_MAIN)
+			{
+				TFB_BBox_RegisterPoint (cmd->x1, cmd->y1);
+				TFB_BBox_RegisterPoint (cmd->x2, cmd->y2);
+			}
+			TFB_DrawCanvas_Line (cmd->x1, cmd->y1, cmd->x2, cmd->y2,
+					cmd->color, cmd->drawMode,
+					TFB_GetScreenCanvas (cmd->destBuffer));
+			break;
+		}
+		
+		case TFB_DRAWCOMMANDTYPE_RECTANGLE:
+		{
+			TFB_DrawCommand_Rect *cmd = &DC.data.rect;
+
+			if (cmd->destBuffer == TFB_SCREEN_MAIN)
+				TFB_BBox_RegisterRect (&cmd->rect);
+			TFB_DrawCanvas_Rect (&cmd->rect, cmd->color, cmd->drawMode,
+					TFB_GetScreenCanvas (cmd->destBuffer));
+
+			break;
+		}
+		
+		case TFB_DRAWCOMMANDTYPE_SCISSORENABLE:
+		{
+			TFB_DrawCommand_Scissor *cmd = &DC.data.scissor;
+
+			TFB_DrawCanvas_SetClipRect (
+					TFB_GetScreenCanvas (TFB_SCREEN_MAIN), &cmd->rect);
+			TFB_BBox_SetClipRect (&DC.data.scissor.rect);
+			break;
+		}
+		
+		case TFB_DRAWCOMMANDTYPE_SCISSORDISABLE:
+			TFB_DrawCanvas_SetClipRect (
+					TFB_GetScreenCanvas (TFB_SCREEN_MAIN), NULL);
+			TFB_BBox_SetClipRect (NULL);
+			break;
+		
+		case TFB_DRAWCOMMANDTYPE_COPYTOIMAGE:
+		{
+			TFB_DrawCommand_CopyToImage *cmd = &DC.data.copytoimage;
+			TFB_Image *DC_image = cmd->image;
+			const POINT dstPt = {0, 0};
+
+			if (DC_image == 0)
+			{
+				log_add (log_Debug, "DCQ ERROR: COPYTOIMAGE passed null "
+						"image ptr");
+				break;
+			}
+			LockMutex (DC_image->mutex);
+			TFB_DrawCanvas_CopyRect (
+					TFB_GetScreenCanvas (cmd->srcBuffer), &cmd->rect,
+					DC_image->NormalImg, dstPt);
+			UnlockMutex (DC_image->mutex);
+			break;
+		}
+		
+		case TFB_DRAWCOMMANDTYPE_COPY:
+		{
+			TFB_DrawCommand_Copy *cmd = &DC.data.copy;
+			const RECT r = cmd->rect;
+
+			if (cmd->destBuffer == TFB_SCREEN_MAIN)
+				TFB_BBox_RegisterRect (&cmd->rect);
+
+			TFB_DrawCanvas_CopyRect	(
+					TFB_GetScreenCanvas (cmd->srcBuffer), &r,
+					TFB_GetScreenCanvas (cmd->destBuffer), r.corner);
+			break;
+		}
+		
+		case TFB_DRAWCOMMANDTYPE_DELETEIMAGE:
+		{
+			TFB_Image *DC_image = DC.data.deleteimage.image;
+			TFB_DrawImage_Delete (DC_image);
+			break;
+		}
+		
+		case TFB_DRAWCOMMANDTYPE_DELETEDATA:
+		{
+			void *data = DC.data.deletedata.data;
+			HFree (data);
+			break;
+		}
+		
+		case TFB_DRAWCOMMANDTYPE_SENDSIGNAL:
+			ClearSemaphore (DC.data.sendsignal.sem);
+			break;
+		
+		case TFB_DRAWCOMMANDTYPE_REINITVIDEO:
+		{
+			TFB_DrawCommand_ReinitVideo *cmd = &DC.data.reinitvideo;
+			int oldDriver = GraphicsDriver;
+			int oldFlags = GfxFlags;
+			int oldWidth = ScreenWidthActual;
+			int oldHeight = ScreenHeightActual;
+			if (TFB_ReInitGraphics (cmd->driver, cmd->flags,
+					cmd->width, cmd->height))
+			{
+				log_add (log_Error, "Could not provide requested mode: "
+						"reverting to last known driver.");
+				// We don't know what exactly failed, so roll it all back
+				if (TFB_ReInitGraphics (oldDriver, oldFlags,
+						oldWidth, oldHeight))
+				{
+					log_add (log_Fatal,
+							"Couldn't reinit at that point either. "
+							"Your video has been somehow tied in knots.");
+					exit (EXIT_FAILURE);
+				}
+			}
+			TFB_SwapBuffers (TFB_REDRAW_YES);
+			break;
+		}
+		
+		case TFB_DRAWCOMMANDTYPE_CALLBACK:
+		{
+			DC.data.callback.callback (DC.data.callback.arg);
+			break;
+		}
+	}
+}
+
 void
 TFB_FlushGraphics (void)
 {
@@ -393,226 +676,7 @@ TFB_FlushGraphics (void)
 			Lock_DCQ (-1);
 		}
 
-		switch (DC.Type)
-		{
-			case TFB_DRAWCOMMANDTYPE_SETMIPMAP:
-			{
-				TFB_DrawCommand_SetMipmap *cmd = &DC.data.setmipmap;
-				TFB_DrawImage_SetMipmap (cmd->image, cmd->mipmap,
-						cmd->hotx, cmd->hoty);
-				break;
-			}
-
-			case TFB_DRAWCOMMANDTYPE_IMAGE:
-			{
-				TFB_DrawCommand_Image *cmd = &DC.data.image;
-				TFB_Image *DC_image = cmd->image;
-				const int x = cmd->x;
-				const int y = cmd->y;
-
-				TFB_DrawCanvas_Image (DC_image, x, y,
-						cmd->scale, cmd->scaleMode, cmd->colormap,
-						cmd->drawMode,
-						TFB_GetScreenCanvas (cmd->destBuffer));
-
-				if (cmd->destBuffer == TFB_SCREEN_MAIN)
-				{
-					LockMutex (DC_image->mutex);
-					if (cmd->scale)
-						TFB_BBox_RegisterCanvas (DC_image->ScaledImg,
-								x - DC_image->last_scale_hs.x,
-								y - DC_image->last_scale_hs.y);
-					else
-						TFB_BBox_RegisterCanvas (DC_image->NormalImg,
-								x - DC_image->NormalHs.x,
-								y - DC_image->NormalHs.y);
-					UnlockMutex (DC_image->mutex);
-				}
-
-				break;
-			}
-			
-			case TFB_DRAWCOMMANDTYPE_FILLEDIMAGE:
-			{
-				TFB_DrawCommand_FilledImage *cmd = &DC.data.filledimage;
-				TFB_Image *DC_image = cmd->image;
-				const int x = cmd->x;
-				const int y = cmd->y;
-
-				TFB_DrawCanvas_FilledImage (DC_image, x, y,
-						cmd->scale, cmd->scaleMode, cmd->color,
-						cmd->drawMode,
-						TFB_GetScreenCanvas (cmd->destBuffer));
-
-				if (cmd->destBuffer == TFB_SCREEN_MAIN)
-				{
-					LockMutex (DC_image->mutex);
-					if (cmd->scale)
-						TFB_BBox_RegisterCanvas (DC_image->ScaledImg,
-								x - DC_image->last_scale_hs.x,
-								y - DC_image->last_scale_hs.y);
-					else
-						TFB_BBox_RegisterCanvas (DC_image->NormalImg,
-								x - DC_image->NormalHs.x,
-								y - DC_image->NormalHs.y);
-					UnlockMutex (DC_image->mutex);
-				}
-
-				break;
-			}
-			
-			case TFB_DRAWCOMMANDTYPE_FONTCHAR:
-			{
-				TFB_DrawCommand_FontChar *cmd = &DC.data.fontchar;
-				TFB_Char *DC_char = cmd->fontchar;
-				const int x = cmd->x;
-				const int y = cmd->y;
-
-				TFB_DrawCanvas_FontChar (DC_char, cmd->backing, x, y,
-						cmd->drawMode, TFB_GetScreenCanvas (cmd->destBuffer));
-
-				if (cmd->destBuffer == TFB_SCREEN_MAIN)
-				{
-					RECT r;
-					
-					r.corner.x = x - DC_char->HotSpot.x;
-					r.corner.y = y - DC_char->HotSpot.y;
-					r.extent.width = DC_char->extent.width;
-					r.extent.height = DC_char->extent.height;
-
-					TFB_BBox_RegisterRect (&r);
-				}
-
-				break;
-			}
-			
-			case TFB_DRAWCOMMANDTYPE_LINE:
-			{
-				TFB_DrawCommand_Line *cmd = &DC.data.line;
-
-				if (cmd->destBuffer == TFB_SCREEN_MAIN)
-				{
-					TFB_BBox_RegisterPoint (cmd->x1, cmd->y1);
-					TFB_BBox_RegisterPoint (cmd->x2, cmd->y2);
-				}
-				TFB_DrawCanvas_Line (cmd->x1, cmd->y1, cmd->x2, cmd->y2,
-						cmd->color, cmd->drawMode,
-						TFB_GetScreenCanvas (cmd->destBuffer));
-				break;
-			}
-			
-			case TFB_DRAWCOMMANDTYPE_RECTANGLE:
-			{
-				TFB_DrawCommand_Rect *cmd = &DC.data.rect;
-
-				if (cmd->destBuffer == TFB_SCREEN_MAIN)
-					TFB_BBox_RegisterRect (&cmd->rect);
-				TFB_DrawCanvas_Rect (&cmd->rect, cmd->color, cmd->drawMode,
-						TFB_GetScreenCanvas (cmd->destBuffer));
-
-				break;
-			}
-			
-			case TFB_DRAWCOMMANDTYPE_SCISSORENABLE:
-			{
-				TFB_DrawCommand_Scissor *cmd = &DC.data.scissor;
-
-				TFB_DrawCanvas_SetClipRect (
-						TFB_GetScreenCanvas (TFB_SCREEN_MAIN), &cmd->rect);
-				TFB_BBox_SetClipRect (&DC.data.scissor.rect);
-				break;
-			}
-			
-			case TFB_DRAWCOMMANDTYPE_SCISSORDISABLE:
-				TFB_DrawCanvas_SetClipRect (
-						TFB_GetScreenCanvas (TFB_SCREEN_MAIN), NULL);
-				TFB_BBox_SetClipRect (NULL);
-				break;
-			
-			case TFB_DRAWCOMMANDTYPE_COPYTOIMAGE:
-			{
-				TFB_DrawCommand_CopyToImage *cmd = &DC.data.copytoimage;
-				TFB_Image *DC_image = cmd->image;
-				const POINT dstPt = {0, 0};
-
-				if (DC_image == 0)
-				{
-					log_add (log_Debug, "DCQ ERROR: COPYTOIMAGE passed null "
-							"image ptr");
-					break;
-				}
-				LockMutex (DC_image->mutex);
-				TFB_DrawCanvas_CopyRect (
-						TFB_GetScreenCanvas (cmd->srcBuffer), &cmd->rect,
-						DC_image->NormalImg, dstPt);
-				UnlockMutex (DC_image->mutex);
-				break;
-			}
-			
-			case TFB_DRAWCOMMANDTYPE_COPY:
-			{
-				TFB_DrawCommand_Copy *cmd = &DC.data.copy;
-				const RECT r = cmd->rect;
-
-				if (cmd->destBuffer == TFB_SCREEN_MAIN)
-					TFB_BBox_RegisterRect (&cmd->rect);
-
-				TFB_DrawCanvas_CopyRect	(
-						TFB_GetScreenCanvas (cmd->srcBuffer), &r,
-						TFB_GetScreenCanvas (cmd->destBuffer), r.corner);
-				break;
-			}
-			
-			case TFB_DRAWCOMMANDTYPE_DELETEIMAGE:
-			{
-				TFB_Image *DC_image = DC.data.deleteimage.image;
-				TFB_DrawImage_Delete (DC_image);
-				break;
-			}
-			
-			case TFB_DRAWCOMMANDTYPE_DELETEDATA:
-			{
-				void *data = DC.data.deletedata.data;
-				HFree (data);
-				break;
-			}
-			
-			case TFB_DRAWCOMMANDTYPE_SENDSIGNAL:
-				ClearSemaphore (DC.data.sendsignal.sem);
-				break;
-			
-			case TFB_DRAWCOMMANDTYPE_REINITVIDEO:
-			{
-				TFB_DrawCommand_ReinitVideo *cmd = &DC.data.reinitvideo;
-				int oldDriver = GraphicsDriver;
-				int oldFlags = GfxFlags;
-				int oldWidth = ScreenWidthActual;
-				int oldHeight = ScreenHeightActual;
-				if (TFB_ReInitGraphics (cmd->driver, cmd->flags,
-						cmd->width, cmd->height))
-				{
-					log_add (log_Error, "Could not provide requested mode: "
-							"reverting to last known driver.");
-					// We don't know what exactly failed, so roll it all back
-					if (TFB_ReInitGraphics (oldDriver, oldFlags,
-							oldWidth, oldHeight))
-					{
-						log_add (log_Fatal,
-								"Couldn't reinit at that point either. "
-								"Your video has been somehow tied in knots.");
-						exit (EXIT_FAILURE);
-					}
-				}
-				TFB_SwapBuffers (TFB_REDRAW_YES);
-				break;
-			}
-			
-			case TFB_DRAWCOMMANDTYPE_CALLBACK:
-			{
-				DC.data.callback.callback (DC.data.callback.arg);
-				break;
-			}
-		}
+		TFB_ExecuteDrawCommand (&DC);
 	}
 	
 	if (livelock_deterrence)

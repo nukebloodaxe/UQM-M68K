@@ -46,7 +46,12 @@ typedef struct Canvas
 	short has_clip;
 	RECT clip;
 	short own_mem;		/* free pl on delete */
+	short ncolors;		/* IDX: palette entries used */
+	unsigned char *cache_pens;	/* IDX: pens the cache was built with */
 } Canvas;
+
+static struct Canvas *screens[TFB_GFX_NUMSCREENS];
+long atari_stat_rect, atari_stat_rect_px, atari_stat_img, atari_stat_rebuild;
 
 /* ------------------------------------------------------------ palette */
 Color atari_pal[16];
@@ -146,6 +151,8 @@ static Canvas *
 new_planar (int w, int h, int withmask)
 {
 	Canvas *c = calloc (1, sizeof *c);
+	if (!c)
+		return NULL;
 	c->kind = CV_PLANAR;
 	c->w = w;
 	c->h = h;
@@ -153,6 +160,8 @@ new_planar (int w, int h, int withmask)
 	c->pl = calloc ((long) h * c->wpl * 4, 2);
 	if (withmask)
 		c->mask = calloc ((long) h * c->wpl, 2);
+	if (!c->pl || (withmask && !c->mask))
+		log_add (log_Fatal, "out of memory: planar %dx%d", w, h);
 	c->own_mem = 1;
 	c->trans = -1;
 	return c;
@@ -166,6 +175,8 @@ new_rgb (int w, int h)
 	c->w = w;
 	c->h = h;
 	c->rgb = calloc ((long) w * h, sizeof (Color));
+	if (!c->rgb)
+		log_add (log_Fatal, "out of memory: rgb %dx%d", w, h);
 	c->trans = -1;
 	return c;
 }
@@ -179,6 +190,7 @@ new_idx (int w, int h)
 	c->h = h;
 	c->idx = calloc ((long) w * h, 1);
 	c->pal = calloc (256, sizeof (Color));
+	c->ncolors = 256;
 	c->trans = -1;
 	return c;
 }
@@ -194,6 +206,7 @@ free_canvas (Canvas *c)
 	free (c->idx);
 	free (c->pal);
 	free (c->rgb);
+	free (c->cache_pens);
 	free_canvas (c->cache);
 	free (c);
 }
@@ -245,6 +258,26 @@ get_clip (Canvas *c, int *x0, int *y0, int *x1, int *y1)
 	}
 }
 
+/* pens of a colormap, cached per (index, version, palette) */
+static struct { long ver, palver; unsigned char pens[256]; } cmp_cache[256];
+
+static const unsigned char *
+cmap_pens (TFB_ColorMap *cmap)
+{
+	int i, k = cmap->index & 255;
+	if (cmp_cache[k].ver != cmap->version
+			|| cmp_cache[k].palver != atari_pal_version)
+	{
+		Color cols[256];
+		GetColorMapColors (cols, cmap);
+		for (i = 0; i < 256; i++)
+			cmp_cache[k].pens[i] = pen (cols[i]);
+		cmp_cache[k].ver = cmap->version;
+		cmp_cache[k].palver = atari_pal_version;
+	}
+	return cmp_cache[k].pens;
+}
+
 /* Build/refresh the planar cache of an IDX or RGB canvas. cmap may be
  * NULL. Returns the planar canvas to draw. */
 static Canvas *
@@ -265,17 +298,45 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		p = new_planar (c->w, c->h, 1);
 		c->cache = p;
 	}
+	if (c->kind == CV_IDX && p && c->cache_pal == atari_pal_version
+			&& c->cache_pens)
+	{	/* colormap changed: rebuild only if the pens actually differ */
+		const unsigned char *pens = cmap ? cmap_pens (cmap) : NULL;
+		int i, same = 1;
+		if (pens)
+		{
+			for (i = 0; i < c->ncolors; i++)
+				if (pens[i] != c->cache_pens[i])
+				{
+					same = 0;
+					break;
+				}
+		}
+		else
+			same = 0;
+		if (same)
+		{
+			c->cache_cmap = cmv;
+			c->cache_cmapidx = cmap->index;
+			return p;
+		}
+	}
+	atari_stat_rebuild++;
 	memset (p->pl, 0, (long) p->h * p->wpl * 8);
 	memset (p->mask, 0, (long) p->h * p->wpl * 2);
 	if (c->kind == CV_IDX)
 	{
 		unsigned char pens[256];
-		Color cols[256];
 		int i;
 		if (cmap)
-			GetColorMapColors (cols, cmap);
-		for (i = 0; i < 256; i++)
-			pens[i] = pen (cmap ? cols[i] : c->pal[i]);
+			memcpy (pens, cmap_pens (cmap), 256);
+		else
+			for (i = 0; i < c->ncolors; i++)
+				pens[i] = pen (c->pal[i]);
+		if (!c->cache_pens)
+			c->cache_pens = malloc (256);
+		if (c->cache_pens)
+			memcpy (c->cache_pens, pens, 256);
 		for (y = 0; y < c->h; y++)
 		{
 			const unsigned char *s = c->idx + (long) y * c->w;
@@ -328,11 +389,38 @@ invalidate (Canvas *c)
  * Generic planar blit: copy src rect (sx,sy,w,h) to dst at (dx,dy).
  * mode 0 = masked copy (src->mask or opaque), 1 = fill mask with colour
  * 'col', 2 = copy using an external mask. Clipped by the caller. */
+extern void afill (unsigned short *d, long h, long ng, long dstride,
+		long lmask, long rmask, long col);
+extern void ablit_mask (unsigned short *d, const unsigned short *s,
+		const unsigned short *m, long h, long ngroups, long sh, long dstride,
+		long sstride, long mstride, long lmask, long rmask);
+
 static void
 blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 		int mode, int col, unsigned short *xmask, int xwpl)
 {
 	int y;
+	if (mode == 1 && !dst->mask)
+	{	/* fast path: assembler solid fill */
+		int dg0 = dx >> 4, dg1 = (dx + w - 1) >> 4;
+		afill (dst->pl + ((long) dy * dst->wpl + dg0) * 4, h, dg1 - dg0 + 1,
+				dst->wpl * 8L, 0xffff >> (dx & 15),
+				(0xffff << (15 - ((dx + w - 1) & 15))) & 0xffff, col);
+		return;
+	}
+	if (mode == 0 && src && !dst->mask)
+	{	/* fast path: assembler masked copy */
+		int dg0 = dx >> 4, dg1 = (dx + w - 1) >> 4;
+		long sbit0 = ((long) dg0 << 4) - dx + sx;
+		int sg0 = (int) (sbit0 >> 4), sh = (int) (sbit0 & 15);
+		ablit_mask (dst->pl + ((long) dy * dst->wpl + dg0) * 4,
+				src->pl + ((long) sy * src->wpl + sg0) * 4,
+				src->mask ? src->mask + (long) sy * src->wpl + sg0 : NULL,
+				h, dg1 - dg0 + 1, sh, dst->wpl * 8L, src->wpl * 8L,
+				src->wpl * 2L, 0xffff >> (dx & 15),
+				(0xffff << (15 - ((dx + w - 1) & 15))) & 0xffff);
+		return;
+	}
 	int shift = (dx & 15) - (sx & 15);
 	int dg0 = dx >> 4, dg1 = (dx + w - 1) >> 4;
 	unsigned short lmask = 0xffff >> (dx & 15);
@@ -527,6 +615,7 @@ TFB_DrawCanvas_Image (TFB_Image *img, int x, int y, int scale,
 	Color none = {0, 0, 0, 0};
 	if (!img)
 		return;
+	atari_stat_img++;
 	if (mode_skips (mode))
 		goto out;
 	if (scale != 0 && scale != GSCALE_IDENTITY)
@@ -628,6 +717,8 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
 void
 TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 {
+	atari_stat_rect++;
+	atari_stat_rect_px += (long) rect->extent.width * rect->extent.height;
 	Canvas *t = target;
 	int x = rect->corner.x, y = rect->corner.y;
 	int w = rect->extent.width, h = rect->extent.height, sx = 0, sy = 0;
@@ -646,6 +737,21 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 	if (!clip_rect (t, &x, &y, &w, &h, &sx, &sy))
 		return;
 	blit (t, x, y, NULL, 0, 0, w, h, 1, pen (color), NULL, 0);
+}
+
+void
+atari_point (int x, int y, Color c, DrawMode mode)
+{
+	Canvas *t = screens[TFB_SCREEN_MAIN];
+	if (mode_skips (mode))
+		return;
+	if (x < 0 || y < 0 || x >= t->w || y >= t->h)
+		return;
+	if (t->has_clip && (x < t->clip.corner.x || y < t->clip.corner.y
+			|| x >= t->clip.corner.x + t->clip.extent.width
+			|| y >= t->clip.corner.y + t->clip.extent.height))
+		return;
+	pset (t, x, y, pen (c));
 }
 
 void
@@ -721,6 +827,8 @@ TFB_DrawCanvas_New_TrueColor (int w, int h, BOOLEAN hasalpha)
 {
 	Canvas *c = new_rgb (w, h);
 	int i;
+	if (!c->rgb)
+		return c;
 	if (!hasalpha)
 		for (i = 0; i < w * h; i++)
 			c->rgb[i].a = 255;
@@ -1156,6 +1264,7 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 	c = new_idx (w, h);
 	c->trans = (short) ((f[8] << 8) | f[9]);
 	n = (f[10] << 8) | f[11];
+	c->ncolors = n ? n : 1;
 	for (i = 0; i < n && i < 256; i++)
 	{
 		c->pal[i].r = f[12 + i * 3];
@@ -1169,7 +1278,6 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 }
 
 /* ------------------------------------------------------------ screens */
-static Canvas *screens[TFB_GFX_NUMSCREENS];
 static unsigned char *display_mem;
 
 int GfxFlags;

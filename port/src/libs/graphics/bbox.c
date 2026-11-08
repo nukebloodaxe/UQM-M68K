@@ -67,6 +67,9 @@ TFB_BBox_SetClipRect (const RECT *r)
 void
 TFB_BBox_RegisterPoint (int x, int y) 
 {
+#ifdef __ATARI__
+	return;	/* the Atari back end draws to the screen directly */
+#endif
 	int x1 = TFB_BBox.clip.corner.x; 
 	int y1 = TFB_BBox.clip.corner.y;
 	int x2 = TFB_BBox.clip.corner.x + TFB_BBox.clip.extent.width - 1;
@@ -114,6 +117,9 @@ TFB_BBox_RegisterPoint (int x, int y)
 void
 TFB_BBox_RegisterRect (const RECT *r)
 {
+#ifdef __ATARI__
+	return;	/* the Atari back end draws to the screen directly */
+#endif
 	/* RECT will still register as a corner point of the cliprect even
 	 * if it does not intersect with the cliprect at all. This is not
 	 * a problem, as more is not less. */
@@ -125,6 +131,9 @@ TFB_BBox_RegisterRect (const RECT *r)
 void
 TFB_BBox_RegisterCanvas (TFB_Canvas c, int x, int y)
 {
+#ifdef __ATARI__
+	return;	/* the Atari back end draws to the screen directly */
+#endif
 	RECT r;
 	r.corner.x = x;
 	r.corner.y = y;

@@ -38,6 +38,16 @@ TFB_Prim_Point (POINT *p, Color color, DrawMode mode, POINT ctxOrigin)
 	r.corner.y = p->y + ctxOrigin.y;
 	r.extent.width = r.extent.height = 1;
 
+#ifdef __ATARI__
+	if (_CurFramePtr->Type == SCREEN_DRAWABLE)
+	{	/* points (battle stars) bypass the command path */
+		extern void atari_sync_scissor (void);
+		extern void atari_point (int x, int y, Color c, DrawMode mode);
+		atari_sync_scissor ();
+		atari_point (r.corner.x, r.corner.y, color, mode);
+		return;
+	}
+#endif
 	if (_CurFramePtr->Type == SCREEN_DRAWABLE)
 		TFB_DrawScreen_Rect (&r, color, mode, TFB_SCREEN_MAIN);
 	else

@@ -79,8 +79,15 @@ request_drawable (COUNT NumFrames, DRAWABLE_TYPE DrawableType,
 
 		if (DrawableType == RAM_DRAWABLE && width > 0 && height > 0)
 		{
+#ifdef __ATARI__
+			/* off-screen frames are planar on the ST: 4 bits/pixel
+			 * instead of 32 */
+			FramePtr->image = TFB_DrawImage_New (TFB_DrawCanvas_New_ForScreen (
+					width, height, (flags & WANT_ALPHA) ? TRUE : FALSE));
+#else
 			FramePtr->image = TFB_DrawImage_New (TFB_DrawCanvas_New_TrueColor (
 					width, height, (flags & WANT_ALPHA) ? TRUE : FALSE));
+#endif
 		}
 
 		FramePtr->Type = DrawableType;

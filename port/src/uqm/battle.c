@@ -263,6 +263,31 @@ DoBattle (BATTLE_STATE *bs)
 	BYTE battle_speed;
 
 	SetMenuSounds (MENU_SOUND_NONE, MENU_SOUND_NONE);
+#ifdef __ATARI__
+	{	/* frame-rate log: every 5 s of battle */
+		static TimeCount t0;
+		static int frames;
+		TimeCount now = GetTimeCounter ();
+		frames++;
+		if (!t0)
+			t0 = now;
+		else if (now - t0 >= 5 * ONE_SECOND)
+		{
+			extern long atari_stat_rect, atari_stat_rect_px, atari_stat_img,
+					atari_stat_rebuild;
+			log_add (log_Info, "per frame: rects %ld (%ld px) images %ld rebuilds %ld",
+					atari_stat_rect / frames, atari_stat_rect_px / frames,
+					atari_stat_img / frames, atari_stat_rebuild / frames);
+			atari_stat_rect = atari_stat_rect_px = atari_stat_img = atari_stat_rebuild = 0;
+			log_add (log_Info, "battle: %d frames in %ld ticks = %ld.%ld fps",
+					frames, (long) (now - t0),
+					(long) frames * ONE_SECOND / (now - t0),
+					((long) frames * ONE_SECOND * 10 / (now - t0)) % 10);
+			frames = 0;
+			t0 = now;
+		}
+	}
+#endif
 
 #if defined (NETPLAY) && defined (NETPLAY_CHECKSUM)
 	if (getNumNetConnections() > 0 &&

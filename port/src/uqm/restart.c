@@ -17,6 +17,9 @@
  */
 
 #include "restart.h"
+#ifdef __ATARI__
+#include "atari/atari.h"
+#endif
 
 #include "colors.h"
 #include "controls.h"
@@ -306,6 +309,11 @@ RestartMenu (MENU_STATE *pMS)
 	GLOBAL (CurrentActivity) &= ~CHECK_ABORT;
 	SetMenuSounds (MENU_SOUND_UP | MENU_SOUND_DOWN, MENU_SOUND_SELECT);
 	SetDefaultMenuRepeatDelay ();
+#ifdef __ATARI__
+	if (atari_test_flag ("MELEE.TST"))
+		GLOBAL (CurrentActivity) = SUPER_MELEE;	/* test hook */
+	else
+#endif
 	DoInput (pMS, TRUE);
 	
 	StopMusic ();
@@ -315,7 +323,8 @@ RestartMenu (MENU_STATE *pMS)
 		pMS->hMusic = 0;
 	}
 
-	Flash_terminate (pMS->flashContext);
+	if (pMS->flashContext)
+		Flash_terminate (pMS->flashContext);
 	pMS->flashContext = 0;
 	DestroyDrawable (ReleaseDrawable (pMS->CurFrame));
 	pMS->CurFrame = 0;
