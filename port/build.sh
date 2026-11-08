@@ -4,7 +4,7 @@
 set -e
 cd $(dirname $0)
 source ../tc/env.sh
-CFLAGS="-O2 -fomit-frame-pointer -w -DNDEBUG -include assert.h -DHAVE_CONFIG_H -I. -Iuqm"
+CFLAGS="${OPT:--O2} -fomit-frame-pointer -w -DNDEBUG -include assert.h -DHAVE_CONFIG_H -I. -Iuqm"
 OBJ=$(pwd)/obj
 mkdir -p $OBJ
 cd src

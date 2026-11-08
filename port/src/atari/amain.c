@@ -42,18 +42,9 @@ atari_startup (void)
 }
 
 #include "libs/log.h"
-extern volatile long hw_tb_ok, hw_tb_late, hw_tb_last;
 void
 atari_main_pump (void)
 {
-	static long last, last_late;
-	if (hw_tb_late != last_late)
-	{
-		last = hw_vbl_count;
-		last_late = hw_tb_late;
-		log_add (log_Info, "tb ok %ld late %ld last %lx vbl %ld", hw_tb_ok,
-				hw_tb_late, hw_tb_last, hw_vbl_count);
-	}
 	TFB_ProcessEvents ();
 	ProcessUtilityKeys ();
 	TFB_FlushGraphics ();

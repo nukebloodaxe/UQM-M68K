@@ -260,6 +260,8 @@ FreeBattleSong (void)
 
 #ifdef __ATARI__
 int atari_bench;
+int atari_fpslog;
+unsigned long atari_bench_seed = 0x5eed1234;
 #endif
 
 static BOOLEAN
@@ -274,24 +276,56 @@ DoBattle (BATTLE_STATE *bs)
 	{	/* benchmark: time frames 100..700 of a seeded battle */
 		static long bframe;
 		static TimeCount bt0;
+		static long blate0;
+		static unsigned long bhash[3];
+		static int bcount[3];
 		if (atari_bench)
 		{
 			bframe++;
 			if (bframe == 100)
+			{
+				extern volatile long hw_tb_late;
 				bt0 = GetTimeCounter ();
+				blate0 = hw_tb_late;
+			}
 			if (bframe == 250 && atari_test_flag ("FREEZE.TST"))
 				for (;;)	/* hold this frame for a screenshot */
 					;
-			else if (bframe == 700)
+			if (bframe == 300 || bframe == 500 || bframe == 700)
+			{	/* state hash: any change in game behaviour shows here */
+				HELEMENT h, hn;
+				unsigned long hash = 5381;
+				int n = 0;
+				for (h = GetHeadElement (); h; h = hn)
+				{
+					ELEMENT *e;
+					LockElement (h, &e);
+					hn = GetSuccElement (e);
+					hash = hash * 33 + (unsigned short) e->current.location.x;
+					hash = hash * 33 + (unsigned short) e->current.location.y;
+					hash = hash * 33 + e->crew_level + (e->life_span << 8);
+					n++;
+					UnlockElement (h);
+				}
+				bhash[bframe / 200 - 1] = hash;	/* logged after timing */
+				bcount[bframe / 200 - 1] = n;
+			}
+			if (bframe == 700)
 			{
+				extern volatile long hw_tb_late;
 				TimeCount d = GetTimeCounter () - bt0;
-				log_add (log_Info, "BENCH: 600 frames in %ld ticks = %ld.%ld fps",
+				log_add (log_Info, "BENCH: 600 frames in %ld ticks = %ld.%ld fps"
+						" (border misses %ld)",
 						(long) d, 600L * ONE_SECOND / d,
-						(6000L * ONE_SECOND / d) % 10);
+						(6000L * ONE_SECOND / d) % 10, hw_tb_late - blate0);
+				log_add (log_Info, "BENCH: state at 300/500/700: %d %08lx, %d %08lx, %d %08lx",
+						bcount[0], bhash[0], bcount[1], bhash[1], bcount[2], bhash[2]);
 			}
 		}
 	}
-	{	/* frame-rate log: every 5 s of battle */
+	if (atari_fpslog)
+	{	/* frame-rate log: every 5 s of battle (file writes can make the
+		 * bottom border flash, so only on request: FPSLOG.TST) */
 		static TimeCount t0;
 		static int frames;
 		TimeCount now = GetTimeCounter ();
@@ -469,10 +503,25 @@ Battle (BattleFrameCallback *callback)
 	/* benchmark: fixed seed -> the same battle every run (no input) */
 	{
 		extern int atari_bench;
+		extern int atari_noswept;
+		if (atari_test_flag ("FPSLOG.TST"))
+			atari_fpslog = 1;
+		if (atari_test_flag ("NOSWEPT.TST"))
+			atari_noswept = 1;
 		if (atari_test_flag ("BENCH.TST"))
 		{
+			extern unsigned long atari_bench_seed;
 			atari_bench = 1;
-			TFB_SeedRandom (0x5eed1234);
+			if (atari_test_flag ("SEED2.TST"))
+				atari_bench_seed = 0x13572468;
+			if (atari_test_flag ("SEED3.TST"))
+				atari_bench_seed = 0x0badcafe;
+			TFB_SeedRandom (atari_bench_seed);
+			if (atari_test_flag ("CYB2.TST"))
+			{	/* both sides: awesome cyborgs (busier battles) */
+				PlayerControl[0] = CYBORG_CONTROL | AWESOME_RATING;
+				PlayerControl[1] = CYBORG_CONTROL | AWESOME_RATING;
+			}
 		}
 	}
 #endif
@@ -529,8 +578,9 @@ Battle (BattleFrameCallback *callback)
 #ifdef __ATARI__
 		{
 			extern int atari_bench;
+			extern unsigned long atari_bench_seed;
 			if (atari_bench)	/* again: the pick menu may draw randoms */
-				TFB_SeedRandom (0x5eed1234);
+				TFB_SeedRandom (atari_bench_seed);
 		}
 		if (atari_test_flag ("SKIP2.TST"))
 		{

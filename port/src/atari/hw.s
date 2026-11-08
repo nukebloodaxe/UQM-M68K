@@ -324,7 +324,7 @@ acia:
 	rte
 
 	section	.data,data
-hw_border_line:	dc.w	197
+hw_border_line:	dc.w	196		; Timer B 3 lines early: slack for IRQ latency
 	section	.bss,bss
 	even
 hw_vbl_count:	ds.l	1

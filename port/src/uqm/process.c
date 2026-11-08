@@ -361,6 +361,35 @@ CalcView (POINT *pNewScrollPt, SIZE next_reduction,
 }
 
 
+#ifdef __ATARI__
+int atari_noswept;	/* test hook: NOSWEPT.TST */
+/* TRUE if the boxes the two objects sweep this frame cannot touch (then
+ * DrawablesIntersect would return 0 too); saves its call on a 68000 */
+static inline BOOLEAN
+swept_apart (const INTERSECT_CONTROL *a, const INTERSECT_CONTROL *b)
+{
+	FRAME fa = a->IntersectStamp.frame, fb = b->IntersectStamp.frame;
+	int s, e, a0, a1, b0, b1;
+	if (!fa || !fb)
+		return FALSE;
+	s = a->IntersectStamp.origin.x; e = a->EndPoint.x;
+	if (s > e) { int t = s; s = e; e = t; }
+	a0 = s - fa->HotSpot.x; a1 = e - fa->HotSpot.x + fa->Bounds.width;
+	s = b->IntersectStamp.origin.x; e = b->EndPoint.x;
+	if (s > e) { int t = s; s = e; e = t; }
+	b0 = s - fb->HotSpot.x; b1 = e - fb->HotSpot.x + fb->Bounds.width;
+	if (a1 < b0 || b1 < a0)		/* one pixel of margin */
+		return TRUE;
+	s = a->IntersectStamp.origin.y; e = a->EndPoint.y;
+	if (s > e) { int t = s; s = e; e = t; }
+	a0 = s - fa->HotSpot.y; a1 = e - fa->HotSpot.y + fa->Bounds.height;
+	s = b->IntersectStamp.origin.y; e = b->EndPoint.y;
+	if (s > e) { int t = s; s = e; e = t; }
+	b0 = s - fb->HotSpot.y; b1 = e - fb->HotSpot.y + fb->Bounds.height;
+	return a1 < b0 || b1 < a0;
+}
+#endif
+
 static ELEMENT_FLAGS
 ProcessCollisions (HELEMENT hSuccElement, ELEMENT *ElementPtr,
 		TIME_VALUE min_time, ELEMENT_FLAGS process_flags)
@@ -395,6 +424,11 @@ ProcessCollisions (HELEMENT hSuccElement, ELEMENT *ElementPtr,
 					|| ((test_state_flags & APPEARING)
 					&& TestElementPtr->life_span > 1)))
 				time_val = 0;
+#ifdef __ATARI__
+			else if (!atari_noswept && swept_apart (&ElementPtr->IntersectControl,
+					&TestElementPtr->IntersectControl))
+				time_val = 0;
+#endif
 			else
 			{
 				while ((time_val = DrawablesIntersect (&ElementPtr->IntersectControl,

@@ -416,7 +416,7 @@ async_rows:
 ; index of the first primitive that is not a point (or $ffff).
 ; PRIMITIVE: 24 bytes; +0 Links (succ = high word), +4 Type.b,
 ; +6 r,g,b, +10 x.w, +12 y.w (checked in agfx.c).
-	xdef	apoints,pt_count,pt_list,pt_lend,aerase_list
+	xdef	apoints,pt_count,pt_list,pt_lend,aerase_list,pt_ovf
 apoints:
 	movem.l	d2-d7/a2-a6,-(sp)
 	move.l	48(sp),a0		; prims
@@ -490,6 +490,7 @@ apoints:
 	lsr.w	#2,d5
 	lsr.l	d5,d7
 	or.l	d7,(a2,d3.w)
+	st	pt_ovf
 .listed:
 	addq.l	#1,pt_count
 	moveq	#15,d5
@@ -544,6 +545,7 @@ pt_count:	ds.l	1
 pt_list:	ds.l	1
 pt_lend:	ds.l	1
 pt_init:	ds.b	1
+pt_ovf:	ds.b	1
 	even
 
 ; void aerase_list(void **list, long n, long p01, long p23)

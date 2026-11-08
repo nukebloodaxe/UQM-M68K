@@ -27,6 +27,8 @@
 #include "libs/uio.h"
 #include "atari/atari.h"
 #include "atari/agfx.h"
+#include <mint/osbind.h>
+static long xbios_blitmode (int m) { return Blitmode (m); }
 
 #define SPACE_W 256	/* battle arena width (SPACE_WIDTH) */
 
@@ -84,6 +86,7 @@ static int front;			/* newest finished buffer */
 static int dbuf_on;
 static int arena_rec, arena_clear_pending;
 static unsigned long dirty[NBUF][240];
+static int dirty_lo[NBUF], dirty_hi[NBUF];	/* marked rows [lo, hi) */
 static unsigned long sync_rows[240];
 static int sync_lo = 240, sync_hi;	/* rows [lo, hi) may be marked */
 static unsigned long acc_rows[NBUF][240];
@@ -93,6 +96,7 @@ static char full_clear[NBUF];
 static void *star_list[NBUF][STAR_MAX];	/* groups the stars were drawn in */
 static int star_n[NBUF];
 extern void **pt_list, **pt_lend;
+extern char pt_ovf;
 extern void aerase_list (void **list, long n, long p01, long p23);
 static unsigned long *mark_rows;	/* where draws to mainc are recorded */
 
@@ -125,6 +129,11 @@ mark (int x, int y, int w, int h)
 			set_full_clear ();
 		if (y < sync_lo) sync_lo = y;
 		if (y + h > sync_hi) sync_hi = y + h;
+	}
+	else
+	{
+		if (y < dirty_lo[back]) dirty_lo[back] = y;
+		if (y + h > dirty_hi[back]) dirty_hi[back] = y + h;
 	}
 	while (h--)
 		*r++ |= m;
@@ -528,6 +537,86 @@ extern void ablit_mask (unsigned short *d, const unsigned short *s,
 		const unsigned short *m, long h, long ngroups, long sh, long dstride,
 		long sstride, long mstride, long lmask, long rmask);
 
+/* ------------------------------------------------------------ STE BLiTTER
+ * Masked copy of a 4-plane source through its 1-plane mask: per plane,
+ * dest &= ~mask (OP 4), then dest |= src (OP 7); sources are 0 outside
+ * their mask. Opaque sources: dest = src (OP 3). Shared bus mode with
+ * Atari's restart loop, so Timer B (bottom border) is never held up. */
+#define BLT ((volatile unsigned char *) 0xffff8a00L)
+#define BW(o) (*(volatile unsigned short *) (BLT + (o)))
+#define BL(o) (*(volatile unsigned long *) (BLT + (o)))
+#define BB(o) (*(volatile unsigned char *) (BLT + (o)))
+int atari_blitter;		/* 1 = present and used */
+long atari_stat_blits;
+
+static inline void
+blt_go (void)
+{
+	__asm__ volatile (
+		"	move.b	#0x80,(%0)\n"
+		"1:	tas	(%0)\n"
+		"	nop\n"
+		"	bmi.s	1b\n"
+		: : "a" (BLT + 0x3c) : "cc", "memory");
+}
+
+static void
+blt_masked (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy,
+		int w, int h)
+{
+	int dg0 = dx >> 4, dg1 = (dx + w - 1) >> 4, nd = dg1 - dg0 + 1;
+	int sg0 = sx >> 4, sg1 = (sx + w - 1) >> 4, ns = sg1 - sg0 + 1;
+	/* nd >= 2 here: with X count 1 the blitter would apply the Y
+	 * increment after the FXSR prefetch (found by blt_selftest) */
+	int fxsr = (sx & 15) > (dx & 15);
+	int nfsr = nd + fxsr > ns;
+	int reads = nd + fxsr - nfsr;
+	int skew = ((dx & 15) - (sx & 15)) & 15;
+	unsigned short lm = 0xffff >> (dx & 15);
+	unsigned short rm = 0xffff << (15 - ((dx + w - 1) & 15));
+	unsigned short *d = dst->pl + ((long) dy * dst->wpl + dg0) * 4;
+	unsigned short *sp = src->pl + ((long) sy * src->wpl + sg0) * 4;
+	int p;
+
+	atari_stat_blits++;
+	if (nd == 1)
+		lm &= rm;
+	BW (0x28) = lm;
+	BW (0x2a) = 0xffff;
+	BW (0x2c) = rm;
+	BW (0x2e) = 8;
+	BW (0x30) = dst->wpl * 8 - (nd - 1) * 8;
+	BW (0x36) = nd;
+	BB (0x3a) = 2;		/* HOP: source */
+	BB (0x3d) = skew | (fxsr ? 0x80 : 0) | (nfsr ? 0x40 : 0);
+	if (src->mask)
+	{
+		unsigned short *mp = src->mask + (long) sy * src->wpl + sg0;
+		BW (0x20) = 2;
+		BW (0x22) = src->wpl * 2 - (reads - 1) * 2;
+		BB (0x3b) = 4;	/* ~s & d */
+		for (p = 0; p < 4; p++)
+		{
+			BL (0x24) = (unsigned long) mp;
+			BL (0x32) = (unsigned long) (d + p);
+			BW (0x38) = h;
+			blt_go ();
+		}
+		BB (0x3b) = 7;	/* s | d */
+	}
+	else
+		BB (0x3b) = 3;	/* s */
+	BW (0x20) = 8;
+	BW (0x22) = src->wpl * 8 - (reads - 1) * 8;
+	for (p = 0; p < 4; p++)
+	{
+		BL (0x24) = (unsigned long) (sp + p);
+		BL (0x32) = (unsigned long) (d + p);
+		BW (0x38) = h;
+		blt_go ();
+	}
+}
+
 static void
 blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 		int mode, int col, unsigned short *xmask, int xwpl)
@@ -541,6 +630,12 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 		afill (dst->pl + ((long) dy * dst->wpl + dg0) * 4, h, dg1 - dg0 + 1,
 				dst->wpl * 8L, 0xffff >> (dx & 15),
 				(0xffff << (15 - ((dx + w - 1) & 15))) & 0xffff, col);
+		return;
+	}
+	if (mode == 0 && src && !dst->mask && atari_blitter
+			&& ((dx + w - 1) >> 4) - (dx >> 4) + 1 >= 2 && h >= 4)
+	{	/* hardware: big enough to pay for 8 blitter starts */
+		blt_masked (dst, dx, dy, src, sx, sy, w, h);
 		return;
 	}
 	if (mode == 0 && src && !dst->mask)
@@ -631,6 +726,74 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 		}
 	}
 	(void) shift;
+}
+
+/* Blitter self-test: random masked blits, hardware vs the CPU routine.
+ * Returns the number of mismatching cases (0 = good). */
+static int
+blt_selftest (int n)
+{
+	Canvas *a = new_planar (320, 48, 0), *b = new_planar (320, 48, 0);
+	Canvas *sp = new_planar (64, 40, 1);
+	unsigned long r = 12345;
+	int i, bad = 0, keep = atari_blitter;
+#define RND() (r = r * 1103515245UL + 12345UL, (int) ((r >> 16) & 0x7fff))
+	if (!a || !b || !sp || !a->pl || !b->pl || !sp->pl || !sp->mask)
+		return -1;
+	for (i = 0; i < n; i++)
+	{
+		int w = 1 + RND () % 60, h = 1 + RND () % 40, k, x, y;
+		int sx = RND () % 8, sy = RND () % 4, dx = RND () % 300 - 8, dy = RND () % 12;
+		int cw = w, ch = h, csx = sx, csy = sy;
+		if (sx + w > 64) w = 64 - sx;
+		if (sy + h > 40) h = 40 - sy;
+		cw = w; ch = h;
+		/* random sprite, 0 outside its mask */
+		for (k = 0; k < 40 * 4 * 4; k++)
+			sp->pl[k] = RND ();
+		for (k = 0; k < 40 * 4; k++)
+			sp->mask[k] = RND () | RND ();
+		for (y = 0; y < 40; y++)
+			for (x = 0; x < 4; x++)
+			{
+				unsigned short m = sp->mask[y * 4 + x];
+				for (k = 0; k < 4; k++)
+					sp->pl[(y * 4 + x) * 4 + k] &= m;
+			}
+		for (k = 0; k < 48 * 80; k++)
+			a->pl[k] = b->pl[k] = RND ();
+		if (dx < 0) { csx -= dx; cw += dx; dx = 0; }
+		if (dx + cw > 320) cw = 320 - dx;
+		if (dy + ch > 48) ch = 48 - dy;
+		if (cw <= 0 || ((dx + cw - 1) >> 4) == (dx >> 4))
+			continue;	/* one destination word: always done by the CPU */
+		atari_blitter = 0;
+		blit (a, dx, dy, sp, csx, csy, cw, ch, 0, 0, NULL, 0);
+		blt_masked (b, dx, dy, sp, csx, csy, cw, ch);
+		if (memcmp (a->pl, b->pl, 48 * 160L))
+		{
+			if (bad < 5)
+			{
+				int q, nq = 0;
+				log_add (log_Warning, "blitter test %d: w %d h %d sx %d sy %d dx %d dy %d",
+						i, cw, ch, csx, csy, dx, dy);
+				for (q = 0; q < 48 * 80 && nq < 4; q++)
+					if (a->pl[q] != b->pl[q])
+					{
+						log_add (log_Warning, "  row %d group %d plane %d: cpu %04x blt %04x",
+								q / 80, (q % 80) / 4, q % 4, a->pl[q], b->pl[q]);
+						nq++;
+					}
+			}
+			bad++;
+		}
+	}
+#undef RND
+	atari_blitter = keep;
+	free_canvas (a);
+	free_canvas (b);
+	free_canvas (sp);
+	return bad;
 }
 
 /* clip a draw of an object at (x,y) size (w,h) to the target; returns 0
@@ -922,13 +1085,25 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 			p23 = ((col & 4) ? 0xffff0000L : 0) | ((col & 8) ? 0xffffL : 0);
 			aerase_list (star_list[back], star_n[back], p01, p23);
 			star_n[back] = 0;
-			aerase (t->pl, dirty[back], 240, p01, p23);
+			if (pt_ovf)
+			{	/* the star list overflowed: rows were marked anywhere */
+				pt_ovf = 0;
+				dirty_lo[back] = 0;
+				dirty_hi[back] = 240;
+			}
+			if (dirty_hi[back] > dirty_lo[back])
+				aerase (t->pl + dirty_lo[back] * 80, dirty[back] + dirty_lo[back],
+						dirty_hi[back] - dirty_lo[back], p01, p23);
+			dirty_lo[back] = 240;
+			dirty_hi[back] = 0;
 			return;
 		}
 		atari_stat_full++;
 		full_clear[back] = 0;
 		star_n[back] = 0;
 		memset (dirty[back], 0, sizeof dirty[back]);
+		dirty_lo[back] = 240;
+		dirty_hi[back] = 0;
 		/* the full clear itself must not be recorded */
 		{
 			unsigned long *mr = mark_rows;
@@ -1127,6 +1302,11 @@ atari_point (int x, int y, Color c, DrawMode mode, const RECT *clip)
 				set_full_clear ();
 			if (y < sync_lo) sync_lo = y;
 			if (y + 1 > sync_hi) sync_hi = y + 1;
+		}
+		else
+		{
+			if (y < dirty_lo[back]) dirty_lo[back] = y;
+			if (y + 1 > dirty_hi[back]) dirty_hi[back] = y + 1;
 		}
 		mark_rows[y] |= 0x80000000UL >> (x >> 4);
 	}
@@ -1762,6 +1942,18 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	for (i = 1; i < TFB_GFX_NUMSCREENS; i++)
 		screens[i] = new_planar (320, 240, 0);
 	atari_set_default_palette ();
+	{	/* STE BLiTTER: XBIOS Blitmode(-1) bit 1 = present */
+		long bm = xbios_blitmode (-1);
+		if ((bm & 2) && !atari_test_flag ("NOBLIT.TST"))
+		{
+			int bad = blt_selftest (400);
+			atari_blitter = bad == 0;
+			log_add (log_Info, "blitter: %s (self-test %d bad)",
+					atari_blitter ? "on" : "OFF", bad);
+		}
+		else
+			log_add (log_Info, "blitter: not used");
+	}
 	hw_border (1);
 	TFB_DrawCanvas_Initialize ();
 	return 0;
