@@ -129,6 +129,8 @@ DrawBatch (PRIMITIVE *lpBasePrim, PRIM_LINKS PrimLinks,
 			nofast = atari_test_flag ("NOFAST.TST");
 		fastpt = !nofast && atari_points_prepare (
 				_pCurContext ? &_pCurContext->ClipRect : NULL, mode);
+		int noscale = GetGraphicScale () == 0
+				|| GetGraphicScale () == GSCALE_IDENTITY;
 #endif
 
 		if (BatchFlags & BATCH_BUILD_PAGE)
@@ -206,6 +208,23 @@ atari_again:
 							mode, origin);
 					break;
 				case STAMP_PRIM:
+#ifdef __ATARI__
+					if (fastpt && noscale)
+					{	/* cull off-screen stamps without a call */
+						FRAME f = lpWorkPrim->Object.Stamp.frame;
+						if (f)
+						{
+							int l = lpWorkPrim->Object.Stamp.origin.x + origin.x
+									- f->HotSpot.x;
+							int t = lpWorkPrim->Object.Stamp.origin.y + origin.y
+									- f->HotSpot.y;
+							if (l >= atari_pt.x1 || t >= atari_pt.y1
+									|| l + f->Bounds.width <= atari_pt.x0
+									|| t + f->Bounds.height <= atari_pt.y0)
+								break;
+						}
+					}
+#endif
 					TFB_Prim_Stamp (&lpWorkPrim->Object.Stamp, mode, origin);
 					break;
 				case STAMPFILL_PRIM:

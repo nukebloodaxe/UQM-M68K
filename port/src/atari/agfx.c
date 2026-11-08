@@ -89,6 +89,11 @@ static int sync_lo = 240, sync_hi;	/* rows [lo, hi) may be marked */
 static unsigned long acc_rows[NBUF][240];
 static int acc_lo[NBUF], acc_hi[NBUF];
 static char full_clear[NBUF];
+#define STAR_MAX 400
+static void *star_list[NBUF][STAR_MAX];	/* groups the stars were drawn in */
+static int star_n[NBUF];
+extern void **pt_list, **pt_lend;
+extern void aerase_list (void **list, long n, long p01, long p23);
 static unsigned long *mark_rows;	/* where draws to mainc are recorded */
 
 static void
@@ -915,11 +920,14 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 			int col = pen (color);
 			p01 = ((col & 1) ? 0xffff0000L : 0) | ((col & 2) ? 0xffffL : 0);
 			p23 = ((col & 4) ? 0xffff0000L : 0) | ((col & 8) ? 0xffffL : 0);
+			aerase_list (star_list[back], star_n[back], p01, p23);
+			star_n[back] = 0;
 			aerase (t->pl, dirty[back], 240, p01, p23);
 			return;
 		}
 		atari_stat_full++;
 		full_clear[back] = 0;
+		star_n[back] = 0;
 		memset (dirty[back], 0, sizeof dirty[back]);
 		/* the full clear itself must not be recorded */
 		{
@@ -1024,6 +1032,9 @@ atari_arena_begin (void)
 	arena_rec = 1;
 	arena_clear_pending = 1;
 	mark_rows = dirty[back];
+	/* stars plotted this frame are appended after the erase (see Rect) */
+	pt_list = (void **) star_list[back];
+	pt_lend = (void **) star_list[back] + STAR_MAX;
 }
 
 void
@@ -1033,6 +1044,7 @@ atari_arena_end (void)
 		return;
 	arena_rec = 0;
 	arena_clear_pending = 0;
+	star_n[back] = (int) (pt_list - (void **) star_list[back]);
 	while (hw_flip_addr)	/* one pending flip at a time */
 		;
 	hw_flip (buf[back]);

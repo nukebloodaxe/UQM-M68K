@@ -416,7 +416,7 @@ async_rows:
 ; index of the first primitive that is not a point (or $ffff).
 ; PRIMITIVE: 24 bytes; +0 Links (succ = high word), +4 Type.b,
 ; +6 r,g,b, +10 x.w, +12 y.w (checked in agfx.c).
-	xdef	apoints,pt_count
+	xdef	apoints,pt_count,pt_list,pt_lend,aerase_list
 apoints:
 	movem.l	d2-d7/a2-a6,-(sp)
 	move.l	48(sp),a0		; prims
@@ -425,7 +425,7 @@ apoints:
 	move.l	60(sp),a2		; rows
 	move.l	64(sp),a3		; lut
 	lea	pt_ytab,a5
-	lea	pt_gtab,a6
+	move.l	pt_list,a6
 	move.w	70(sp),d6		; ox
 	swap	d6
 	move.w	74(sp),d6		; oy (low), ox (high)
@@ -479,13 +479,19 @@ apoints:
 	add.l	a1,a4
 	move.w	d2,d5
 	lsr.w	#4,d5
-	add.w	d5,d5
-	add.w	d5,d5			; group * 4
-	move.l	(a6,d5.w),d7
-	or.l	d7,(a2,d3.w)		; mark the row
-	addq.l	#1,pt_count
-	add.w	d5,d5
+	lsl.w	#3,d5
 	add.w	d5,a4			; + group * 8
+	cmp.l	pt_lend,a6
+	bhs.s	.full
+	move.l	a4,(a6)+		; star erase list
+	bra.s	.listed
+.full:	lsr.w	#1,d5			; list full: mark the row instead
+	move.l	#$80000000,d7
+	lsr.w	#2,d5
+	lsr.l	d5,d7
+	or.l	d7,(a2,d3.w)
+.listed:
+	addq.l	#1,pt_count
 	moveq	#15,d5
 	and.w	d2,d5
 	move.w	#$8000,d1
@@ -514,6 +520,7 @@ apoints:
 .c3:	and.w	d7,(a4)
 	bra	.pnext
 .pdone:	and.l	#$ffff,d0
+	move.l	a6,pt_list
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
 
@@ -524,22 +531,35 @@ pt_mktab:
 .y:	move.l	d1,(a4)+
 	add.l	#160,d1
 	dbf	d2,.y
-	lea	pt_gtab,a4
-	move.l	#$80000000,d1
-	moveq	#19,d2
-.g:	move.l	d1,(a4)+
-	lsr.l	#1,d1
-	dbf	d2,.g
 	st	pt_init
 	rts
 
 	section	.bss,bss
 pt_ytab:	ds.l	240
-pt_gtab:	ds.l	20
 pt_x0:		ds.w	1
 pt_y0:		ds.w	1
 pt_x1:		ds.w	1
 pt_y1:		ds.w	1
 pt_count:	ds.l	1
+pt_list:	ds.l	1
+pt_lend:	ds.l	1
 pt_init:	ds.b	1
 	even
+
+; void aerase_list(void **list, long n, long p01, long p23)
+; fill the 16-pixel groups at the listed addresses with the patterns
+	section	.text,code
+aerase_list:
+	move.l	a2,-(sp)
+	move.l	8(sp),a0
+	move.l	12(sp),d0
+	move.l	16(sp),d1
+	move.l	20(sp),a1
+	subq.w	#1,d0
+	bmi.s	.lout
+.lp:	move.l	(a0)+,a2
+	move.l	d1,(a2)+
+	move.l	a1,(a2)
+	dbf	d0,.lp
+.lout:	move.l	(sp)+,a2
+	rts

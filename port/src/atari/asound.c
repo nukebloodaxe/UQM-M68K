@@ -304,8 +304,10 @@ PLRPlaySong (MUSIC_REF m, BOOLEAN cont, BYTE prio)
 	cur_music = *m;
 	asnd_music_play ((*m)->mod, (*m)->modlen, cont);
 }
-void PLRStop (MUSIC_REF m) { if (!m || (*m == cur_music)) { asnd_music_stop (); cur_music = NULL; } }
-BOOLEAN PLRPlaying (MUSIC_REF m) { return cur_music && (!m || *m == cur_music) && asnd_music_playing (); }
+/* (MUSIC_REF)~0 means "whatever is playing" in UQM */
+#define ANY_MUSIC(m) (!(m) || (m) == (MUSIC_REF) ~0)
+void PLRStop (MUSIC_REF m) { if (ANY_MUSIC (m) || (*m == cur_music)) { asnd_music_stop (); cur_music = NULL; } }
+BOOLEAN PLRPlaying (MUSIC_REF m) { return cur_music && (ANY_MUSIC (m) || *m == cur_music) && asnd_music_playing (); }
 void PLRSeek (MUSIC_REF m, DWORD pos) { (void) m; (void) pos; }
 void PLRPause (MUSIC_REF m) { (void) m; asnd_music_pause (1); }
 void PLRResume (MUSIC_REF m) { (void) m; asnd_music_pause (0); }

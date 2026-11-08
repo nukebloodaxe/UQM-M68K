@@ -258,6 +258,10 @@ FreeBattleSong (void)
 	BattleRef = 0;
 }
 
+#ifdef __ATARI__
+int atari_bench;
+#endif
+
 static BOOLEAN
 DoBattle (BATTLE_STATE *bs)
 {
@@ -267,6 +271,26 @@ DoBattle (BATTLE_STATE *bs)
 
 	SetMenuSounds (MENU_SOUND_NONE, MENU_SOUND_NONE);
 #ifdef __ATARI__
+	{	/* benchmark: time frames 100..700 of a seeded battle */
+		static long bframe;
+		static TimeCount bt0;
+		if (atari_bench)
+		{
+			bframe++;
+			if (bframe == 100)
+				bt0 = GetTimeCounter ();
+			if (bframe == 250 && atari_test_flag ("FREEZE.TST"))
+				for (;;)	/* hold this frame for a screenshot */
+					;
+			else if (bframe == 700)
+			{
+				TimeCount d = GetTimeCounter () - bt0;
+				log_add (log_Info, "BENCH: 600 frames in %ld ticks = %ld.%ld fps",
+						(long) d, 600L * ONE_SECOND / d,
+						(6000L * ONE_SECOND / d) % 10);
+			}
+		}
+	}
 	{	/* frame-rate log: every 5 s of battle */
 		static TimeCount t0;
 		static int frames;
@@ -441,6 +465,17 @@ Battle (BattleFrameCallback *callback)
 #endif /* DEMO_MODE */
 
 	BattleSong (FALSE);
+#ifdef __ATARI__
+	/* benchmark: fixed seed -> the same battle every run (no input) */
+	{
+		extern int atari_bench;
+		if (atari_test_flag ("BENCH.TST"))
+		{
+			atari_bench = 1;
+			TFB_SeedRandom (0x5eed1234);
+		}
+	}
+#endif
 	
 	num_ships = InitShips ();
 
@@ -491,6 +526,18 @@ Battle (BattleFrameCallback *callback)
 			}
 		}
 #endif  /* NETPLAY */
+#ifdef __ATARI__
+		{
+			extern int atari_bench;
+			if (atari_bench)	/* again: the pick menu may draw randoms */
+				TFB_SeedRandom (0x5eed1234);
+		}
+		if (atari_test_flag ("SKIP2.TST"))
+		{
+			extern UWORD nth_frame;
+			nth_frame = MAKE_WORD (1, 2);	/* experiment: draw every 2nd */
+		}
+#endif
 		bs.InputFunc = DoBattle;
 		bs.frame_cb = callback;
 		bs.first_time = inHQSpace ();
