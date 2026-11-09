@@ -142,6 +142,14 @@ DoRestart (MENU_STATE *pMS)
 	{
 		return FALSE;
 	}
+#ifdef __ATARI__
+	else if (atari_test_flag ("SETUP.TST"))
+	{	/* test hook: act as if Setup had been selected */
+		pMS->CurState = SETUP_GAME;
+		PulsedInputState.menu[KEY_MENU_SELECT] = 1;
+		return DoRestart (pMS);
+	}
+#endif
 	else if (PulsedInputState.menu[KEY_MENU_SELECT])
 	{
 		switch (pMS->CurState)

@@ -29,6 +29,7 @@ unsigned long atari_ms (void);
 
 /* agfx.c */
 void atari_gfx_present (void);
+void atari_prof_mark (void);
 void atari_arena_begin (void);
 void atari_arena_end (void);
 void atari_arena_stop (void);

@@ -691,6 +691,13 @@ getUserConfigOptions (struct options_struct *options)
 
 	getBoolConfigValueXlat (&options->meleeScale, "config.smoothmelee",
 			TFB_SCALE_TRILINEAR, TFB_SCALE_STEP);
+#ifdef __ATARI__
+	{	/* battle speed: Real Time is optional, off by default */
+		extern int atari_realtime;
+		if (res_IsBoolean ("config.atari_realtime"))
+			atari_realtime = res_GetBoolean ("config.atari_realtime");
+	}
+#endif
 
 	getListConfigValue (&options->soundDriver, "config.audiodriver",
 			audioDriverList);

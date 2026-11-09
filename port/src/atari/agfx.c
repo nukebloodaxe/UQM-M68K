@@ -37,6 +37,54 @@ enum { CV_PLANAR = 1, CV_IDX, CV_RGB };
 /* 16 x 16 -> 32 bit product (one muls.w instead of __mulsi3) */
 #define MUL16(a, b) ((long) (short) (a) * (short) (b))
 
+extern void c2p_row (const unsigned char *src, unsigned short *pl,
+		unsigned short *mask, long groups, const unsigned long *ptab,
+		const unsigned char *mtab);
+static const unsigned long *c2p_ptab;
+static const unsigned char *c2p_mtab;
+
+/* c2p_row against a plain C conversion; returns mismatches */
+static int
+c2p_selftest (void)
+{
+	static unsigned long pt[256];
+	static unsigned char mt[1024];
+	unsigned char src[64];
+	unsigned short pl[16], mk[4];
+	unsigned long r = 777;
+	int i, t, bad = 0;
+	for (i = 0; i < 256; i++)
+	{
+		int col = i & 15;
+		pt[i] = ((col & 1) ? 0x01000000UL : 0) | ((col & 2) ? 0x10000UL : 0)
+				| ((col & 4) ? 0x100UL : 0) | ((col & 8) ? 1UL : 0);
+		mt[i * 4] = i != 200;
+	}
+	pt[200] = 0;
+	for (t = 0; t < 50; t++)
+	{
+		for (i = 0; i < 64; i++)
+		{
+			r = r * 1103515245UL + 12345UL;
+			src[i] = (r >> 16) & 0xff;
+			if ((r >> 8) % 5 == 0)
+				src[i] = 200;
+		}
+		c2p_row (src, pl, mk, 4, pt, mt);
+		for (i = 0; i < 64; i++)
+		{
+			int g = i >> 4, b = 15 - (i & 15), col = src[i] & 15, k;
+			int op = src[i] != 200;
+			if (((mk[g] >> b) & 1) != op)
+				bad++;
+			for (k = 0; k < 4; k++)
+				if (((pl[g * 4 + k] >> b) & 1) != (op && ((col >> k) & 1)))
+					bad++;
+		}
+	}
+	return bad;
+}
+
 typedef struct Canvas
 {
 	short kind;
@@ -60,6 +108,8 @@ typedef struct Canvas
 	unsigned char *used;	/* IDX: palette indices present (nused) */
 	short nused;
 	long cache_pserial;	/* pen serial of cmap_pens the cache matches */
+	short solid;		/* planar: whole canvas one pen (>= 0), else -1 */
+	short mask_full;	/* planar: mask has every pixel set (opaque) */
 } Canvas;
 
 static struct Canvas *screens[TFB_GFX_NUMSCREENS];
@@ -267,6 +317,7 @@ new_planar (int w, int h, int withmask)
 		log_add (log_Fatal, "out of memory: planar %dx%d", w, h);
 	c->own_mem = 1;
 	c->trans = -1;
+	c->solid = -1;
 	return c;
 }
 
@@ -328,6 +379,7 @@ pget (Canvas *c, int x, int y)
 static inline void
 pset (Canvas *c, int x, int y, int col)
 {
+	c->solid = -1;
 	unsigned short *p = c->pl + (MUL16 (y, c->wpl) + (x >> 4)) * 4;
 	unsigned short b = 0x8000 >> (x & 15), nb = ~b;
 	p[0] = (col & 1) ? (p[0] | b) : (p[0] & nb);
@@ -476,6 +528,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		}
 	}
 	atari_stat_rebuild++;
+	p->solid = -1;
 	memset (p->pl, 0, MUL16 (p->h, p->wpl) * 8);
 	memset (p->mask, 0, MUL16 (p->h, p->wpl) * 2);
 	if (c->kind == CV_IDX)
@@ -491,12 +544,33 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 			c->cache_pens = malloc (256);
 		if (c->cache_pens)
 			memcpy (c->cache_pens, pens, 256);
+		{	/* lookup tables for c2p_row (ablit.s) */
+			static unsigned long ptab[256];
+			static unsigned char mtab[1024];
+			for (i = 0; i < 256; i++)
+			{
+				int col = pens[i];
+				ptab[i] = ((col & 1) ? 0x01000000UL : 0) | ((col & 2) ? 0x10000UL : 0)
+						| ((col & 4) ? 0x100UL : 0) | ((col & 8) ? 1UL : 0);
+				mtab[i * 4] = 1;
+			}
+			if (c->trans >= 0 && c->trans < 256)
+			{
+				ptab[c->trans] = 0;
+				mtab[c->trans * 4] = 0;
+			}
+			c2p_ptab = ptab;
+			c2p_mtab = mtab;
+		}
 		for (y = 0; y < c->h; y++)
 		{
 			const unsigned char *s = c->idx + MUL16 (y, c->w);
 			unsigned short *d = p->pl + MUL16 (y, p->wpl) * 4;
 			unsigned short *m = p->mask + MUL16 (y, p->wpl);
-			for (x = 0; x < c->w; x++)
+			int full = c->w >> 4;
+			if (full)
+				c2p_row (s, d, m, full, c2p_ptab, c2p_mtab);
+			for (x = full << 4; x < c->w; x++)
 			{
 				int v = s[x];
 				unsigned short b;
@@ -526,6 +600,16 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 			}
 		}
 	}
+	{	/* fully opaque? then blits can skip the mask */
+		long k, n = MUL16 (p->h, p->wpl);
+		unsigned short last = (p->w & 15) ? (unsigned short)
+				(0xffff << (16 - (p->w & 15))) : 0xffff;
+		const unsigned short *m = p->mask;
+		p->mask_full = 1;
+		for (k = 0; k < n && p->mask_full; k++)
+			if (m[k] != (((k + 1) % p->wpl) ? 0xffff : last))
+				p->mask_full = 0;
+	}
 	c->cache_pal = atari_pal_version;
 	c->cache_cmap = cmv;
 	c->cache_cmapidx = cmap ? cmap->index : -1;
@@ -544,6 +628,8 @@ invalidate (Canvas *c)
  * Generic planar blit: copy src rect (sx,sy,w,h) to dst at (dx,dy).
  * mode 0 = masked copy (src->mask or opaque), 1 = fill mask with colour
  * 'col', 2 = copy using an external mask. Clipped by the caller. */
+extern void atext (unsigned short *dst, const unsigned short *mask,
+		long rows, long words, long shift, long dstride, long pen);
 extern void aerase (unsigned short *base, unsigned long *rows, long nrows,
 		long p01, long p23);
 extern void async_rows (unsigned short *dst, const unsigned short *src,
@@ -614,7 +700,7 @@ blt_masked (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy,
 	BW (0x36) = nd;
 	BB (0x3a) = 2;		/* HOP: source */
 	BB (0x3d) = skew | (fxsr ? 0x80 : 0) | (nfsr ? 0x40 : 0);
-	if (src->mask)
+	if (src->mask && !src->mask_full)
 	{
 		unsigned short *mp = src->mask + MUL16 (sy, src->wpl) + sg0;
 		BW (0x20) = 2;
@@ -668,6 +754,9 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 	int y;
 	if (dst == mainc && mark_rows)
 		mark (dx, dy, w, h);
+	/* a fill of the whole canvas makes it one pen (font backings) */
+	dst->solid = (mode == 1 && !xmask && dx == 0 && dy == 0 && w == dst->w
+			&& h == dst->h) ? col : -1;
 	if (mode == 1 && !dst->mask)
 	{	/* fast path: assembler solid fill */
 		int dg0 = dx >> 4, dg1 = (dx + w - 1) >> 4;
@@ -689,7 +778,7 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 		int sg0 = (int) (sbit0 >> 4), sh = (int) (sbit0 & 15);
 		ablit_mask (dst->pl + (MUL16 (dy, dst->wpl) + dg0) * 4,
 				src->pl + (MUL16 (sy, src->wpl) + sg0) * 4,
-				src->mask ? src->mask + MUL16 (sy, src->wpl) + sg0 : NULL,
+				(src->mask && !src->mask_full) ? src->mask + MUL16 (sy, src->wpl) + sg0 : NULL,
 				h, dg1 - dg0 + 1, sh, dst->wpl * 8L, src->wpl * 8L,
 				src->wpl * 2L, 0xffff >> (dx & 15),
 				(0xffff << (15 - ((dx + w - 1) & 15))) & 0xffff);
@@ -1044,6 +1133,52 @@ TFB_DrawCanvas_FilledImage (TFB_Image *img, int x, int y, int scale,
 	(void) scaleMode;
 }
 
+/* packed 1-bit masks of font glyphs, cached by glyph (the data pointer
+ * and size must match too, in case a font was freed and reloaded) */
+#define GCACHE 512
+static struct gmask
+{
+	const TFB_Char *fc;
+	const BYTE *data;
+	short w, h;
+	unsigned short *m;
+} gcache[GCACHE];
+
+static const unsigned short *
+glyph_mask (const TFB_Char *fc, int w, int h, int wpl)
+{
+	struct gmask *e = &gcache[((unsigned long) fc >> 4) & (GCACHE - 1)];
+	const BYTE *row;
+	unsigned short *m;
+	int i, j, g;
+	if (e->fc == fc && e->data == fc->data && e->w == w && e->h == h)
+		return e->m;
+	free (e->m);
+	e->fc = NULL;
+	e->m = m = malloc (MUL16 (wpl, h) * 2);
+	if (!m)
+		return NULL;
+	for (j = 0, row = fc->data; j < h; j++, row += fc->pitch)
+	{
+		const BYTE *sp = row;
+		for (g = 0; g < wpl; g++)
+		{
+			unsigned short bits = 0;
+			int n = w - (g << 4);
+			if (n > 16)
+				n = 16;
+			for (i = 0; i < n; i++)
+				bits = (bits << 1) | (*sp++ >> 7);
+			*m++ = bits << (16 - n);
+		}
+	}
+	e->fc = fc;
+	e->data = fc->data;
+	e->w = w;
+	e->h = h;
+	return e->m;
+}
+
 void
 TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
 		DrawMode mode, TFB_Canvas target)
@@ -1071,29 +1206,92 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
 					put_any (t, x + i, y + j, atari_pal[pget (bk, i, j)]);
 		return;
 	}
-	/* build a 1-bit mask of the glyph */
-	wpl = (w + 15) >> 4;
-	if (MUL16 (wpl, h) > mbuf_size)
-	{
-		free (mbuf);
-		mbuf_size = MUL16 (wpl, h);
-		mbuf = malloc (mbuf_size * 2);
-	}
-	memset (mbuf, 0, MUL16 (wpl, h) * 2);
-	for (j = 0; j < h; j++)
-	{
-		const BYTE *s = fc->data + j * fc->pitch;
-		for (i = 0; i < w; i++)
-			if (s[i] >= 128)
-				mbuf[j * wpl + (i >> 4)] |= 0x8000 >> (i & 15);
-	}
+	/* glyph -> 1-bit mask, and the backing (text colours) ANDed with it:
+	 * a small masked sprite for the fast path (blitter / ablit_mask) */
 	if (w > bk->w)
 		w = bk->w;
 	if (h > bk->h)
 		h = bk->h;
-	if (!clip_rect (t, &x, &y, &w, &h, &sx, &sy))
+	if (w <= 0 || h <= 0)
 		return;
-	blit (t, x, y, bk, sx, sy, w, h, 2, 0, mbuf, wpl);
+	wpl = (w + 15) >> 4;
+	if (MUL16 (wpl, h) * 5 > mbuf_size)
+	{
+		free (mbuf);
+		mbuf_size = MUL16 (wpl, h) * 5;
+		mbuf = malloc (mbuf_size * 2);
+		if (!mbuf)
+		{
+			mbuf_size = 0;
+			return;
+		}
+	}
+	{
+		static Canvas tmp;
+		unsigned short *pl = mbuf + MUL16 (wpl, h);
+		const unsigned short *m = glyph_mask (fc, w, h, wpl);
+		const unsigned short *bp = bk->pl;
+		int g, bstep = bk->wpl * 4;
+		if (!m)
+			return;
+		{	/* one pen under the whole glyph? (plain text, not gradients) */
+			unsigned short any[4] = {0, 0, 0, 0};
+			int full[4] = {1, 1, 1, 1}, k, uni = 1;
+			const unsigned short *mm = m, *bq = bp;
+			if (bk->solid >= 0)
+			{	/* solid backing: known without looking */
+				for (k = 0; k < 4; k++)
+					any[k] = (bk->solid >> k) & 1;
+				j = h;		/* skip the scan */
+			}
+			else
+				j = 0;
+			for (; j < h; j++, bq += bstep)
+				for (g = 0; g < wpl; g++)
+				{
+					unsigned short mk = *mm++;
+					for (k = 0; k < 4; k++)
+					{
+						unsigned short v = bq[g * 4 + k] & mk;
+						any[k] |= v;
+						if (v != mk)
+							full[k] = 0;
+					}
+				}
+			for (k = 0; k < 4; k++)
+				if (any[k] && !full[k])
+					uni = 0;
+			if (uni && !t->mask)
+			{
+				int ow = w, ox = x, oy = y, oh = h, pen = (any[0] ? 1 : 0) | (any[1] ? 2 : 0)
+						| (any[2] ? 4 : 0) | (any[3] ? 8 : 0);
+				if (!clip_rect (t, &x, &y, &w, &h, &sx, &sy))
+					return;
+				if (sx == 0 && w == ow)
+				{
+					if (t == mainc && mark_rows)
+						mark (x, y, w, h);
+					t->solid = -1;
+					atext (t->pl + (MUL16 (y, t->wpl) + (x >> 4)) * 4,
+							m + MUL16 (sy, wpl), h, wpl, x & 15,
+							t->wpl * 8L, pen);
+					return;
+				}
+				/* clipped on the left or right: undo, take the sprite path */
+				x = ox; y = oy; w = ow; h = oh; sx = sy = 0;
+			}
+		}
+		memcpy (mbuf, m, MUL16 (wpl, h) * 2);
+		tmp.kind = CV_PLANAR;
+		tmp.w = w;
+		tmp.h = h;
+		tmp.wpl = wpl;
+		tmp.mask = mbuf;
+		tmp.pl = mbuf + MUL16 (wpl, h);
+		if (!clip_rect (t, &x, &y, &w, &h, &sx, &sy))
+			return;
+		blit (t, x, y, &tmp, sx, sy, w, h, 0, 0, NULL, 0);
+	}
 }
 
 void
@@ -2000,11 +2198,34 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	for (i = 1; i < TFB_GFX_NUMSCREENS; i++)
 		screens[i] = new_planar (320, 240, 0);
 	atari_set_default_palette ();
+	if (c2p_selftest ())
+		log_add (log_Warning, "c2p_row self-test FAILED");
 	{	/* STE BLiTTER: XBIOS Blitmode(-1) bit 1 = present */
 		long bm = xbios_blitmode (-1);
 		if ((bm & 2) && !atari_test_flag ("NOBLIT.TST"))
 		{
 			int bad = blt_selftest (400);
+			if (atari_test_flag ("BLTTIME.TST"))
+			{	/* blitter vs CPU timing for sprite sizes (200 Hz ticks) */
+				Canvas *a = new_planar (320, 64, 0), *sp = new_planar (64, 48, 1);
+				static const short sz[][2] = { {8,9}, {16,16}, {24,9}, {32,32}, {48,40} };
+				int k, n;
+				for (k = 0; k < 5; k++)
+				{
+					long t0, t1, t2;
+					t0 = *(volatile long *) 0x4baL;
+					for (n = 0; n < 500; n++)
+						blt_masked (a, 3 + (n & 7), 4, sp, 0, 0, sz[k][0], sz[k][1]);
+					t1 = *(volatile long *) 0x4baL;
+					atari_blitter = 0;
+					for (n = 0; n < 500; n++)
+						blit (a, 3 + (n & 7), 4, sp, 0, 0, sz[k][0], sz[k][1], 0, 0, NULL, 0);
+					atari_blitter = 1;
+					t2 = *(volatile long *) 0x4baL;
+					log_add (log_Info, "BLTTIME %dx%d: blitter %ld cpu %ld (x500, 5 ms ticks)",
+							sz[k][0], sz[k][1], t1 - t0, t2 - t1);
+				}
+			}
 			atari_blitter = bad == 0;
 			log_add (log_Info, "blitter: %s (self-test %d bad)",
 					atari_blitter ? "on" : "OFF", bad);

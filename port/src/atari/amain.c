@@ -78,3 +78,10 @@ atari_test_flag (const char *name)
 		}
 	return 1;
 }
+
+/* empty: a breakpoint target for tools/prof.sh (BPOFF=atari_prof_mark) */
+void __attribute__ ((noinline))
+atari_prof_mark (void)
+{
+	__asm__ volatile ("");
+}

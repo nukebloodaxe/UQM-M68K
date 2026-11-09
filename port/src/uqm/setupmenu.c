@@ -70,6 +70,14 @@ static void clear_control (WIDGET_CONTROLENTRY *widget);
 
 #define MENU_COUNT          8
 #define CHOICE_COUNT       24
+#ifdef __ATARI__
+/* one extra choice built in code (not in the setup string table):
+ * Battle speed, Smooth (every frame drawn) / Real Time (frames skipped) */
+#define ATARI_RT_CHOICE    CHOICE_COUNT
+#define CHOICE_SLOTS       (CHOICE_COUNT + 1)
+#else
+#define CHOICE_SLOTS       CHOICE_COUNT
+#endif
 #define SLIDER_COUNT        4
 #define BUTTON_COUNT       10
 #define LABEL_COUNT         4
@@ -78,7 +86,7 @@ static void clear_control (WIDGET_CONTROLENTRY *widget);
 
 /* The space for our widgets */
 static WIDGET_MENU_SCREEN menus[MENU_COUNT];
-static WIDGET_CHOICE choices[CHOICE_COUNT];
+static WIDGET_CHOICE choices[CHOICE_SLOTS];
 static WIDGET_SLIDER sliders[SLIDER_COUNT];
 static WIDGET_BUTTON buttons[BUTTON_COUNT];
 static WIDGET_LABEL labels[LABEL_COUNT];
@@ -89,10 +97,14 @@ static WIDGET_CONTROLENTRY controlentries[CONTROLENTRY_COUNT];
 
 typedef int (*HANDLER)(WIDGET *, int);
 
-static int choice_widths[CHOICE_COUNT] = {
+static int choice_widths[CHOICE_SLOTS] = {
 	3, 2, 3, 3, 2, 2, 2, 2, 2, 2, 
 	2, 2, 3, 2, 2, 3, 3, 2,	3, 3, 
-	3, 2, 2, 2 };
+	3, 2, 2, 2
+#ifdef __ATARI__
+	, 2
+#endif
+	};
 
 static HANDLER button_handlers[BUTTON_COUNT] = {
 	quit_main_menu, quit_sub_menu, do_graphics, do_engine,
@@ -141,6 +153,9 @@ static WIDGET *engine_widgets[] = {
 	(WIDGET *)(&choices[13]),
 	(WIDGET *)(&choices[11]),
 	(WIDGET *)(&choices[17]),
+#ifdef __ATARI__
+	(WIDGET *)(&choices[ATARI_RT_CHOICE]),
+#endif
 	(WIDGET *)(&buttons[1]),
 	NULL };
 
@@ -423,6 +438,9 @@ SetDefaults (void)
 	choices[21].selected = opts.musicremix;
 	choices[22].selected = opts.speech;
 	choices[23].selected = opts.keepaspect;
+#ifdef __ATARI__
+	choices[ATARI_RT_CHOICE].selected = opts.atari_realtime;
+#endif
 
 	sliders[0].value = opts.musicvol;
 	sliders[1].value = opts.sfxvol;
@@ -457,6 +475,9 @@ PropagateResults (void)
 	opts.musicremix = choices[21].selected;
 	opts.speech = choices[22].selected;
 	opts.keepaspect = choices[23].selected;
+#ifdef __ATARI__
+	opts.atari_realtime = choices[ATARI_RT_CHOICE].selected;
+#endif
 
 	opts.musicvol = sliders[0].value;
 	opts.sfxvol = sliders[1].value;
@@ -464,6 +485,11 @@ PropagateResults (void)
 	opts.gamma = sliders[3].value;
 	SetGlobalOptions (&opts);
 }
+
+#ifdef __ATARI__
+#include "atari/atari.h"
+static int menutime_log;
+#endif
 
 static BOOLEAN
 DoSetupMenu (SETUP_MENU_STATE *pInputState)
@@ -491,6 +517,16 @@ DoSetupMenu (SETUP_MENU_STATE *pInputState)
 		SetTransitionSource (NULL);
 	}
 	
+#ifdef __ATARI__
+	/* a full redraw costs ~0.1-0.5 s on an 8 MHz STE: only after a change */
+	static WIDGET *drawn_menu;
+	static int redraw = 1;
+	if (redraw || current != next || drawn_menu != next)
+	{
+		TimeCount t0 = GetTimeCounter ();
+		redraw = 0;
+		drawn_menu = next;
+#endif
 	BatchGraphics ();
 	(*next->draw)(next, 0, 0);
 
@@ -501,6 +537,24 @@ DoSetupMenu (SETUP_MENU_STATE *pInputState)
 	}
 
 	UnbatchGraphics ();
+#ifdef __ATARI__
+		atari_prof_mark ();
+		if (atari_test_flag ("MENUTIME.TST") || menutime_log)
+		{
+			menutime_log = 1;
+			log_add (log_Info, "setup menu redraw: %ld ticks",
+					(long) (GetTimeCounter () - t0));
+		}
+	}
+	if (PulsedInputState.menu[KEY_MENU_UP]
+			|| PulsedInputState.menu[KEY_MENU_DOWN]
+			|| PulsedInputState.menu[KEY_MENU_LEFT]
+			|| PulsedInputState.menu[KEY_MENU_RIGHT]
+			|| PulsedInputState.menu[KEY_MENU_SELECT]
+			|| PulsedInputState.menu[KEY_MENU_CANCEL]
+			|| PulsedInputState.menu[KEY_MENU_DELETE])
+		redraw = 1;
+#endif
 
 	if (PulsedInputState.menu[KEY_MENU_UP])
 	{
@@ -910,6 +964,34 @@ init_widgets (void)
 		}
 	}
 
+#ifdef __ATARI__
+	{
+		static CHOICE_OPTION rt_opts[2] = {
+			{ "Smooth", { "Every battle frame is drawn.",
+					"Below 24 fps the battle runs",
+					"in slow motion." } },
+			{ "Real Time", { "The battle keeps its true speed;",
+					"frames are skipped when the",
+					"STE falls behind." } },
+		};
+		WIDGET_CHOICE *c = &choices[ATARI_RT_CHOICE];
+		c->tag = WIDGET_TYPE_CHOICE;
+		c->parent = NULL;
+		c->handleEvent = Widget_HandleEventChoice;
+		c->receiveFocus = Widget_ReceiveFocusChoice;
+		c->draw = Widget_DrawChoice;
+		c->height = Widget_HeightChoice;
+		c->width = Widget_WidthFullScreen;
+		c->category = "Battle Speed";
+		c->numopts = 2;
+		c->options = rt_opts;
+		c->selected = 0;
+		c->highlighted = 0;
+		c->maxcolumns = choice_widths[ATARI_RT_CHOICE];
+		c->onChange = NULL;
+	}
+#endif
+
 	/* The first choice is resolution, and is handled specially */
 	choices[0].numopts = number_res_options ();
 
@@ -1284,6 +1366,12 @@ GetGlobalOptions (GLOBALOPTS *opts)
 	opts->musicremix = optRemixMusic ? OPTVAL_ENABLED : OPTVAL_DISABLED;
 	opts->speech = optSpeech ? OPTVAL_ENABLED : OPTVAL_DISABLED;
 	opts->keepaspect = optKeepAspectRatio ? OPTVAL_ENABLED : OPTVAL_DISABLED;
+#ifdef __ATARI__
+	{
+		extern int atari_realtime;
+		opts->atari_realtime = atari_realtime ? 1 : 0;
+	}
+#endif
 	switch (snddriver) {
 	case audio_DRIVER_OPENAL:
 		opts->adriver = OPTVAL_OPENAL;
@@ -1558,6 +1646,13 @@ SetGlobalOptions (GLOBALOPTS *opts)
 	res_PutBoolean ("config.positionalsfx", opts->stereo == OPTVAL_ENABLED); 
 	res_PutBoolean ("config.pulseshield", opts->shield == OPTVAL_3DO);
 	res_PutBoolean ("config.keepaspectratio", opts->keepaspect == OPTVAL_ENABLED);
+#ifdef __ATARI__
+	{
+		extern int atari_realtime;
+		atari_realtime = opts->atari_realtime != 0;
+		res_PutBoolean ("config.atari_realtime", atari_realtime);
+	}
+#endif
 	res_PutInteger ("config.gamma", (int) (optGamma * GAMMA_SCALE + 0.5));
 	res_PutInteger ("config.player1control", opts->player1);
 	res_PutInteger ("config.player2control", opts->player2);

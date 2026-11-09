@@ -86,6 +86,9 @@ typedef struct globalopts_struct {
 	CONTROL_TEMPLATE player1, player2;
 	int speechvol, musicvol, sfxvol;
 	int gamma;
+#ifdef __ATARI__
+	int atari_realtime;	/* 0 Smooth, 1 Real Time (battle speed) */
+#endif
 } GLOBALOPTS;
 
 void SetupMenu (void);

@@ -45,12 +45,14 @@ enum {
 	SC_LBRACK = 0x1a, SC_RBRACK = 0x1b,
 };
 
-#define K(sc) (kbd_state[sc] != 0)
-#define JU(j) (joy_state[j] & 1)
-#define JD(j) (joy_state[j] & 2)
-#define JL(j) (joy_state[j] & 4)
-#define JR(j) (joy_state[j] & 8)
-#define JF(j) (joy_state[j] & 0x80)
+/* down now, or pressed (and maybe released) since the last poll */
+extern volatile unsigned char kbd_latch[128], joy_latch[2];
+#define K(sc) ((kbd_state[sc] | kbd_latch[sc]) != 0)
+#define JU(j) ((joy_state[j] | joy_latch[j]) & 1)
+#define JD(j) ((joy_state[j] | joy_latch[j]) & 2)
+#define JL(j) ((joy_state[j] | joy_latch[j]) & 4)
+#define JR(j) ((joy_state[j] | joy_latch[j]) & 8)
+#define JF(j) ((joy_state[j] | joy_latch[j]) & 0x80)
 
 static void
 set_ctl (volatile int *t, int down)
@@ -216,6 +218,21 @@ TFB_ProcessEvents (void)
 	/* Control+Alt+Undo: emergency quit */
 	if (K (SC_CTRL) && K (SC_ALT) && K (SC_UNDO))
 		QuitPosted = 1;
+	{	/* taps were seen (STARTBIT keeps them for this frame): drop the
+		 * latches and look again next time, as the key may be up now */
+		long *l = (long *) kbd_latch, any = joy_latch[0] | joy_latch[1];
+		for (i = 0; i < 32; i++)
+			if (l[i])
+			{
+				any = 1;
+				l[i] = 0;
+			}
+		if (any)
+		{
+			joy_latch[0] = joy_latch[1] = 0;
+			seen = -1;
+		}
+	}
 }
 
 void

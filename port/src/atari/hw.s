@@ -19,7 +19,7 @@
 
 	xdef	hw_init,hw_exit,hw_set_screen,hw_border,hw_ticks,hw_flip,hw_flip_addr,hw_shown
 	xdef	hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
-	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state
+	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state,kbd_latch,joy_latch
 	xdef	hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last
 
 PAL	equ	$ffff8240
@@ -266,6 +266,8 @@ acia:
 	tst.b	d0
 	bmi.s	.brk
 	move.b	#1,(a0,d1.w)
+	lea	kbd_latch,a0		; pressed since the last poll (taps)
+	move.b	#1,(a0,d1.w)
 	; FIFO
 	move.w	kbd_head,d1
 	lea	kbd_fifo,a0
@@ -313,10 +315,12 @@ acia:
 	cmp.b	#$fe,d1
 	bne.s	.j1
 	move.b	d0,joy_state		; joystick 0
+	or.b	d0,joy_latch
 	bra	.again
 .j1:	cmp.b	#$ff,d1
 	bne	.again
 	move.b	d0,joy_state+1		; joystick 1
+	or.b	d0,joy_latch+1
 	bra	.again
 .done:
 	movem.l	(sp)+,d0-d1/a0
@@ -345,6 +349,8 @@ border_target:	ds.l	1
 pkt_left:	ds.b	1
 pkt_type:	ds.b	1
 kbd_state:	ds.b	128
+kbd_latch:	ds.b	128
+joy_latch:	ds.b	2
 kbd_fifo:	ds.b	64
 	even
 kbd_head:	ds.w	1

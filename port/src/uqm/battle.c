@@ -261,7 +261,7 @@ FreeBattleSong (void)
 #ifdef __ATARI__
 int atari_bench;
 int atari_fpslog;
-int atari_realtime;	/* RTIME.TST: fixed game speed, frames skipped */
+int atari_realtime;	/* setup menu "Battle Speed" (config.atari_realtime) */
 int atari_norender;	/* read by RedrawQueue */
 static TimeCount rt_sched;
 static long rt_drawn;	/* frames actually drawn */
@@ -545,7 +545,7 @@ Battle (BattleFrameCallback *callback)
 		if (atari_test_flag ("FPSLOG.TST"))
 			atari_fpslog = 1;
 		if (atari_test_flag ("RTIME.TST"))
-			atari_realtime = 1;
+			atari_realtime = 1;	/* test hook; normally the setup menu */
 		rt_sched = 0;
 		if (atari_test_flag ("NOSWEPT.TST"))
 			atari_noswept = 1;
