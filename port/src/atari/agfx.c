@@ -1125,6 +1125,94 @@ out:
 		TFB_ReturnColorMap (cmap);
 }
 
+/* atari_stamp for DrawBatch in the arena phase (DRAW_REPLACE, unscaled,
+ * dirty rectangles on): the same clip, cache check, marking and blit,
+ * without the general-purpose layers. Returns 0 if it cannot be used. */
+extern TFB_ColorMap *atari_peek_colormap (int index);
+
+int
+atari_stamp_fast (TFB_Image *img, int x, int y, const RECT *clip)
+{
+	Canvas *src = img->NormalImg, *p;
+	TFB_ColorMap *cmap = NULL;
+	int sx = 0, sy = 0, w, h, x0 = 0, y0 = 0, x1 = 320, y1 = 240;
+	if (!arena_rec || mainc->mask)
+		return 0;
+	if (src->kind == CV_IDX && img->colormap_index != -1)
+	{
+		cmap = atari_peek_colormap (img->colormap_index);
+		if (!cmap)
+			return 0;
+	}
+	atari_stat_img++;
+	x -= img->NormalHs.x;
+	y -= img->NormalHs.y;
+	w = src->w;
+	h = src->h;
+	if (clip && clip->extent.width)
+	{
+		if (clip->corner.x > 0) x0 = clip->corner.x;
+		if (clip->corner.y > 0) y0 = clip->corner.y;
+		if (clip->corner.x + clip->extent.width < 320)
+			x1 = clip->corner.x + clip->extent.width;
+		if (clip->corner.y + clip->extent.height < 240)
+			y1 = clip->corner.y + clip->extent.height;
+	}
+	if (x < x0) { sx = x0 - x; w -= sx; x = x0; }
+	if (y < y0) { sy = y0 - y; h -= sy; y = y0; }
+	if (x + w > x1) w = x1 - x;
+	if (y + h > y1) h = y1 - y;
+	if (w <= 0 || h <= 0)
+		return 1;
+	if (src->kind == CV_PLANAR)
+		p = src;
+	else
+	{
+		p = src->cache;
+		if (!p || src->cache_pal != atari_pal_version
+				|| src->cache_cmap != (cmap ? cmap->version : -1)
+				|| (cmap && src->cache_cmapidx != cmap->index))
+			p = planar_of (src, cmap);
+		if (!p)
+			return 1;
+	}
+	{	/* mark (arena): a group-aligned rectangle */
+		int g0 = x >> 4, ng = ((x + w - 1) >> 4) - g0 + 1;
+		if (drect_n[back] < RECT_MAX)
+		{
+			struct drect *d = &drects[back][drect_n[back]++];
+			d->g0 = g0;
+			d->ng = ng;
+			d->y = y;
+			d->h = h;
+		}
+		else
+		{
+			unsigned long m = group_mask (x, w), *r = mark_rows + y;
+			int k = h;
+			if (y < dirty_lo[back]) dirty_lo[back] = y;
+			if (y + h > dirty_hi[back]) dirty_hi[back] = y + h;
+			while (k--)
+				*r++ |= m;
+		}
+		mainc->solid = -1;
+		if (atari_blitter && MUL16 (ng, h) >= 3)
+			blt_masked (mainc, x, y, p, sx, sy, w, h);
+		else
+		{
+			long sbit0 = ((long) g0 << 4) - x + sx;
+			int sg0 = (int) (sbit0 >> 4), sh = (int) (sbit0 & 15);
+			ablit_mask (mainc->pl + (MUL16 (y, mainc->wpl) + g0) * 4,
+					p->pl + (MUL16 (sy, p->wpl) + sg0) * 4,
+					(p->mask && !p->mask_full) ? p->mask + MUL16 (sy, p->wpl) + sg0 : NULL,
+					h, ng, sh, mainc->wpl * 8L, p->wpl * 8L,
+					p->wpl * 2L, 0xffff >> (x & 15),
+					(0xffff << (15 - ((x + w - 1) & 15))) & 0xffff);
+		}
+	}
+	return 1;
+}
+
 void
 TFB_DrawCanvas_FilledImage (TFB_Image *img, int x, int y, int scale,
 		int scaleMode, Color color, DrawMode mode, TFB_Canvas target)

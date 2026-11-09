@@ -34,6 +34,7 @@ _Static_assert (POINT_PRIM == 0 && sizeof (GRAPHICS_PRIM) == 1, "POINT_PRIM");
  * (process.c): the same test DrawBatch would make, one frame earlier.
  * CULLCHK.TST re-tests them in DrawBatch and warns if one was visible. */
 static int cull_chk = -1;
+static int atari_nofaststamp;		/* NOFSTAMP.TST: always TFB_Prim_Stamp */
 static unsigned short culled[64];
 static int nculled;
 static int nlate; static unsigned short late[16];
@@ -53,6 +54,8 @@ extern void astars_plot (const short *xy, long n, unsigned short *screen,
 static int star_chk = -1;		/* STARCHK.TST: compare with a full walk */
 
 struct star_hit { unsigned short prim; short px, py; };
+_Static_assert (sizeof (struct star_hit) == 6, "star_hit (astars_run)");
+_Static_assert (sizeof (struct atari_star) == 8, "atari_star (astars_run)");
 
 static int
 star_slow (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
@@ -79,15 +82,22 @@ star_slow (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
 	return n;
 }
 
+struct star_prm { long dx, dy; short offx, xmask, offy, h, r, ylo, yhi; };
+_Static_assert (offsetof (struct star_prm, yhi) == 20, "star_prm (astars_run)");
+extern long astars_run (const struct atari_star *s,
+		const struct atari_star *end, long b, const struct star_prm *p,
+		struct star_hit *out);
+
 static int
 star_fast (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
 		long yhi, struct star_hit *out)
 {
 	long W = (long) L->xmask + 1, vlo, vhi, ulo, uhi, run[4];
 	int r = L->r, k, nrun, n = 0;
+	struct star_prm prm;
 	/* exact only while the projection cannot wrap 16 bits */
 	if (((0 - L->dx) >> r) < -16000 || ((W - 1 - L->dx) >> r) > 16000
-			|| xlo < -16000 || xhi > 16000)
+			|| xlo < -16000 || xhi > 16000 || ylo < -16000 || yhi > 16000)
 		return star_slow (L, xlo, xhi, ylo, yhi, out);
 	vlo = L->dx + (xlo << r);
 	vhi = L->dx + (xhi << r);
@@ -115,6 +125,15 @@ star_fast (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
 		run[3] = uhi - W;
 		nrun = 2;
 	}
+	prm.dx = L->dx;
+	prm.dy = L->dy;
+	prm.offx = L->offx;
+	prm.xmask = L->xmask;
+	prm.offy = L->offy;
+	prm.h = L->h;
+	prm.r = r;
+	prm.ylo = (short) ylo;
+	prm.yhi = (short) yhi;
 	for (k = 0; k < nrun; k++)
 	{
 		const struct atari_star *s = L->s;
@@ -128,24 +147,29 @@ star_fast (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
 			else
 				hi = m;
 		}
-		for (s += lo; lo < L->n && s->u < b; lo++, s++)
-		{
-			unsigned short vy = (unsigned short) (s->y + L->offy);
-			short py;
-			if (vy >= (unsigned short) L->h)
-				vy -= L->h;
-			py = (short) (((long) (short) vy - L->dy) >> r);
-			if (py >= ylo && py < yhi)
-			{
-				out[n].prim = s->prim;
-				out[n].px = (short) ((((s->u + L->offx) & L->xmask)
-						- L->dx) >> r);
-				out[n].py = py;
-				n++;
-			}
-		}
+		n += astars_run (s + lo, s + L->n, b, &prm, out + n);
 	}
 	return n;
+}
+
+/* TFB_Prim_Stamp for DrawBatch's arena fast path (screen, unscaled,
+ * already culled against the window) */
+extern int atari_stamp_fast (TFB_Image *img, int x, int y, const RECT *clip);
+
+static inline void
+prim_stamp (STAMP *stmp, DrawMode mode, POINT origin)
+{
+	FRAME f = stmp->frame;
+	TFB_Image *img = f ? f->image : NULL;
+	if (img && !atari_nofaststamp)
+	{
+		img->NormalHs = f->HotSpot;
+		if (atari_stamp_fast (img, stmp->origin.x + origin.x,
+				stmp->origin.y + origin.y,
+				_pCurContext ? &_pCurContext->ClipRect : NULL))
+			return;
+	}
+	TFB_Prim_Stamp (stmp, mode, origin);
 }
 
 static void	/* descending: the display list runs from the last star */
@@ -253,7 +277,7 @@ atari_stars_draw (PRIMITIVE *base, POINT origin, DrawMode mode)
 				PRIMITIVE *q = &base[hit[i].prim];
 				q->Object.Stamp.origin.x = hit[i].px;
 				q->Object.Stamp.origin.y = hit[i].py;
-				TFB_Prim_Stamp (&q->Object.Stamp, mode, origin);
+				prim_stamp (&q->Object.Stamp, mode, origin);
 			}
 		}
 	}
@@ -384,7 +408,10 @@ DrawBatch (PRIMITIVE *lpBasePrim, PRIM_LINKS PrimLinks,
 		int noscale = GetGraphicScale () == 0
 				|| GetGraphicScale () == GSCALE_IDENTITY;
 		if (cull_chk < 0)
+		{
 			cull_chk = atari_test_flag ("CULLCHK.TST");
+			atari_nofaststamp = atari_test_flag ("NOFSTAMP.TST");
+		}
 		if (atari_cull.arm)
 		{	/* the arena window, for the next frame's display list */
 			atari_cull.arm = 0;
@@ -543,6 +570,11 @@ atari_again:
 							}
 						}
 					}
+#endif
+#ifdef __ATARI__
+					if (fastpt && noscale)
+						prim_stamp (&lpWorkPrim->Object.Stamp, mode, origin);
+					else
 #endif
 					TFB_Prim_Stamp (&lpWorkPrim->Object.Stamp, mode, origin);
 					break;

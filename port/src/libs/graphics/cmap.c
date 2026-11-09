@@ -238,6 +238,17 @@ TFB_ReturnColorMap (TFB_ColorMap *map)
 	UnlockMutex (maplock);
 }
 
+#ifdef __ATARI__
+/* the map itself, without taking a reference (single-threaded: a draw
+ * that would take and return one leaves the count unchanged) */
+TFB_ColorMap *
+atari_peek_colormap (int index)
+{
+	TFB_ColorMap *map = colormaps[index];
+	return (map && map->refcount > 0) ? map : NULL;
+}
+#endif
+
 TFB_ColorMap *
 TFB_GetColorMap (int index)
 {

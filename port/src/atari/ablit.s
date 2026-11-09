@@ -655,6 +655,64 @@ PLOT	macro
 .c14:	PLOT	14
 .c15:	PLOT	15
 
+;-------------------------------------------------------------------------
+; long astars_run(const atari_star *s, const atari_star *end, long b,
+;                 const star_prm *p, star_hit *out)
+; Walks sorted stars from s while s < end and s->u < b (unsigned); for
+; each, py = (short) ((wrap (y + offy) - dy) >> r); if ylo <= py < yhi
+; writes {prim, px, py} with px = (short) ((((u + offx) & xmask) - dx) >> r).
+; Returns the number written. star_prm: +0 dx.l +4 dy.l +8 offx.w
+; +10 xmask.w +12 offy.w +14 h.w +16 r.w +18 ylo.w +20 yhi.w
+	xdef	astars_run
+	section	.text,code
+astars_run:
+	movem.l	d2-d7/a2-a6,-(sp)
+	movem.l	48(sp),a0-a1		; s, end
+	move.l	56(sp),d7		; b
+	move.l	60(sp),a6		; prm
+	move.l	64(sp),a3		; out
+	move.l	a3,a5
+	move.l	4(a6),a2		; dy
+	move.l	(a6),a4			; dx
+	move.w	12(a6),d2		; offy
+	move.w	14(a6),d3		; h
+	move.w	16(a6),d4		; r
+	move.w	18(a6),d5		; ylo
+	move.w	20(a6),d6		; yhi
+.rl:	cmp.l	a1,a0
+	bhs.s	.rdone
+	move.w	(a0),d0			; u
+	cmp.w	d7,d0
+	bhs.s	.rdone
+	move.w	2(a0),d1		; y
+	add.w	d2,d1
+	cmp.w	d3,d1
+	blo.s	.ry
+	sub.w	d3,d1
+.ry:	ext.l	d1
+	sub.l	a2,d1
+	asr.l	d4,d1
+	cmp.w	d5,d1
+	blt.s	.rn
+	cmp.w	d6,d1
+	bge.s	.rn
+	move.w	4(a0),(a3)+		; prim
+	add.w	8(a6),d0
+	and.w	10(a6),d0
+	ext.l	d0
+	sub.l	a4,d0
+	asr.l	d4,d0
+	move.w	d0,(a3)+		; px
+	move.w	d1,(a3)+		; py
+.rn:	addq.l	#8,a0
+	bra.s	.rl
+.rdone:	move.l	a3,d0
+	sub.l	a5,d0
+	divu	#6,d0
+	ext.l	d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
 ; void aerase_list(void **list, long n, long p01, long p23)
 ; fill the 16-pixel groups at the listed addresses with the patterns
 	section	.text,code
