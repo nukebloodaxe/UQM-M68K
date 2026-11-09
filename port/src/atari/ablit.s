@@ -1151,3 +1151,75 @@ c2p_row:
 	dbf	d1,.cg
 .cout:	movem.l	(sp)+,d2-d4/a2-a4
 	rts
+
+; COUNT square_root(DWORD v): floor(sqrt(v)), bit by bit (same results as
+; UQM's libs/math/sqrt.c, checked at start-up against it).
+	section	.text,code
+	xdef	square_root
+square_root:
+	move.l	4(sp),d0
+	move.l	d2,a0
+	moveq	#0,d1			; root
+	move.l	#$40000000,d2		; bit
+.sq0:	cmp.l	d0,d2
+	bls.s	.sq1
+	lsr.l	#2,d2
+	bne.s	.sq0
+	bra.s	.sqd
+.sq1:	move.l	d1,a1
+	add.l	d2,a1			; root + bit
+	cmp.l	a1,d0
+	blo.s	.sqn
+	sub.l	a1,d0
+	lsr.l	#1,d1
+	add.l	d2,d1
+	lsr.l	#2,d2
+	bne.s	.sq1
+	bra.s	.sqd
+.sqn:	lsr.l	#1,d1
+	lsr.l	#2,d2
+	bne.s	.sq1
+.sqd:	move.l	d1,d0
+	move.l	a0,d2
+	rts
+
+; void star_project(POINT *ppt, PRIMITIVE *pprim, long n, long wrap,
+;                   long dx, long dy, long reduction)
+; MoveGalaxy's per-star loop (stepped zoom): x = WRAP_VAL(x, wrap) (x is
+; kept, as COUNT -> COORD), prim x/y = (x - dx) >> r, (y - dy) >> r with
+; int arithmetic. PRIMITIVE is 24 bytes, Point at +10/+12.
+	section	.text,code
+	xdef	star_project
+star_project:
+	movem.l	d2-d7,-(sp)
+	move.l	28(sp),a0
+	move.l	32(sp),a1
+	move.l	36(sp),d7
+	move.l	40(sp),d6		; wrap (8192 .. 32768)
+	move.l	44(sp),d4		; dx
+	move.l	48(sp),d3		; dy
+	move.l	52(sp),d5		; reduction
+	subq.w	#1,d7
+	bmi.s	.spo
+.spl:	move.w	(a0),d0
+	bpl.s	.spp
+	add.w	d6,d0			; x < 0: x + wrap
+	bra.s	.sps
+.spp:	cmp.w	d6,d0			; unsigned: wrap may be $8000
+	blo.s	.sps
+	sub.w	d6,d0
+.sps:	move.w	d0,(a0)+
+	ext.l	d0
+	sub.l	d4,d0
+	asr.l	d5,d0
+	move.w	d0,10(a1)
+	move.w	(a0)+,d0
+	ext.l	d0
+	sub.l	d3,d0
+	asr.l	d5,d0
+	move.w	d0,12(a1)
+	lea	24(a1),a1
+	dbf	d7,.spl
+.spo:	movem.l	(sp)+,d2-d7
+	rts
+

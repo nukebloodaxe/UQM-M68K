@@ -2200,6 +2200,20 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_set_default_palette ();
 	if (c2p_selftest ())
 		log_add (log_Warning, "c2p_row self-test FAILED");
+	{	/* asm square_root against UQM's C one */
+		extern COUNT square_root (DWORD), square_root_c (DWORD);
+		unsigned long v = 1, bad = 0;
+		int k;
+		for (k = 0; k < 3000; k++)
+		{
+			unsigned long w = (k & 1) ? v : (unsigned long) k * k - (k & 2 ? 1 : 0);
+			if (square_root (w) != square_root_c (w))
+				bad++;
+			v = v * 1103515245UL + 12345UL;
+		}
+		if (bad || square_root (0xffffffffUL) != square_root_c (0xffffffffUL))
+			log_add (log_Warning, "square_root self-test FAILED (%lu)", bad);
+	}
 	{	/* STE BLiTTER: XBIOS Blitmode(-1) bit 1 = present */
 		long bm = xbios_blitmode (-1);
 		if ((bm & 2) && !atari_test_flag ("NOBLIT.TST"))

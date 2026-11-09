@@ -263,6 +263,7 @@ int atari_bench;
 int atari_fpslog;
 int atari_realtime;	/* setup menu "Battle Speed" (config.atari_realtime) */
 int atari_norender;	/* read by RedrawQueue */
+static int atari_logiconly;
 static TimeCount rt_sched;
 static long rt_drawn;	/* frames actually drawn */
 unsigned long atari_bench_seed = 0x5eed1234;
@@ -429,6 +430,8 @@ DoBattle (BATTLE_STATE *bs)
 				&& skipped < 2 && !bs->first_time;
 		skipped = atari_norender ? skipped + 1 : 0;
 	}
+	if (atari_logiconly && !bs->first_time)
+		atari_norender = 1;	/* LOGIC.TST: measure game logic alone */
 	if (!atari_norender)
 		rt_drawn++;
 #endif
@@ -456,6 +459,8 @@ DoBattle (BATTLE_STATE *bs)
 		TaskSwitch ();
 	}
 #ifdef __ATARI__
+	else if (atari_bench)
+		TaskSwitch ();	/* benchmark: no frame pacing, raw throughput */
 	else if (atari_realtime)
 	{
 		rt_sched += BATTLE_FRAME_RATE;
@@ -544,6 +549,8 @@ Battle (BattleFrameCallback *callback)
 		extern int atari_noswept;
 		if (atari_test_flag ("FPSLOG.TST"))
 			atari_fpslog = 1;
+		if (atari_test_flag ("LOGIC.TST"))
+			atari_logiconly = 1;
 		if (atari_test_flag ("RTIME.TST"))
 			atari_realtime = 1;	/* test hook; normally the setup menu */
 		rt_sched = 0;
@@ -558,6 +565,8 @@ Battle (BattleFrameCallback *callback)
 			if (atari_test_flag ("SEED3.TST"))
 				atari_bench_seed = 0x0badcafe;
 			TFB_SeedRandom (atari_bench_seed);
+			if (atari_test_flag ("HUM1.TST"))
+				PlayerControl[0] = HUMAN_CONTROL | STANDARD_RATING;
 			if (atari_test_flag ("CYB2.TST"))
 			{	/* both sides: awesome cyborgs (busier battles) */
 				PlayerControl[0] = CYBORG_CONTROL | AWESOME_RATING;

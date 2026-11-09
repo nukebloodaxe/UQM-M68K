@@ -241,6 +241,21 @@ UpdateInputState (void)
 	if (ExitRequested)
 		ConfirmExit ();
 
+#ifdef __ATARI__
+	{	/* nothing from the IKBD and every control up for two frames:
+		 * this frame's states would come out exactly the same */
+		extern int atari_input_quiet (void);
+		static int quiet_frames;
+		if (atari_input_quiet ())
+		{
+			if (quiet_frames >= 2)
+				goto checks;
+			quiet_frames++;
+		}
+		else
+			quiet_frames = 0;
+	}
+#endif
 	CurrentInputState = ImmediateInputState;
 	OldInputState = CachedInputState;
 	CachedInputState = ImmediateInputState;
@@ -253,6 +268,24 @@ UpdateInputState (void)
 	else
 	{
 		int i, j;
+#ifdef __ATARI__
+		/* A control that is up now and was up before is simply not
+		 * pulsed; its repeat timer and delay are reset by the else
+		 * branch of _check_for_pulse on the next press anyway. The five
+		 * states share one layout: walk them as flat arrays. */
+		int *c = (int *) &CachedInputState, *o = (int *) &OldInputState;
+		int *pu = (int *) &PulsedInputState;
+		DWORD *rd = (DWORD *) &RepeatDelays, *tm = (DWORD *) &Times;
+		(void) j;
+		for (i = sizeof (CONTROLLER_INPUT_STATE) / sizeof (int); i > 0;
+				i--, c++, o++, pu++, rd++, tm++)
+		{
+			if (!(*c | *o))
+				*pu = 0;
+			else
+				_check_for_pulse (pu, c, o, rd, &NewTime, tm);
+		}
+#else
 		for (i = 0; i < NUM_TEMPLATES; i++)
 		{
 			for (j = 0; j < NUM_KEYS; j++)
@@ -268,8 +301,12 @@ UpdateInputState (void)
 					&CachedInputState.menu[i], &OldInputState.menu[i],
 					&RepeatDelays.menu[i], &NewTime, &Times.menu[i]);
 		}
+#endif
 	}
 
+#ifdef __ATARI__
+checks:
+#endif
 	if (CurrentInputState.menu[KEY_PAUSE])
 		GamePaused = TRUE;
 

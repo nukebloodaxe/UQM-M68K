@@ -39,6 +39,21 @@ GetNextVelocityComponents (VELOCITY_DESC *velocityptr, SIZE *pdx, SIZE *pdy,
 {
 	COUNT e;
 
+#ifdef __ATARI__
+	if (num_frames == 1)
+	{	/* the usual case, without the 6 muls.w: fract and error are both
+		 * VELOCITY_REMAINDERs (< 32), so e >> VELOCITY_SHIFT is 0 or 1 */
+		e = (COUNT)velocityptr->error.width + (COUNT)velocityptr->fract.width;
+		*pdx = velocityptr->vector.width + ((e >> VELOCITY_SHIFT)
+				? (SIZE)(SBYTE)LOBYTE (velocityptr->incr.width) : 0);
+		velocityptr->error.width = VELOCITY_REMAINDER (e);
+		e = (COUNT)velocityptr->error.height + (COUNT)velocityptr->fract.height;
+		*pdy = velocityptr->vector.height + ((e >> VELOCITY_SHIFT)
+				? (SIZE)(SBYTE)LOBYTE (velocityptr->incr.height) : 0);
+		velocityptr->error.height = VELOCITY_REMAINDER (e);
+		return;
+	}
+#endif
 	e = (COUNT)((COUNT)velocityptr->error.width +
 			((COUNT)velocityptr->fract.width * num_frames));
 	*pdx = (velocityptr->vector.width * num_frames)

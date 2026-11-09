@@ -196,6 +196,9 @@ poll_chars (void)
 	}
 }
 
+static long proc_seen = -2, proc_gen;	/* see atari_input_quiet */
+static int vec_zero;
+
 void
 TFB_ProcessEvents (void)
 {
@@ -218,6 +221,20 @@ TFB_ProcessEvents (void)
 	/* Control+Alt+Undo: emergency quit */
 	if (K (SC_CTRL) && K (SC_ALT) && K (SC_UNDO))
 		QuitPosted = 1;
+	{	/* for atari_input_quiet */
+		int z = 1;
+		if (menu_vec)
+			for (i = 0; i < num_menu; i++)
+				if (menu_vec[i])
+					z = 0;
+		if (flight_vec)
+			for (i = 0; i < num_templ * num_flight; i++)
+				if (flight_vec[i])
+					z = 0;
+		vec_zero = z;
+		proc_gen++;
+		proc_seen = seen;
+	}
 	{	/* taps were seen (STARTBIT keeps them for this frame): drop the
 		 * latches and look again next time, as the key may be up now */
 		long *l = (long *) kbd_latch, any = joy_latch[0] | joy_latch[1];
@@ -231,8 +248,27 @@ TFB_ProcessEvents (void)
 		{
 			joy_latch[0] = joy_latch[1] = 0;
 			seen = -1;
+			proc_seen = -2;	/* look again before calling it quiet */
 		}
 	}
+}
+
+/* TRUE when TFB_ProcessEvents has handled everything the IKBD sent, did
+ * not change anything since the previous call, and all controls are up
+ * (UpdateInputState then skips its work) */
+int
+atari_input_quiet (void)
+{
+	extern volatile long hw_input_seq;
+	static long last_gen = -1;
+	if (hw_input_seq != proc_seen)
+		return 0;		/* input not processed yet */
+	if (proc_gen != last_gen)
+	{
+		last_gen = proc_gen;
+		return 0;		/* something was processed: a normal frame */
+	}
+	return vec_zero;
 }
 
 void

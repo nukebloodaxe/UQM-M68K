@@ -29,6 +29,9 @@
 #include "libs/graphics/gfx_common.h"
 #include "libs/mathlib.h"
 #include "libs/log.h"
+#ifdef __ATARI__
+#include "atari/atari.h"
+#endif
 
 extern COUNT zoom_out;
 extern PRIM_LINKS DisplayLinks;
@@ -43,6 +46,7 @@ extern PRIM_LINKS DisplayLinks;
 
 POINT SpaceOrg;
 static POINT log_star_array[NUM_STARS];
+
 
 #define NUM_STAR_PLANES 3
 
@@ -436,6 +440,41 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 					&pprim->Object.Point, ppt, dx, dy, reduction));
 				++iss, wrap_around <<= 1, dx <<= 1, dy <<= 1)
 		{
+#ifdef __ATARI__
+			if (optMeleeScale == TFB_SCALE_STEP)
+			{	/* the same loop in assembler (atari/ablit.s) */
+				extern void star_project (POINT *, PRIMITIVE *, long, long,
+						long, long, long);
+				static int chk = -1;
+				POINT cpt[SML_STAR_COUNT], cpr[SML_STAR_COUNT];
+				if (chk < 0)
+					chk = atari_test_flag ("CHKPT.TST");
+				if (chk)
+				{	/* reference: the C loop on copies */
+					for (i = 0; i < star_counts[iss]; i++)
+					{
+						cpt[i] = ppt[i];
+						cpt[i].x = WRAP_VAL (cpt[i].x, wrap_around);
+						cpr[i].x = (cpt[i].x - dx) >> reduction;
+						cpr[i].y = (cpt[i].y - dy) >> reduction;
+					}
+				}
+				star_project (ppt, pprim, star_counts[iss], wrap_around,
+						dx, dy, reduction);
+				if (chk)
+					for (i = 0; i < star_counts[iss]; i++)
+						if (cpt[i].x != ppt[i].x
+								|| cpr[i].x != pprim[i].Object.Point.x
+								|| cpr[i].y != pprim[i].Object.Point.y)
+						{
+							log_add (log_Warning, "star_project mismatch %d", i);
+							break;
+						}
+				pprim += star_counts[iss];
+				ppt += star_counts[iss];
+			}
+			else
+#endif
 			for (i = star_counts[iss]; i > 0; --i, ++pprim, ++ppt)
 			{
 				// ppt->x &= (LOG_SPACE_WIDTH - 1);

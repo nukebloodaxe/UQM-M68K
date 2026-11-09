@@ -18,6 +18,10 @@
 
 #include "mthintrn.h"
 
+#ifdef __ATARI__
+/* the 68000 version is in atari/ablit.s; this one checks it at start-up */
+#define square_root square_root_c
+#endif
 COUNT
 square_root (DWORD value)
 {
