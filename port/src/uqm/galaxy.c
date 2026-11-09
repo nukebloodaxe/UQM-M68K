@@ -506,6 +506,23 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 		}
 
 		ppt = log_star_array;
+#ifdef __ATARI__
+		{	/* Real Time mode, frame not drawn: no need to place the stars;
+			 * the next drawn frame places all of them */
+			extern int atari_norender;
+			static BOOLEAN stars_unplaced;
+			if (stars_lazy && atari_norender)
+			{
+				stars_unplaced = TRUE;
+				goto stars_done;
+			}
+			if (stars_unplaced)
+			{
+				stars_unplaced = FALSE;
+				view_state = VIEW_CHANGE;	/* (the loop below only) */
+			}
+		}
+#endif
 		for (iss = 0, pprim = DisplayArray, wrap_around = LOG_SPACE_WIDTH;
 				iss < 3 && 
 				(view_state == VIEW_CHANGE || CmpMovePoints (
@@ -586,5 +603,8 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 		}
 	}
 
+#ifdef __ATARI__
+stars_done:
+#endif
 	DisplayLinks = MakeLinks (NUM_STARS - 1, 0);
 }
