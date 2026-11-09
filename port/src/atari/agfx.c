@@ -547,59 +547,69 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 			c->cache_pens = malloc (256);
 		if (c->cache_pens)
 			memcpy (c->cache_pens, pens, 256);
-		{	/* lookup tables for c2p_row (ablit.s), rebuilt only when the
-			 * pens or the transparent index change */
-			static unsigned long ptab[256];
-			static unsigned char mtab[1024];
-			static unsigned char tpens[256];
-			static short ttrans = -2;
+		{	/* lookup tables for c2p_row (ablit.s), a few kept: keyed by
+			 * the colormap pens' serial (0 = compare the pens) and the
+			 * transparent index */
+			static struct { long key; short trans, used; unsigned char pens[256];
+					unsigned long ptab[256]; unsigned char mtab[1024]; } tc[4];
+			static int tc_next;
 			static const unsigned long pen4[16] = {
 				0, 0x01000000UL, 0x10000UL, 0x01010000UL,
 				0x100UL, 0x01000100UL, 0x10100UL, 0x01010100UL,
 				1UL, 0x01000001UL, 0x10001UL, 0x01010001UL,
 				0x101UL, 0x01000101UL, 0x10101UL, 0x01010101UL };
-			if (ttrans != c->trans || memcmp (tpens, pens, 256))
+			long key = cmap ? cmp_cache[cmap->index & 255].pserial : 0;
+			int e;
+			for (e = 0; e < 4; e++)
+				if (tc[e].used && tc[e].trans == c->trans && tc[e].key == key
+						&& (key || !memcmp (tc[e].pens, pens, 256)))
+					break;
+			if (e == 4)
 			{
-				if (ttrans == -2)
-					for (i = 0; i < 256; i++)
-						mtab[i * 4] = 1;
-				else if (ttrans >= 0 && ttrans < 256)
-					mtab[ttrans * 4] = 1;
-				memcpy (tpens, pens, 256);
+				e = tc_next;
+				tc_next = (tc_next + 1) & 3;
+				memcpy (tc[e].pens, pens, 256);
 				for (i = 0; i < 256; i++)
-					ptab[i] = pen4[pens[i] & 15];
-				ttrans = c->trans;
+				{
+					tc[e].ptab[i] = pen4[pens[i] & 15];
+					tc[e].mtab[i * 4] = 1;
+				}
 				if (c->trans >= 0 && c->trans < 256)
 				{
-					ptab[c->trans] = 0;
-					mtab[c->trans * 4] = 0;
+					tc[e].ptab[c->trans] = 0;
+					tc[e].mtab[c->trans * 4] = 0;
 				}
+				tc[e].key = key;
+				tc[e].trans = c->trans;
+				tc[e].used = 1;
 			}
-			c2p_ptab = ptab;
-			c2p_mtab = mtab;
+			c2p_ptab = tc[e].ptab;
+			c2p_mtab = tc[e].mtab;
 		}
-		for (y = 0; y < c->h; y++)
 		{
-			const unsigned char *s = c->idx + MUL16 (y, c->w);
-			unsigned short *d = p->pl + MUL16 (y, p->wpl) * 4;
-			unsigned short *m = p->mask + MUL16 (y, p->wpl);
-			int full = c->w >> 4;
-			if (full)
-				c2p_row (s, d, m, full, c2p_ptab, c2p_mtab);
-			for (x = full << 4; x < c->w; x++)
+			int full = c->w >> 4, rem = c->w & 15;
+			unsigned short keep = 0xffff << (16 - rem);
+			for (y = 0; y < c->h; y++)
 			{
-				int v = s[x];
-				unsigned short b;
-				int col;
-				if (v == c->trans)
-					continue;
-				b = 0x8000 >> (x & 15);
-				col = pens[v];
-				if (col & 1) d[(x >> 4) * 4] |= b;
-				if (col & 2) d[(x >> 4) * 4 + 1] |= b;
-				if (col & 4) d[(x >> 4) * 4 + 2] |= b;
-				if (col & 8) d[(x >> 4) * 4 + 3] |= b;
-				m[x >> 4] |= b;
+				const unsigned char *s = c->idx + MUL16 (y, c->w);
+				unsigned short *d = p->pl + MUL16 (y, p->wpl) * 4;
+				unsigned short *m = p->mask + MUL16 (y, p->wpl);
+				if (full)
+					c2p_row (s, d, m, full, c2p_ptab, c2p_mtab);
+				if (rem)
+				{	/* the last group through a padded copy */
+					unsigned char t[16];
+					memcpy (t, s + (full << 4), rem);
+					memset (t + rem, 0, 16 - rem);
+					d += full * 4;
+					m += full;
+					c2p_row (t, d, m, 1, c2p_ptab, c2p_mtab);
+					d[0] &= keep;
+					d[1] &= keep;
+					d[2] &= keep;
+					d[3] &= keep;
+					m[0] &= keep;
+				}
 			}
 		}
 	}
@@ -617,14 +627,19 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		}
 	}
 	{	/* fully opaque? then blits can skip the mask */
-		long k, n = MUL16 (p->h, p->wpl);
 		unsigned short last = (p->w & 15) ? (unsigned short)
 				(0xffff << (16 - (p->w & 15))) : 0xffff;
 		const unsigned short *m = p->mask;
+		int r, k;
 		p->mask_full = 1;
-		for (k = 0; k < n && p->mask_full; k++)
-			if (m[k] != (((k + 1) % p->wpl) ? 0xffff : last))
+		for (r = 0; r < p->h && p->mask_full; r++)
+		{
+			for (k = 1; k < p->wpl; k++)
+				if (*m++ != 0xffff)
+					p->mask_full = 0;
+			if (*m++ != last)
 				p->mask_full = 0;
+		}
 	}
 	c->cache_pal = atari_pal_version;
 	c->cache_cmap = cmv;
