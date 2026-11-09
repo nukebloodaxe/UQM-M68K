@@ -290,7 +290,23 @@ atari_stars_draw (PRIMITIVE *base, POINT origin, DrawMode mode)
 			hits_sort (hit, n);
 			hits_sort (ref, m);
 			if (m != n || memcmp (hit, ref, n * sizeof *hit))
-				log_add (log_Warning, "stars: layer %d fast %d slow %d", k, n, m);
+			{
+				static int nw;
+				if (nw++ < 20)
+				{
+					log_add (log_Warning, "stars: layer %d fast %d slow %d"
+							" (offx %d offy %d dx %ld dy %ld r %d h %d mask %d"
+							" win %ld..%ld x %ld..%ld)", k, n, m, L->offx,
+							L->offy, L->dx, L->dy, L->r, L->h, L->xmask,
+							xlo, xhi, ylo, yhi);
+					for (i = 0; i < n && i < 3; i++)
+						log_add (log_Warning, "  fast %d: %d,%d", hit[i].prim,
+								hit[i].px, hit[i].py);
+					for (i = 0; i < m && i < 3; i++)
+						log_add (log_Warning, "  slow %d: %d,%d", ref[i].prim,
+								ref[i].px, ref[i].py);
+				}
+			}
 			else
 			{
 				static int c;

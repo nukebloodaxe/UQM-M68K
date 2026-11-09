@@ -525,7 +525,8 @@ apoints:
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
 
-pt_mktab:
+pt_mktab:				; (keeps all registers)
+	movem.l	d1-d2/a4,-(sp)
 	lea	pt_ytab,a4
 	moveq	#0,d1
 	move.w	#239,d2
@@ -533,6 +534,7 @@ pt_mktab:
 	add.l	#160,d1
 	dbf	d2,.y
 	st	pt_init
+	movem.l	(sp)+,d1-d2/a4
 	rts
 
 	section	.bss,bss
