@@ -20,7 +20,7 @@
 	xdef	hw_init,hw_exit,hw_set_screen,hw_border,hw_ticks,hw_flip,hw_flip_addr,hw_shown
 	xdef	hw_flip_count,hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
 	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state,kbd_latch,joy_latch
-	xdef	hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last
+	xdef	hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last
 
 PAL	equ	$ffff8240
 VBASEH	equ	$ffff8201
@@ -49,6 +49,7 @@ hw_init:
 	move.l	$70.w,old_vbl
 	move.l	$118.w,old_acia
 	move.l	$120.w,old_tb
+	move.l	$114.w,old_tc
 	move.b	IERA.w,old_iera
 	move.b	IMRA.w,old_imra
 	move.b	TBCR.w,old_tbcr
@@ -71,6 +72,7 @@ hw_init:
 	move.l	#vbl,$70.w
 	move.l	#acia,$118.w
 	move.l	#timer_b,$120.w
+	move.l	#timer_c,$114.w
 	clr.b	TBCR.w
 	bset	#0,IERA.w		; timer B enabled, masked until used
 	bclr	#0,IMRA.w
@@ -96,6 +98,7 @@ hw_exit:
 	move.l	old_vbl,$70.w
 	move.l	old_acia,$118.w
 	move.l	old_tb,$120.w
+	move.l	old_tc,$114.w
 	move.b	old_sync,SYNC.w
 	move.b	old_vb,VBASEH.w
 	move.b	old_vb+1,VBASEM.w
@@ -220,7 +223,29 @@ vbl:
 	jsr	(a0)
 .nh:
 	movem.l	(sp)+,d0-d7/a0-a1
-	move.l	old_vbl,-(sp)
+	tst.b	hw_lean
+	beq.s	.tos
+	; lean (battle): TOS's VBL work (floppy, cursor, VBL queue) only
+	; every 8th frame; its frame counters still move
+	subq.b	#1,vbl_div
+	bcs.s	.tos8
+	addq.l	#1,$466.w		; _frclock
+	addq.l	#1,$462.w		; _vbclock
+	rte
+.tos8:	move.b	#6,vbl_div		; (7 skipped, then TOS)
+.tos:	move.l	old_vbl,-(sp)
+	rts
+
+; ---------------------------------------------------------------- Timer C
+; 200 Hz. Lean (battle): only the $4ba tick counter (UQM's clock); key
+; repeat, sound and etv_timer (GEM) are TOS's and not needed then.
+timer_c:
+	tst.b	hw_lean
+	beq.s	.tct
+	addq.l	#1,$4ba.w
+	bclr	#5,ISRB.w
+	rte
+.tct:	move.l	old_tc,-(sp)
 	rts
 
 ; ---------------------------------------------------------------- Timer B
@@ -375,6 +400,8 @@ hw_tb_late:	ds.l	1
 hw_tb_last:	ds.l	1
 hw_pal_shadow:	ds.w	16
 hw_pal_dirty:	ds.b	1
+hw_lean:	ds.b	1
+vbl_div:	ds.b	1
 border_on:	ds.b	1
 	even
 border_target:	ds.l	1
@@ -392,6 +419,7 @@ joy_state:	ds.b	2
 old_vbl:	ds.l	1
 old_acia:	ds.l	1
 old_tb:		ds.l	1
+old_tc:		ds.l	1
 old_pal:	ds.w	16
 old_vb:		ds.b	4
 old_iera:	ds.b	1

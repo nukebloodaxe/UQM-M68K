@@ -1478,6 +1478,7 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 
 /* ------------------------------------------------------------ arena API */
 extern void * volatile hw_shown;
+extern volatile unsigned char hw_lean;
 
 long atari_flip_waits, atari_flip_n, atari_flip_bad;
 
@@ -1527,6 +1528,7 @@ atari_arena_begin (void)
 		}
 		set_full_clear ();
 		dbuf_on = 1;
+		hw_lean = !atari_test_flag ("NOLEAN.TST");
 	}
 	/* hand the front's recent non-arena draws to the other buffers */
 	if (sync_hi > sync_lo)
@@ -1614,6 +1616,7 @@ atari_arena_stop (void)
 	while (hw_flip_addr)
 		;
 	dbuf_on = 0;
+	hw_lean = 0;
 	mark_rows = NULL;
 }
 
