@@ -538,26 +538,42 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		if (cmap)
 			memcpy (pens, cmap_pens (cmap), 256);
 		else
+		{
+			memset (pens, 0, 256);
 			for (i = 0; i < c->ncolors; i++)
 				pens[i] = pen (c->pal[i]);
+		}
 		if (!c->cache_pens)
 			c->cache_pens = malloc (256);
 		if (c->cache_pens)
 			memcpy (c->cache_pens, pens, 256);
-		{	/* lookup tables for c2p_row (ablit.s) */
+		{	/* lookup tables for c2p_row (ablit.s), rebuilt only when the
+			 * pens or the transparent index change */
 			static unsigned long ptab[256];
 			static unsigned char mtab[1024];
-			for (i = 0; i < 256; i++)
+			static unsigned char tpens[256];
+			static short ttrans = -2;
+			static const unsigned long pen4[16] = {
+				0, 0x01000000UL, 0x10000UL, 0x01010000UL,
+				0x100UL, 0x01000100UL, 0x10100UL, 0x01010100UL,
+				1UL, 0x01000001UL, 0x10001UL, 0x01010001UL,
+				0x101UL, 0x01000101UL, 0x10101UL, 0x01010101UL };
+			if (ttrans != c->trans || memcmp (tpens, pens, 256))
 			{
-				int col = pens[i];
-				ptab[i] = ((col & 1) ? 0x01000000UL : 0) | ((col & 2) ? 0x10000UL : 0)
-						| ((col & 4) ? 0x100UL : 0) | ((col & 8) ? 1UL : 0);
-				mtab[i * 4] = 1;
-			}
-			if (c->trans >= 0 && c->trans < 256)
-			{
-				ptab[c->trans] = 0;
-				mtab[c->trans * 4] = 0;
+				if (ttrans == -2)
+					for (i = 0; i < 256; i++)
+						mtab[i * 4] = 1;
+				else if (ttrans >= 0 && ttrans < 256)
+					mtab[ttrans * 4] = 1;
+				memcpy (tpens, pens, 256);
+				for (i = 0; i < 256; i++)
+					ptab[i] = pen4[pens[i] & 15];
+				ttrans = c->trans;
+				if (c->trans >= 0 && c->trans < 256)
+				{
+					ptab[c->trans] = 0;
+					mtab[c->trans * 4] = 0;
+				}
 			}
 			c2p_ptab = ptab;
 			c2p_mtab = mtab;
