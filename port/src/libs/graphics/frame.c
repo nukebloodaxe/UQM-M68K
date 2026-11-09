@@ -82,23 +82,58 @@ star_slow (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
 	return n;
 }
 
-struct star_prm { long dx, dy; short offx, xmask, offy, h, r, ylo, yhi; };
-_Static_assert (offsetof (struct star_prm, yhi) == 20, "star_prm (astars_run)");
-extern long astars_run (const struct atari_star *s,
-		const struct atari_star *end, long b, const struct star_prm *p,
-		struct star_hit *out);
+struct star_job {
+	long dx, dy;
+	short offx, xmask, offy, h, r, ya, yw, yinv, b, plot, ox, oy;
+	unsigned short *screen;
+	unsigned long *rows;
+	short pen;
+};
+_Static_assert (offsetof (struct star_job, screen) == 32
+		&& offsetof (struct star_job, pen) == 40, "star_job (astars_layer)");
+extern long astars_layer (const struct atari_star *s,
+		const struct star_job *j, struct star_hit *out);
 
+/* the visible stars of a layer: plot != 0 plots them (points of one pen),
+ * else lists them in out. Returns the count, or -1 when the layer needs
+ * the full walk (projection near 16-bit limits, odd raw values) */
 static int
 star_fast (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
-		long yhi, struct star_hit *out)
+		long yhi, struct star_hit *out, int plot, POINT origin, int pen)
 {
-	long W = (long) L->xmask + 1, vlo, vhi, ulo, uhi, run[4];
+	long W = (long) L->xmask + 1, h = L->h, vlo, vhi, ulo, uhi, run[4];
 	int r = L->r, k, nrun, n = 0;
-	struct star_prm prm;
-	/* exact only while the projection cannot wrap 16 bits */
-	if (((0 - L->dx) >> r) < -16000 || ((W - 1 - L->dx) >> r) > 16000
+	struct star_job J;
+	if (!L->yok || W > 32768 || (unsigned short) L->offx >= W
+			|| (unsigned short) L->offy >= h
+			|| ((0 - L->dx) >> r) < -16000 || ((W - 1 - L->dx) >> r) > 16000
+			|| ((0 - L->dy) >> r) < -16000 || ((h - 1 - L->dy) >> r) > 16000
 			|| xlo < -16000 || xhi > 16000 || ylo < -16000 || yhi > 16000)
-		return star_slow (L, xlo, xhi, ylo, yhi, out);
+		return -1;
+	{	/* rows: wrap (y + offy) in [dy + (ylo << r), dy + (yhi << r)) */
+		long vylo = L->dy + (ylo << r), vyhi = L->dy + (yhi << r), ya, yb;
+		if (vylo < 0) vylo = 0;
+		if (vyhi > h) vyhi = h;
+		if (vylo >= vyhi)
+			return 0;
+		ya = vylo - L->offy;
+		if (ya < 0)
+			ya += h;
+		yb = ya + (vyhi - vylo);
+		if (yb <= h)
+		{
+			J.ya = ya;
+			J.yw = yb - ya;
+			J.yinv = 0;
+		}
+		else
+		{	/* [ya, h) and [0, yb - h): not in [yb - h, ya) */
+			J.ya = yb - h;
+			J.yw = ya - (yb - h);
+			J.yinv = 1;
+		}
+	}
+	/* columns: ((u + offx) & xmask) in [dx + (xlo << r), dx + (xhi << r)) */
 	vlo = L->dx + (xlo << r);
 	vhi = L->dx + (xhi << r);
 	if (vlo < 0) vlo = 0;
@@ -125,29 +160,27 @@ star_fast (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
 		run[3] = uhi - W;
 		nrun = 2;
 	}
-	prm.dx = L->dx;
-	prm.dy = L->dy;
-	prm.offx = L->offx;
-	prm.xmask = L->xmask;
-	prm.offy = L->offy;
-	prm.h = L->h;
-	prm.r = r;
-	prm.ylo = (short) ylo;
-	prm.yhi = (short) yhi;
+	J.dx = L->dx;
+	J.dy = L->dy;
+	J.offx = L->offx;
+	J.xmask = L->xmask;
+	J.offy = L->offy;
+	J.h = L->h;
+	J.r = r;
+	J.plot = plot;
+	J.ox = origin.x;
+	J.oy = origin.y;
+	J.screen = atari_pt.pl;
+	J.rows = atari_pt.rows;
+	J.pen = pen;
 	for (k = 0; k < nrun; k++)
 	{
-		const struct atari_star *s = L->s;
-		int lo = 0, hi = L->n;
-		long a = run[k * 2], b = run[k * 2 + 1];
-		while (lo < hi)
-		{	/* first star with u >= a */
-			int m = (lo + hi) >> 1;
-			if (s[m].u < a)
-				lo = m + 1;
-			else
-				hi = m;
-		}
-		n += astars_run (s + lo, s + L->n, b, &prm, out + n);
+		long a = run[k * 2];
+		int i = L->bucket[a >> L->bshift];
+		while (L->s[i].u < a)	/* (the sentinel stops it) */
+			i++;
+		J.b = run[k * 2 + 1];
+		n += astars_layer (L->s + i, &J, out + n);
 	}
 	return n;
 }
@@ -216,7 +249,7 @@ atari_stars_draw (PRIMITIVE *base, POINT origin, DrawMode mode)
 		PRIMITIVE *p0 = &base[L->prim0];
 		GRAPHICS_PRIM type = GetPrimType (p0);
 		long xlo, xhi, ylo, yhi;
-		int n, i;
+		int n, i, pen = 0;
 		FRAME f = NULL;
 		if (type == POINT_PRIM)
 		{
@@ -240,7 +273,17 @@ atari_stars_draw (PRIMITIVE *base, POINT origin, DrawMode mode)
 			atari_stars_flush ();
 			return END_OF_LIST - 1;
 		}
-		n = star_fast (L, xlo, xhi, ylo, yhi, hit);
+		if (type == POINT_PRIM)
+		{
+			Color c = GetPrimColor (p0);
+			pen = atari_pt.lut[((c.r & 0xf0) << 4) | (c.g & 0xf0) | (c.b >> 4)];
+		}
+		n = star_fast (L, xlo, xhi, ylo, yhi, hit,
+				type == POINT_PRIM && !star_chk, origin, pen);
+		if (n < 0)
+			n = star_slow (L, xlo, xhi, ylo, yhi, hit);
+		else if (type == POINT_PRIM && !star_chk)
+			continue;	/* plotted */
 		if (star_chk)
 		{
 			int m = star_slow (L, xlo, xhi, ylo, yhi, ref);
@@ -259,14 +302,12 @@ atari_stars_draw (PRIMITIVE *base, POINT origin, DrawMode mode)
 			continue;
 		if (type == POINT_PRIM)
 		{
-			Color c = GetPrimColor (p0);
 			for (i = 0; i < n; i++)
 			{
 				xy[i * 2] = hit[i].px + origin.x;
 				xy[i * 2 + 1] = hit[i].py + origin.y;
 			}
-			astars_plot (xy, n, atari_pt.pl, atari_pt.rows,
-					atari_pt.lut[((c.r & 0xf0) << 4) | (c.g & 0xf0) | (c.b >> 4)]);
+			astars_plot (xy, n, atari_pt.pl, atari_pt.rows, pen);
 		}
 		else
 		{

@@ -104,7 +104,8 @@ static void SortStarBlock (STAR_BLOCK *pStarBlock);
 /* Fast battle stars (see atari.h): the layers sorted by x, rebuilt when
  * the star positions themselves change (InitGalaxy, stars_bake). */
 struct atari_starfield atari_stars;
-static struct atari_star star_sorted[NUM_STARS];
+static struct atari_star star_sorted[NUM_STARS + 3];
+static unsigned char star_bucket[3][257];
 static BOOLEAN star_sort_dirty = TRUE;
 static int fast_stars = -1;		/* off with NOSTARS.TST */
 static int star_known;			/* layers with a recorded projection */
@@ -114,14 +115,18 @@ extern void star_project2 (POINT *, PRIMITIVE *, long, long,
 static void
 stars_sort (void)
 {
-	int pl, i, j, base = 0;
+	int pl, i, j, k, base = 0;
 	static const COUNT cnt[3] = { BIG_STAR_COUNT, MED_STAR_COUNT,
 			SML_STAR_COUNT };
 	for (pl = 0; pl < 3; base += cnt[pl], pl++)
 	{
-		struct atari_star *a = &star_sorted[base];
+		struct atari_star *a = &star_sorted[base + pl];
+		struct atari_star_layer *L = &atari_stars.l[pl];
 		const POINT *p = &log_star_array[base];
-		short mask = (LOG_SPACE_WIDTH << pl) - 1;
+		long W = (long) LOG_SPACE_WIDTH << pl;
+		unsigned short mask = W - 1, h = LOG_SPACE_HEIGHT << pl;
+		int sh = 0;
+		L->yok = 1;
 		for (i = 0; i < cnt[pl]; i++)
 		{	/* insertion sort by u (stable) */
 			struct atari_star t;
@@ -129,16 +134,29 @@ stars_sort (void)
 			t.y = p[i].y;
 			t.prim = base + i;
 			t.pad = 0;
+			if ((unsigned short) t.y >= h)
+				L->yok = 0;
 			for (j = i; j > 0 && a[j - 1].u > t.u; j--)
 				a[j] = a[j - 1];
 			a[j] = t;
 		}
-		atari_stars.l[pl].s = a;
-		atari_stars.l[pl].raw = (const short *) p;
-		atari_stars.l[pl].n = cnt[pl];
-		atari_stars.l[pl].xmask = mask;
-		atari_stars.l[pl].h = LOG_SPACE_HEIGHT << pl;
-		atari_stars.l[pl].prim0 = base;
+		a[cnt[pl]].u = 0xffff;	/* sentinel for astars_layer */
+		while ((W >> sh) > 256)
+			sh++;
+		for (k = 0, i = 0; k <= 256; k++)
+		{
+			while (i < cnt[pl] && a[i].u < ((long) k << sh))
+				i++;
+			star_bucket[pl][k] = i;
+		}
+		L->s = a;
+		L->raw = (const short *) p;
+		L->bucket = star_bucket[pl];
+		L->bshift = sh;
+		L->n = cnt[pl];
+		L->xmask = mask;
+		L->h = h;
+		L->prim0 = base;
 	}
 	atari_stars.base = DisplayArray;
 	atari_stars.last = NUM_STARS - 1;

@@ -44,11 +44,14 @@ int atari_stamp_offscreen (const void *prim, unsigned short index);
  * only the stars inside the arena instead of walking all 180 primitives
  * (whose positions are then not kept up to date, except each layer's
  * first one, which MoveGalaxy compares). */
-struct atari_star { short u, y; unsigned short prim, pad; };
+struct atari_star { unsigned short u; short y; unsigned short prim, pad; };
 struct atari_star_layer {
-	const struct atari_star *s;	/* n stars, ascending u = x & xmask */
+	const struct atari_star *s;	/* n stars, ascending u = x & xmask,
+					 * then a u = $ffff sentinel */
 	const short *raw;		/* the layer's POINTs (x, y), prim order */
-	short n, xmask, h, offx, offy, r;
+	const unsigned char *bucket;	/* first star with u >= k << bshift */
+	short n, xmask, h, offx, offy, r, bshift;
+	char yok;			/* every raw y in [0, h) */
 	long dx, dy;
 	unsigned short prim0;
 };

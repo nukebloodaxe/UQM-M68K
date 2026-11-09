@@ -713,6 +713,201 @@ astars_run:
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
 
+;-------------------------------------------------------------------------
+; long astars_layer(const atari_star *s, const star_job *j, star_hit *out)
+; One run of a sorted star layer (frame.c, atari_stars_draw): from s while
+; s->u < b (unsigned; the layer ends with a $ffff sentinel), stars whose
+; raw y passes the y test are visible:
+;   d = y - ya (16 bit); visible if d < yw (unsigned), or d >= yw if yinv.
+; For each: px = (short) ((((u + offx) & xmask) - dx) >> r),
+;   py = (short) ((wrap (y + offy) - dy) >> r)    (as star_project2).
+; plot = 0: {prim, px, py} to out; plot = 1: point (px + ox, py + oy) in
+; pen, erase list as astars_plot. Returns the count.
+; star_job: +0 dx.l +4 dy.l +8 offx.w +10 xmask.w +12 offy.w +14 h.w
+; +16 r.w +18 ya.w +20 yw.w +22 yinv.w +24 b.w +26 plot.w +28 ox.w
+; +30 oy.w +32 screen.l +36 rows.l +40 pen.w
+	xdef	astars_layer
+	section	.text,code
+SJ_DX	equ	0
+SJ_DY	equ	4
+SJ_OFFX	equ	8
+SJ_XMASK equ	10
+SJ_OFFY	equ	12
+SJ_H	equ	14
+SJ_R	equ	16
+SJ_YA	equ	18
+SJ_YW	equ	20
+SJ_YINV	equ	22
+SJ_B	equ	24
+SJ_PLOT	equ	26
+SJ_OX	equ	28
+SJ_OY	equ	30
+SJ_SCR	equ	32
+SJ_ROWS	equ	36
+SJ_PEN	equ	40
+
+; px -> d0 (from u in d0), py -> d1 (from the star at a0)
+SPROJ	macro
+	add.w	SJ_OFFX(a6),d0
+	and.w	SJ_XMASK(a6),d0
+	ext.l	d0
+	sub.l	SJ_DX(a6),d0
+	asr.l	d4,d0
+	move.w	2(a0),d1
+	add.w	SJ_OFFY(a6),d1
+	cmp.w	SJ_H(a6),d1
+	blo.s	.y\@
+	sub.w	SJ_H(a6),d1
+.y\@:	ext.l	d1
+	sub.l	SJ_DY(a6),d1
+	asr.l	d4,d1
+	endm
+
+; loop body: \1 = bhs (normal) / blo (inverted) as the reject branch,
+; \2 = hit code label
+SLOOP	macro
+.l\@:	move.w	(a0),d0
+	cmp.w	d7,d0
+	bhs	.done
+	move.w	2(a0),d1
+	sub.w	d2,d1
+	cmp.w	d3,d1
+	\1.s	.n\@
+	SPROJ
+	\2
+.n\@:	addq.l	#8,a0
+	bra.s	.l\@
+	endm
+
+SHIT	macro
+	move.w	4(a0),(a3)+
+	move.w	d0,(a3)+
+	move.w	d1,(a3)+
+	addq.l	#1,d6
+	endm
+
+SPLOT	macro
+	add.w	SJ_OX(a6),d0
+	add.w	SJ_OY(a6),d1
+	addq.l	#1,d6
+	jsr	(a4)
+	endm
+
+astars_layer:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	48(sp),a0		; s
+	move.l	52(sp),a6		; job
+	move.l	56(sp),a3		; out
+	moveq	#0,d6			; count
+	move.w	SJ_B(a6),d7
+	move.w	SJ_YA(a6),d2
+	move.w	SJ_YW(a6),d3
+	move.w	SJ_R(a6),d4
+	tst.w	SJ_PLOT(a6)
+	bne	.plot
+	tst.w	SJ_YINV(a6)
+	bne	.hinv
+	SLOOP	bhs,SHIT
+.hinv:	SLOOP	blo,SHIT
+.plot:	tst.b	pt_init
+	bne.s	.pi
+	bsr	pt_mktab
+.pi:	lea	pt_ytab,a5
+	move.l	pt_list,a2
+	move.l	pt_lend,a3
+	move.w	SJ_PEN(a6),d5
+	and.w	#15,d5
+	add.w	d5,d5
+	lea	.qtab(pc),a4
+	move.w	(a4,d5.w),d5
+	lea	(a4,d5.w),a4		; plane routine for the pen
+	tst.w	SJ_YINV(a6)
+	bne	.pinv
+	SLOOP	bhs,SPLOT
+.pinv:	SLOOP	blo,SPLOT
+.done:	tst.w	SJ_PLOT(a6)
+	beq.s	.ret
+	move.l	a2,pt_list
+	add.l	d6,pt_count
+.ret:	move.l	d6,d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+; plot routines: point (d0, d1), list ptr a2 / end a3; d0, d1, d5, a1 free
+.qtab:	dc.w	.q0-.qtab,.q1-.qtab,.q2-.qtab,.q3-.qtab
+	dc.w	.q4-.qtab,.q5-.qtab,.q6-.qtab,.q7-.qtab
+	dc.w	.q8-.qtab,.q9-.qtab,.q10-.qtab,.q11-.qtab
+	dc.w	.q12-.qtab,.q13-.qtab,.q14-.qtab,.q15-.qtab
+QADDR	macro			; a1 = group address, d0 = pixel bit, d1 = ~bit
+	add.w	d1,d1
+	add.w	d1,d1
+	move.l	(a5,d1.w),a1		; y * 160
+	add.l	SJ_SCR(a6),a1
+	move.w	d0,d5
+	lsr.w	#4,d5
+	lsl.w	#3,d5
+	add.w	d5,a1
+	cmp.l	a3,a2
+	bhs.s	.f\@
+	move.l	a1,(a2)+
+	bra.s	.k\@
+.f\@:	move.l	a2,-(sp)		; erase list full: mark the row
+	move.l	SJ_ROWS(a6),a2
+	lsr.w	#3,d5
+	move.l	d0,-(sp)
+	move.l	#$80000000,d0
+	lsr.l	d5,d0
+	or.l	d0,(a2,d1.w)
+	move.l	(sp)+,d0
+	move.l	(sp)+,a2
+	st	pt_ovf
+.k\@:	and.w	#15,d0
+	move.w	#$8000,d5
+	lsr.w	d0,d5
+	move.w	d5,d1
+	not.w	d1
+	endm
+QPEN	macro
+	QADDR
+	ifne	(\1)&1
+	or.w	d5,(a1)
+	else
+	and.w	d1,(a1)
+	endc
+	ifne	(\1)&2
+	or.w	d5,2(a1)
+	else
+	and.w	d1,2(a1)
+	endc
+	ifne	(\1)&4
+	or.w	d5,4(a1)
+	else
+	and.w	d1,4(a1)
+	endc
+	ifne	(\1)&8
+	or.w	d5,6(a1)
+	else
+	and.w	d1,6(a1)
+	endc
+	rts
+	endm
+.q0:	QPEN	0
+.q1:	QPEN	1
+.q2:	QPEN	2
+.q3:	QPEN	3
+.q4:	QPEN	4
+.q5:	QPEN	5
+.q6:	QPEN	6
+.q7:	QPEN	7
+.q8:	QPEN	8
+.q9:	QPEN	9
+.q10:	QPEN	10
+.q11:	QPEN	11
+.q12:	QPEN	12
+.q13:	QPEN	13
+.q14:	QPEN	14
+.q15:	QPEN	15
+
 ; void aerase_list(void **list, long n, long p01, long p23)
 ; fill the 16-pixel groups at the listed addresses with the patterns
 	section	.text,code
