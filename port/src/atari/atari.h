@@ -33,6 +33,33 @@ void atari_prof_mark (void);
 void atari_arena_begin (void);
 void atari_arena_end (void);
 void atari_arena_stop (void);
+/* stamps outside the arena are left out of the display list (process.c);
+ * the window (in primitive coordinates) comes from the last arena
+ * DrawBatch (frame.c) */
+struct atari_cull { short x0, y0, x1, y1; char valid, arm; };
+extern struct atari_cull atari_cull;
+int atari_stamp_offscreen (const void *prim, unsigned short index);
+/* battle stars (galaxy.c -> frame.c): per layer, the stars sorted by their
+ * wrapped x and the projection last applied to the layer; DrawBatch draws
+ * only the stars inside the arena instead of walking all 180 primitives
+ * (whose positions are then not kept up to date, except each layer's
+ * first one, which MoveGalaxy compares). */
+struct atari_star { short u, y; unsigned short prim, pad; };
+struct atari_star_layer {
+	const struct atari_star *s;	/* n stars, ascending u = x & xmask */
+	const short *raw;		/* the layer's POINTs (x, y), prim order */
+	short n, xmask, h, offx, offy, r;
+	long dx, dy;
+	unsigned short prim0;
+};
+struct atari_starfield {
+	char valid;
+	void *base;			/* DisplayArray */
+	unsigned short last;		/* last star primitive */
+	struct atari_star_layer l[3];
+};
+extern struct atari_starfield atari_stars;
+void atari_stars_flush (void);
 
 /* amain.c */
 void atari_startup (void);

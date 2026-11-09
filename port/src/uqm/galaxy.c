@@ -101,10 +101,75 @@ star_eff (const POINT *pt, int plane)
 
 static void SortStarBlock (STAR_BLOCK *pStarBlock);
 
+/* Fast battle stars (see atari.h): the layers sorted by x, rebuilt when
+ * the star positions themselves change (InitGalaxy, stars_bake). */
+struct atari_starfield atari_stars;
+static struct atari_star star_sorted[NUM_STARS];
+static BOOLEAN star_sort_dirty = TRUE;
+static int fast_stars = -1;		/* off with NOSTARS.TST */
+static int star_known;			/* layers with a recorded projection */
+extern void star_project2 (POINT *, PRIMITIVE *, long, long,
+		long, long, long, long, long, long);
+
+static void
+stars_sort (void)
+{
+	int pl, i, j, base = 0;
+	static const COUNT cnt[3] = { BIG_STAR_COUNT, MED_STAR_COUNT,
+			SML_STAR_COUNT };
+	for (pl = 0; pl < 3; base += cnt[pl], pl++)
+	{
+		struct atari_star *a = &star_sorted[base];
+		const POINT *p = &log_star_array[base];
+		short mask = (LOG_SPACE_WIDTH << pl) - 1;
+		for (i = 0; i < cnt[pl]; i++)
+		{	/* insertion sort by u (stable) */
+			struct atari_star t;
+			t.u = p[i].x & mask;
+			t.y = p[i].y;
+			t.prim = base + i;
+			t.pad = 0;
+			for (j = i; j > 0 && a[j - 1].u > t.u; j--)
+				a[j] = a[j - 1];
+			a[j] = t;
+		}
+		atari_stars.l[pl].s = a;
+		atari_stars.l[pl].raw = (const short *) p;
+		atari_stars.l[pl].n = cnt[pl];
+		atari_stars.l[pl].xmask = mask;
+		atari_stars.l[pl].h = LOG_SPACE_HEIGHT << pl;
+		atari_stars.l[pl].prim0 = base;
+	}
+	atari_stars.base = DisplayArray;
+	atari_stars.last = NUM_STARS - 1;
+	star_sort_dirty = FALSE;
+}
+
+/* put every star primitive where the last projection says (they are only
+ * kept current for the fast DrawBatch path otherwise) */
+void
+atari_stars_flush (void)
+{
+	int pl;
+	if (!atari_stars.valid)
+		return;
+	for (pl = 0; pl < 3; pl++)
+	{
+		struct atari_star_layer *L = &atari_stars.l[pl];
+		star_project2 ((POINT *) L->raw, &DisplayArray[L->prim0], L->n,
+				L->xmask, L->h, (COUNT) L->offx, (COUNT) L->offy,
+				L->dx, L->dy, L->r);
+	}
+}
+
 static void
 stars_bake (void)
 {	/* fold the offsets into the stars again (for WrapStarBlock) */
 	int pl, i;
+	atari_stars_flush ();
+	atari_stars.valid = 0;
+	star_known = 0;
+	star_sort_dirty = TRUE;
 	if (!stars_lazy)
 		return;
 	for (pl = 0; pl < 3; pl++)
@@ -335,6 +400,9 @@ InitGalaxy (void)
 	star_offx[0] = star_offx[1] = star_offx[2] = 0;
 	star_offy[0] = star_offy[1] = star_offy[2] = 0;
 	stars_lazy = FALSE;
+	atari_stars.valid = 0;
+	star_known = 0;
+	star_sort_dirty = TRUE;
 #endif
 }
 
@@ -536,12 +604,29 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 #ifdef __ATARI__
 			if (stars_lazy)
 			{
-				extern void star_project2 (POINT *, PRIMITIVE *, long, long,
-						long, long, long, long, long, long);
-				star_project2 (ppt, pprim, star_counts[iss],
+				if (fast_stars < 0)
+					fast_stars = !atari_test_flag ("NOSTARS.TST");
+				if (fast_stars)
+				{	/* record the layer's projection; once all three are
+					 * known, only the first star (MoveGalaxy compares it)
+					 * is placed here and DrawBatch places the visible ones */
+					struct atari_star_layer *L = &atari_stars.l[iss];
+					if (star_sort_dirty)
+						stars_sort ();
+					L->offx = star_offx[iss];
+					L->offy = star_offy[iss];
+					L->dx = dx;
+					L->dy = dy;
+					L->r = reduction;
+					star_known |= 1 << iss;
+				}
+				star_project2 (ppt, pprim,
+						atari_stars.valid ? 1 : star_counts[iss],
 						(LOG_SPACE_WIDTH << iss) - 1, LOG_SPACE_HEIGHT << iss,
 						(COUNT) star_offx[iss], (COUNT) star_offy[iss],
 						dx, dy, reduction);
+				if (star_known == 7)
+					atari_stars.valid = 1;
 				pprim += star_counts[iss];
 				ppt += star_counts[iss];
 			}

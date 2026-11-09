@@ -1005,6 +1005,14 @@ PostProcessQueue (VIEW_STATE view_state, SIZE scroll_x,
 
 			PostProcess (ElementPtr);
 
+#ifdef __ATARI__
+			/* battle: stamps outside the arena never reach DrawBatch */
+			if (ObjType == STAMP_PRIM && atari_cull.valid
+					&& atari_stamp_offscreen (
+					&DisplayArray[ElementPtr->PrimIndex], ElementPtr->PrimIndex))
+				;
+			else
+#endif
 			if (ObjType < NUM_PRIMS)
 				InsertPrim (&DisplayLinks, ElementPtr->PrimIndex, END_OF_LIST);
 
@@ -1080,7 +1088,11 @@ RedrawQueue (BOOLEAN clear)
 #ifdef __ATARI__
 			/* double-buffered arena with dirty-row erase (agfx.c) */
 			if (clear && (GLOBAL (CurrentActivity) & IN_BATTLE))
+			{
 				atari_arena_begin ();
+				atari_cull.arm = optMeleeScale == TFB_SCALE_STEP
+						&& !inHQSpace ();
+			}
 #endif
 			if (clear)
 				ClearDrawable (); // this is for BATCH_BUILD_PAGE effect, but not scaled by SetGraphicScale

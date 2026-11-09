@@ -548,6 +548,113 @@ pt_init:	ds.b	1
 pt_ovf:	ds.b	1
 	even
 
+;-------------------------------------------------------------------------
+; void astars_plot(const int16 *xy, long n, uint16 *screen, uint32 *rows,
+;                  long pen)
+; n points (x, y screen coordinates, already clipped) of one pen: plotted
+; like apoints does, group addresses appended to the star erase list
+; (rows[] marked when it is full).
+	xdef	astars_plot
+	section	.text,code
+astars_plot:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	48(sp),a0		; xy
+	move.l	52(sp),d7		; n
+	move.l	56(sp),a1		; screen
+	move.l	60(sp),a2		; rows
+	move.l	64(sp),d4		; pen
+	tst.b	pt_init
+	bne.s	.ini
+	bsr	pt_mktab
+.ini:	lea	pt_ytab,a5
+	move.l	pt_list,a6
+	move.l	pt_lend,a3
+	add.l	d7,pt_count
+	and.w	#15,d4
+	add.w	d4,d4
+	move.w	.ptab(pc,d4.w),d4
+	lea	.ptab(pc,d4.w),a4	; plane routine for the pen
+	subq.w	#1,d7
+	bmi	.out
+.lp:	move.w	(a0)+,d2		; x
+	move.w	(a0)+,d3		; y
+	add.w	d3,d3
+	add.w	d3,d3
+	move.l	(a5,d3.w),a2		; y * 160 (a2 reloaded below if needed)
+	add.l	a1,a2
+	move.w	d2,d5
+	lsr.w	#4,d5
+	lsl.w	#3,d5
+	add.w	d5,a2			; + group * 8
+	cmp.l	a3,a6
+	bhs.s	.full
+	move.l	a2,(a6)+
+.lst:	moveq	#15,d5
+	and.w	d2,d5
+	move.w	#$8000,d1
+	lsr.w	d5,d1			; pixel bit
+	move.w	d1,d6
+	not.w	d6
+	jmp	(a4)
+.full:	; erase list full: mark the row (bit 31 = group 0)
+	move.l	60(sp),a3		; rows
+	lsr.w	#1,d5
+	lsr.w	#2,d5
+	move.l	#$80000000,d0
+	lsr.l	d5,d0
+	or.l	d0,(a3,d3.w)
+	st	pt_ovf
+	move.l	pt_lend,a3
+	bra.s	.lst
+.next:	dbf	d7,.lp
+.out:	move.l	a6,pt_list
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+.ptab:	dc.w	.c0-.ptab,.c1-.ptab,.c2-.ptab,.c3-.ptab
+	dc.w	.c4-.ptab,.c5-.ptab,.c6-.ptab,.c7-.ptab
+	dc.w	.c8-.ptab,.c9-.ptab,.c10-.ptab,.c11-.ptab
+	dc.w	.c12-.ptab,.c13-.ptab,.c14-.ptab,.c15-.ptab
+; plane k set: or.w d1,2k(a2); clear: and.w d6,2k(a2)
+PLOT	macro
+	ifne	(\1)&1
+	or.w	d1,(a2)
+	else
+	and.w	d6,(a2)
+	endc
+	ifne	(\1)&2
+	or.w	d1,2(a2)
+	else
+	and.w	d6,2(a2)
+	endc
+	ifne	(\1)&4
+	or.w	d1,4(a2)
+	else
+	and.w	d6,4(a2)
+	endc
+	ifne	(\1)&8
+	or.w	d1,6(a2)
+	else
+	and.w	d6,6(a2)
+	endc
+	bra	.next
+	endm
+.c0:	PLOT	0
+.c1:	PLOT	1
+.c2:	PLOT	2
+.c3:	PLOT	3
+.c4:	PLOT	4
+.c5:	PLOT	5
+.c6:	PLOT	6
+.c7:	PLOT	7
+.c8:	PLOT	8
+.c9:	PLOT	9
+.c10:	PLOT	10
+.c11:	PLOT	11
+.c12:	PLOT	12
+.c13:	PLOT	13
+.c14:	PLOT	14
+.c15:	PLOT	15
+
 ; void aerase_list(void **list, long n, long p01, long p23)
 ; fill the 16-pixel groups at the listed addresses with the patterns
 	section	.text,code

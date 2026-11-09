@@ -22,12 +22,264 @@
 #include "atari/atari.h"
 #include "libs/log.h"
 #include <stddef.h>
+#include <string.h>
 /* apoints (ablit.s) walks PRIMITIVEs directly */
 _Static_assert (sizeof (PRIMITIVE) == 24, "PRIMITIVE size");
 _Static_assert (offsetof (PRIMITIVE, Type) == 4, "PRIMITIVE.Type");
 _Static_assert (offsetof (PRIMITIVE, color) == 6, "PRIMITIVE.color");
 _Static_assert (offsetof (PRIMITIVE, Object) == 10, "PRIMITIVE.Object");
 _Static_assert (POINT_PRIM == 0 && sizeof (GRAPHICS_PRIM) == 1, "POINT_PRIM");
+
+/* Off-screen stamps are not put in the battle display list at all
+ * (process.c): the same test DrawBatch would make, one frame earlier.
+ * CULLCHK.TST re-tests them in DrawBatch and warns if one was visible. */
+static int cull_chk = -1;
+static unsigned short culled[64];
+static int nculled;
+static int nlate; static unsigned short late[16];
+
+/* ------------------------------------------------------------ stars
+ * Battle stars (galaxy.c keeps each layer sorted by u = x & xmask and the
+ * projection last applied to it). A star's primitive position is
+ *   px = (short) ((((u + offx) & xmask) - dx) >> r)
+ *   py = (short) ((wrap (y + offy) - dy) >> r)    (star_project2)
+ * and DrawBatch draws it if it falls in the arena window; px grows with
+ * the wrapped x, so the visible stars are one or two runs of the sorted
+ * layer, found by binary search. Same pixels as walking the primitives:
+ * stamps are drawn through TFB_Prim_Stamp in primitive order, points of a
+ * layer share one pen (order does not matter). */
+extern void astars_plot (const short *xy, long n, unsigned short *screen,
+		unsigned long *rows, long pen);
+static int star_chk = -1;		/* STARCHK.TST: compare with a full walk */
+
+struct star_hit { unsigned short prim; short px, py; };
+
+static int
+star_slow (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
+		long yhi, struct star_hit *out)
+{	/* reference: every star of the layer, in primitive order */
+	int i, n = 0;
+	for (i = 0; i < L->n; i++)
+	{
+		unsigned short vx = (unsigned short) (L->raw[i * 2] + L->offx) & L->xmask;
+		unsigned short vy = (unsigned short) (L->raw[i * 2 + 1] + L->offy);
+		short px, py;
+		if (vy >= (unsigned short) L->h)
+			vy -= L->h;
+		px = (short) (((long) (short) vx - L->dx) >> L->r);
+		py = (short) (((long) (short) vy - L->dy) >> L->r);
+		if (px >= xlo && px < xhi && py >= ylo && py < yhi)
+		{
+			out[n].prim = L->prim0 + i;
+			out[n].px = px;
+			out[n].py = py;
+			n++;
+		}
+	}
+	return n;
+}
+
+static int
+star_fast (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
+		long yhi, struct star_hit *out)
+{
+	long W = (long) L->xmask + 1, vlo, vhi, ulo, uhi, run[4];
+	int r = L->r, k, nrun, n = 0;
+	/* exact only while the projection cannot wrap 16 bits */
+	if (((0 - L->dx) >> r) < -16000 || ((W - 1 - L->dx) >> r) > 16000
+			|| xlo < -16000 || xhi > 16000)
+		return star_slow (L, xlo, xhi, ylo, yhi, out);
+	vlo = L->dx + (xlo << r);
+	vhi = L->dx + (xhi << r);
+	if (vlo < 0) vlo = 0;
+	if (vhi > W) vhi = W;
+	if (vlo >= vhi)
+		return 0;
+	ulo = vlo - L->offx;
+	uhi = vhi - L->offx;
+	if (ulo < 0)
+	{
+		ulo += W;
+		uhi += W;
+	}
+	run[0] = ulo;
+	if (uhi <= W)
+	{
+		run[1] = uhi;
+		nrun = 1;
+	}
+	else
+	{
+		run[1] = W;
+		run[2] = 0;
+		run[3] = uhi - W;
+		nrun = 2;
+	}
+	for (k = 0; k < nrun; k++)
+	{
+		const struct atari_star *s = L->s;
+		int lo = 0, hi = L->n;
+		long a = run[k * 2], b = run[k * 2 + 1];
+		while (lo < hi)
+		{	/* first star with u >= a */
+			int m = (lo + hi) >> 1;
+			if (s[m].u < a)
+				lo = m + 1;
+			else
+				hi = m;
+		}
+		for (s += lo; lo < L->n && s->u < b; lo++, s++)
+		{
+			unsigned short vy = (unsigned short) (s->y + L->offy);
+			short py;
+			if (vy >= (unsigned short) L->h)
+				vy -= L->h;
+			py = (short) (((long) (short) vy - L->dy) >> r);
+			if (py >= ylo && py < yhi)
+			{
+				out[n].prim = s->prim;
+				out[n].px = (short) ((((s->u + L->offx) & L->xmask)
+						- L->dx) >> r);
+				out[n].py = py;
+				n++;
+			}
+		}
+	}
+	return n;
+}
+
+static void	/* descending: the display list runs from the last star */
+hits_sort (struct star_hit *h, int n)
+{
+	int i, j;
+	for (i = 1; i < n; i++)
+	{
+		struct star_hit t = h[i];
+		for (j = i; j > 0 && h[j - 1].prim < t.prim; j--)
+			h[j] = h[j - 1];
+		h[j] = t;
+	}
+}
+
+/* draws the star primitives; returns the index after the last star, or
+ * END_OF_LIST - 1 if the primitives must be walked the usual way */
+static COUNT
+atari_stars_draw (PRIMITIVE *base, POINT origin, DrawMode mode)
+{
+	int k;
+	struct star_hit hit[90], ref[90];
+	short xy[180];
+	if (star_chk < 0)
+		star_chk = atari_test_flag ("STARCHK.TST");
+	if (star_chk)
+	{	/* the list must run last, last - 1, ..., 0 */
+		COUNT i = atari_stars.last, j;
+		for (j = atari_stars.last; j > 0; j--)
+		{
+			i = GetSuccLink (GetPrimLinks (&base[i]));
+			if (i != j - 1)
+			{
+				log_add (log_Warning, "stars: list broken at %d", j);
+				break;
+			}
+		}
+	}
+	/* InitGalaxy put each star at the head: the list runs from the last
+	 * (small) star down to the first (big) one */
+	for (k = 3; --k >= 0; )
+	{
+		const struct atari_star_layer *L = &atari_stars.l[k];
+		PRIMITIVE *p0 = &base[L->prim0];
+		GRAPHICS_PRIM type = GetPrimType (p0);
+		long xlo, xhi, ylo, yhi;
+		int n, i;
+		FRAME f = NULL;
+		if (type == POINT_PRIM)
+		{
+			xlo = atari_pt.x0 - origin.x;
+			xhi = atari_pt.x1 - origin.x;
+			ylo = atari_pt.y0 - origin.y;
+			yhi = atari_pt.y1 - origin.y;
+		}
+		else if (type == STAMP_PRIM)
+		{
+			f = p0->Object.Stamp.frame;
+			if (!f)
+				continue;	/* (TFB_Prim_Stamp would draw nothing) */
+			xlo = atari_pt.x0 - origin.x + f->HotSpot.x - f->Bounds.width + 1;
+			xhi = atari_pt.x1 - origin.x + f->HotSpot.x;
+			ylo = atari_pt.y0 - origin.y + f->HotSpot.y - f->Bounds.height + 1;
+			yhi = atari_pt.y1 - origin.y + f->HotSpot.y;
+		}
+		else
+		{
+			atari_stars_flush ();
+			return END_OF_LIST - 1;
+		}
+		n = star_fast (L, xlo, xhi, ylo, yhi, hit);
+		if (star_chk)
+		{
+			int m = star_slow (L, xlo, xhi, ylo, yhi, ref);
+			hits_sort (hit, n);
+			hits_sort (ref, m);
+			if (m != n || memcmp (hit, ref, n * sizeof *hit))
+				log_add (log_Warning, "stars: layer %d fast %d slow %d", k, n, m);
+			else
+			{
+				static int c;
+				if (!(c++ & 127))
+					log_add (log_Info, "stars ok: layer %d, %d", k, n);
+			}
+		}
+		if (!n)
+			continue;
+		if (type == POINT_PRIM)
+		{
+			Color c = GetPrimColor (p0);
+			for (i = 0; i < n; i++)
+			{
+				xy[i * 2] = hit[i].px + origin.x;
+				xy[i * 2 + 1] = hit[i].py + origin.y;
+			}
+			astars_plot (xy, n, atari_pt.pl, atari_pt.rows,
+					atari_pt.lut[((c.r & 0xf0) << 4) | (c.g & 0xf0) | (c.b >> 4)]);
+		}
+		else
+		{
+			if (!star_chk)
+				hits_sort (hit, n);
+			for (i = 0; i < n; i++)
+			{
+				PRIMITIVE *q = &base[hit[i].prim];
+				q->Object.Stamp.origin.x = hit[i].px;
+				q->Object.Stamp.origin.y = hit[i].py;
+				TFB_Prim_Stamp (&q->Object.Stamp, mode, origin);
+			}
+		}
+	}
+	return GetSuccLink (GetPrimLinks (&base[0]));
+}
+
+int
+atari_stamp_offscreen (const void *prim, unsigned short index)
+{
+	const PRIMITIVE *p = prim;
+	FRAME f = p->Object.Stamp.frame;
+	int l, t;
+	if (!f)
+		return 0;
+	l = p->Object.Stamp.origin.x - f->HotSpot.x;
+	t = p->Object.Stamp.origin.y - f->HotSpot.y;
+	if (l >= atari_cull.x1 || t >= atari_cull.y1
+			|| l + f->Bounds.width <= atari_cull.x0
+			|| t + f->Bounds.height <= atari_cull.y0)
+	{
+		if (cull_chk && nculled < 64)
+			culled[nculled++] = index;
+		return 1;
+	}
+	return 0;
+}
 #endif
 #include "gfx_common.h"
 #include "tfb_draw.h"
@@ -131,6 +383,56 @@ DrawBatch (PRIMITIVE *lpBasePrim, PRIM_LINKS PrimLinks,
 				_pCurContext ? &_pCurContext->ClipRect : NULL, mode);
 		int noscale = GetGraphicScale () == 0
 				|| GetGraphicScale () == GSCALE_IDENTITY;
+		if (cull_chk < 0)
+			cull_chk = atari_test_flag ("CULLCHK.TST");
+		if (atari_cull.arm)
+		{	/* the arena window, for the next frame's display list */
+			atari_cull.arm = 0;
+			if (fastpt && noscale)
+			{
+				int k;
+				atari_cull.x0 = atari_pt.x0 - origin.x;
+				atari_cull.y0 = atari_pt.y0 - origin.y;
+				atari_cull.x1 = atari_pt.x1 - origin.x;
+				atari_cull.y1 = atari_pt.y1 - origin.y;
+				for (k = 0; cull_chk && atari_cull.valid && k < nculled; k++)
+				{	/* would DrawBatch have drawn a culled stamp? */
+					PRIMITIVE *q = &lpBasePrim[culled[k]];
+					FRAME f = q->Object.Stamp.frame;
+					int l = q->Object.Stamp.origin.x + origin.x - f->HotSpot.x;
+					int t = q->Object.Stamp.origin.y + origin.y - f->HotSpot.y;
+					if (GetPrimType (q) == STAMP_PRIM
+							&& !(l >= atari_pt.x1 || t >= atari_pt.y1
+							|| l + f->Bounds.width <= atari_pt.x0
+							|| t + f->Bounds.height <= atari_pt.y0))
+						log_add (log_Warning, "cull: stamp %d was visible",
+								culled[k]);
+				}
+				if (cull_chk && atari_cull.valid && nculled)
+				{
+					static int n;
+					if (!(n++ & 63))
+					{
+						int j;
+						log_add (log_Info, "cull ok: %d, late %d", nculled, nlate);
+						for (j = 0; j < nlate && j < 6; j++)
+						{
+							PRIMITIVE *q = &lpBasePrim[late[j]];
+							log_add (log_Info, "  late %d: org %d,%d hot %d,%d size %d,%d win %d,%d-%d,%d",
+								late[j], q->Object.Stamp.origin.x, q->Object.Stamp.origin.y,
+								q->Object.Stamp.frame->HotSpot.x, q->Object.Stamp.frame->HotSpot.y,
+								q->Object.Stamp.frame->Bounds.width, q->Object.Stamp.frame->Bounds.height,
+								atari_cull.x0, atari_cull.y0, atari_cull.x1, atari_cull.y1);
+						}
+					}
+					nlate = 0;
+				}
+				nculled = 0;
+				atari_cull.valid = 1;
+			}
+			else
+				atari_cull.valid = 0;
+		}
 #endif
 
 		if (BatchFlags & BATCH_BUILD_PAGE)
@@ -150,6 +452,19 @@ DrawBatch (PRIMITIVE *lpBasePrim, PRIM_LINKS PrimLinks,
 
 #ifdef __ATARI__
 atari_again:
+			if (CurIndex == atari_stars.last && atari_stars.valid
+					&& lpBasePrim == atari_stars.base)
+			{	/* the battle stars head the display list */
+				COUNT next = END_OF_LIST - 1;
+				if (fastpt && noscale)
+					next = atari_stars_draw (lpBasePrim, origin, mode);
+				else
+					atari_stars_flush ();
+				if (next == END_OF_LIST)
+					goto atari_done;
+				if (next != END_OF_LIST - 1)
+					CurIndex = next;
+			}
 #endif
 			lpPrim = &lpBasePrim[CurIndex];
 			PrimType = GetPrimType (lpPrim);
@@ -221,7 +536,11 @@ atari_again:
 							if (l >= atari_pt.x1 || t >= atari_pt.y1
 									|| l + f->Bounds.width <= atari_pt.x0
 									|| t + f->Bounds.height <= atari_pt.y0)
+							{
+								if (cull_chk && nlate < 16)
+									late[nlate++] = CurIndex - 0;
 								break;
+							}
 						}
 					}
 #endif

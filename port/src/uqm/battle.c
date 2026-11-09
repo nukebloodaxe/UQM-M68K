@@ -329,6 +329,11 @@ DoBattle (BATTLE_STATE *bs)
 				log_add (log_Info, "BENCH: drawn %ld = %ld.%ld fps",
 						rt_drawn - bdrawn0, (rt_drawn - bdrawn0) * ONE_SECOND / d,
 						((rt_drawn - bdrawn0) * ONE_SECOND * 10 / d) % 10);
+				{
+					extern long atari_flip_waits, atari_flip_n, atari_flip_bad;
+					log_add (log_Info, "BENCH: flips %ld, waited %ld, bad %ld",
+							atari_flip_n, atari_flip_waits, atari_flip_bad);
+				}
 				log_add (log_Info, "BENCH: state at 300/500/700: %d %08lx, %d %08lx, %d %08lx",
 						bcount[0], bhash[0], bcount[1], bhash[1], bcount[2], bhash[2]);
 			}

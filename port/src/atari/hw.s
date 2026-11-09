@@ -18,7 +18,7 @@
 	section	.text,code
 
 	xdef	hw_init,hw_exit,hw_set_screen,hw_border,hw_ticks,hw_flip,hw_flip_addr,hw_shown
-	xdef	hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
+	xdef	hw_flip_count,hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
 	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state,kbd_latch,joy_latch
 	xdef	hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last
 
@@ -137,7 +137,29 @@ hw_set_screen:
 ; void hw_flip(void *addr): show addr from the next VBL on (hw_flip_addr
 ; reads non-zero until then)
 hw_flip:
-	move.l	4(sp),hw_flip_addr
+	move.l	4(sp),d0
+	move.w	sr,-(sp)
+	move.w	#$2700,sr
+	move.l	d0,hw_flip_addr
+	; while the video counter is well inside the displayed lines, the
+	; next base latch (at the frame's end) is far away: write the base
+	; now, so the flip completes at the next VBL. Otherwise (near the
+	; end of the display or in the border) the VBL handler writes it.
+	move.l	a0,-(sp)
+	lea	$ffff8203.w,a0
+	movep.l	0(a0),d1
+	and.l	#$00ffffff,d1
+	sub.l	hw_shown,d1
+	cmp.l	#236*160,d1
+	bhs.s	.defer
+	move.l	d0,flip_armed
+	move.b	d0,VBASEL.w
+	lsr.l	#8,d0
+	move.b	d0,VBASEM.w
+	lsr.l	#8,d0
+	move.b	d0,VBASEH.w
+.defer:	move.l	(sp)+,a0
+	move.w	(sp)+,sr
 	rts
 
 ; void hw_border(int on)
@@ -155,11 +177,20 @@ vbl:
 	; NEXT frame on; Timer B's border target follows one VBL later.
 	move.l	flip_armed,d0
 	beq.s	.na
+	; armed: on display once the latched video counter points into it
+	; (the counter does not move before display line 0)
+	lea	$ffff8203.w,a0
+	movep.l	0(a0),d1
+	and.l	#$00ffffff,d1
+	sub.l	d0,d1
+	cmp.l	#160*8,d1
+	bhs.s	.nf			; not latched yet: next VBL
 	add.l	#199*160,d0
 	move.l	d0,border_target
-	move.l	hw_flip_addr,hw_shown
+	move.l	flip_armed,hw_shown
 	clr.l	flip_armed
 	clr.l	hw_flip_addr		; done: the new screen is on display
+	addq.l	#1,hw_flip_count
 	bra.s	.nf
 .na:	move.l	hw_flip_addr,d0
 	beq.s	.nf
@@ -333,6 +364,7 @@ hw_border_line:	dc.w	196		; Timer B 3 lines early: slack for IRQ latency
 	even
 hw_vbl_count:	ds.l	1
 hw_flip_addr:	ds.l	1
+hw_flip_count:	ds.l	1
 hw_shown:	ds.l	1
 hw_input_seq:	ds.l	1
 flip_armed:	ds.l	1

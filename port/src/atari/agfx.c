@@ -1391,6 +1391,8 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 /* ------------------------------------------------------------ arena API */
 extern void * volatile hw_shown;
 
+long atari_flip_waits, atari_flip_n, atari_flip_bad;
+
 void
 atari_arena_begin (void)
 {
@@ -1469,6 +1471,13 @@ atari_arena_begin (void)
 				break;
 	}
 	back = i;
+	{	/* check: the video counter must not be inside the new back buffer */
+		unsigned long vc = ((unsigned long) *(volatile unsigned char *) 0xffff8205L << 16)
+				| ((unsigned long) *(volatile unsigned char *) 0xffff8207L << 8)
+				| *(volatile unsigned char *) 0xffff8209L;
+		if (vc - (unsigned long) buf[back] < 160UL * 290)
+			atari_flip_bad++;
+	}
 	if (acc_hi[back] > acc_lo[back])
 		async_rows (buf[back] + acc_lo[back] * 80,
 				buf[front] + acc_lo[back] * 80,
@@ -1484,6 +1493,7 @@ atari_arena_begin (void)
 	pt_lend = (void **) star_list[back] + STAR_MAX;
 }
 
+
 void
 atari_arena_end (void)
 {
@@ -1492,8 +1502,13 @@ atari_arena_end (void)
 	arena_rec = 0;
 	arena_clear_pending = 0;
 	star_n[back] = (int) (pt_list - (void **) star_list[back]);
-	while (hw_flip_addr)	/* one pending flip at a time */
-		;
+	atari_flip_n++;
+	if (hw_flip_addr)
+	{
+		atari_flip_waits++;
+		while (hw_flip_addr)	/* one pending flip at a time */
+			;
+	}
 	hw_flip (buf[back]);
 	front = back;
 	mainc->pl = buf[front];
@@ -1504,6 +1519,7 @@ atari_arena_end (void)
 void
 atari_arena_stop (void)
 {
+	atari_cull.valid = 0;
 	if (!dbuf_on)
 		return;
 	atari_arena_end ();
@@ -1516,6 +1532,7 @@ atari_arena_stop (void)
 /* Fast star plotting for DrawBatch in the arena phase (see frame.c).
  * Returns 0 if the fast path cannot be used. */
 struct atari_pt atari_pt;
+struct atari_cull atari_cull;
 
 int
 atari_points_prepare (const RECT *clip, DrawMode mode)
