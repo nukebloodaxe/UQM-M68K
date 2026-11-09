@@ -48,6 +48,7 @@ POINT SpaceOrg;
 static POINT log_star_array[NUM_STARS];
 
 
+
 #define NUM_STAR_PLANES 3
 
 typedef struct
@@ -77,6 +78,47 @@ STAR_BLOCK StarBlock[NUM_STAR_PLANES] =
 		NULL, NULL,
 	},
 };
+
+#ifdef __ATARI__
+/* Battle (stepped zoom): stars stay put, each layer keeps a scroll offset
+ * (O(1) per frame instead of moving 180 stars); star_project2 applies it.
+ * The results are the same positions WrapStarBlock + WRAP_VAL give. */
+static SIZE star_offx[3], star_offy[3];
+static BOOLEAN stars_lazy;
+
+static const POINT *
+star_eff (const POINT *pt, int plane)
+{	/* a star's position with its layer's offset */
+	static POINT e;
+	if (!stars_lazy)
+		return pt;
+	e.x = (pt->x + star_offx[plane]) & ((LOG_SPACE_WIDTH << plane) - 1);
+	e.y = (COUNT) pt->y + (COUNT) star_offy[plane];
+	if ((COUNT) e.y >= (COUNT) (LOG_SPACE_HEIGHT << plane))
+		e.y -= LOG_SPACE_HEIGHT << plane;
+	return &e;
+}
+
+static void SortStarBlock (STAR_BLOCK *pStarBlock);
+
+static void
+stars_bake (void)
+{	/* fold the offsets into the stars again (for WrapStarBlock) */
+	int pl, i;
+	if (!stars_lazy)
+		return;
+	for (pl = 0; pl < 3; pl++)
+	{
+		POINT *p = StarBlock[pl].star_array;
+		for (i = 0; i < StarBlock[pl].num_stars; i++, p++)
+			*p = *star_eff (p, pl);
+		star_offx[pl] = star_offy[pl] = 0;
+	}
+	stars_lazy = FALSE;
+	for (pl = 0; pl < 3; pl++)
+		SortStarBlock (&StarBlock[pl]);
+}
+#endif
 
 static void
 SortStarBlock (STAR_BLOCK *pStarBlock)
@@ -289,6 +331,11 @@ InitGalaxy (void)
 	SortStarBlock (&StarBlock[0]);
 	SortStarBlock (&StarBlock[1]);
 	SortStarBlock (&StarBlock[2]);
+#ifdef __ATARI__
+	star_offx[0] = star_offx[1] = star_offx[2] = 0;
+	star_offy[0] = star_offy[1] = star_offy[2] = 0;
+	stars_lazy = FALSE;
+#endif
 }
 
 static BOOLEAN
@@ -406,9 +453,34 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 			dy <<= 3;
 		}
 
+#ifdef __ATARI__
+		if (!inHQSpace () && optMeleeScale == TFB_SCALE_STEP)
+		{
+			int pl;
+			for (pl = 0; pl < 3; pl++)
+			{
+				int h = LOG_SPACE_HEIGHT << pl, oy;
+				star_offx[pl] = (star_offx[pl] + dx)
+						& ((LOG_SPACE_WIDTH << pl) - 1);
+				oy = star_offy[pl] + dy;
+				while (oy < 0)
+					oy += h;
+				while (oy >= h)
+					oy -= h;
+				star_offy[pl] = oy;
+			}
+			stars_lazy = TRUE;
+		}
+		else
+		{
+			stars_bake ();
+#endif
 		WrapStarBlock (2, dx, dy);
 		WrapStarBlock (1, dx, dy);
 		WrapStarBlock (0, dx, dy);
+#ifdef __ATARI__
+		}
+#endif
 
 		if (!inHQSpace ())
 		{
@@ -437,11 +509,26 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 		for (iss = 0, pprim = DisplayArray, wrap_around = LOG_SPACE_WIDTH;
 				iss < 3 && 
 				(view_state == VIEW_CHANGE || CmpMovePoints (
+#ifdef __ATARI__
+					&pprim->Object.Point, star_eff (ppt, iss), dx, dy, reduction));
+#else
 					&pprim->Object.Point, ppt, dx, dy, reduction));
+#endif
 				++iss, wrap_around <<= 1, dx <<= 1, dy <<= 1)
 		{
 #ifdef __ATARI__
-			if (optMeleeScale == TFB_SCALE_STEP)
+			if (stars_lazy)
+			{
+				extern void star_project2 (POINT *, PRIMITIVE *, long, long,
+						long, long, long, long, long, long);
+				star_project2 (ppt, pprim, star_counts[iss],
+						(LOG_SPACE_WIDTH << iss) - 1, LOG_SPACE_HEIGHT << iss,
+						(COUNT) star_offx[iss], (COUNT) star_offy[iss],
+						dx, dy, reduction);
+				pprim += star_counts[iss];
+				ppt += star_counts[iss];
+			}
+			else if (optMeleeScale == TFB_SCALE_STEP)
 			{	/* the same loop in assembler (atari/ablit.s) */
 				extern void star_project (POINT *, PRIMITIVE *, long, long,
 						long, long, long);

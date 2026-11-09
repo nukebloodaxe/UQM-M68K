@@ -294,7 +294,9 @@ DoBattle (BATTLE_STATE *bs)
 				blate0 = hw_tb_late;
 				bdrawn0 = rt_drawn;
 			}
-			if (bframe == 250 && atari_test_flag ("FREEZE.TST"))
+			if ((bframe == 250 && atari_test_flag ("FREEZE.TST"))
+					|| (bframe == 450 && atari_test_flag ("FRZ450.TST"))
+					|| (bframe == 650 && atari_test_flag ("FRZ650.TST")))
 				for (;;)	/* hold this frame for a screenshot */
 					;
 			if (bframe == 300 || bframe == 500 || bframe == 700)

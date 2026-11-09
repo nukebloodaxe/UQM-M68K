@@ -1223,3 +1223,45 @@ star_project:
 .spo:	movem.l	(sp)+,d2-d7
 	rts
 
+
+; void star_project2(POINT *ppt, PRIMITIVE *pprim, long n, long xmask,
+;                    long h, long offx, long offy, long dx, long dy, long r)
+; Stars kept at fixed positions plus a per-layer scroll offset (offx in
+; [0, xmask], offy in [0, h)): x = (x + offx) & xmask, y = (y + offy)
+; wrapped once into [0, h); prim x/y = (x - dx) >> r, (y - dy) >> r.
+	section	.text,code
+	xdef	star_project2
+star_project2:
+	movem.l	d2-d7/a2,-(sp)
+	move.l	32(sp),a0
+	move.l	36(sp),a1
+	move.l	40(sp),d1
+	move.l	44(sp),d7		; xmask
+	move.l	48(sp),d2		; h
+	move.l	52(sp),d6		; offx
+	move.l	56(sp),a2		; offy
+	move.l	60(sp),d4		; dx
+	move.l	64(sp),d3		; dy
+	move.l	68(sp),d5		; r
+	subq.w	#1,d1
+	bmi.s	.p2o
+.p2l:	move.w	(a0)+,d0
+	add.w	d6,d0
+	and.w	d7,d0
+	ext.l	d0
+	sub.l	d4,d0
+	asr.l	d5,d0
+	move.w	d0,10(a1)
+	move.w	(a0)+,d0
+	add.w	a2,d0
+	cmp.w	d2,d0
+	blo.s	.p2y
+	sub.w	d2,d0
+.p2y:	ext.l	d0
+	sub.l	d3,d0
+	asr.l	d5,d0
+	move.w	d0,12(a1)
+	lea	24(a1),a1
+	dbf	d1,.p2l
+.p2o:	movem.l	(sp)+,d2-d7/a2
+	rts
