@@ -20,7 +20,7 @@
 	xdef	hw_init,hw_exit,hw_set_screen,hw_border,hw_ticks,hw_flip,hw_flip_addr,hw_shown
 	xdef	hw_flip_count,hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
 	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state,kbd_latch,joy_latch
-	xdef	hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last
+	xdef	hw_tb_ltgt,hw_tb_larm,hw_tb_lvbl,hw_tb_slack,hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last
 
 PAL	equ	$ffff8240
 VBASEH	equ	$ffff8201
@@ -142,7 +142,7 @@ hw_set_screen:
 hw_flip:
 	move.l	4(sp),d0
 	move.w	sr,-(sp)
-	move.w	#$2700,sr
+	move.w	#$2500,sr		; no VBL meanwhile; Timer B still on time
 	move.l	d0,hw_flip_addr
 	; while the video counter is well inside the displayed lines, the
 	; next base latch (at the frame's end) is far away: write the base
@@ -263,7 +263,12 @@ timer_b:
 	and.l	#$00ffffff,d0
 	cmp.l	d2,d0
 	bhs	.late0			; already past the sync point: skip
-	addq.l	#4,a0			; $ffff8207: counter mid/low
+	move.l	d2,d1			; slack: bytes before the sync point
+	sub.l	d0,d1
+	cmp.l	hw_tb_slack,d1
+	bhs.s	.ns
+	move.l	d1,hw_tb_slack
+.ns:	addq.l	#4,a0			; $ffff8207: counter mid/low
 .w1:	movep.w	0(a0),d0		; wait for the sync point...
 	sub.w	d2,d0
 	bmi.s	.w1
@@ -281,6 +286,10 @@ timer_b:
 	addq.l	#1,hw_tb_ok
 	bra.s	.late
 .late0:	addq.l	#1,hw_tb_late
+	move.l	d0,hw_tb_last		; (diagnostics: counter and target)
+	move.l	d2,hw_tb_ltgt
+	move.l	flip_armed,hw_tb_larm
+	move.l	hw_vbl_count,hw_tb_lvbl
 .late:
 	movem.l	(sp)+,d0-d3/a0
 	bclr	#0,ISRA.w
@@ -398,6 +407,10 @@ hw_tb_hook:	ds.l	1
 hw_tb_ok:	ds.l	1
 hw_tb_late:	ds.l	1
 hw_tb_last:	ds.l	1
+hw_tb_slack:	ds.l	1
+hw_tb_ltgt:	ds.l	1
+hw_tb_larm:	ds.l	1
+hw_tb_lvbl:	ds.l	1
 hw_pal_shadow:	ds.w	16
 hw_pal_dirty:	ds.b	1
 hw_lean:	ds.b	1

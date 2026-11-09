@@ -292,6 +292,10 @@ DoBattle (BATTLE_STATE *bs)
 				extern volatile long hw_tb_late;
 				bt0 = GetTimeCounter ();
 				blate0 = hw_tb_late;
+				{
+					extern volatile long hw_tb_slack;
+					hw_tb_slack = 0x7fffffffL;
+				}
 				bdrawn0 = rt_drawn;
 			}
 			if ((bframe == 250 && atari_test_flag ("FREEZE.TST"))
@@ -326,6 +330,19 @@ DoBattle (BATTLE_STATE *bs)
 						" (border misses %ld)",
 						(long) d, 600L * ONE_SECOND / d,
 						(6000L * ONE_SECOND / d) % 10, hw_tb_late - blate0);
+				{
+					extern volatile long hw_tb_slack;
+					extern volatile long hw_tb_last, hw_tb_ltgt, hw_tb_larm,
+							hw_tb_lvbl, hw_vbl_count;
+					extern void * volatile hw_shown;
+					log_add (log_Info, "BENCH: border slack min %ld bytes",
+							hw_tb_slack);
+					if (hw_tb_late != blate0)
+						log_add (log_Info, "BENCH: last miss: counter %lx target"
+								" %lx armed %lx at vbl %ld (now %ld, shown %lx)",
+								hw_tb_last, hw_tb_ltgt, hw_tb_larm, hw_tb_lvbl,
+								hw_vbl_count, (long) hw_shown);
+				}
 				log_add (log_Info, "BENCH: drawn %ld = %ld.%ld fps",
 						rt_drawn - bdrawn0, (rt_drawn - bdrawn0) * ONE_SECOND / d,
 						((rt_drawn - bdrawn0) * ONE_SECOND * 10 / d) % 10);
