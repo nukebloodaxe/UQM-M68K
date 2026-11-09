@@ -141,6 +141,12 @@ alloc_colormap (void)
 	map->index = -1;
 	map->refcount = 1;
 	map->version = 0;
+#ifdef __ATARI__
+	{	/* a colormap is being replaced: cached planar images re-check */
+		extern long atari_gfx_serial;
+		atari_gfx_serial++;
+	}
+#endif
 
 	return map;
 }

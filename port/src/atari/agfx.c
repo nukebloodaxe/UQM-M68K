@@ -15,6 +15,7 @@
  */
 #include <stdlib.h>
 #include <string.h>
+#include <stddef.h>
 #include "libs/graphics/gfx_common.h"
 #include "libs/graphics/tfb_draw.h"
 #include "libs/graphics/drawcmd.h"
@@ -110,7 +111,18 @@ typedef struct Canvas
 	long cache_pserial;	/* pen serial of cmap_pens the cache matches */
 	short solid;		/* planar: whole canvas one pen (>= 0), else -1 */
 	short mask_full;	/* planar: mask has every pixel set (opaque) */
+	long ok_serial;		/* IDX/RGB: atari_gfx_serial the cache was last
+				 * found current at (for colormap ok_cmapidx) */
+	short ok_cmapidx;
 } Canvas;
+/* astamp.s reads these */
+_Static_assert (offsetof (Canvas, w) == 2 && offsetof (Canvas, h) == 4
+		&& offsetof (Canvas, wpl) == 6 && offsetof (Canvas, pl) == 8
+		&& offsetof (Canvas, mask) == 12 && offsetof (Canvas, mask_full) == 74,
+		"Canvas layout (astamp.s)");
+/* moves whenever a cached planar version may have become stale: hardware
+ * palette, any colormap */
+long atari_gfx_serial = 1;
 
 static struct Canvas *screens[TFB_GFX_NUMSCREENS];
 static struct Canvas *mainc;	/* == screens[TFB_SCREEN_MAIN] */
@@ -157,6 +169,17 @@ static unsigned long *mark_rows;	/* where draws to mainc are recorded */
 #define RECT_MAX 160
 static struct drect { short g0, ng, y, h; } drects[NBUF][RECT_MAX];
 static int drect_n[NBUF];
+_Static_assert (sizeof (int) == 4 && sizeof (struct drect) == 8, "drect");
+/* astamp.s (battle sprites): window, back buffer, its rectangle list */
+short ast_win[4];
+unsigned short *ast_dst;
+void *ast_dr;
+int *ast_drn;
+short ast_blit_min = 32767;
+static int ast_on;
+extern long astamp (const struct Canvas *p, long x, long y);
+extern void aerase_rects (const void *list, long n, unsigned short *base,
+		long hw);
 
 static void
 set_full_clear (void)
@@ -296,6 +319,7 @@ atari_set_palette (const Color *p)
 	memcpy (atari_pal, p, sizeof atari_pal);
 	build_lut ();
 	atari_pal_version++;
+	atari_gfx_serial++;
 	push_palette (fade_last < 0 ? 255 : fade_last);
 }
 
@@ -653,6 +677,7 @@ invalidate (Canvas *c)
 {
 	if (c->cache)
 		c->cache_pal = -1;
+	c->ok_serial = 0;
 }
 
 /* ------------------------------------------------------------ blitter
@@ -1145,8 +1170,8 @@ out:
  * without the general-purpose layers. Returns 0 if it cannot be used. */
 extern TFB_ColorMap *atari_peek_colormap (int index);
 
-int
-atari_stamp_fast (TFB_Image *img, int x, int y, const RECT *clip)
+static int
+atari_stamp_fast_c (TFB_Image *img, int x, int y, const RECT *clip)
 {
 	Canvas *src = img->NormalImg, *p;
 	TFB_ColorMap *cmap = NULL;
@@ -1226,6 +1251,43 @@ atari_stamp_fast (TFB_Image *img, int x, int y, const RECT *clip)
 		}
 	}
 	return 1;
+}
+
+int atari_noastamp;	/* test hook NOASTAMP.TST: the C path below */
+
+int
+atari_stamp_fast (TFB_Image *img, int x, int y, const RECT *clip)
+{
+	Canvas *src = img->NormalImg, *p;
+	if (!ast_on)
+		return atari_stamp_fast_c (img, x, y, clip);
+	if (src->kind == CV_PLANAR)
+		p = src;
+	else if (src->ok_serial == atari_gfx_serial
+			&& src->ok_cmapidx == (short) img->colormap_index)
+		p = src->cache;
+	else
+	{	/* (re)validate the planar cache, as atari_stamp_fast_c does */
+		TFB_ColorMap *cmap = NULL;
+		if (src->kind == CV_IDX && img->colormap_index != -1)
+		{
+			cmap = atari_peek_colormap (img->colormap_index);
+			if (!cmap)
+				return 0;
+		}
+		p = src->cache;
+		if (!p || src->cache_pal != atari_pal_version
+				|| src->cache_cmap != (cmap ? cmap->version : -1)
+				|| (cmap && src->cache_cmapidx != cmap->index))
+			p = planar_of (src, cmap);
+		if (!p)
+			return 1;
+		src->ok_serial = atari_gfx_serial;
+		src->ok_cmapidx = (short) img->colormap_index;
+	}
+	if (astamp (p, x - img->NormalHs.x, y - img->NormalHs.y))
+		return 1;
+	return atari_stamp_fast_c (img, x, y, clip);
 }
 
 void
@@ -1450,6 +1512,9 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 				struct drect *d = drects[back];
 				int k;
 				int hw = atari_blitter && (col == 0 || col == 15);
+				if (col == 0 && !atari_noastamp)
+					aerase_rects (d, drect_n[back], t->pl, atari_blitter);
+				else
 				for (k = drect_n[back]; --k >= 0; d++)
 					if (hw && d->ng * d->h >= 8)
 						blt_fill (t->pl + d->y * 80 + d->g0 * 4, d->ng, d->h,
@@ -1489,6 +1554,91 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 		return;
 	}
 	blit (t, x, y, NULL, 0, 0, w, h, 1, pen (color), NULL, 0);
+}
+
+/* astamp (astamp.s) against the generic C blit: random positions, clip
+ * windows and both blit methods. Returns the mismatching cases. */
+#define AST_BLIT_MIN 3
+static int
+astamp_selftest (int n)
+{
+	Canvas *a = new_planar (320, 40, 0), *b = new_planar (320, 40, 1);
+	Canvas *bg = new_planar (320, 40, 0);
+	Canvas *sp[2];
+	static struct drect dr[RECT_MAX];
+	int drn, t, i, bad = 0, k;
+	unsigned long r = 4242;
+	short keep_min = ast_blit_min;
+#define RND() (r = r * 1103515245UL + 12345UL, (int) ((r >> 16) & 0x7fff))
+	sp[0] = new_planar (37, 13, 1);
+	sp[1] = new_planar (21, 9, 1);
+	if (!a || !b || !bg || !sp[0] || !sp[1])
+		return -1;
+	for (i = 0; i < 320 / 16 * 4 * 40; i++)
+		bg->pl[i] = RND () * 2 + (RND () & 1);
+	for (k = 0; k < 2; k++)
+	{
+		unsigned short last = 0xffff << (16 - (sp[k]->w & 15));
+		for (i = 0; i < sp[k]->wpl * sp[k]->h; i++)
+		{
+			unsigned short m = k ? 0xffff : RND () * 2 + (RND () & 1);
+			int j;
+			if (i % sp[k]->wpl == sp[k]->wpl - 1)
+				m = k ? last : m & last;
+			sp[k]->mask[i] = m;
+			for (j = 0; j < 4; j++)
+				sp[k]->pl[i * 4 + j] = (RND () * 2 + (RND () & 1)) & m;
+		}
+		sp[k]->mask_full = k;
+	}
+	for (t = 0; t < n; t++)
+	{
+		Canvas *s = sp[t & 1];
+		int x = RND () % 400 - 50, y = RND () % 70 - 20;
+		int x0 = RND () % 100, x1 = 320 - RND () % 100;
+		int y0 = RND () % 12, y1 = 40 - RND () % 12;
+		int sx = 0, sy = 0, w = s->w, h = s->h, cx = x, cy = y;
+		if (!(t & 7))
+		{
+			x0 = 0; y0 = 0; x1 = 320; y1 = 40;
+		}
+		memcpy (a->pl, bg->pl, 320 / 16 * 8 * 40);
+		memcpy (b->pl, bg->pl, 320 / 16 * 8 * 40);
+		ast_win[0] = x0; ast_win[1] = y0; ast_win[2] = x1; ast_win[3] = y1;
+		ast_dst = a->pl;
+		ast_dr = dr;
+		ast_drn = &drn;
+		drn = 0;
+		ast_blit_min = (t & 2) ? 32767 : (atari_blitter ? 1 : 32767);
+		if (!astamp (s, x, y))
+			bad++;
+		if (cx < x0) { sx = x0 - cx; w -= sx; cx = x0; }
+		if (cy < y0) { sy = y0 - cy; h -= sy; cy = y0; }
+		if (cx + w > x1) w = x1 - cx;
+		if (cy + h > y1) h = y1 - cy;
+		if (w > 0 && h > 0)
+		{	/* b has a mask: blit() takes its plain C loop */
+			blit (b, cx, cy, s, sx, sy, w, h, 0, 0, NULL, 0);
+			if (drn != 1 || dr[0].g0 != (cx >> 4) || dr[0].y != cy
+					|| dr[0].h != h
+					|| dr[0].ng != ((cx + w - 1) >> 4) - (cx >> 4) + 1)
+				bad++;
+		}
+		else if (drn)
+			bad++;
+		if (memcmp (a->pl, b->pl, 320 / 16 * 8 * 40))
+		{
+			static int nl;
+			bad++;
+			if (nl++ < 8)
+				log_add (log_Warning, "astamp: case %d differs (x %d y %d "
+						"win %d,%d-%d,%d src %d min %d)", t, x, y, x0, y0, x1,
+						y1, t & 1, ast_blit_min);
+		}
+	}
+#undef RND
+	ast_blit_min = keep_min;
+	return bad;
 }
 
 /* ------------------------------------------------------------ arena API */
@@ -1596,6 +1746,11 @@ atari_arena_begin (void)
 	/* stars plotted this frame are appended after the erase (see Rect) */
 	pt_list = (void **) star_list[back];
 	pt_lend = (void **) star_list[back] + STAR_MAX;
+	ast_dst = buf[back];
+	ast_dr = drects[back];
+	ast_drn = &drect_n[back];
+	ast_on = !mainc->mask && mainc->wpl == 20 && !atari_noastamp;
+	mainc->solid = -1;
 }
 
 
@@ -1605,6 +1760,7 @@ atari_arena_end (void)
 	if (!arena_rec)
 		return;
 	arena_rec = 0;
+	ast_on = 0;
 	arena_clear_pending = 0;
 	star_n[back] = (int) (pt_list - (void **) star_list[back]);
 	atari_flip_n++;
@@ -1661,6 +1817,10 @@ atari_points_prepare (const RECT *clip, DrawMode mode)
 	atari_pt.pl = mainc->pl;
 	atari_pt.rows = mark_rows;
 	atari_pt.lut = lut;
+	ast_win[0] = atari_pt.x0;
+	ast_win[1] = atari_pt.y0;
+	ast_win[2] = atari_pt.x1;
+	ast_win[3] = atari_pt.y1;
 	return 1;
 }
 
@@ -2386,6 +2546,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		else
 			log_add (log_Info, "blitter: not used");
 	}
+	ast_blit_min = atari_blitter ? AST_BLIT_MIN : 32767;
+	atari_noastamp = atari_test_flag ("NOASTAMP.TST");
+	if (atari_test_flag ("ASTCHK.TST"))
+		log_add (log_Info, "astamp self-test: %d bad", astamp_selftest (240));
 	hw_border (1);
 	TFB_DrawCanvas_Initialize ();
 	return 0;

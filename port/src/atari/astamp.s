@@ -1,0 +1,346 @@
+; astamp.s - battle sprite path for agfx.c (68000, vasm -Felf)
+;
+; long astamp(const Canvas *p, long x, long y)
+;
+; Draws the planar canvas p (4 interleaved planes + optional 1-plane mask)
+; at screen position (x, y) into the arena back buffer: clip to ast_win,
+; record the group-aligned dirty rectangle, then either program the STE
+; BLiTTER (4 mask passes "d &= ~m" + 4 plane passes "d |= s", or 4 plain
+; copies for opaque sources) or call the CPU routine ablit_mask for tiny
+; ones. The same blits as blt_masked()/atari_stamp_fast() in agfx.c, which
+; remain as the reference (NOASTAMP.TST) - pixel output must be identical.
+;
+; Returns 1 when done (also when clipped away), 0 when the rectangle list
+; of the back buffer is full (nothing drawn: the C path marks row masks).
+;
+; Set by agfx.c:
+;   ast_win       x0, y0, x1, y1 (words): clip window
+;   ast_dst       back buffer (160 bytes per line)
+;   ast_dr        back buffer's rectangle list {g0, ng, y, h} (words)
+;   ast_drn       -> its count (long)
+;   ast_blit_min  smallest groups*rows for the blitter (word; 32767 = no
+;                 blitter)
+; Canvas offsets are _Static_assert'ed in agfx.c.
+
+C_W	equ	2
+C_H	equ	4
+C_WPL	equ	6
+C_PL	equ	8
+C_MASK	equ	12
+C_MFULL	equ	74
+RECT_MAX equ	160
+
+	xdef	astamp
+	xref	ablit_mask,ast_win,ast_dst,ast_dr,ast_drn,ast_blit_min
+
+	section	.text,code
+ARG	equ	48			; 11 registers + return address
+
+astamp:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	ARG(sp),a0		; p
+	move.w	ARG+6(sp),d0		; x
+	move.w	ARG+10(sp),d1		; y
+	move.w	C_W(a0),d2		; w
+	move.w	C_H(a0),d3		; h
+	moveq	#0,d4			; sx
+	moveq	#0,d5			; sy
+	lea	ast_win,a1
+	move.w	(a1)+,d6		; x0
+	cmp.w	d6,d0
+	bge.s	.c1
+	move.w	d6,d4
+	sub.w	d0,d4
+	sub.w	d4,d2
+	move.w	d6,d0
+.c1:	move.w	(a1)+,d6		; y0
+	cmp.w	d6,d1
+	bge.s	.c2
+	move.w	d6,d5
+	sub.w	d1,d5
+	sub.w	d5,d3
+	move.w	d6,d1
+.c2:	move.w	(a1)+,d6		; x1
+	sub.w	d0,d6
+	cmp.w	d6,d2
+	ble.s	.c3
+	move.w	d6,d2
+.c3:	move.w	(a1)+,d6		; y1
+	sub.w	d1,d6
+	cmp.w	d6,d3
+	ble.s	.c4
+	move.w	d6,d3
+.c4:	tst.w	d2
+	ble	.done
+	tst.w	d3
+	ble	.done
+
+	; ---- dirty rectangle
+	move.l	ast_drn,a1
+	move.l	(a1),d6
+	cmp.w	#RECT_MAX,d6
+	bhs	.fail
+	addq.l	#1,(a1)
+	lsl.w	#3,d6
+	move.l	ast_dr,a1
+	add.w	d6,a1
+	move.w	d0,d6
+	lsr.w	#4,d6			; g0
+	and.w	#15,d0			; dxl
+	move.w	d0,d7
+	add.w	d2,d7
+	subq.w	#1,d7			; e = dxl + w - 1
+	move.w	d7,a5
+	lsr.w	#4,d7
+	addq.w	#1,d7			; nd
+	move.w	d6,(a1)+
+	move.w	d7,(a1)+
+	move.w	d1,(a1)+
+	move.w	d3,(a1)
+	; ---- destination
+	mulu	#160,d1
+	move.l	ast_dst,a2
+	add.l	d1,a2
+	lsl.w	#3,d6
+	add.w	d6,a2
+	move.w	d7,d6
+	mulu	d3,d6
+	cmp.w	ast_blit_min,d6
+	blo	.cpu
+
+	; ---- BLiTTER: source and mask rows
+	mulu	C_WPL(a0),d5		; sy * wpl
+	moveq	#0,d6
+	move.w	d4,d6
+	lsr.w	#4,d6
+	add.l	d6,d5			; + sg0
+	sub.l	a4,a4
+	tst.w	C_MFULL(a0)
+	bne.s	.m0
+	move.l	C_MASK(a0),d6
+	beq.s	.m0
+	move.l	d6,a4
+	add.l	d5,a4
+	add.l	d5,a4
+.m0:	lsl.l	#3,d5
+	move.l	C_PL(a0),a3
+	add.l	d5,a3
+	and.w	#15,d4			; sxl
+	add.w	d4,d2
+	subq.w	#1,d2
+	lsr.w	#4,d2
+	addq.w	#1,d2			; ns
+	moveq	#-1,d5
+	lsr.w	d0,d5			; left mask
+	move.w	a5,d6
+	not.w	d6
+	and.w	#15,d6
+	moveq	#-1,d1
+	lsl.w	d6,d1			; right mask
+	moveq	#0,d6			; skew + flags
+	cmp.w	d0,d4
+	ble.s	.f0
+	move.w	#$80,d6			; FXSR: source starts right of dest
+.f0:	cmp.w	#1,d7
+	bne.s	.f1
+	and.w	d1,d5
+	tst.b	d6
+	beq.s	.f1
+	moveq	#2,d7			; X count 1 + FXSR: widen (see agfx.c)
+	moveq	#0,d1
+.f1:	sub.w	d4,d0
+	and.w	#15,d0
+	move.w	d7,d4
+	tst.b	d6
+	beq.s	.f2
+	addq.w	#1,d4
+.f2:	or.b	d0,d6
+	cmp.w	d2,d4
+	ble.s	.f3
+	or.b	#$40,d6			; NFSR
+	subq.w	#1,d4
+.f3:	subq.w	#1,d4			; source words read per line - 1
+	lea	$ffff8a00.w,a6
+	move.w	d5,$28(a6)
+	move.w	#-1,$2a(a6)
+	move.w	d1,$2c(a6)
+	move.w	#8,$2e(a6)
+	move.w	d7,d5
+	lsl.w	#3,d5
+	neg.w	d5
+	add.w	#168,d5
+	move.w	d5,$30(a6)		; dest Y inc
+	move.w	d7,$36(a6)
+	move.b	#2,$3a(a6)
+	move.b	d6,$3d(a6)
+	move.w	C_WPL(a0),d1
+	sub.w	d4,d1			; wpl - (reads - 1)
+	lea	$3c(a6),a1
+	move.l	a4,d0
+	beq.s	.opq
+	move.w	#2,$20(a6)
+	move.w	d1,d5
+	add.w	d5,d5
+	move.w	d5,$22(a6)
+	move.b	#4,$3b(a6)		; d &= ~m
+	move.l	a2,a5
+	moveq	#3,d5
+.mp:	move.l	a4,$24(a6)
+	move.l	a5,$32(a6)
+	move.w	d3,$38(a6)
+	move.b	#$80,(a1)
+.w1:	tas	(a1)
+	nop
+	bmi.s	.w1
+	addq.l	#2,a5
+	dbra	d5,.mp
+	move.b	#7,$3b(a6)		; d |= s
+	bra.s	.src
+.opq:	move.b	#3,$3b(a6)		; d = s
+.src:	move.w	#8,$20(a6)
+	lsl.w	#3,d1
+	move.w	d1,$22(a6)
+	moveq	#3,d5
+.sp:	move.l	a3,$24(a6)
+	move.l	a2,$32(a6)
+	move.w	d3,$38(a6)
+	move.b	#$80,(a1)
+.w2:	tas	(a1)
+	nop
+	bmi.s	.w2
+	addq.l	#2,a3
+	addq.l	#2,a2
+	dbra	d5,.sp
+.done:	moveq	#1,d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+.fail:	moveq	#0,d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+	; ---- CPU: ablit_mask (d, s, m, h, ng, sh, 160, wpl*8, wpl*2, lm, rm)
+.cpu:	move.w	a5,d6
+	not.w	d6
+	and.w	#15,d6
+	moveq	#0,d1
+	not.w	d1
+	lsl.w	d6,d1
+	move.l	d1,-(sp)		; right mask
+	moveq	#0,d1
+	not.w	d1
+	lsr.w	d0,d1
+	move.l	d1,-(sp)		; left mask
+	moveq	#0,d1
+	move.w	C_WPL(a0),d1
+	add.l	d1,d1
+	move.l	d1,-(sp)		; mask stride
+	lsl.l	#2,d1
+	move.l	d1,-(sp)		; source stride
+	pea	160.w
+	sub.w	d0,d4			; first source bit = sx - dxl
+	moveq	#15,d6
+	and.w	d4,d6
+	move.l	d6,-(sp)		; shift
+	ext.l	d7
+	move.l	d7,-(sp)		; groups
+	ext.l	d3
+	move.l	d3,-(sp)		; rows
+	asr.w	#4,d4			; source group (may be -1)
+	ext.l	d4
+	mulu	C_WPL(a0),d5
+	add.l	d4,d5
+	move.l	d5,d6
+	add.l	d6,d6
+	lsl.l	#3,d5
+	moveq	#0,d1
+	tst.w	C_MFULL(a0)
+	bne.s	.pm
+	move.l	C_MASK(a0),d1
+	beq.s	.pm
+	add.l	d6,d1
+.pm:	move.l	d1,-(sp)
+	add.l	C_PL(a0),d5
+	move.l	d5,-(sp)
+	move.l	a2,-(sp)
+	jsr	ablit_mask
+	lea	44(sp),sp
+	bra	.done
+
+;-------------------------------------------------------------------------
+; void aerase_rects(const short *list, long n, uint16 *base, long hw)
+; Clears (pen 0) the group-aligned rectangles {g0, ng, y, h} of a 160
+; byte per line buffer: one BLiTTER fill each (the 4 planes as consecutive
+; words) when hw != 0 and it pays, else clr.l loops.
+	xdef	aerase_rects
+aerase_rects:
+	movem.l	d2-d5/a2-a3/a6,-(sp)
+	move.l	32(sp),a0
+	move.l	36(sp),d5
+	move.l	40(sp),a2
+	subq.w	#1,d5
+	bmi	.eout
+	tst.l	44(sp)
+	beq.s	.ecl
+	lea	$ffff8a00.w,a6
+	moveq	#-1,d0
+	move.w	d0,$28(a6)
+	move.w	d0,$2a(a6)
+	move.w	d0,$2c(a6)
+	move.w	#2,$2e(a6)
+	moveq	#0,d0
+	move.b	d0,$3a(a6)
+	move.b	d0,$3b(a6)		; OP 0: zeros
+	move.b	d0,$3d(a6)
+	lea	$3c(a6),a1
+.el:	bsr.s	.eaddr
+	move.w	d1,d4
+	mulu	d3,d4
+	cmp.w	#4,d4
+	bhs.s	.ehw
+	bsr.s	.efill
+	dbra	d5,.el
+	bra.s	.eout
+.ehw:	lsl.w	#2,d1			; words per line
+	move.w	d1,$36(a6)
+	add.w	d1,d1
+	neg.w	d1
+	add.w	#162,d1			; 160 - (words - 1) * 2
+	move.w	d1,$30(a6)
+	move.l	a3,$32(a6)
+	move.w	d3,$38(a6)
+	move.b	#$80,(a1)
+.ew:	tas	(a1)
+	nop
+	bmi.s	.ew
+	dbra	d5,.el
+.eout:	movem.l	(sp)+,d2-d5/a2-a3/a6
+	rts
+.ecl:	bsr.s	.eaddr
+	bsr.s	.efill
+	dbra	d5,.ecl
+	bra.s	.eout
+
+; next rectangle: a3 = address, d1 = groups, d3 = rows
+.eaddr:	move.w	(a0)+,d0
+	move.w	(a0)+,d1
+	move.w	(a0)+,d2
+	move.w	(a0)+,d3
+	mulu	#160,d2
+	lsl.w	#3,d0
+	lea	(a2,d2.l),a3
+	add.w	d0,a3
+	rts
+.efill:	subq.w	#1,d3
+	bmi.s	.ef9
+	move.w	d1,d0
+	lsl.w	#3,d0
+	move.w	#160,d4
+	sub.w	d0,d4
+.ef1:	move.w	d1,d0
+	subq.w	#1,d0
+.ef2:	clr.l	(a3)+
+	clr.l	(a3)+
+	dbra	d0,.ef2
+	add.w	d4,a3
+	dbra	d3,.ef1
+.ef9:	rts
