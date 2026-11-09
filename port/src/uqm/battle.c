@@ -473,13 +473,26 @@ DoBattle (BATTLE_STATE *bs)
 		rt_sched += BATTLE_FRAME_RATE;
 		SleepThreadUntil (rt_sched);
 	}
-#endif
+	else
+	{	/* Smooth: every frame drawn, at most 24 per second. UQM waits a
+		 * frame period from the end of the last wait; with the 200 Hz
+		 * clock that overshoots by 2.5 ms on average (22 fps at best),
+		 * so keep a schedule instead (no catching up beyond one frame) */
+		TimeCount now = GetTimeCounter ();
+		TimeCount next = bs->NextTime + BATTLE_FRAME_RATE / (battle_speed + 1);
+		if ((long) (now - next) > (long) BATTLE_FRAME_RATE)
+			next = now;
+		SleepThreadUntil (next);
+		bs->NextTime = next;
+	}
+#else
 	else
 	{
 		SleepThreadUntil (bs->NextTime
 				+ BATTLE_FRAME_RATE / (battle_speed + 1));
 		bs->NextTime = GetTimeCounter ();
 	}
+#endif
 
 	if ((GLOBAL (CurrentActivity) & IN_BATTLE) == 0)
 		return FALSE;
