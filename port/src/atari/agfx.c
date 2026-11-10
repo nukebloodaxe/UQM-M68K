@@ -182,7 +182,14 @@ unsigned short *ast_dst;
 void *ast_dr;
 int *ast_drn;
 short ast_blit_min = 32767;
-static int ast_on;
+int ast_on;	/* (frame.c: abatch may run) */
+_Static_assert (offsetof (Canvas, kind) == 0 && offsetof (Canvas, cache) == 30
+		&& offsetof (Canvas, ok_serial) == 76
+		&& offsetof (Canvas, ok_cmapidx) == 80
+		&& offsetof (TFB_Image, NormalImg) == 0
+		&& offsetof (TFB_Image, colormap_index) == 16
+		&& offsetof (TFB_Image, NormalHs) == 24 && sizeof (int) == 4
+		&& sizeof (HOT_SPOT) == 4 && CV_PLANAR == 1, "abatch (astamp.s)");
 extern long astamp (const struct Canvas *p, long x, long y);
 extern void aerase_rects (const void *list, long n, unsigned short *base,
 		long hw);
@@ -2990,3 +2997,4 @@ NativePalette *AllocNativePalette (void) { return calloc (1, sizeof (NativePalet
 void FreeNativePalette (NativePalette *p) { free (p); }
 void SetNativePaletteColor (NativePalette *p, int i, Color c) { p->colors[i] = c; }
 Color GetNativePaletteColor (NativePalette *p, int i) { return p->colors[i]; }
+

@@ -35,6 +35,14 @@ _Static_assert (POINT_PRIM == 0 && sizeof (GRAPHICS_PRIM) == 1, "POINT_PRIM");
  * CULLCHK.TST re-tests them in DrawBatch and warns if one was visible. */
 static int cull_chk = -1;
 static int atari_nofaststamp;		/* NOFSTAMP.TST: always TFB_Prim_Stamp */
+static int atari_noabatch;		/* NOABATCH.TST: the C loop per stamp */
+extern int ast_on;
+extern long abatch (void *base, long index, long ox, long oy, long stop);
+_Static_assert (STAMP_PRIM == 1 && offsetof (PRIMITIVE, Object.Stamp.origin) == 10
+		&& offsetof (PRIMITIVE, Object.Stamp.frame) == 14
+		&& offsetof (FRAME_DESC, HotSpot) == 4
+		&& offsetof (FRAME_DESC, image) == 12
+		&& offsetof (PRIMITIVE, Links) == 0, "abatch (astamp.s)");
 static unsigned short culled[64];
 static int nculled;
 static int nlate; static unsigned short late[16];
@@ -499,7 +507,10 @@ DrawBatch (PRIMITIVE *lpBasePrim, PRIM_LINKS PrimLinks,
 		{
 			cull_chk = atari_test_flag ("CULLCHK.TST");
 			atari_nofaststamp = atari_test_flag ("NOFSTAMP.TST");
+			atari_noabatch = atari_test_flag ("NOABATCH.TST");
 		}
+		int use_abatch = fastpt && noscale && ast_on && !cull_chk
+				&& !atari_nofaststamp && !atari_noabatch;
 		if (atari_cull.arm)
 		{	/* the arena window, for the next frame's display list */
 			atari_cull.arm = 0;
@@ -639,6 +650,22 @@ atari_again:
 					break;
 				case STAMP_PRIM:
 #ifdef __ATARI__
+					if (use_abatch)
+					{	/* runs of battle sprites: the list walk, the
+						 * canvas look-up and the blit set-up in
+						 * assembler (astamp.s) */
+						COUNT next = (COUNT) abatch (lpBasePrim, CurIndex,
+								origin.x, origin.y, atari_stars.valid
+								&& lpBasePrim == atari_stars.base
+								? atari_stars.last : END_OF_LIST);
+						if (next == END_OF_LIST)
+							goto atari_done;
+						if (next != CurIndex)
+						{
+							CurIndex = next;
+							goto atari_again;
+						}
+					}
 					if (fastpt && noscale)
 					{	/* cull off-screen stamps without a call */
 						FRAME f = lpWorkPrim->Object.Stamp.frame;

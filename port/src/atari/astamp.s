@@ -42,6 +42,95 @@ astamp:
 	move.l	ARG(sp),a0		; p
 	move.w	ARG+6(sp),d0		; x
 	move.w	ARG+10(sp),d1		; y
+	bsr	astamp_core
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+; long abatch(PRIMITIVE *base, long index, long ox, long oy, long stop)
+;
+; DrawBatch's loop for the battle arena, for as long as the display list
+; holds STAMP_PRIMs whose image has a current screen form: frame -> image
+; -> canvas (planar, or the cache of an indexed one when its ok_serial is
+; atari_gfx_serial), then astamp_core at origin + (ox, oy) - hot spot
+; (astamp clips; off-screen ones cost the clip test only).
+; Returns the index of the first primitive it did not draw: another type,
+; no frame/image, a cache to (re)build, a full rectangle list, the index
+; `stop` (the stars) or END_OF_LIST. The C loop draws that one itself.
+; Offsets are _Static_assert'ed in agfx.c.
+P_TYPE	equ	4
+P_ORG	equ	10
+P_FRAME	equ	14
+F_HOT	equ	4
+F_IMAGE	equ	12
+I_CMAP	equ	16
+I_HS	equ	24
+C_KIND	equ	0
+C_CACHE	equ	30
+C_OKSER	equ	76
+C_OKCM	equ	80
+	xdef	abatch
+	xref	atari_gfx_serial,atari_stat_img
+AB_BASE	equ	ARG
+AB_CUR	equ	ARG+4			; (upper half of index: scratch)
+AB_IDX	equ	ARG+6
+AB_OX	equ	ARG+10
+AB_OY	equ	ARG+14
+AB_STOP	equ	ARG+18
+abatch:
+	movem.l	d2-d7/a2-a6,-(sp)
+.bloop:	move.w	AB_IDX(sp),d0
+	cmp.w	AB_STOP(sp),d0
+	beq	.bret
+	move.w	d0,AB_CUR(sp)
+	mulu	#24,d0
+	move.l	AB_BASE(sp),a1
+	add.l	d0,a1			; the primitive
+	cmp.b	#1,P_TYPE(a1)		; STAMP_PRIM
+	bne	.bret
+	move.l	P_FRAME(a1),d1
+	beq	.bret
+	move.l	d1,a2
+	move.l	F_IMAGE(a2),d1
+	beq	.bret
+	move.l	d1,a3
+	move.l	(a3),a0			; NormalImg
+	cmp.w	#1,C_KIND(a0)		; CV_PLANAR
+	beq	.bhave
+	move.l	C_OKSER(a0),d1
+	cmp.l	atari_gfx_serial,d1
+	bne	.bret
+	move.w	I_CMAP+2(a3),d1
+	cmp.w	C_OKCM(a0),d1
+	bne	.bret
+	move.l	C_CACHE(a0),d1
+	beq	.bret
+	move.l	d1,a0
+.bhave:	move.l	F_HOT(a2),I_HS(a3)	; img->NormalHs = frame->HotSpot
+	move.w	P_ORG(a1),d0
+	add.w	AB_OX(sp),d0
+	sub.w	F_HOT(a2),d0
+	move.w	P_ORG+2(a1),d1
+	add.w	AB_OY(sp),d1
+	sub.w	F_HOT+2(a2),d1
+	move.w	(a1),AB_IDX(sp)		; the next one (succ link)
+	addq.l	#1,atari_stat_img
+	bsr	astamp_core
+	tst.l	d0
+	beq	.bfull
+	cmp.w	#$ffff,AB_IDX(sp)
+	bne	.bloop
+.bret:	moveq	#0,d0
+	move.w	AB_IDX(sp),d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+.bfull:	moveq	#0,d0			; rectangle list full: C draws it
+	move.w	AB_CUR(sp),d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+; a0 = canvas, d0.w = x, d1.w = y; returns d0 = 1 (done) / 0 (list full);
+; all other registers are used
+astamp_core:
 	move.w	C_W(a0),d2		; w
 	move.w	C_H(a0),d3		; h
 	moveq	#0,d4			; sx
@@ -220,10 +309,8 @@ astamp:
 	addq.l	#2,a2
 	dbra	d5,.sp
 .done:	moveq	#1,d0
-	movem.l	(sp)+,d2-d7/a2-a6
 	rts
 .fail:	moveq	#0,d0
-	movem.l	(sp)+,d2-d7/a2-a6
 	rts
 
 	; ---- pre-shifted: block dxl of h rows x 10 words:
