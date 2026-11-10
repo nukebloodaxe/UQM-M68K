@@ -114,11 +114,14 @@ typedef struct Canvas
 	long ok_serial;		/* IDX/RGB: atari_gfx_serial the cache was last
 				 * found current at (for colormap ok_cmapidx) */
 	short ok_cmapidx;
+	unsigned short *pre;	/* planar cache, w <= 16: the 16 pre-shifted
+				 * versions for astamp (h * 20 bytes each) */
 } Canvas;
 /* astamp.s reads these */
 _Static_assert (offsetof (Canvas, w) == 2 && offsetof (Canvas, h) == 4
 		&& offsetof (Canvas, wpl) == 6 && offsetof (Canvas, pl) == 8
-		&& offsetof (Canvas, mask) == 12 && offsetof (Canvas, mask_full) == 74,
+		&& offsetof (Canvas, mask) == 12 && offsetof (Canvas, mask_full) == 74
+		&& offsetof (Canvas, pre) == 82,
 		"Canvas layout (astamp.s)");
 /* moves whenever a cached planar version may have become stale: hardware
  * palette, any colormap */
@@ -373,9 +376,59 @@ new_idx (int w, int h)
 	return c;
 }
 
+/* Pre-shifted small sprites (stars, ion trails, small shots): for each
+ * of the 16 pixel offsets and each row, AND masks for the two destination
+ * groups, then the 4 plane words of the first and of the second group.
+ * astamp.s draws these with 8 word operations a row, far below the
+ * BLiTTER's set-up cost for 8 passes. */
+#define PRE_POOL 160000L
+static long pre_bytes;
+
+static void
+drop_pre (Canvas *p)
+{
+	pre_bytes -= p->h * 320L;
+	free (p->pre);
+	p->pre = NULL;
+}
+
+static void
+make_pre (Canvas *p)
+{
+	unsigned short *o, full;
+	int n, y, k;
+	if (p->pre || p->wpl != 1 || p->h > 16 || p->h < 1
+			|| pre_bytes + p->h * 320L > PRE_POOL)
+		return;
+	o = malloc (p->h * 320L);
+	if (!o)
+		return;
+	p->pre = o;
+	pre_bytes += p->h * 320L;
+	full = 0xffff << (16 - p->w);
+	for (n = 0; n < 16; n++)
+		for (y = 0; y < p->h; y++)
+		{
+			unsigned short m = (p->mask && !p->mask_full) ? p->mask[y] & full
+					: full;
+			unsigned long M = ((unsigned long) m << 16) >> n;
+			*o++ = ~(unsigned short) (M >> 16);
+			*o++ = ~(unsigned short) M;
+			for (k = 0; k < 4; k++)
+				o[k] = (unsigned short) ((((unsigned long) (p->pl[y * 4 + k]
+						& m) << 16) >> n) >> 16);
+			for (k = 0; k < 4; k++)
+				o[4 + k] = (unsigned short) (((unsigned long) (p->pl[y * 4 + k]
+						& m) << 16) >> n);
+			o += 8;
+		}
+}
+
 static void
 free_canvas (Canvas *c)
 {
+	if (c && c->pre)
+		drop_pre (c);
 	if (!c)
 		return;
 	if (c->own_mem)
@@ -552,6 +605,8 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		}
 	}
 	atari_stat_rebuild++;
+	if (p->pre)
+		drop_pre (p);
 	p->solid = -1;
 	memset (p->pl, 0, MUL16 (p->h, p->wpl) * 8);
 	memset (p->mask, 0, MUL16 (p->h, p->wpl) * 2);
@@ -1254,26 +1309,28 @@ atari_stamp_fast_c (TFB_Image *img, int x, int y, const RECT *clip)
 }
 
 int atari_noastamp;	/* test hook NOASTAMP.TST: the C path below */
+int atari_nopre;	/* test hook NOPRE.TST: no pre-shifted sprites */
 
-int
-atari_stamp_fast (TFB_Image *img, int x, int y, const RECT *clip)
+/* the current planar version of an image for astamp, or NULL (not in the
+ * arena phase, no colormap) */
+void *
+atari_stamp_canvas (TFB_Image *img)
 {
 	Canvas *src = img->NormalImg, *p;
 	if (!ast_on)
-		return atari_stamp_fast_c (img, x, y, clip);
+		return NULL;
 	if (src->kind == CV_PLANAR)
-		p = src;
-	else if (src->ok_serial == atari_gfx_serial
+		return src;
+	if (src->ok_serial == atari_gfx_serial
 			&& src->ok_cmapidx == (short) img->colormap_index)
-		p = src->cache;
-	else
+		return src->cache;
 	{	/* (re)validate the planar cache, as atari_stamp_fast_c does */
 		TFB_ColorMap *cmap = NULL;
 		if (src->kind == CV_IDX && img->colormap_index != -1)
 		{
 			cmap = atari_peek_colormap (img->colormap_index);
 			if (!cmap)
-				return 0;
+				return NULL;
 		}
 		p = src->cache;
 		if (!p || src->cache_pal != atari_pal_version
@@ -1281,11 +1338,20 @@ atari_stamp_fast (TFB_Image *img, int x, int y, const RECT *clip)
 				|| (cmap && src->cache_cmapidx != cmap->index))
 			p = planar_of (src, cmap);
 		if (!p)
-			return 1;
+			return NULL;
 		src->ok_serial = atari_gfx_serial;
 		src->ok_cmapidx = (short) img->colormap_index;
+		if (!p->pre && !atari_nopre)
+			make_pre (p);
 	}
-	if (astamp (p, x - img->NormalHs.x, y - img->NormalHs.y))
+	return p;
+}
+
+int
+atari_stamp_fast (TFB_Image *img, int x, int y, const RECT *clip)
+{
+	Canvas *p = atari_stamp_canvas (img);
+	if (p && astamp (p, x - img->NormalHs.x, y - img->NormalHs.y))
 		return 1;
 	return atari_stamp_fast_c (img, x, y, clip);
 }
@@ -1564,36 +1630,41 @@ astamp_selftest (int n)
 {
 	Canvas *a = new_planar (320, 40, 0), *b = new_planar (320, 40, 1);
 	Canvas *bg = new_planar (320, 40, 0);
-	Canvas *sp[2];
 	static struct drect dr[RECT_MAX];
 	int drn, t, i, bad = 0, k;
 	unsigned long r = 4242;
 	short keep_min = ast_blit_min;
 #define RND() (r = r * 1103515245UL + 12345UL, (int) ((r >> 16) & 0x7fff))
+	Canvas *sp[4];
 	sp[0] = new_planar (37, 13, 1);
 	sp[1] = new_planar (21, 9, 1);
-	if (!a || !b || !bg || !sp[0] || !sp[1])
+	sp[2] = new_planar (5, 5, 1);
+	sp[3] = new_planar (16, 11, 1);
+	if (!a || !b || !bg || !sp[0] || !sp[1] || !sp[2] || !sp[3])
 		return -1;
 	for (i = 0; i < 320 / 16 * 4 * 40; i++)
 		bg->pl[i] = RND () * 2 + (RND () & 1);
-	for (k = 0; k < 2; k++)
+	for (k = 0; k < 4; k++)
 	{
-		unsigned short last = 0xffff << (16 - (sp[k]->w & 15));
+		unsigned short last = (sp[k]->w & 15)
+				? 0xffff << (16 - (sp[k]->w & 15)) : 0xffff;
 		for (i = 0; i < sp[k]->wpl * sp[k]->h; i++)
 		{
-			unsigned short m = k ? 0xffff : RND () * 2 + (RND () & 1);
+			unsigned short m = (k & 1) ? 0xffff : RND () * 2 + (RND () & 1);
 			int j;
 			if (i % sp[k]->wpl == sp[k]->wpl - 1)
-				m = k ? last : m & last;
+				m = (k & 1) ? last : m & last;
 			sp[k]->mask[i] = m;
 			for (j = 0; j < 4; j++)
 				sp[k]->pl[i * 4 + j] = (RND () * 2 + (RND () & 1)) & m;
 		}
-		sp[k]->mask_full = k;
+		sp[k]->mask_full = k & 1;
+		if (k >= 2)
+			make_pre (sp[k]);
 	}
 	for (t = 0; t < n; t++)
 	{
-		Canvas *s = sp[t & 1];
+		Canvas *s = sp[(t >> 2) & 3];
 		int x = RND () % 400 - 50, y = RND () % 70 - 20;
 		int x0 = RND () % 100, x1 = 320 - RND () % 100;
 		int y0 = RND () % 12, y1 = 40 - RND () % 12;
@@ -1610,6 +1681,10 @@ astamp_selftest (int n)
 		ast_drn = &drn;
 		drn = 0;
 		ast_blit_min = (t & 2) ? 32767 : (atari_blitter ? 1 : 32767);
+		if ((t & 32) && s->pre)
+			drop_pre (s);
+		else if (!(t & 32) && (s == sp[2] || s == sp[3]))
+			make_pre (s);
 		if (!astamp (s, x, y))
 			bad++;
 		if (cx < x0) { sx = x0 - cx; w -= sx; cx = x0; }
@@ -1633,7 +1708,7 @@ astamp_selftest (int n)
 			if (nl++ < 8)
 				log_add (log_Warning, "astamp: case %d differs (x %d y %d "
 						"win %d,%d-%d,%d src %d min %d)", t, x, y, x0, y0, x1,
-						y1, t & 1, ast_blit_min);
+						y1, (t >> 2) & 3, ast_blit_min);
 		}
 	}
 #undef RND
@@ -2548,6 +2623,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	}
 	ast_blit_min = atari_blitter ? AST_BLIT_MIN : 32767;
 	atari_noastamp = atari_test_flag ("NOASTAMP.TST");
+	atari_nopre = atari_test_flag ("NOPRE.TST");
 	if (atari_test_flag ("ASTCHK.TST"))
 		log_add (log_Info, "astamp self-test: %d bad", astamp_selftest (240));
 	hw_border (1);

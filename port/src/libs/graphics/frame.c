@@ -188,6 +188,8 @@ star_fast (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
 /* TFB_Prim_Stamp for DrawBatch's arena fast path (screen, unscaled,
  * already culled against the window) */
 extern int atari_stamp_fast (TFB_Image *img, int x, int y, const RECT *clip);
+extern void *atari_stamp_canvas (TFB_Image *img);
+extern long astamp (const void *p, long x, long y);
 
 static inline void
 prim_stamp (STAMP *stmp, DrawMode mode, POINT origin)
@@ -327,11 +329,16 @@ atari_stars_draw (PRIMITIVE *base, POINT origin, DrawMode mode)
 		}
 		else
 		{
+			void *cv = atari_nofaststamp ? NULL : atari_stamp_canvas (f->image);
+			int ox = origin.x - f->HotSpot.x, oy = origin.y - f->HotSpot.y;
 			if (!star_chk)
 				hits_sort (hit, n);
 			for (i = 0; i < n; i++)
 			{
 				PRIMITIVE *q = &base[hit[i].prim];
+				if (cv && q->Object.Stamp.frame == f
+						&& astamp (cv, hit[i].px + ox, hit[i].py + oy))
+					continue;
 				q->Object.Stamp.origin.x = hit[i].px;
 				q->Object.Stamp.origin.y = hit[i].py;
 				prim_stamp (&q->Object.Stamp, mode, origin);

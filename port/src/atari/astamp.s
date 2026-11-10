@@ -28,6 +28,7 @@ C_WPL	equ	6
 C_PL	equ	8
 C_MASK	equ	12
 C_MFULL	equ	74
+C_PRE	equ	82
 RECT_MAX equ	160
 
 	xdef	astamp
@@ -103,7 +104,14 @@ astamp:
 	add.l	d1,a2
 	lsl.w	#3,d6
 	add.w	d6,a2
-	move.w	d7,d6
+	; ---- small sprite with pre-shifted data, not clipped?
+	move.l	C_PRE(a0),d6
+	beq.s	.nopre
+	cmp.w	C_W(a0),d2
+	bne.s	.nopre
+	cmp.w	C_H(a0),d3
+	beq	.pre
+.nopre:	move.w	d7,d6
 	mulu	d3,d6
 	cmp.w	ast_blit_min,d6
 	blo	.cpu
@@ -217,6 +225,46 @@ astamp:
 .fail:	moveq	#0,d0
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
+
+	; ---- pre-shifted: block dxl of h rows x 10 words:
+	; AND mask group 1, AND mask group 2, 4 planes group 1, 4 planes group 2
+PREW	macro
+	move.w	(a2),d6
+	and.w	\1,d6
+	or.w	(a1)+,d6
+	move.w	d6,(a2)+
+	endm
+.pre:	move.l	d6,a1
+	move.w	d3,d6
+	mulu	#20,d6
+	mulu	d0,d6
+	add.l	d6,a1
+	subq.w	#1,d3
+	cmp.w	#1,d7
+	beq.s	.pre1
+.pre2:	move.w	(a1)+,d0
+	move.w	(a1)+,d1
+	PREW	d0
+	PREW	d0
+	PREW	d0
+	PREW	d0
+	PREW	d1
+	PREW	d1
+	PREW	d1
+	PREW	d1
+	lea	144(a2),a2
+	dbra	d3,.pre2
+	bra	.done
+.pre1:	move.w	(a1)+,d0
+	addq.l	#2,a1
+	PREW	d0
+	PREW	d0
+	PREW	d0
+	PREW	d0
+	addq.l	#8,a1
+	lea	152(a2),a2
+	dbra	d3,.pre1
+	bra	.done
 
 	; ---- CPU: ablit_mask (d, s, m, h, ng, sh, 160, wpl*8, wpl*2, lm, rm)
 .cpu:	move.w	a5,d6

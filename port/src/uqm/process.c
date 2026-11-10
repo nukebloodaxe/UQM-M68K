@@ -362,6 +362,23 @@ CalcView (POINT *pNewScrollPt, SIZE next_reduction,
 
 
 #ifdef __ATARI__
+#include <stddef.h>
+/* alogic.s */
+extern ELEMENT *acoll_skip (const ELEMENT *e, ELEMENT *t, long process_flags);
+_Static_assert (offsetof (ELEMENT, succ) == 4
+		&& offsetof (ELEMENT, state_flags) == 26
+		&& offsetof (ELEMENT, life_span) == 28
+		&& offsetof (ELEMENT, mass_points) == 32
+		&& offsetof (ELEMENT, IntersectControl.EndPoint) == 56
+		&& offsetof (ELEMENT, IntersectControl.IntersectStamp.origin) == 60
+		&& offsetof (ELEMENT, IntersectControl.IntersectStamp.frame) == 64
+		&& offsetof (ELEMENT, pParent) == 94
+		&& offsetof (FRAME_DESC, HotSpot) == 4
+		&& offsetof (FRAME_DESC, Bounds) == 8
+		&& sizeof (HELEMENT) == 4
+		&& (NONSOLID | DISAPPEARING) == 0x50 && COLLISION == 0x80
+		&& IGNORE_SIMILAR == 0x100 && FINITE_LIFE == 0x400 && APPEARING == 8,
+		"ELEMENT layout (alogic.s)");
 int atari_noswept;	/* test hook: NOSWEPT.TST */
 /* TRUE if the boxes the two objects sweep this frame cannot touch (then
  * DrawablesIntersect would return 0 too); saves its call on a 68000 */
@@ -400,6 +417,16 @@ ProcessCollisions (HELEMENT hSuccElement, ELEMENT *ElementPtr,
 	{
 		ELEMENT *TestElementPtr;
 
+#ifdef __ATARI__
+		/* the elements this loop would do nothing for, in assembler */
+		if (!atari_noswept)
+		{
+			hTestElement = (HELEMENT) acoll_skip (ElementPtr,
+					(ELEMENT *) hTestElement, process_flags);
+			if (!hTestElement)
+				break;
+		}
+#endif
 		LockElement (hTestElement, &TestElementPtr);
 		if (!(TestElementPtr->state_flags & process_flags))
 			PreProcess (TestElementPtr);
