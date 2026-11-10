@@ -40,6 +40,49 @@
 
 //#define DEBUG_PROCESS
 
+#ifdef __ATARI__
+/* SetEquFrameIndex without the call and (nearly always) without the
+ * modulo: the same frame when it is already one of dst's drawable, else
+ * that drawable's frame of the same index */
+static inline FRAME
+equ_frame (FRAME dst, FRAME src)
+{
+	DRAWABLE_DESC *d;
+	UWORD i;
+	if (!dst || !src)
+		return 0;
+	d = dst->parent;
+	i = src->Index;
+	if (i > d->MaxIndex)
+		i = (UWORD) (i % (UWORD) (d->MaxIndex + 1));
+	else if (src->parent == d)
+		return src;
+	return &d->Frame[i];
+}
+#define SetEquFrameIndex(d, s) equ_frame (d, s)
+#ifndef VELOCITY_REMAINDER
+#define VELOCITY_REMAINDER(v) ((v)&(VELOCITY_SCALE-1))
+#endif
+
+/* InsertPrim (&DisplayLinks, index, END_OF_LIST): append to the list */
+extern PRIM_LINKS DisplayLinks;
+static inline void
+append_prim (PRIMITIVE *prim, COUNT index)
+{
+	COUNT tail = GetSuccLink (DisplayLinks);
+	if (tail == END_OF_LIST)
+		DisplayLinks = MakeLinks (index, index);
+	else
+	{
+		PRIMITIVE *t = &DisplayArray[tail];
+		DisplayLinks = MakeLinks (GetPredLink (DisplayLinks), index);
+		SetPrimLinks (t, GetPredLink (GetPrimLinks (t)), index);
+	}
+	SetPrimLinks (prim, tail, END_OF_LIST);
+}
+extern void atari_cull_note (unsigned short index);
+#endif
+
 COUNT DisplayFreeList;
 PRIMITIVE DisplayArray[MAX_DISPLAY_PRIMS];
 extern POINT SpaceOrg;
@@ -167,8 +210,24 @@ PreProcess (ELEMENT *ElementPtr)
 		{
 			SIZE delta_x, delta_y;
 
+#ifdef __ATARI__
+			{	/* GetNextVelocityComponents (.., 1), in line */
+				VELOCITY_DESC *v = &ElementPtr->velocity;
+				COUNT e = (COUNT) v->error.width + (COUNT) v->fract.width;
+				delta_x = v->vector.width;
+				if (e >> VELOCITY_SHIFT)
+					delta_x += (SIZE) (SBYTE) LOBYTE (v->incr.width);
+				v->error.width = VELOCITY_REMAINDER (e);
+				e = (COUNT) v->error.height + (COUNT) v->fract.height;
+				delta_y = v->vector.height;
+				if (e >> VELOCITY_SHIFT)
+					delta_y += (SIZE) (SBYTE) LOBYTE (v->incr.height);
+				v->error.height = VELOCITY_REMAINDER (e);
+			}
+#else
 			GetNextVelocityComponents (&ElementPtr->velocity,
 					&delta_x, &delta_y, 1);
+#endif
 			if (delta_x != 0 || delta_y != 0)
 			{
 				state_flags |= CHANGING;
@@ -874,6 +933,11 @@ PostProcessQueue (VIEW_STATE view_state, SIZE scroll_x,
 		reduction = zoom_out + ONE_SHIFT;
 	else
 		reduction = zoom_out << ONE_SHIFT;
+#ifdef __ATARI__
+	const BOOLEAN cull_on = atari_cull.valid;
+	const SIZE cull_x0 = atari_cull.x0, cull_y0 = atari_cull.y0,
+			cull_x1 = atari_cull.x1, cull_y1 = atari_cull.y1;
+#endif
 
 	hElement = GetHeadElement ();
 	while (hElement != 0)
@@ -944,8 +1008,9 @@ PostProcessQueue (VIEW_STATE view_state, SIZE scroll_x,
 		else
 		{
 			GRAPHICS_PRIM ObjType;
+			PRIMITIVE *pPrim = &DisplayArray[ElementPtr->PrimIndex];
 
-			ObjType = GetPrimType (&DisplayArray[ElementPtr->PrimIndex]);
+			ObjType = GetPrimType (pPrim);
 			if (view_state != VIEW_STABLE
 					|| (state_flags & (APPEARING | CHANGING)))
 			{
@@ -962,25 +1027,25 @@ PostProcessQueue (VIEW_STATE view_state, SIZE scroll_x,
 
 					next.x = WRAP_X (ElementPtr->current.location.x + delta.x);
 					next.y = WRAP_Y (ElementPtr->current.location.y + delta.y);
-					DisplayArray[ElementPtr->PrimIndex].Object.Line.first.x =
+					pPrim->Object.Line.first.x =
 							CalcDisplayCoord (next.x, SpaceOrg.x, reduction);
-					DisplayArray[ElementPtr->PrimIndex].Object.Line.first.y =
+					pPrim->Object.Line.first.y =
 							CalcDisplayCoord (next.y, SpaceOrg.y, reduction);
 
 					next.x += dx;
 					next.y += dy;
-					DisplayArray[ElementPtr->PrimIndex].Object.Line.second.x =
+					pPrim->Object.Line.second.x =
 							CalcDisplayCoord (next.x, SpaceOrg.x, reduction);
-					DisplayArray[ElementPtr->PrimIndex].Object.Line.second.y =
+					pPrim->Object.Line.second.y =
 							CalcDisplayCoord (next.y, SpaceOrg.y, reduction);
 				}
 				else
 				{
 					next.x = WRAP_X (ElementPtr->next.location.x + delta.x);
 					next.y = WRAP_Y (ElementPtr->next.location.y + delta.y);
-					DisplayArray[ElementPtr->PrimIndex].Object.Point.x =
+					pPrim->Object.Point.x =
 							CalcDisplayCoord (next.x, SpaceOrg.x, reduction);
-					DisplayArray[ElementPtr->PrimIndex].Object.Point.y =
+					pPrim->Object.Point.y =
 							CalcDisplayCoord (next.y, SpaceOrg.y, reduction);
 
 					if (ObjType == STAMP_PRIM || ObjType == STAMPFILL_PRIM)
@@ -1022,7 +1087,7 @@ PostProcessQueue (VIEW_STATE view_state, SIZE scroll_x,
 								}
 							}
 						}
-						DisplayArray[ElementPtr->PrimIndex].Object.Stamp.frame =
+						pPrim->Object.Stamp.frame =
 								ElementPtr->next.image.frame;
 					}
 				}
@@ -1033,15 +1098,31 @@ PostProcessQueue (VIEW_STATE view_state, SIZE scroll_x,
 			PostProcess (ElementPtr);
 
 #ifdef __ATARI__
-			/* battle: stamps outside the arena never reach DrawBatch */
-			if (ObjType == STAMP_PRIM && atari_cull.valid
-					&& atari_stamp_offscreen (
-					&DisplayArray[ElementPtr->PrimIndex], ElementPtr->PrimIndex))
-				;
-			else
-#endif
+			/* battle: stamps outside the arena never reach DrawBatch
+			 * (the test of atari_stamp_offscreen, frame.c) */
+			if (ObjType == STAMP_PRIM && cull_on)
+			{
+				FRAME f = pPrim->Object.Stamp.frame;
+				if (f)
+				{
+					SIZE l = pPrim->Object.Stamp.origin.x - f->HotSpot.x;
+					SIZE t = pPrim->Object.Stamp.origin.y - f->HotSpot.y;
+					if (l >= cull_x1 || t >= cull_y1
+							|| (SIZE) (l + f->Bounds.width) <= cull_x0
+							|| (SIZE) (t + f->Bounds.height) <= cull_y0)
+					{
+						atari_cull_note (ElementPtr->PrimIndex);
+						goto culled;
+					}
+				}
+			}
+			if (ObjType < NUM_PRIMS)
+				append_prim (pPrim, ElementPtr->PrimIndex);
+culled:
+#else
 			if (ObjType < NUM_PRIMS)
 				InsertPrim (&DisplayLinks, ElementPtr->PrimIndex, END_OF_LIST);
+#endif
 
 			hNextElement = GetSuccElement (ElementPtr);
 			UnlockElement (hElement);

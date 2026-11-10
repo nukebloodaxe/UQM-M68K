@@ -28,5 +28,5 @@ vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_astamp.o atari/astamp.s || exit 
 vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_alogic.o atari/alogic.s || { echo "FAILED: alogic.s"; exit 1; }
 OBJS=$(for s in $LIST; do echo $OBJ/$(echo ${s%.c} | tr / _).o; done)
 cd ..
-mkdir -p dist
+mkdir -p dist; rm -f dist/UQM.PRG   # (a failed link must not leave the old one)
 ../tc/link.sh dist/UQM.PRG $OBJS $OBJ/atari_hw.o $OBJ/atari_ablit.o $OBJ/atari_astamp.o $OBJ/atari_alogic.o 2>&1 | grep -v "GNU-stack\|deprecated\|RWX" || true

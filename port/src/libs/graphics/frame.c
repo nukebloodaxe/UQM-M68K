@@ -365,6 +365,13 @@ atari_stars_draw (PRIMITIVE *base, POINT origin, DrawMode mode)
 	return GetSuccLink (GetPrimLinks (&base[0]));
 }
 
+void
+atari_cull_note (unsigned short index)
+{	/* process.c left this stamp out (CULLCHK.TST re-tests it) */
+	if (cull_chk && nculled < 64)
+		culled[nculled++] = index;
+}
+
 int
 atari_stamp_offscreen (const void *prim, unsigned short index)
 {

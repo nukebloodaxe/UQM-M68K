@@ -130,6 +130,13 @@ SetEquFrameIndex (FRAME DstFramePtr, FRAME SrcFramePtr)
 		return 0;
 
 	Index = GetFrameIndex (SrcFramePtr);
+#ifdef __ATARI__
+	{	/* no modulo (a divu) in the usual cases */
+		DRAWABLE_DESC *d = GetFrameParentDrawable (DstFramePtr);
+		if (Index <= d->MaxIndex)
+			return SrcFramePtr->parent == d ? SrcFramePtr : &d->Frame[Index];
+	}
+#endif
 #ifdef DEBUG
 	{
 		DRAWABLE_DESC *DrawablePtr = GetFrameParentDrawable (DstFramePtr);
