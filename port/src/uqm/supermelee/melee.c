@@ -1463,6 +1463,17 @@ StartMelee (MELEE_STATE *pMS)
 
 	do
 	{
+#ifdef __ATARI__
+		{	/* test hook: both sides computer-run, picking their own
+			 * ships (unattended long runs) */
+			extern int atari_flag_present (const char *name);
+			if (atari_flag_present ("CPU2.TST"))
+			{
+				PlayerControl[0] = COMPUTER_CONTROL | AWESOME_RATING;
+				PlayerControl[1] = COMPUTER_CONTROL | AWESOME_RATING;
+			}
+		}
+#endif
 		if (!SetPlayerInputAll ())
 			break;
 		BuildAndDrawShipList (pMS);

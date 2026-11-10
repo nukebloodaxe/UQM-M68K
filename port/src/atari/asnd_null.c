@@ -24,7 +24,11 @@ void asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 void asnd_music_stop (void) { mplay = 0; }
 int asnd_music_playing (void)
 {
-	if (mplay && !mloop && (long) (TICKS_200 - mend) >= 0)
+	/* (the seeded benchmark keeps the old never-ending ditty, so that no
+	 * ship pick or load falls into its timed frames; CPU2.TST runs on) */
+	extern int atari_bench, atari_bench_cpu2;
+	if (mplay && !mloop && (long) (TICKS_200 - mend) >= 0
+			&& (!atari_bench || atari_bench_cpu2))
 		mplay = 0;
 	return mplay;
 }

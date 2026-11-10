@@ -260,6 +260,7 @@ FreeBattleSong (void)
 
 #ifdef __ATARI__
 int atari_bench;
+int atari_bench_cpu2;	/* CPU2.TST: see melee.c, asnd_null.c */
 extern int atari_flag_present (const char *name);
 int atari_fpslog;
 int atari_realtime;	/* setup menu "Battle Speed" (config.atari_realtime) */
@@ -656,12 +657,7 @@ Battle (BattleFrameCallback *callback)
 			TFB_SeedRandom (atari_bench_seed);
 			if (atari_test_flag ("HUM1.TST"))
 				PlayerControl[0] = HUMAN_CONTROL | STANDARD_RATING;
-			if (atari_flag_present ("CPU2.TST"))
-			{	/* both sides as the melee menu's "awesome cyborg": they
-				 * also pick their next ships (long unattended runs) */
-				PlayerControl[0] = COMPUTER_CONTROL | AWESOME_RATING;
-				PlayerControl[1] = COMPUTER_CONTROL | AWESOME_RATING;
-			}
+			atari_bench_cpu2 = atari_flag_present ("CPU2.TST");
 			if (atari_test_flag ("CYB2.TST"))
 			{	/* both sides: awesome cyborgs (busier battles) */
 				PlayerControl[0] = CYBORG_CONTROL | AWESOME_RATING;
