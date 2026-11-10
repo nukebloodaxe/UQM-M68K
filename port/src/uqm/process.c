@@ -81,6 +81,33 @@ append_prim (PRIMITIVE *prim, COUNT index)
 	SetPrimLinks (prim, tail, END_OF_LIST);
 }
 extern void atari_cull_note (unsigned short index);
+
+/* alogic.s: the loop body of PostProcessQueue for ordinary elements */
+struct apost_job
+{
+	SIZE scroll_x, scroll_y, view, reduction, zoom, org_x, org_y, w, h,
+			cull, cx0, cy0, cx1, cy1;
+};
+extern ELEMENT *apost (ELEMENT *e, const struct apost_job *j);
+extern int atari_flag_present (const char *name);
+_Static_assert (offsetof (ELEMENT, postprocess_func) == 12
+		&& offsetof (ELEMENT, PrimIndex) == 68
+		&& offsetof (ELEMENT, current) == 70
+		&& offsetof (ELEMENT, next) == 82
+		&& offsetof (ELEMENT, next.image.frame) == 86
+		&& offsetof (ELEMENT, next.image.farray) == 90
+		&& sizeof (STATE) == 12 && sizeof (FRAME_DESC) == 20
+		&& offsetof (FRAME_DESC, Index) == 2
+		&& offsetof (FRAME_DESC, parent) == 16
+		&& offsetof (DRAWABLE_DESC, MaxIndex) == 2
+		&& offsetof (DRAWABLE_DESC, Frame) == 4
+		&& sizeof (PRIMITIVE) == 24 && STAMP_PRIM == 1
+		&& offsetof (PRIMITIVE, Object.Stamp.frame) == 14
+		&& PRE_PROCESS == 0x800 && POST_PROCESS == 0x1000
+		&& DISAPPEARING == 0x10 && (APPEARING | CHANGING) == 0x28
+		&& DEFY_PHYSICS == 0x200 && VIEW_STABLE == 0 && VIEW_CHANGE == 2
+		&& ONE_SHIFT == 2 && sizeof (DisplayLinks) == 4,
+		"layouts (apost, alogic.s)");
 #endif
 
 COUNT DisplayFreeList;
@@ -939,6 +966,24 @@ PostProcessQueue (VIEW_STATE view_state, SIZE scroll_x,
 			cull_x1 = atari_cull.x1, cull_y1 = atari_cull.y1;
 #endif
 
+#ifdef __ATARI__
+	static int apost_on = -1;
+	struct apost_job job;
+	if (apost_on < 0)
+		apost_on = !atari_flag_present ("NOAPOST.TST")
+				&& !atari_flag_present ("CULLCHK.TST");
+	job.view = view_state;
+	job.reduction = reduction;
+	job.zoom = zoom_out;
+	job.org_x = SpaceOrg.x;
+	job.org_y = SpaceOrg.y;
+	job.w = LOG_SPACE_WIDTH;
+	job.h = LOG_SPACE_HEIGHT;
+	job.cull = cull_on;
+	job.cx0 = cull_x0; job.cy0 = cull_y0;
+	job.cx1 = cull_x1; job.cy1 = cull_y1;
+#endif
+
 	hElement = GetHeadElement ();
 	while (hElement != 0)
 	{
@@ -946,6 +991,17 @@ PostProcessQueue (VIEW_STATE view_state, SIZE scroll_x,
 		ELEMENT *ElementPtr;
 		HELEMENT hNextElement;
 
+#ifdef __ATARI__
+		if (apost_on && optMeleeScale == TFB_SCALE_STEP)
+		{	/* the ordinary elements in assembler; this loop does the
+			 * one it stops at */
+			job.scroll_x = scroll_x;
+			job.scroll_y = scroll_y;
+			hElement = (HELEMENT) apost ((ELEMENT *) hElement, &job);
+			if (!hElement)
+				break;
+		}
+#endif
 		LockElement (hElement, &ElementPtr);
 
 		state_flags = ElementPtr->state_flags;

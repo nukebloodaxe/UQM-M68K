@@ -162,6 +162,17 @@ atari_test_flag (const char *name)
 	return 1;
 }
 
+/* a test hook's file exists (asked any number of times) */
+int
+atari_flag_present (const char *name)
+{
+	FILE *f = fopen (name, "rb");
+	if (!f)
+		return 0;
+	fclose (f);
+	return 1;
+}
+
 /* empty: a breakpoint target for tools/prof.sh (BPOFF=atari_prof_mark) */
 void __attribute__ ((noinline))
 atari_prof_mark (void)

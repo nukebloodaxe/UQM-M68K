@@ -133,3 +133,213 @@ acoll_skip:
 .ret:	move.l	a1,d0
 	movem.l	(sp)+,d2-d7/a2-a3
 	rts
+
+; ELEMENT *apost(ELEMENT *e, const struct apost_job *j)
+;
+; PostProcessQueue's loop body (process.c) for the usual battle element:
+; already pre-processed, not disappearing, a STAMP_PRIM, step zoom. Same
+; work in the same order: collision/defy flags, wrapped next position and
+; display coordinates, zoom-level frame (SetEquFrameIndex), the element's
+; postprocess function, current = next, intersect points, flags, and the
+; primitive appended to DisplayLinks unless its stamp is outside the cull
+; window. Returns the first element it does not handle (the C loop does
+; that one and calls again) or NULL at the end of the list.
+; Offsets and flag values are _Static_assert'ed in process.c.
+E_POSTF	equ	12
+E_ICEND	equ	56
+E_ICORG	equ	60
+E_PRIM	equ	68
+E_CUR	equ	70
+E_NEXT	equ	82
+E_NFRM	equ	86
+E_NFARR	equ	90
+PR_TYPE	equ	4
+PR_ORG	equ	10
+PR_FRM	equ	14
+FR_INDEX equ	2
+FR_BND	equ	8
+FR_PAR	equ	16
+DR_MAX	equ	2
+DR_FRAME equ	4
+; struct apost_job (words)
+J_SX	equ	0
+J_SY	equ	2
+J_VIEW	equ	4
+J_RED	equ	6
+J_ZOOM	equ	8
+J_OX	equ	10
+J_OY	equ	12
+J_W	equ	14
+J_H	equ	16
+J_CULL	equ	18
+J_CX0	equ	20
+J_CY0	equ	22
+J_CX1	equ	24
+J_CY1	equ	26
+
+	xdef	apost
+	xref	DisplayArray,DisplayLinks
+apost:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	48(sp),a2
+	move.l	52(sp),a4
+	lea	DisplayArray,a5
+	lea	DisplayLinks,a6
+.ploop:	move.w	E_FLAGS(a2),d7
+	move.w	d7,d0
+	and.w	#$0810,d0		; PRE_PROCESS, DISAPPEARING
+	cmp.w	#$0800,d0
+	bne	.pout
+	move.w	E_PRIM(a2),d0
+	mulu	#24,d0
+	lea	(a5,d0.l),a3		; the primitive
+	cmp.b	#1,PR_TYPE(a3)		; STAMP_PRIM
+	bne	.pout
+	; collided: clear COLLISION, else clear DEFY_PHYSICS
+	move.w	d7,d0
+	tst.b	d0
+	bmi.s	.pcol
+	and.w	#$fdff,d0
+	bra.s	.pfl
+.pcol:	and.w	#$ff7f,d0
+.pfl:	move.w	d0,E_FLAGS(a2)
+	move.w	d7,d6
+	and.w	#$0028,d6		; APPEARING | CHANGING
+	bne.s	.pupd
+	tst.w	J_VIEW(a4)		; VIEW_STABLE
+	beq	.ppost
+.pupd:	move.w	E_NEXT(a2),d4
+	move.w	E_NEXT+2(a2),d5
+	btst	#12,d7			; POST_PROCESS: already in new coordinates
+	bne.s	.pwrap
+	add.w	J_SX(a4),d4
+	add.w	J_SY(a4),d5
+.pwrap:	tst.w	d4
+	bpl.s	.pw1
+	add.w	J_W(a4),d4
+	bra.s	.pw2
+.pw1:	cmp.w	J_W(a4),d4
+	blt.s	.pw2
+	sub.w	J_W(a4),d4
+.pw2:	tst.w	d5
+	bpl.s	.pw3
+	add.w	J_H(a4),d5
+	bra.s	.pw4
+.pw3:	cmp.w	J_H(a4),d5
+	blt.s	.pw4
+	sub.w	J_H(a4),d5
+.pw4:	move.w	J_RED(a4),d1
+	move.w	d4,d0
+	sub.w	J_OX(a4),d0
+	asr.w	d1,d0
+	move.w	d0,PR_ORG(a3)
+	move.w	d5,d0
+	sub.w	J_OY(a4),d0
+	asr.w	d1,d0
+	move.w	d0,PR_ORG+2(a3)
+	tst.w	d6
+	bne.s	.pfrm
+	cmp.w	#2,J_VIEW(a4)		; VIEW_CHANGE
+	bne.s	.pnofrm
+.pfrm:	; next.image.frame = SetEquFrameIndex (farray[zoom], frame)
+	move.w	J_ZOOM(a4),d0
+	lsl.w	#2,d0
+	move.l	E_NFARR(a2),a0
+	move.l	(a0,d0.w),d0		; dst
+	beq.s	.pset
+	move.l	E_NFRM(a2),d1		; src
+	bne.s	.peq
+	moveq	#0,d0
+	bra.s	.pset
+.peq:	move.l	d0,a0
+	move.l	d1,a1
+	move.l	FR_PAR(a0),a0		; dst's drawable
+	move.w	FR_INDEX(a1),d2
+	cmp.w	DR_MAX(a0),d2
+	bhi.s	.pmod
+	move.l	d1,d0			; the same frame if it is one of dst's
+	cmp.l	FR_PAR(a1),a0
+	beq.s	.pset
+.pidx:	mulu	#20,d2
+	move.l	DR_FRAME(a0),d0
+	add.l	d2,d0
+	bra.s	.pset
+.pmod:	moveq	#0,d3
+	move.w	DR_MAX(a0),d3
+	addq.l	#1,d3
+	and.l	#$ffff,d2
+	divu	d3,d2
+	swap	d2
+	bra.s	.pidx
+.pset:	move.l	d0,E_NFRM(a2)
+.pnofrm:
+	move.l	E_NFRM(a2),PR_FRM(a3)
+	move.w	d4,E_NEXT(a2)
+	move.w	d5,E_NEXT+2(a2)
+.ppost:	move.l	E_POSTF(a2),d0
+	beq.s	.pnofn
+	move.l	d0,a0
+	move.l	a2,-(sp)
+	jsr	(a0)
+	addq.l	#4,sp
+.pnofn:	lea	E_NEXT(a2),a0
+	lea	E_CUR(a2),a1
+	move.l	(a0)+,(a1)+
+	move.l	(a0)+,(a1)+
+	move.l	(a0),(a1)
+	move.w	E_FLAGS(a2),d0
+	move.w	d0,d1
+	and.w	#$0050,d1		; SKIP_COLLISION
+	bne.s	.pnoic
+	move.w	E_CUR(a2),d1
+	asr.w	#2,d1
+	move.w	d1,E_ICORG(a2)
+	move.w	d1,E_ICEND(a2)		; (next == current now)
+	move.w	E_CUR+2(a2),d1
+	asr.w	#2,d1
+	move.w	d1,E_ICORG+2(a2)
+	move.w	d1,E_ICEND+2(a2)
+.pnoic:	and.w	#$f7d7,d0		; ~(PRE_PROCESS | CHANGING | APPEARING)
+	or.w	#$1000,d0		; POST_PROCESS
+	move.w	d0,E_FLAGS(a2)
+	; stamps outside the arena never reach DrawBatch
+	tst.w	J_CULL(a4)
+	beq.s	.papp
+	move.l	PR_FRM(a3),d0
+	beq.s	.papp
+	move.l	d0,a0
+	move.w	PR_ORG(a3),d0
+	sub.w	FR_HOT(a0),d0
+	cmp.w	J_CX1(a4),d0
+	bge.s	.pnext
+	move.w	PR_ORG+2(a3),d1
+	sub.w	FR_HOT+2(a0),d1
+	cmp.w	J_CY1(a4),d1
+	bge.s	.pnext
+	add.w	FR_BND(a0),d0
+	cmp.w	J_CX0(a4),d0
+	ble.s	.pnext
+	add.w	FR_BND+2(a0),d1
+	cmp.w	J_CY0(a4),d1
+	ble.s	.pnext
+.papp:	; InsertPrim (&DisplayLinks, index, END_OF_LIST)
+	move.w	E_PRIM(a2),d0
+	move.w	(a6),d2			; tail (succ link of the list)
+	cmp.w	#$ffff,d2
+	bne.s	.pa1
+	move.w	d0,2(a6)		; empty: head = tail = index
+	bra.s	.pa2
+.pa1:	move.w	d2,d1
+	mulu	#24,d1
+	move.w	d0,(a5,d1.l)		; old tail's succ
+.pa2:	move.w	d0,(a6)
+	move.w	#$ffff,(a3)		; succ
+	move.w	d2,2(a3)		; pred
+.pnext:	move.l	E_SUCC(a2),d0
+	move.l	d0,a2
+	bne	.ploop
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+.pout:	move.l	a2,d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
