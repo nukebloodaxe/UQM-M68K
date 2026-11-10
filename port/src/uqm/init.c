@@ -69,6 +69,16 @@ load_animation (FRAME *pixarray, RESOURCE big_res, RESOURCE med_res, RESOURCE
 	}
 	pixarray[2] = CaptureDrawable (d);
 
+#ifdef __ATARI__
+	{	/* convert now, not on first use during the battle */
+		extern void atari_preconvert_frames (FRAME f);
+		atari_preconvert_frames (pixarray[0]);
+		if (pixarray[1] != pixarray[0])
+			atari_preconvert_frames (pixarray[1]);
+		if (pixarray[2] != pixarray[1])
+			atari_preconvert_frames (pixarray[2]);
+	}
+#endif
 	return TRUE;
 }
 
@@ -118,6 +128,12 @@ InitSpace (void)
 	{
 		stars_in_space = CaptureDrawable (
 				LoadGraphic (STAR_MASK_PMAP_ANIM));
+#ifdef __ATARI__
+		{	/* the star stamps first: they must get pre-shifted data */
+			extern void atari_preconvert_frames (FRAME f);
+			atari_preconvert_frames (stars_in_space);
+		}
+#endif
 		if (stars_in_space == NULL)
 			return FALSE;
 

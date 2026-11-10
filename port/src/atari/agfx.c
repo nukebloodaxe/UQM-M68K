@@ -384,7 +384,7 @@ new_idx (int w, int h)
  * groups, then the 4 plane words of the first and of the second group.
  * astamp.s draws these with 8 word operations a row, far below the
  * BLiTTER's set-up cost for 8 passes. */
-#define PRE_POOL 160000L
+#define PRE_POOL 240000L
 static long pre_bytes;
 
 static void
@@ -1428,14 +1428,12 @@ atari_stamp_fast_c (TFB_Image *img, int x, int y, const RECT *clip)
 int atari_noastamp;	/* test hook NOASTAMP.TST: the C path below */
 int atari_nopre;	/* test hook NOPRE.TST: no pre-shifted sprites */
 
-/* the current planar version of an image for astamp, or NULL (not in the
- * arena phase, no colormap) */
-void *
-atari_stamp_canvas (TFB_Image *img)
+/* the current planar version of an image (with its pre-shifted data if
+ * it is small), or NULL (no colormap) */
+static Canvas *
+stamp_canvas (TFB_Image *img)
 {
 	Canvas *src = img->NormalImg, *p;
-	if (!ast_on)
-		return NULL;
 	if (src->kind == CV_PLANAR)
 		return src;
 	if (src->ok_serial == atari_gfx_serial
@@ -1462,6 +1460,25 @@ atari_stamp_canvas (TFB_Image *img)
 			make_pre (p);
 	}
 	return p;
+}
+
+/* for astamp: only in the arena phase */
+void *
+atari_stamp_canvas (TFB_Image *img)
+{
+	return ast_on ? stamp_canvas (img) : NULL;
+}
+
+/* Battle graphics are converted when they are loaded (init.c,
+ * load_animation), not on first use in the middle of the fight: the
+ * first seconds of a battle used to run at 16 fps because of it. */
+int atari_nopreconv;	/* test hook NOPRECONV.TST */
+
+void
+atari_preconvert_image (TFB_Image *img)
+{
+	if (img && img->NormalImg && !atari_nopreconv)
+		stamp_canvas (img);
 }
 
 int
@@ -2836,6 +2853,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_noastamp = atari_test_flag ("NOASTAMP.TST");
 	atari_nopre = atari_test_flag ("NOPRE.TST");
 	atari_notext = atari_test_flag ("NOTEXT.TST");
+	atari_nopreconv = atari_test_flag ("NOPRECONV.TST");
 	if (atari_test_flag ("ASTCHK.TST"))
 		log_add (log_Info, "astamp self-test: %d bad", astamp_selftest (240));
 	hw_border (1);

@@ -185,6 +185,23 @@ star_fast (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
 	return n;
 }
 
+/* every frame of a drawable to its screen form now (battle graphics at
+ * load time, see init.c) */
+extern void atari_preconvert_image (TFB_Image *img);
+
+void
+atari_preconvert_frames (FRAME f)
+{
+	COUNT i, n;
+	if (!f || !f->parent)
+		return;
+	n = f->parent->MaxIndex + 1;
+	for (i = 0; i < n; i++)
+		if (f->parent->Frame[i].Type != SCREEN_DRAWABLE
+				&& f->parent->Frame[i].image)
+			atari_preconvert_image (f->parent->Frame[i].image);
+}
+
 /* TFB_Prim_Stamp for DrawBatch's arena fast path (screen, unscaled,
  * already culled against the window) */
 extern int atari_stamp_fast (TFB_Image *img, int x, int y, const RECT *clip);

@@ -359,10 +359,16 @@ DoBattle (BATTLE_STATE *bs)
 	if (atari_fpslog)
 	{	/* frame-rate log: every 5 s of battle (file writes can make the
 		 * bottom border flash, so only on request: FPSLOG.TST) */
-		static TimeCount t0;
-		static int frames;
+		static TimeCount t0, tlast;
+		static int frames, slow;
+		static long worst;
 		TimeCount now = GetTimeCounter ();
 		frames++;
+		if (tlast && (long) (now - tlast) > worst)
+			worst = now - tlast;
+		if (tlast && now - tlast > ONE_SECOND / 16)
+			slow++;
+		tlast = now;
 		if (!t0)
 			t0 = now;
 		else if (now - t0 >= 5 * ONE_SECOND)
@@ -375,6 +381,10 @@ DoBattle (BATTLE_STATE *bs)
 					atari_stat_full);
 			atari_stat_rect = atari_stat_rect_px = atari_stat_img = atari_stat_rebuild = 0;
 			atari_stat_full = 0;
+			log_add (log_Info, "longest frame %ld ticks (35 = 24 fps), %d frames over 52",
+					worst, slow);
+			worst = 0;
+			slow = 0;
 			log_add (log_Info, "battle: %d frames in %ld ticks = %ld.%ld fps"
 					" (%ld drawn = %ld.%ld fps)",
 					frames, (long) (now - t0),
