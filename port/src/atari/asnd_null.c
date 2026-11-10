@@ -8,8 +8,25 @@ int asnd_playing (int ch) { (void) ch; return 0; }
 void asnd_volume (int ch, int v) { (void) ch; (void) v; }
 void asnd_forget (TFB_SoundSample *s) { (void) s; }
 static int mplay;
-void asnd_music_play (const unsigned char *m, unsigned long l, int loop) { (void) m; (void) l; (void) loop; mplay = 1; }
+/* A tune that does not loop (a ship's victory ditty) must end: the battle
+ * waits for it before the next ship is picked (tactrans.c DittyPlaying).
+ * Silent kernel: it "plays" for 3 seconds of the 200 Hz clock. */
+#define TICKS_200 (*(volatile unsigned long *) 0x4baL)
+static unsigned long mend;
+static int mloop;
+void asnd_music_play (const unsigned char *m, unsigned long l, int loop)
+{
+	(void) m; (void) l;
+	mplay = 1;
+	mloop = loop;
+	mend = TICKS_200 + 3 * 200;
+}
 void asnd_music_stop (void) { mplay = 0; }
-int asnd_music_playing (void) { return mplay; }
+int asnd_music_playing (void)
+{
+	if (mplay && !mloop && (long) (TICKS_200 - mend) >= 0)
+		mplay = 0;
+	return mplay;
+}
 void asnd_music_pause (int on) { (void) on; }
 void asnd_music_volume (int v) { (void) v; }

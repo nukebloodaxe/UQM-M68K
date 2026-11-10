@@ -260,6 +260,7 @@ FreeBattleSong (void)
 
 #ifdef __ATARI__
 int atari_bench;
+extern int atari_flag_present (const char *name);
 int atari_fpslog;
 int atari_realtime;	/* setup menu "Battle Speed" (config.atari_realtime) */
 int atari_norender;	/* read by RedrawQueue */
@@ -337,6 +338,12 @@ DoBattle (BATTLE_STATE *bs)
 							24L * ONE_SECOND / worst,
 							(240L * ONE_SECOND / worst) % 10, worst_at - 24,
 							worst_at, maxel);
+			}
+			if (bframe > 700 && bframe % 1000 == 0)
+			{	/* a long run: the heap must not shrink ship after ship */
+				char w[24];
+				sprintf (w, "frame %ld", bframe);
+				atari_heap_log (w);
 			}
 			if (bframe == 300 || bframe == 500 || bframe == 700)
 			{	/* state hash: any change in game behaviour shows here */
@@ -649,6 +656,12 @@ Battle (BattleFrameCallback *callback)
 			TFB_SeedRandom (atari_bench_seed);
 			if (atari_test_flag ("HUM1.TST"))
 				PlayerControl[0] = HUMAN_CONTROL | STANDARD_RATING;
+			if (atari_flag_present ("CPU2.TST"))
+			{	/* both sides as the melee menu's "awesome cyborg": they
+				 * also pick their next ships (long unattended runs) */
+				PlayerControl[0] = COMPUTER_CONTROL | AWESOME_RATING;
+				PlayerControl[1] = COMPUTER_CONTROL | AWESOME_RATING;
+			}
 			if (atari_test_flag ("CYB2.TST"))
 			{	/* both sides: awesome cyborgs (busier battles) */
 				PlayerControl[0] = CYBORG_CONTROL | AWESOME_RATING;
