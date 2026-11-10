@@ -34,17 +34,20 @@ SKIP_COLLISION equ $50			; NONSOLID | DISAPPEARING
 ; An element that still needs PreProcess (no process_flags bit set) is
 ; always returned.
 	xdef	acoll_skip
+; (stage 5) An element that still needs PreProcess gets it here (apre1)
+; instead of being handed back for it: e's box is then taken again, as
+; anything may have moved, and the tests go on.
 acoll_skip:
-	movem.l	d2-d7/a2-a3,-(sp)
-	move.l	36(sp),a0
-	move.l	40(sp),a1
-	move.w	46(sp),d3
-	move.l	E_FRAME(a0),d0
+	movem.l	d2-d7/a2-a5,-(sp)
+	move.l	44(sp),a4		; e
+	move.l	48(sp),a5		; t
+	move.w	54(sp),d3
+.box:	move.l	E_FRAME(a4),d0
 	beq	.ret			; no frame: the C loop sees them all
 	move.l	d0,a2
 	; e's x range: [min(org, end) - hot, max(org, end) - hot + width]
-	move.w	E_ORG(a0),d6
-	move.w	E_END(a0),d7
+	move.w	E_ORG(a4),d6
+	move.w	E_END(a4),d7
 	cmp.w	d7,d6
 	ble.s	.e1
 	exg	d6,d7
@@ -52,20 +55,23 @@ acoll_skip:
 	sub.w	d2,d6
 	sub.w	d2,d7
 	add.w	FR_BOUNDS(a2),d7
-.loop:	move.w	E_FLAGS(a1),d1
+.loop:	move.w	E_FLAGS(a5),d1
 	move.w	d1,d0
 	and.w	d3,d0
-	beq	.ret			; not processed yet
-	cmp.l	a0,a1
+	bne.s	.proc
+	move.l	a5,a1			; not processed yet
+	bsr	apre1
+	bra.s	.box
+.proc:	cmp.l	a4,a5
 	beq	.next
 	moveq	#SKIP_COLLISION,d0
 	and.w	d1,d0
 	bne	.next
-	move.l	E_FRAME(a1),d0
+	move.l	E_FRAME(a5),d0
 	beq	.rules
 	move.l	d0,a3
-	move.w	E_ORG(a1),d4
-	move.w	E_END(a1),d5
+	move.w	E_ORG(a5),d4
+	move.w	E_END(a5),d5
 	cmp.w	d5,d4
 	ble.s	.x2
 	exg	d4,d5
@@ -78,16 +84,16 @@ acoll_skip:
 	cmp.w	d6,d5
 	blt	.next
 	; y
-	move.w	E_ORG+2(a0),d0
-	move.w	E_END+2(a0),d2
+	move.w	E_ORG+2(a4),d0
+	move.w	E_END+2(a4),d2
 	cmp.w	d2,d0
 	ble.s	.y1
 	exg	d0,d2
 .y1:	sub.w	FR_HOT+2(a2),d0
 	sub.w	FR_HOT+2(a2),d2
 	add.w	FR_BOUNDS+2(a2),d2
-	move.w	E_ORG+2(a1),d4
-	move.w	E_END+2(a1),d5
+	move.w	E_ORG+2(a5),d4
+	move.w	E_END+2(a5),d5
 	cmp.w	d5,d4
 	ble.s	.y2
 	exg	d4,d5
@@ -99,19 +105,19 @@ acoll_skip:
 	cmp.w	d0,d5
 	blt	.next
 	; the swept boxes touch: CollisionPossible and the finite-life rule
-.rules:	move.w	E_FLAGS(a0),d2
+.rules:	move.w	E_FLAGS(a4),d2
 	move.w	d2,d0
 	and.w	d1,d0
 	btst	#B_COLLISION,d0
 	bne	.next
 	btst	#B_IGNORE_SIMILAR,d0
 	beq.s	.cp1
-	move.l	E_PARENT(a0),d4
-	cmp.l	E_PARENT(a1),d4
+	move.l	E_PARENT(a4),d4
+	cmp.l	E_PARENT(a5),d4
 	beq	.next
-.cp1:	tst.b	E_MASS(a0)
+.cp1:	tst.b	E_MASS(a4)
 	bne.s	.cp2
-	tst.b	E_MASS(a1)
+	tst.b	E_MASS(a5)
 	beq	.next
 .cp2:	move.w	d2,d0
 	or.w	d1,d0
@@ -119,19 +125,19 @@ acoll_skip:
 	beq	.ret
 	btst	#B_APPEARING,d2
 	beq.s	.fl1
-	cmp.w	#1,E_LIFE(a0)
+	cmp.w	#1,E_LIFE(a4)
 	bhi	.next
 .fl1:	btst	#B_APPEARING,d1
 	beq	.ret
-	cmp.w	#1,E_LIFE(a1)
+	cmp.w	#1,E_LIFE(a5)
 	bls	.ret
-.next:	move.l	E_SUCC(a1),d0
-	move.l	d0,a1
+.next:	move.l	E_SUCC(a5),d0
+	move.l	d0,a5
 	bne	.loop
-	movem.l	(sp)+,d2-d7/a2-a3
+	movem.l	(sp)+,d2-d7/a2-a5
 	rts
-.ret:	move.l	a1,d0
-	movem.l	(sp)+,d2-d7/a2-a3
+.ret:	move.l	a5,d0
+	movem.l	(sp)+,d2-d7/a2-a5
 	rts
 
 ; ELEMENT *apost(ELEMENT *e, const struct apost_job *j)
@@ -375,9 +381,40 @@ V_INCR	equ	50
 apreq:
 	movem.l	d2-d7/a2-a6,-(sp)
 	move.l	48(sp),a2
-.qloop:	move.w	E_FLAGS(a2),d7
-	btst	#11,d7			; PRE_PROCESS
-	bne	.qdone
+.qloop:	btst	#3,E_FLAGS(a2)		; PRE_PROCESS (bit 11)
+	bne.s	.qdone
+	move.l	a2,a1
+	bsr	apre1
+.qdone:	move.l	E_SUCC(a2),a3
+	move.w	E_FLAGS(a2),d0
+	and.w	#$00d0,d0		; not colliding, or collided already
+	bne.s	.qnoc
+	pea	$0800.w			; PRE_PROCESS
+	pea	$0101.w			; MAX_TIME_VALUE
+	move.l	a2,-(sp)
+	move.l	a3,-(sp)
+	jsr	ProcessCollisions
+	lea	16(sp),sp
+.qnoc:	btst	#2,E_FLAGS+1(a2)	; PLAYER_SHIP
+	bne.s	.qship
+	move.l	a3,d0
+	move.l	d0,a2
+	bne	.qloop
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+.qship:	move.l	52(sp),a0
+	move.l	a3,(a0)
+	move.l	a2,d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+; PreProcess (process.c) for the element in a1: in line for the ordinary
+; one (alive, neither appearing nor disappearing), else the C function.
+; d0-d1/a0-a1 are scratch, the other registers are kept.
+apre1:
+	movem.l	d2/d4-d5/d7/a2,-(sp)
+	move.l	a1,a2
+	move.w	E_FLAGS(a2),d7
 	tst.w	E_LIFE(a2)
 	beq	.qslow
 	moveq	#$18,d0			; APPEARING | DISAPPEARING
@@ -468,29 +505,10 @@ apreq:
 .qfl:	and.w	#$ef7f,d7		; ~(POST_PROCESS | COLLISION)
 	or.w	#$0800,d7
 	move.w	d7,E_FLAGS(a2)
-	bra.s	.qdone
+	movem.l	(sp)+,d2/d4-d5/d7/a2
+	rts
 .qslow:	move.l	a2,-(sp)
 	jsr	PreProcess
 	addq.l	#4,sp
-.qdone:	move.l	E_SUCC(a2),a3
-	move.w	E_FLAGS(a2),d0
-	and.w	#$00d0,d0		; not colliding, or collided already
-	bne.s	.qnoc
-	pea	$0800.w			; PRE_PROCESS
-	pea	$0101.w			; MAX_TIME_VALUE
-	move.l	a2,-(sp)
-	move.l	a3,-(sp)
-	jsr	ProcessCollisions
-	lea	16(sp),sp
-.qnoc:	btst	#2,E_FLAGS+1(a2)	; PLAYER_SHIP
-	bne.s	.qship
-	move.l	a3,d0
-	move.l	d0,a2
-	bne	.qloop
-	movem.l	(sp)+,d2-d7/a2-a6
-	rts
-.qship:	move.l	52(sp),a0
-	move.l	a3,(a0)
-	move.l	a2,d0
-	movem.l	(sp)+,d2-d7/a2-a6
+	movem.l	(sp)+,d2/d4-d5/d7/a2
 	rts
