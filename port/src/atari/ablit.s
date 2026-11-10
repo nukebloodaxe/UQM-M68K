@@ -1589,36 +1589,94 @@ c2p_row:
 .cout:	movem.l	(sp)+,d2-d4/a2-a4
 	rts
 
-; COUNT square_root(DWORD v): floor(sqrt(v)), bit by bit (same results as
-; UQM's libs/math/sqrt.c, checked at start-up against it).
+; COUNT square_root(DWORD v): floor(sqrt(v)), the same results as UQM's
+; libs/math/sqrt.c (checked at start-up against it). v is shifted left by
+; an even count until it is >= 2^30; a table gives x0 >= sqrt(v') from its
+; top byte (within 0.8%), one Newton step x1 = (x0 + v'/x0) / 2 lands on
+; the root or one or two above (the divide cannot overflow: x0 >= sqrt),
+; a multiply settles it, and the root is shifted back. ~400 cycles; the
+; bit-by-bit loop it replaces took ~1100.
 	section	.text,code
 	xdef	square_root
 square_root:
 	move.l	4(sp),d0
-	move.l	d2,a0
-	moveq	#0,d1			; root
-	move.l	#$40000000,d2		; bit
-.sq0:	cmp.l	d0,d2
-	bls.s	.sq1
-	lsr.l	#2,d2
-	bne.s	.sq0
-	bra.s	.sqd
-.sq1:	move.l	d1,a1
-	add.l	d2,a1			; root + bit
-	cmp.l	a1,d0
-	blo.s	.sqn
-	sub.l	a1,d0
-	lsr.l	#1,d1
-	add.l	d2,d1
-	lsr.l	#2,d2
-	bne.s	.sq1
-	bra.s	.sqd
-.sqn:	lsr.l	#1,d1
-	lsr.l	#2,d2
-	bne.s	.sq1
-.sqd:	move.l	d1,d0
-	move.l	a0,d2
+	bne.s	.sqnz
 	rts
+.sqnz:	move.l	d2,a1
+	moveq	#0,d1			; half the shift
+	cmp.l	#$00ffffff,d0
+	bhi.s	.sqn
+	lsl.l	#8,d0
+	addq.w	#4,d1
+	cmp.l	#$00ffffff,d0
+	bhi.s	.sqn
+	lsl.l	#8,d0
+	addq.w	#4,d1
+	cmp.l	#$00ffffff,d0
+	bhi.s	.sqn
+	lsl.l	#8,d0
+	addq.w	#4,d1
+.sqn:	cmp.l	#$3fffffff,d0
+	bhi.s	.sqt
+	lsl.l	#2,d0
+	addq.w	#1,d1
+	bra.s	.sqn
+.sqt:	move.l	d0,d2			; v'
+	cmp.l	#$fffe0001,d0
+	bcc.s	.sqmax			; root 65535 (x0 would be too small)
+	rol.l	#8,d0
+	and.w	#$00ff,d0
+	add.w	d0,d0
+	lea	sqtab-128(pc),a0
+	move.w	(a0,d0.w),d0		; x0
+	move.w	d1,a0			; (the shift)
+	move.l	d2,d1
+	divu	d0,d1			; v' / x0 < 65536
+	swap	d1
+	clr.w	d1
+	swap	d1
+	and.l	#$0000ffff,d0
+	add.l	d0,d1
+	lsr.l	#1,d1			; x1
+.sqc:	move.w	d1,d0
+	mulu	d0,d0
+	cmp.l	d2,d0
+	bls.s	.sqok
+	subq.w	#1,d1
+	bra.s	.sqc
+.sqmax:	move.w	d1,a0
+	move.w	#$ffff,d1
+.sqok:	move.w	a0,d0
+	lsr.w	d0,d1
+	moveq	#0,d0
+	move.w	d1,d0
+	move.l	a1,d2
+	rts
+sqtab:	; ceil (sqrt ((i + 1) << 24)) for i = 64 .. 255, at most 65535
+	dc.w	33024,33277,33528,33777,34024,34270,34514,34756
+	dc.w	34997,35236,35473,35709,35943,36175,36407,36636
+	dc.w	36864,37091,37317,37541,37764,37985,38205,38424
+	dc.w	38642,38859,39074,39288,39501,39713,39923,40133
+	dc.w	40341,40549,40755,40960,41165,41368,41570,41772
+	dc.w	41972,42171,42370,42567,42764,42960,43155,43348
+	dc.w	43542,43734,43925,44116,44306,44494,44683,44870
+	dc.w	45056,45242,45427,45612,45795,45978,46160,46341
+	dc.w	46522,46702,46881,47060,47238,47415,47592,47768
+	dc.w	47943,48118,48292,48465,48638,48810,48982,49152
+	dc.w	49323,49493,49662,49830,49999,50166,50333,50499
+	dc.w	50665,50831,50995,51160,51323,51486,51649,51811
+	dc.w	51973,52134,52295,52455,52615,52774,52932,53091
+	dc.w	53248,53406,53563,53719,53875,54030,54185,54340
+	dc.w	54494,54648,54801,54954,55107,55259,55410,55561
+	dc.w	55712,55862,56012,56162,56311,56460,56608,56756
+	dc.w	56904,57051,57198,57344,57491,57636,57782,57927
+	dc.w	58071,58216,58360,58503,58646,58789,58932,59074
+	dc.w	59216,59357,59498,59639,59780,59920,60060,60199
+	dc.w	60338,60477,60616,60754,60892,61030,61167,61304
+	dc.w	61440,61577,61713,61849,61984,62119,62254,62389
+	dc.w	62523,62657,62791,62924,63058,63191,63323,63455
+	dc.w	63588,63719,63851,63982,64113,64244,64374,64504
+	dc.w	64634,64764,64893,65022,65151,65280,65408,65535
 
 ; void star_project(POINT *ppt, PRIMITIVE *pprim, long n, long wrap,
 ;                   long dx, long dy, long reduction)

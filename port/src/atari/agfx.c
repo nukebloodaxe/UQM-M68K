@@ -2914,9 +2914,12 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		extern COUNT square_root (DWORD), square_root_c (DWORD);
 		unsigned long v = 1, bad = 0;
 		int k;
-		for (k = 0; k < 3000; k++)
-		{
-			unsigned long w = (k & 1) ? v : (unsigned long) k * k - (k & 2 ? 1 : 0);
+		for (k = 0; k < 4000; k++)
+		{	/* random values of every size, and squares and their
+			 * neighbours up to 65535 * 65535 */
+			unsigned long q = (unsigned long) k * 16 + (k & 15);
+			unsigned long w = (k & 1) ? v >> ((k >> 1) % 31)
+					: q * q - (k & 2 ? 1 : 0) + (k & 4 ? 1 : 0);
 			if (square_root (w) != square_root_c (w))
 				bad++;
 			v = v * 1103515245UL + 12345UL;
