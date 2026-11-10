@@ -89,6 +89,20 @@ struct apost_job
 			cull, cx0, cy0, cx1, cy1;
 };
 extern ELEMENT *apost (ELEMENT *e, const struct apost_job *j);
+extern ELEMENT *apreq (ELEMENT *e, HELEMENT *pnext);
+void PreProcess (ELEMENT *ElementPtr);
+ELEMENT_FLAGS ProcessCollisions (HELEMENT hSuccElement, ELEMENT *ElementPtr,
+		TIME_VALUE min_time, ELEMENT_FLAGS process_flags);
+_Static_assert (offsetof (ELEMENT, preprocess_func) == 8
+		&& offsetof (ELEMENT, velocity.vector) == 38
+		&& offsetof (ELEMENT, velocity.fract) == 42
+		&& offsetof (ELEMENT, velocity.error) == 46
+		&& offsetof (ELEMENT, velocity.incr) == 50
+		&& VELOCITY_SHIFT == 5 && MAX_TIME_VALUE == 0x101
+		&& PLAYER_SHIP == 4 && IGNORE_VELOCITY == 0x2000
+		&& CHANGING == 0x20 && sizeof (TIME_VALUE) <= 4
+		&& NUM_PRIMS == 7 && LINE_PRIM == 3 && STAMPFILL_PRIM == 2,
+		"layouts (apreq, alogic.s)");
 extern int atari_flag_present (const char *name);
 _Static_assert (offsetof (ELEMENT, postprocess_func) == 12
 		&& offsetof (ELEMENT, PrimIndex) == 68
@@ -198,7 +212,10 @@ SetUpElement (ELEMENT *ElementPtr)
 	}
 }
 
-static void
+#ifndef __ATARI__
+static
+#endif
+void	/* (apreq, alogic.s, calls it for the unusual cases) */
 PreProcess (ELEMENT *ElementPtr)
 {
 	ELEMENT_FLAGS state_flags;
@@ -493,7 +510,10 @@ swept_apart (const INTERSECT_CONTROL *a, const INTERSECT_CONTROL *b)
 }
 #endif
 
-static ELEMENT_FLAGS
+#ifndef __ATARI__
+static
+#endif
+ELEMENT_FLAGS
 ProcessCollisions (HELEMENT hSuccElement, ELEMENT *ElementPtr,
 		TIME_VALUE min_time, ELEMENT_FLAGS process_flags)
 {
@@ -799,6 +819,11 @@ PreProcessQueue (SIZE *pscroll_x, SIZE *pscroll_y)
 	Origin.x = (COORD)(LOG_SPACE_WIDTH >> 1);
 	Origin.y = (COORD)(LOG_SPACE_HEIGHT >> 1);
 
+#ifdef __ATARI__
+	static int apreq_on = -1;
+	if (apreq_on < 0)
+		apreq_on = !atari_flag_present ("NOAPREQ.TST");
+#endif
 	hElement = GetHeadElement ();
 	ships_alive = 0;
 	while (hElement != 0)
@@ -806,6 +831,17 @@ PreProcessQueue (SIZE *pscroll_x, SIZE *pscroll_y)
 		ELEMENT *ElementPtr;
 		HELEMENT hNextElement;
 
+#ifdef __ATARI__
+		if (apreq_on)
+		{	/* everything up to and including the next ship */
+			ElementPtr = apreq ((ELEMENT *) hElement, &hNextElement);
+			if (!ElementPtr)
+				break;
+			hElement = (HELEMENT) ElementPtr;
+		}
+		else
+		{
+#endif
 		LockElement (hElement, &ElementPtr);
 
 		if (!(ElementPtr->state_flags & PRE_PROCESS))
@@ -816,6 +852,9 @@ PreProcessQueue (SIZE *pscroll_x, SIZE *pscroll_y)
 				&& !(ElementPtr->state_flags & COLLISION))
 			ProcessCollisions (hNextElement, ElementPtr,
 					MAX_TIME_VALUE, PRE_PROCESS);
+#ifdef __ATARI__
+		}
+#endif
 
 		if (ElementPtr->state_flags & PLAYER_SHIP)
 		{

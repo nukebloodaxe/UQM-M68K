@@ -193,8 +193,12 @@ apost:
 	move.w	E_PRIM(a2),d0
 	mulu	#24,d0
 	lea	(a5,d0.l),a3		; the primitive
-	cmp.b	#1,PR_TYPE(a3)		; STAMP_PRIM
-	bne	.pout
+	move.b	PR_TYPE(a3),d3		; (as it is now: the C code decides
+	cmp.b	#3,d3			;  with the type from before postprocess)
+	bcs.s	.ptok			; POINT, STAMP, STAMPFILL
+	cmp.b	#7,d3
+	bcs	.pout			; lines, text, rectangles: C
+.ptok:
 	; collided: clear COLLISION, else clear DEFY_PHYSICS
 	move.w	d7,d0
 	tst.b	d0
@@ -237,6 +241,10 @@ apost:
 	sub.w	J_OY(a4),d0
 	asr.w	d1,d0
 	move.w	d0,PR_ORG+2(a3)
+	move.b	d3,d0
+	subq.b	#1,d0
+	cmp.b	#1,d0
+	bhi.s	.pnost			; not a stamp / stamp fill
 	tst.w	d6
 	bne.s	.pfrm
 	cmp.w	#2,J_VIEW(a4)		; VIEW_CHANGE
@@ -257,24 +265,24 @@ apost:
 	move.w	FR_INDEX(a1),d2
 	cmp.w	DR_MAX(a0),d2
 	bhi.s	.pmod
-	move.l	d1,d0			; the same frame if it is one of dst's
+	move.l	a1,d0			; the same frame if it is one of dst's
 	cmp.l	FR_PAR(a1),a0
 	beq.s	.pset
 .pidx:	mulu	#20,d2
 	move.l	DR_FRAME(a0),d0
 	add.l	d2,d0
 	bra.s	.pset
-.pmod:	moveq	#0,d3
-	move.w	DR_MAX(a0),d3
-	addq.l	#1,d3
+.pmod:	moveq	#0,d1
+	move.w	DR_MAX(a0),d1
+	addq.l	#1,d1
 	and.l	#$ffff,d2
-	divu	d3,d2
+	divu	d1,d2
 	swap	d2
 	bra.s	.pidx
 .pset:	move.l	d0,E_NFRM(a2)
 .pnofrm:
 	move.l	E_NFRM(a2),PR_FRM(a3)
-	move.w	d4,E_NEXT(a2)
+.pnost:	move.w	d4,E_NEXT(a2)
 	move.w	d5,E_NEXT+2(a2)
 .ppost:	move.l	E_POSTF(a2),d0
 	beq.s	.pnofn
@@ -303,6 +311,8 @@ apost:
 	or.w	#$1000,d0		; POST_PROCESS
 	move.w	d0,E_FLAGS(a2)
 	; stamps outside the arena never reach DrawBatch
+	cmp.b	#1,d3
+	bne.s	.pnstp
 	tst.w	J_CULL(a4)
 	beq.s	.papp
 	move.l	PR_FRM(a3),d0
@@ -322,6 +332,9 @@ apost:
 	add.w	FR_BND+2(a0),d1
 	cmp.w	J_CY0(a4),d1
 	ble.s	.pnext
+	bra.s	.papp
+.pnstp:	cmp.b	#7,d3			; NO_PRIM: not in the list
+	bcc.s	.pnext
 .papp:	; InsertPrim (&DisplayLinks, index, END_OF_LIST)
 	move.w	E_PRIM(a2),d0
 	move.w	(a6),d2			; tail (succ link of the list)
@@ -341,5 +354,143 @@ apost:
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
 .pout:	move.l	a2,d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+; ELEMENT *apreq(ELEMENT *e, HELEMENT *pnext)
+;
+; PreProcessQueue's loop (process.c): PreProcess for an element not yet
+; pre-processed - in line for the ordinary one (alive, neither appearing
+; nor disappearing), else the C function - then ProcessCollisions against
+; its successors. Stops at a PLAYER_SHIP element (after both steps): it is
+; returned, *pnext = its successor as read before the collisions, and the
+; C loop does the camera work for it. NULL at the end of the list.
+E_PREF	equ	8
+V_VEC	equ	38
+V_FRACT	equ	42
+V_ERR	equ	46
+V_INCR	equ	50
+	xdef	apreq
+	xref	PreProcess,ProcessCollisions
+apreq:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	48(sp),a2
+.qloop:	move.w	E_FLAGS(a2),d7
+	btst	#11,d7			; PRE_PROCESS
+	bne	.qdone
+	tst.w	E_LIFE(a2)
+	beq	.qslow
+	moveq	#$18,d0			; APPEARING | DISAPPEARING
+	and.w	d7,d0
+	bne	.qslow
+	move.l	E_PREF(a2),d0
+	beq.s	.qvel
+	move.l	d0,a0
+	move.l	a2,-(sp)
+	jsr	(a0)
+	addq.l	#4,sp
+	move.w	E_FLAGS(a2),d7
+	btst	#5,d7			; CHANGING
+	beq.s	.qvel
+	moveq	#SKIP_COLLISION,d0
+	and.w	d7,d0
+	bne.s	.qvel
+	; InitIntersectFrame: SetEquFrameIndex (farray[0], next frame)
+	move.l	E_NFARR(a2),a0
+	move.l	(a0),d0
+	beq.s	.qsetf
+	move.l	E_NFRM(a2),d1
+	bne.s	.qeq
+	moveq	#0,d0
+	bra.s	.qsetf
+.qeq:	move.l	d0,a0
+	move.l	d1,a1
+	move.l	FR_PAR(a0),a0
+	move.w	FR_INDEX(a1),d2
+	cmp.w	DR_MAX(a0),d2
+	bhi.s	.qmod
+	move.l	a1,d0
+	cmp.l	FR_PAR(a1),a0
+	beq.s	.qsetf
+.qidx:	mulu	#20,d2
+	move.l	DR_FRAME(a0),d0
+	add.l	d2,d0
+	bra.s	.qsetf
+.qmod:	moveq	#0,d1
+	move.w	DR_MAX(a0),d1
+	addq.l	#1,d1
+	and.l	#$ffff,d2
+	divu	d1,d2
+	swap	d2
+	bra.s	.qidx
+.qsetf:	move.l	d0,E_FRAME(a2)
+.qvel:	btst	#13,d7			; IGNORE_VELOCITY
+	bne.s	.qend
+	; GetNextVelocityComponents (.., 1)
+	move.w	V_ERR(a2),d0
+	add.w	V_FRACT(a2),d0
+	move.w	V_VEC(a2),d4
+	cmp.w	#32,d0
+	bcs.s	.qv1
+	move.b	V_INCR+1(a2),d1
+	ext.w	d1
+	add.w	d1,d4
+.qv1:	and.w	#31,d0
+	move.w	d0,V_ERR(a2)
+	move.w	V_ERR+2(a2),d0
+	add.w	V_FRACT+2(a2),d0
+	move.w	V_VEC+2(a2),d5
+	cmp.w	#32,d0
+	bcs.s	.qv2
+	move.b	V_INCR+3(a2),d1
+	ext.w	d1
+	add.w	d1,d5
+.qv2:	and.w	#31,d0
+	move.w	d0,V_ERR+2(a2)
+	move.w	d4,d0
+	or.w	d5,d0
+	beq.s	.qend
+	or.w	#$0020,d7		; CHANGING
+	add.w	d4,E_NEXT(a2)
+	add.w	d5,E_NEXT+2(a2)
+.qend:	moveq	#SKIP_COLLISION,d0
+	and.w	d7,d0
+	bne.s	.qlife
+	move.w	E_NEXT(a2),d0
+	asr.w	#2,d0
+	move.w	d0,E_ICEND(a2)
+	move.w	E_NEXT+2(a2),d0
+	asr.w	#2,d0
+	move.w	d0,E_ICEND+2(a2)
+.qlife:	btst	#10,d7			; FINITE_LIFE
+	beq.s	.qfl
+	subq.w	#1,E_LIFE(a2)
+.qfl:	and.w	#$ef7f,d7		; ~(POST_PROCESS | COLLISION)
+	or.w	#$0800,d7
+	move.w	d7,E_FLAGS(a2)
+	bra.s	.qdone
+.qslow:	move.l	a2,-(sp)
+	jsr	PreProcess
+	addq.l	#4,sp
+.qdone:	move.l	E_SUCC(a2),a3
+	move.w	E_FLAGS(a2),d0
+	and.w	#$00d0,d0		; not colliding, or collided already
+	bne.s	.qnoc
+	pea	$0800.w			; PRE_PROCESS
+	pea	$0101.w			; MAX_TIME_VALUE
+	move.l	a2,-(sp)
+	move.l	a3,-(sp)
+	jsr	ProcessCollisions
+	lea	16(sp),sp
+.qnoc:	btst	#2,E_FLAGS+1(a2)	; PLAYER_SHIP
+	bne.s	.qship
+	move.l	a3,d0
+	move.l	d0,a2
+	bne	.qloop
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+.qship:	move.l	52(sp),a0
+	move.l	a3,(a0)
+	move.l	a2,d0
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
