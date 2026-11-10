@@ -17,6 +17,7 @@
  */
 
 #include "melee.h"
+#include <stdio.h>
 
 #include "options.h"
 #include "buildpick.h"
@@ -1468,6 +1469,17 @@ StartMelee (MELEE_STATE *pMS)
 
 		WaitForSoundEnd (TFBSOUND_WAIT_ALL);
 
+#ifdef __ATARI__
+		{	/* benchmark: the same planet and captains every run, so
+			 * frozen frames can be compared between builds */
+			FILE *bf = fopen ("BENCH.TST", "rb");
+			if (bf)
+			{
+				fclose (bf);
+				TFB_SeedRandom (0x5eed1234);
+			}
+		}
+#endif
 		load_gravity_well ((BYTE)((COUNT)TFB_Random () %
 					NUMBER_OF_PLANET_TYPES));
 		Battle (NULL);
