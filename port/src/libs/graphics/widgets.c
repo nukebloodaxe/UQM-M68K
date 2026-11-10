@@ -162,6 +162,26 @@ Widget_SetFont (FONT newFont)
 	return oldFont;
 }
 
+#ifdef __ATARI__
+/* partial redraws of menu screens (see Widget_DrawMenuScreen) */
+#define AT_MAXW 20
+struct at_state
+{
+	void *menu;
+	int n;
+	unsigned long sig[AT_MAXW];
+	short iv[AT_MAXW][3][2];
+	char niv[AT_MAXW];
+	short y[AT_MAXW];
+};
+static struct at_state at_prev;
+int atari_menu_full = 1;	/* the next menu screen is drawn whole */
+int atari_menu_nopartial;	/* test hook NOPARTIAL.TST */
+extern void atari_probe_begin (void);
+extern unsigned long atari_probe_end (short *iv, char *n);
+extern void atari_set_band (int y0, int y1);
+#endif
+
 static void
 Widget_DrawToolTips (int numlines, const char **tips)
 {
@@ -224,6 +244,111 @@ Widget_DrawMenuScreen (WIDGET *_self, int x, int y)
 	inactive = WIDGET_INACTIVE_COLOR;
 	default_color = title;
 	
+#ifdef __ATARI__
+	/* A full page costs ~0.2 s on an 8 MHz STE. Unless the caller asked
+	 * for one (atari_menu_full), find out which children look different
+	 * from what is on the screen (probe: their draws are hashed, not
+	 * carried out) and redraw only the row bands they touch: background,
+	 * then every child reaching into the band, clipped to it. */
+	oldtext = SetContextForeGroundColor (title);
+	if (self->num_children <= AT_MAXW && !atari_menu_nopartial)
+	{
+		static struct at_state cur;
+		short band[AT_MAXW * 6][2];
+		int nb = 0, i, k, wy, full, any = 0;
+
+		height = 0;
+		for (i = 0; i < self->num_children; i++)
+			height += (*self->child[i]->height)(self->child[i]) + 8;
+		height -= 8;
+		wy = (ScreenHeight - height) >> 1;
+		for (i = 0; i < self->num_children; i++)
+		{
+			WIDGET *c = self->child[i];
+			atari_probe_begin ();
+			(*c->draw)(c, 0, wy);
+			cur.sig[i] = atari_probe_end (&cur.iv[i][0][0], &cur.niv[i]);
+			cur.y[i] = wy;
+			wy += (*c->height)(c) + 8;
+		}
+		cur.menu = self;
+		cur.n = self->num_children;
+		full = atari_menu_full || at_prev.menu != self
+				|| at_prev.n != cur.n;
+		atari_menu_full = 0;
+		if (!full)
+		{
+			for (i = 0; i < cur.n; i++)
+			{
+				if (cur.sig[i] == at_prev.sig[i] && cur.y[i] == at_prev.y[i])
+					continue;
+				any = 1;
+				for (k = 0; k < at_prev.niv[i]; k++, nb++)
+				{
+					band[nb][0] = at_prev.iv[i][k][0];
+					band[nb][1] = at_prev.iv[i][k][1];
+				}
+				for (k = 0; k < cur.niv[i]; k++, nb++)
+				{
+					band[nb][0] = cur.iv[i][k][0];
+					band[nb][1] = cur.iv[i][k][1];
+				}
+			}
+			/* merge overlapping bands */
+			for (i = 0; i < nb; i++)
+				for (k = 0; k < nb; k++)
+					if (k != i && band[k][1] > band[k][0]
+							&& band[i][1] > band[i][0]
+							&& band[k][0] <= band[i][1]
+							&& band[i][0] <= band[k][1])
+					{
+						if (band[k][0] < band[i][0]) band[i][0] = band[k][0];
+						if (band[k][1] > band[i][1]) band[i][1] = band[k][1];
+						band[k][1] = band[k][0];
+						k = -1;		/* again: the band grew */
+					}
+			for (i = 0; i < nb; i++)
+			{
+				int j;
+				if (band[i][1] <= band[i][0])
+					continue;
+				atari_set_band (band[i][0], band[i][1]);
+				DrawStamp (&self->bgStamp);
+				if (band[i][0] < r.corner.y + 8 + 8 + 6)
+				{	/* the title lines */
+					SetContextForeGroundColor (title);
+					t.baseline.x = r.corner.x + (r.extent.width >> 1);
+					t.baseline.y = r.corner.y + 8;
+					t.pStr = self->title;
+					t.align = ALIGN_CENTER;
+					t.CharCount = ~0;
+					font_DrawText (&t);
+					t.baseline.y += 8;
+					t.pStr = self->subtitle;
+					font_DrawText (&t);
+				}
+				for (j = 0; j < cur.n; j++)
+				{
+					WIDGET *c = self->child[j];
+					for (k = 0; k < cur.niv[j]; k++)
+						if (cur.iv[j][k][0] < band[i][1]
+								&& band[i][0] < cur.iv[j][k][1])
+							break;
+					if (k < cur.niv[j])
+						(*c->draw)(c, 0, cur.y[j]);
+				}
+			}
+			atari_set_band (0, 32767);
+			at_prev = cur;
+			(void) any;
+			goto atari_drawn;
+		}
+		at_prev = cur;
+	}
+	else
+		at_prev.menu = NULL;
+	SetContextForeGroundColor (oldtext);
+#endif
 	DrawStamp (&self->bgStamp);
 	
 	oldtext = SetContextForeGroundColor (title);
@@ -254,6 +379,9 @@ Widget_DrawMenuScreen (WIDGET *_self, int x, int y)
 		(*c->draw)(c, 0, widget_y);
 		widget_y += (*c->height)(c) + 8;
 	}
+#ifdef __ATARI__
+atari_drawn:
+#endif
 	
 	SetContextFontEffect (oldFontEffect);
 	if (oldfont)

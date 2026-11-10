@@ -19,6 +19,19 @@
 #include "gfxintrn.h"
 #include "tfb_prim.h"
 #include "libs/log.h"
+#ifdef __ATARI__
+extern void atari_sync_scissor (void);
+extern int atari_probe;
+extern void atari_probe_note (unsigned long v, int y0, int y1);
+extern int atari_text_begin (TFB_Image *backing, DrawMode mode, int y);
+extern void atari_text_char (TFB_Char *fc, TFB_Image *backing, int x, int y,
+		DrawMode mode);
+/* plain ASCII without the UTF-8 decoder's call */
+#define ATARI_NEXTCH(p) ((*(const unsigned char *) (p) - 1U < 0x7fU) \
+		? (UniChar) *(const unsigned char *) (p)++ : getCharFromString (&(p)))
+#else
+#define ATARI_NEXTCH(p) getCharFromString (&(p))
+#endif
 
 static inline TFB_Char *getCharFrame (FONT_DESC *fontPtr, UniChar ch);
 
@@ -56,6 +69,59 @@ font_DrawText (TEXT *lpText)
 	POINT origin;
 	TEXT text;
 
+#ifdef __ATARI__
+	if (atari_probe && _CurFramePtr->Type == SCREEN_DRAWABLE)
+	{	/* partial menu redraws: note the string, draw nothing */
+		const unsigned char *q = (const unsigned char *) lpText->pStr;
+		COUNT n = lpText->CharCount;
+		Color c = _get_context_fg_color ();
+		unsigned long h = ((unsigned long) lpText->baseline.x << 16)
+				^ (lpText->baseline.y & 0xffff) ^ ((long) lpText->align << 30);
+		if (!GetContextValidRect (NULL, &origin))
+			return;
+		atari_probe_note (h, 0, 0);
+		atari_probe_note (((unsigned long) c.r << 16) | (c.g << 8) | c.b, 0, 0);
+		atari_probe_note ((unsigned long) _CurFontPtr
+				^ (unsigned long) _pCurContext->FontEffect, 0, 0);
+		for (h = 0; q && n && *q; n--, q++)
+			h = ((h << 5) | (h >> 27)) ^ *q;
+		{	/* the rows this font's glyphs can reach around a baseline */
+			static struct { FONT f; short asc, desc; } span[4];
+			static int span_next;
+			int k;
+			for (k = 0; k < 4; k++)
+				if (span[k].f == _CurFontPtr)
+					break;
+			if (k == 4 && _CurFontPtr)
+			{
+				FONT_PAGE *pg;
+				int asc = 0, desc = 0;
+				COUNT ci;
+				for (pg = _CurFontPtr->fontPages; pg; pg = pg->next)
+					for (ci = 0; ci < pg->numChars; ci++)
+					{
+						const TFB_Char *fc = &pg->charDesc[ci];
+						if (!fc->data)
+							continue;
+						if (fc->HotSpot.y > asc)
+							asc = fc->HotSpot.y;
+						if (fc->extent.height - fc->HotSpot.y > desc)
+							desc = fc->extent.height - fc->HotSpot.y;
+					}
+				k = span_next;
+				span_next = (span_next + 1) & 3;
+				span[k].f = _CurFontPtr;
+				span[k].asc = asc;
+				span[k].desc = desc;
+			}
+			if (k < 4)
+				atari_probe_note (h, lpText->baseline.y + origin.y
+						- span[k].asc, lpText->baseline.y + origin.y
+						+ span[k].desc);
+		}
+		return;
+	}
+#endif
 	FixContextFontEffect ();
 	if (!GraphicsSystemActive () || !GetContextValidRect (NULL, &origin))
 		return;
@@ -153,7 +219,7 @@ TextRect (TEXT *lpText, RECT *pRect, BYTE *pdelta)
 		pStr = lpText->pStr;
 		if (num_chars > 0)
 		{
-			next_ch = getCharFromString (&pStr);
+			next_ch = ATARI_NEXTCH (pStr);
 			if (next_ch == '\0')
 				num_chars = 0;
 		}
@@ -168,7 +234,7 @@ TextRect (TEXT *lpText, RECT *pRect, BYTE *pdelta)
 			ch = next_ch;
 			if (num_chars > 0)
 			{
-				next_ch = getCharFromString (&pStr);
+				next_ch = ATARI_NEXTCH (pStr);
 				if (next_ch == '\0')
 				{
 					lpText->CharCount -= num_chars;
@@ -259,7 +325,19 @@ _text_blt (RECT *pClipRect, TEXT *TextPtr, POINT ctxOrigin)
 
 	pStr = TextPtr->pStr;
 
-	next_ch = getCharFromString (&pStr);
+#ifdef __ATARI__
+	/* on the screen: one set-up per string, then glyph masks only */
+	int atari_fast = 0;
+	if (_CurFramePtr->Type == SCREEN_DRAWABLE)
+	{
+		atari_sync_scissor ();
+		atari_fast = atari_text_begin (backing, mode,
+				origin.y + ctxOrigin.y);
+		if (atari_fast == 2)
+			return;
+	}
+#endif
+	next_ch = ATARI_NEXTCH (pStr);
 	if (next_ch == '\0')
 		num_chars = 0;
 	while (num_chars--)
@@ -270,7 +348,7 @@ _text_blt (RECT *pClipRect, TEXT *TextPtr, POINT ctxOrigin)
 		ch = next_ch;
 		if (num_chars > 0)
 		{
-			next_ch = getCharFromString (&pStr);
+			next_ch = ATARI_NEXTCH (pStr);
 			if (next_ch == '\0')
 				num_chars = 0;
 		}
@@ -284,6 +362,30 @@ _text_blt (RECT *pClipRect, TEXT *TextPtr, POINT ctxOrigin)
 			r.corner.y = origin.y - fontChar->HotSpot.y;
 			r.extent.width = fontChar->disp.width;
 			r.extent.height = fontChar->disp.height;
+#ifdef __ATARI__
+			if (atari_fast)
+			{	/* (BoxIntersect's test, inline) */
+				int d = r.corner.x - pClipRect->corner.x, n = r.extent.width;
+				if (pClipRect->extent.width - d <= n)
+					n = pClipRect->extent.width - d;
+				if (d < 0)
+					n += d;
+				if (n > 0)
+				{
+					d = r.corner.y - pClipRect->corner.y;
+					n = r.extent.height;
+					if (pClipRect->extent.height - d <= n)
+						n = pClipRect->extent.height - d;
+					if (d < 0)
+						n += d;
+					if (n > 0)
+						atari_text_char (fontChar, backing,
+								origin.x + ctxOrigin.x, origin.y + ctxOrigin.y,
+								mode);
+				}
+			}
+			else
+#endif
 			if (BoxIntersect (&r, pClipRect, &r))
 			{
 				TFB_Prim_FontChar (origin, fontChar, backing, mode,

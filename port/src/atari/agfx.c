@@ -476,6 +476,78 @@ mget (Canvas *c, int x, int y)
 }
 
 /* effective clip of a target canvas */
+/* ---- partial redraws (setup menus, widgets.c)
+ * Probe mode: draws to the main screen are not carried out; their
+ * parameters go into a hash and their rows into up to 3 row intervals,
+ * so a widget's appearance can be compared with what is on the screen.
+ * Band: draws to the main screen are clipped to rows [y0, y1). */
+int atari_probe;
+static unsigned long probe_h;
+static short probe_iv[3][2];
+static int probe_n;
+static int band_y0, band_y1 = 32767;
+
+void
+atari_set_band (int y0, int y1)
+{
+	band_y0 = y0;
+	band_y1 = y1;
+}
+
+void
+atari_probe_note (unsigned long v, int y0, int y1)
+{
+	int i;
+	probe_h = (((probe_h << 5) | (probe_h >> 27)) ^ v) + (probe_h >> 11) + 1;
+	if (y1 <= y0)
+		return;
+	if (y0 < 0) y0 = 0;
+	if (y1 > 240) y1 = 240;
+	for (i = 0; i < probe_n; i++)
+		if (y0 <= probe_iv[i][1] + 2 && y1 + 2 >= probe_iv[i][0])
+			break;
+	if (i == probe_n && probe_n < 3)
+	{
+		probe_iv[i][0] = y0;
+		probe_iv[i][1] = y1;
+		probe_n++;
+		return;
+	}
+	if (i == probe_n)
+		i = probe_n - 1;
+	if (y0 < probe_iv[i][0]) probe_iv[i][0] = y0;
+	if (y1 > probe_iv[i][1]) probe_iv[i][1] = y1;
+}
+
+void
+atari_probe_begin (void)
+{
+	atari_probe = 1;
+	probe_h = 0;
+	probe_n = 0;
+}
+
+unsigned long
+atari_probe_end (short *iv, char *n)
+{
+	atari_probe = 0;
+	memcpy (iv, probe_iv, sizeof probe_iv);
+	*n = probe_n;
+	return probe_h;
+}
+
+/* in probe mode a draw to the main screen is only noted */
+#define PROBE(t, kind, a, b, c, d, y0, y1, onret) \
+	if (atari_probe && (Canvas *) (t) == mainc) \
+	{ \
+		atari_probe_note ((unsigned long) (kind) ^ ((unsigned long) (a) << 8), \
+				0, 0); \
+		atari_probe_note ((unsigned long) (b), 0, 0); \
+		atari_probe_note ((unsigned long) (c), 0, 0); \
+		atari_probe_note ((unsigned long) (d), (y0), (y1)); \
+		onret; \
+	}
+
 static void
 get_clip (Canvas *c, int *x0, int *y0, int *x1, int *y1)
 {
@@ -488,6 +560,11 @@ get_clip (Canvas *c, int *x0, int *y0, int *x1, int *y1)
 		if (cy0 > *y0) *y0 = cy0;
 		if (cx1 < *x1) *x1 = cx1;
 		if (cy1 < *y1) *y1 = cy1;
+	}
+	if (c == mainc)
+	{	/* partial menu redraws: only rows [band_y0, band_y1) */
+		if (band_y0 > *y0) *y0 = band_y0;
+		if (band_y1 < *y1) *y1 = band_y1;
 	}
 }
 
@@ -1157,6 +1234,9 @@ TFB_DrawCanvas_Image (TFB_Image *img, int x, int y, int scale,
 	Color none = {0, 0, 0, 0};
 	if (!img)
 		return;
+	PROBE (target, 1, x, y, (long) img->NormalImg, scale,
+			y - img->NormalHs.y - 2, y - img->NormalHs.y
+			+ ((Canvas *) img->NormalImg)->h + 2, goto out)
 	atari_stat_img++;
 	if (mode_skips (mode))
 		goto out;
@@ -1188,6 +1268,8 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 {
 	Canvas *src;
 	int sx = 0, sy = 0, w, h, x0 = 0, y0 = 0, x1 = 320, y1 = 240;
+	PROBE (mainc, 1, x, y, (long) img->NormalImg, 0, y - img->NormalHs.y - 2,
+			y - img->NormalHs.y + ((Canvas *) img->NormalImg)->h + 2, goto out)
 	atari_stat_img++;
 	if (mode.kind != DRAW_REPLACE && mode_skips (mode))
 		goto out;
@@ -1205,6 +1287,8 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 		if (clip->corner.y + clip->extent.height < 240)
 			y1 = clip->corner.y + clip->extent.height;
 	}
+	if (band_y0 > y0) y0 = band_y0;
+	if (band_y1 < y1) y1 = band_y1;
 	if (x < x0) { sx = x0 - x; w -= sx; x = x0; }
 	if (y < y0) { sy = y0 - y; h -= sy; y = y0; }
 	if (x + w > x1) w = x1 - x;
@@ -1363,6 +1447,10 @@ TFB_DrawCanvas_FilledImage (TFB_Image *img, int x, int y, int scale,
 	Canvas *src;
 	if (!img || mode_skips (mode))
 		return;
+	PROBE (target, 2, x, y, (long) img->NormalImg,
+			((long) color.r << 16) | (color.g << 8) | color.b,
+			y - img->NormalHs.y - 2, y - img->NormalHs.y
+			+ ((Canvas *) img->NormalImg)->h + 2, return)
 	if (scale != 0 && scale != GSCALE_IDENTITY)
 	{
 		TFB_DrawImage_FixScaling (img, scale, TFB_SCALE_NEAREST);
@@ -1382,7 +1470,7 @@ TFB_DrawCanvas_FilledImage (TFB_Image *img, int x, int y, int scale,
 
 /* packed 1-bit masks of font glyphs, cached by glyph (the data pointer
  * and size must match too, in case a font was freed and reloaded) */
-#define GCACHE 512
+#define GCACHE 1024
 static struct gmask
 {
 	const TFB_Char *fc;
@@ -1394,7 +1482,7 @@ static struct gmask
 static const unsigned short *
 glyph_mask (const TFB_Char *fc, int w, int h, int wpl)
 {
-	struct gmask *e = &gcache[((unsigned long) fc >> 4) & (GCACHE - 1)];
+	struct gmask *e = &gcache[((unsigned long) fc >> 2) & (GCACHE - 1)];
 	const BYTE *row;
 	unsigned short *m;
 	int i, j, g;
@@ -1436,6 +1524,8 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
 	static long mbuf_size;
 	if (!fc || !backing || mode_skips (mode))
 		return;
+	PROBE (t, 3, x, y, (long) fc, (long) backing, y - fc->HotSpot.y,
+			y - fc->HotSpot.y + fc->extent.height, return)
 	w = fc->extent.width;
 	h = fc->extent.height;
 	x -= fc->HotSpot.x;
@@ -1529,6 +1619,19 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
 			}
 		}
 		memcpy (mbuf, m, MUL16 (wpl, h) * 2);
+		{	/* the backing's colours under the glyph */
+			const unsigned short *mm = m, *bq = bp;
+			unsigned short *o = pl;
+			for (j = 0; j < h; j++, bq += bstep)
+				for (g = 0; g < wpl; g++, o += 4)
+				{
+					unsigned short mk = *mm++;
+					o[0] = bq[g * 4] & mk;
+					o[1] = bq[g * 4 + 1] & mk;
+					o[2] = bq[g * 4 + 2] & mk;
+					o[3] = bq[g * 4 + 3] & mk;
+				}
+		}
 		tmp.kind = CV_PLANAR;
 		tmp.w = w;
 		tmp.h = h;
@@ -1541,6 +1644,75 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
 	}
 }
 
+/* ---- text runs straight to the main screen (font.c, _text_blt): the
+ * per-string work (backing, pen, clip) is done once in atari_text_begin,
+ * each glyph then only needs its mask and atext. Glyphs clipped on the
+ * left or right, gradient backings and other draw modes take the usual
+ * route through TFB_DrawCanvas_FontChar. */
+static struct { int pen, x0, y0, x1, y1, bw, bh; } txt;
+int atari_notext;	/* test hook NOTEXT.TST */
+
+int
+atari_text_begin (TFB_Image *backing, DrawMode mode, int y)
+{
+	Canvas *t = mainc, *bk;
+	if (atari_notext || mode.kind != DRAW_REPLACE || !t || t->kind != CV_PLANAR
+			|| t->mask || !backing)
+		return 0;
+	bk = planar_of (backing->NormalImg, NULL);
+	if (!bk || bk->solid < 0)
+		return 0;
+	txt.pen = bk->solid;
+	txt.bw = bk->w;
+	txt.bh = bk->h;
+	get_clip (t, &txt.x0, &txt.y0, &txt.x1, &txt.y1);
+	/* baseline far outside the clip rows: nothing of it can show
+	 * (2 = skip the string; no font here has glyphs over 40 rows) */
+	if (y + 40 <= txt.y0 || y - 40 >= txt.y1)
+		return 2;
+	return 1;
+}
+
+void
+atari_text_char (TFB_Char *fc, TFB_Image *backing, int x, int y, DrawMode mode)
+{
+	Canvas *t = mainc;
+	int w = fc->extent.width, h = fc->extent.height, wpl, sy = 0;
+	int gx = x - fc->HotSpot.x, gy = y - fc->HotSpot.y;
+	const unsigned short *m;
+	PROBE (t, 3, x, y, (long) fc, txt.pen, gy, gy + h, return)
+	if (w > txt.bw)
+		w = txt.bw;
+	if (h > txt.bh)
+		h = txt.bh;
+	if (w <= 0 || h <= 0)
+		return;
+	if (gx < txt.x0 || gx + w > txt.x1)
+	{	/* clipped sideways: the general path */
+		TFB_DrawCanvas_FontChar (fc, backing, x, y, mode, t);
+		return;
+	}
+	if (gy >= txt.y1 || gy + h <= txt.y0)
+		return;
+	wpl = (w + 15) >> 4;
+	{
+		const struct gmask *e = &gcache[((unsigned long) fc >> 2) & (GCACHE - 1)];
+		m = (e->fc == fc && e->data == fc->data && e->w == w && e->h == h)
+				? e->m : glyph_mask (fc, w, h, wpl);
+	}
+	if (!m)
+		return;
+	if (gy < txt.y0) { sy = txt.y0 - gy; h -= sy; gy = txt.y0; }
+	if (gy + h > txt.y1) h = txt.y1 - gy;
+	if (h <= 0)
+		return;
+	if (mark_rows)
+		mark (gx, gy, w, h);
+	t->solid = -1;
+	atext (t->pl + (MUL16 (gy, t->wpl) + (gx >> 4)) * 4, m + MUL16 (sy, wpl),
+			h, wpl, gx & 15, t->wpl * 8L, txt.pen);
+}
+
 void
 TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 {
@@ -1551,6 +1723,8 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 	int w = rect->extent.width, h = rect->extent.height, sx = 0, sy = 0;
 	if (mode_skips (mode))
 		return;
+	PROBE (t, 4, x, y, ((long) w << 16) | (h & 0xffff),
+			((long) color.r << 16) | (color.g << 8) | color.b, y, y + h, return)
 	if (t->kind != CV_PLANAR)
 	{
 		int i, j, x0, y0, x1, y1;
@@ -1952,6 +2126,8 @@ TFB_DrawCanvas_Line (int x1, int y1, int x2, int y2, Color color,
 	int err = dx + dy, cx0, cy0, cx1, cy1, col = pen (color);
 	if (mode_skips (mode))
 		return;
+	PROBE (t, 5, x1, y1, ((long) x2 << 16) | (y2 & 0xffff), col,
+			(y1 < y2 ? y1 : y2), (y1 < y2 ? y2 : y1) + 1, return)
 	get_clip (t, &cx0, &cy0, &cx1, &cy1);
 	if (t == mainc && mark_rows)
 	{
@@ -1990,6 +2166,8 @@ TFB_DrawCanvas_CopyRect (TFB_Canvas source, const RECT *srcRect,
 	int sx = srcRect->corner.x, sy = srcRect->corner.y;
 	int w = srcRect->extent.width, h = srcRect->extent.height;
 	int x = dstPt.x, y = dstPt.y;
+	PROBE (t, 6, x, y, (long) s, ((long) sx << 16) | (sy & 0xffff), y, y + h,
+			return)
 	if (sx < 0) { x -= sx; w += sx; sx = 0; }
 	if (sy < 0) { y -= sy; h += sy; sy = 0; }
 	if (sx + w > s->w) w = s->w - sx;
@@ -2624,6 +2802,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	ast_blit_min = atari_blitter ? AST_BLIT_MIN : 32767;
 	atari_noastamp = atari_test_flag ("NOASTAMP.TST");
 	atari_nopre = atari_test_flag ("NOPRE.TST");
+	atari_notext = atari_test_flag ("NOTEXT.TST");
 	if (atari_test_flag ("ASTCHK.TST"))
 		log_add (log_Info, "astamp self-test: %d bad", astamp_selftest (240));
 	hw_border (1);

@@ -980,10 +980,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk0
 	and.w	d1,8(a2)
 	and.w	d1,10(a2)
 	and.w	d1,12(a2)
 	and.w	d1,14(a2)
+.sk0:
 	swap	d0
 	swap	d1
 	and.w	d1,(a2)
@@ -1004,10 +1007,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk1
 	or.w	d0,8(a2)
 	and.w	d1,10(a2)
 	and.w	d1,12(a2)
 	and.w	d1,14(a2)
+.sk1:
 	swap	d0
 	swap	d1
 	or.w	d0,(a2)
@@ -1028,10 +1034,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk2
 	and.w	d1,8(a2)
 	or.w	d0,10(a2)
 	and.w	d1,12(a2)
 	and.w	d1,14(a2)
+.sk2:
 	swap	d0
 	swap	d1
 	and.w	d1,(a2)
@@ -1052,10 +1061,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk3
 	or.w	d0,8(a2)
 	or.w	d0,10(a2)
 	and.w	d1,12(a2)
 	and.w	d1,14(a2)
+.sk3:
 	swap	d0
 	swap	d1
 	or.w	d0,(a2)
@@ -1076,10 +1088,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk4
 	and.w	d1,8(a2)
 	and.w	d1,10(a2)
 	or.w	d0,12(a2)
 	and.w	d1,14(a2)
+.sk4:
 	swap	d0
 	swap	d1
 	and.w	d1,(a2)
@@ -1100,10 +1115,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk5
 	or.w	d0,8(a2)
 	and.w	d1,10(a2)
 	or.w	d0,12(a2)
 	and.w	d1,14(a2)
+.sk5:
 	swap	d0
 	swap	d1
 	or.w	d0,(a2)
@@ -1124,10 +1142,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk6
 	and.w	d1,8(a2)
 	or.w	d0,10(a2)
 	or.w	d0,12(a2)
 	and.w	d1,14(a2)
+.sk6:
 	swap	d0
 	swap	d1
 	and.w	d1,(a2)
@@ -1148,10 +1169,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk7
 	or.w	d0,8(a2)
 	or.w	d0,10(a2)
 	or.w	d0,12(a2)
 	and.w	d1,14(a2)
+.sk7:
 	swap	d0
 	swap	d1
 	or.w	d0,(a2)
@@ -1172,10 +1196,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk8
 	and.w	d1,8(a2)
 	and.w	d1,10(a2)
 	and.w	d1,12(a2)
 	or.w	d0,14(a2)
+.sk8:
 	swap	d0
 	swap	d1
 	and.w	d1,(a2)
@@ -1196,10 +1223,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk9
 	or.w	d0,8(a2)
 	and.w	d1,10(a2)
 	and.w	d1,12(a2)
 	or.w	d0,14(a2)
+.sk9:
 	swap	d0
 	swap	d1
 	or.w	d0,(a2)
@@ -1220,10 +1250,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk10
 	and.w	d1,8(a2)
 	or.w	d0,10(a2)
 	and.w	d1,12(a2)
 	or.w	d0,14(a2)
+.sk10:
 	swap	d0
 	swap	d1
 	and.w	d1,(a2)
@@ -1244,10 +1277,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk11
 	or.w	d0,8(a2)
 	or.w	d0,10(a2)
 	and.w	d1,12(a2)
 	or.w	d0,14(a2)
+.sk11:
 	swap	d0
 	swap	d1
 	or.w	d0,(a2)
@@ -1268,10 +1304,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk12
 	and.w	d1,8(a2)
 	and.w	d1,10(a2)
 	or.w	d0,12(a2)
 	or.w	d0,14(a2)
+.sk12:
 	swap	d0
 	swap	d1
 	and.w	d1,(a2)
@@ -1292,10 +1331,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk13
 	or.w	d0,8(a2)
 	and.w	d1,10(a2)
 	or.w	d0,12(a2)
 	or.w	d0,14(a2)
+.sk13:
 	swap	d0
 	swap	d1
 	or.w	d0,(a2)
@@ -1316,10 +1358,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk14
 	and.w	d1,8(a2)
 	or.w	d0,10(a2)
 	or.w	d0,12(a2)
 	or.w	d0,14(a2)
+.sk14:
 	swap	d0
 	swap	d1
 	and.w	d1,(a2)
@@ -1340,10 +1385,13 @@ atext:
 	lsr.l	d7,d0
 	move.l	d0,d1
 	not.l	d1
+	tst.w	d0
+	beq.s	.sk15
 	or.w	d0,8(a2)
 	or.w	d0,10(a2)
 	or.w	d0,12(a2)
 	or.w	d0,14(a2)
+.sk15:
 	swap	d0
 	swap	d1
 	or.w	d0,(a2)

@@ -69,6 +69,7 @@ void atari_startup (void);
 void atari_main_pump (void);
 void atari_shutdown (void);
 int atari_test_flag (const char *name);
+void atari_prof_mark2 (void);
 
 #define ATARI_SCREEN_W 320
 #define ATARI_SCREEN_H 240

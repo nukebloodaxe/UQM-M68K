@@ -83,5 +83,10 @@ atari_test_flag (const char *name)
 void __attribute__ ((noinline))
 atari_prof_mark (void)
 {
+}
+
+void __attribute__((noinline))
+atari_prof_mark2 (void)
+{
 	__asm__ volatile ("");
 }

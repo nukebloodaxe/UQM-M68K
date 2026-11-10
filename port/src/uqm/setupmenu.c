@@ -489,6 +489,7 @@ PropagateResults (void)
 #ifdef __ATARI__
 #include "atari/atari.h"
 static int menutime_log;
+static int atari_setup_fresh = 1;	/* nothing of the menu on screen yet */
 #endif
 
 static BOOLEAN
@@ -499,6 +500,9 @@ DoSetupMenu (SETUP_MENU_STATE *pInputState)
 
 	if (!pInputState->initialized) 
 	{
+#ifdef __ATARI__
+		atari_setup_fresh = 1;
+#endif
 		SetDefaultMenuRepeatDelay ();
 		pInputState->NextTime = GetTimeCounter ();
 		SetDefaults ();
@@ -524,8 +528,21 @@ DoSetupMenu (SETUP_MENU_STATE *pInputState)
 	if (redraw || current != next || drawn_menu != next)
 	{
 		TimeCount t0 = GetTimeCounter ();
+		extern int atari_menu_full, atari_menu_nopartial;
+		static int first = 1;
+		if (first)
+		{
+			first = 0;
+			atari_menu_nopartial = atari_test_flag ("NOPARTIAL.TST");
+		}
+		/* another page, or the screen was used by something else: the
+		 * whole page; else only what changed (widgets.c) */
+		if (current != next || drawn_menu != next || atari_setup_fresh)
+			atari_menu_full = 1;
+		atari_setup_fresh = 0;
 		redraw = 0;
 		drawn_menu = next;
+		atari_prof_mark2 ();
 #endif
 	BatchGraphics ();
 	(*next->draw)(next, 0, 0);
