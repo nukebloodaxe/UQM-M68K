@@ -143,72 +143,67 @@ afill:
 	move.l	d4,a5
 	move.l	d5,a6
 	move.l	F_D(sp),a2
-	move.l	F_H(sp),d7
-	subq.l	#1,d7
-	bmi	.fout
+	tst.l	F_H(sp)
+	ble	.fout
 	move.l	F_NG(sp),d6
 	move.w	F_LM+2(sp),d2		; left edge
-	move.w	F_RM+2(sp),d3		; right edge
-	subq.w	#1,d6
-	bne.s	.frow
-	and.w	d3,d2			; one group: both edges in d2
+	move.w	F_RM+2(sp),d1		; right edge
+	subq.w	#2,d6			; middle groups (-1: one group)
+	bpl.s	.two
+	and.w	d1,d2			; one group: both edges at once
+.two:	move.w	d6,a1
+	; an edge group is two long operations: new = (old & A) | O
+	move.w	d2,d0
+	swap	d0
+	move.w	d2,d0			; left mask in both halves
+	move.l	a3,d3
+	and.l	d0,d3			; left O, planes 0/1
+	move.l	a4,d4
+	and.l	d0,d4			; left O, planes 2/3
+	move.l	d0,d2
+	not.l	d2			; left A
+	move.w	d1,d0
+	swap	d0
+	move.w	d1,d0
+	move.l	a3,d6
+	and.l	d0,d6			; right O, planes 0/1
+	move.l	a4,d7
+	and.l	d0,d7			; right O, planes 2/3
+	move.l	d0,d5
+	not.l	d5			; right A
 .frow:	move.l	a2,a0
-	; first group (edge d2)
-	move.w	d2,d1
-	bsr.s	.edge
-	move.w	d6,d0			; groups left after the first
-	beq.s	.fnext
-	subq.w	#1,d0			; middle groups count
+	move.l	(a0),d0
+	and.l	d2,d0
+	or.l	d3,d0
+	move.l	d0,(a0)+
+	move.l	(a0),d0
+	and.l	d2,d0
+	or.l	d4,d0
+	move.l	d0,(a0)+
+	move.w	a1,d0			; middle groups
+	bmi.s	.fnext
 	beq.s	.flast
-.fm3:	cmp.w	#3,d0
-	blo.s	.fm1
-	movem.l	d4-d5/a3-a6,(a0)	; 3 groups at once
-	lea	24(a0),a0
-	subq.w	#3,d0
-	bra.s	.fm3
-.fm1:	subq.w	#1,d0
-	bmi.s	.flast
-.fmid:	move.l	d4,(a0)+
-	move.l	d5,(a0)+
-	dbf	d0,.fmid
-.flast:	move.w	d3,d1
-	bsr.s	.edge
+.fm2:	subq.w	#2,d0
+	bcs.s	.fm1
+	movem.l	a3-a6,(a0)		; 2 groups at once
+	lea	16(a0),a0
+	bra.s	.fm2
+.fm1:	addq.w	#2,d0
+	beq.s	.flast
+	move.l	a3,(a0)+
+	move.l	a4,(a0)+
+.flast:	move.l	(a0),d0
+	and.l	d5,d0
+	or.l	d6,d0
+	move.l	d0,(a0)+
+	move.l	(a0),d0
+	and.l	d5,d0
+	or.l	d7,d0
+	move.l	d0,(a0)
 .fnext:	add.l	F_DST(sp),a2
-	dbf	d7,.frow
+	subq.l	#1,F_H(sp)
+	bne.s	.frow
 .fout:	movem.l	(sp)+,d2-d7/a2-a6
-	rts
-
-; write one group at (a0)+ through mask d1.w using patterns d4/d5
-.edge:	move.w	d1,a1			; keep mask
-	not.w	d1			; d1 = ~mask
-	swap	d4
-	move.w	(a0),d0
-	and.w	d1,d0
-	move.w	a1,-(sp)
-	and.w	d4,(sp)			; pattern & mask
-	or.w	(sp)+,d0
-	move.w	d0,(a0)+
-	swap	d4
-	move.w	(a0),d0
-	and.w	d1,d0
-	move.w	a1,-(sp)
-	and.w	d4,(sp)
-	or.w	(sp)+,d0
-	move.w	d0,(a0)+
-	swap	d5
-	move.w	(a0),d0
-	and.w	d1,d0
-	move.w	a1,-(sp)
-	and.w	d5,(sp)
-	or.w	(sp)+,d0
-	move.w	d0,(a0)+
-	swap	d5
-	move.w	(a0),d0
-	and.w	d1,d0
-	move.w	a1,-(sp)
-	and.w	d5,(sp)
-	or.w	(sp)+,d0
-	move.w	d0,(a0)+
 	rts
 
 ; void aerase(uint16 *base, uint32 *rows, long nrows, long p01, long p23)
@@ -392,6 +387,22 @@ async_rows:
 	clr.l	(a4)
 	move.l	a2,a0
 	move.l	a3,a1
+	; the status panel is groups 16-19: step over empty stretches
+	swap	d0
+	tst.w	d0			; groups 0-15
+	bne.s	.s16
+	lea	128(a0),a0
+	lea	128(a1),a1
+	bra.s	.s16b			; d0 high word = groups 16-19
+.s16:	swap	d0
+	bra.s	.s8
+.s16b:	clr.w	d0
+.s8:	cmp.l	#$00ffffff,d0		; groups 0-7 of what is left
+	bhi.s	.sbit
+	lea	64(a0),a0
+	lea	64(a1),a1
+	lsl.l	#8,d0
+	beq.s	.snext
 .sbit:	add.l	d0,d0
 	bcc.s	.sz
 	move.l	(a1),(a0)
