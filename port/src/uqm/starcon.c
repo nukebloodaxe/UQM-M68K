@@ -201,6 +201,9 @@ while (--ac > 0)
 		return EXIT_FAILURE;
 	}
 	log_add (log_Info, "We've loaded the Kernel");
+#ifdef __ATARI__
+	{ extern void atari_heap_log (const char *); atari_heap_log ("kernel loaded"); }
+#endif
 
 	GLOBAL (CurrentActivity) = 0;
 	// show splash and init the kernel in the meantime

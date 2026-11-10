@@ -442,6 +442,9 @@ main (int argc, char *argv[])
 		gfxFlags |= TFB_GFXFLAGS_SCANLINES;
 	if (options.showFps.value)
 		gfxFlags |= TFB_GFXFLAGS_SHOWFPS;
+#ifdef __ATARI__
+	atari_heap_log ("start");
+#endif
 	TFB_InitGraphics (gfxDriver, gfxFlags, options.graphicsBackend,
 			options.resolution.width, options.resolution.height);
 	if (options.gamma.set && setGammaCorrection (options.gamma.value))

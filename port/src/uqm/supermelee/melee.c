@@ -2079,6 +2079,32 @@ Melee (void)
 					MenuState.load.preBuiltList[1]);
 		}
 
+#ifdef __ATARI__
+		{ extern void atari_heap_log (const char *); atari_heap_log ("melee menu"); }
+		{	/* test hooks: busy battles for the benchmark (with CYB2.TST) */
+			extern int atari_test_flag (const char *name);
+			static const BYTE heavy[3][2] = {
+				{ MELEE_URQUAN, MELEE_KOHR_AH },	/* fighters, blades */
+				{ MELEE_CHMMR, MELEE_ORZ },		/* satellites, marines */
+				{ MELEE_CHENJESU, MELEE_MYCON },	/* DOGIs, plasmoids */
+			};
+			int h = atari_test_flag ("HEAVY1.TST") ? 0
+					: atari_test_flag ("HEAVY2.TST") ? 1
+					: atari_test_flag ("HEAVY3.TST") ? 2 : -1;
+			if (h >= 0)
+			{
+				int side, i;
+				for (side = 0; side < 2; side++)
+				{
+					MeleeTeam *t = MeleeTeam_new ();
+					for (i = 0; i < MELEE_FLEET_SIZE; i++)
+						MeleeTeam_setShip (t, i, heavy[h][side]);
+					Melee_LocalChange_team (&MenuState, side, t);
+					MeleeTeam_delete (t);
+				}
+			}
+		}
+#endif
 		MenuState.side = 0;
 		SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
 		DoInput (&MenuState, TRUE);

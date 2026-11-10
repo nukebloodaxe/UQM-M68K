@@ -55,6 +55,89 @@ atari_main_pump (void)
 	}
 }
 
+/* heap state to UQM.LOG: free bytes, largest free block, block count
+ * (libcmini keeps one address-ordered free list) */
+struct mem_chunk { unsigned long valid; struct mem_chunk *next, *prev;
+	unsigned long size; };
+extern struct mem_chunk _mchunk_free_list;
+
+long
+atari_heap_free (long *largest)
+{
+	struct mem_chunk *q;
+	long tot = 0, big = 0;
+	for (q = _mchunk_free_list.next; q != &_mchunk_free_list; q = q->next)
+		if (q->valid == 0xf4ee0abcL)
+		{
+			tot += q->size;
+			if ((long) q->size > big)
+				big = q->size;
+		}
+	if (largest)
+		*largest = big;
+	return tot;
+}
+
+void
+atari_heap_log (const char *where)
+{
+	long big, tot = atari_heap_free (&big);
+	log_add (log_Info, "heap at %s: %ld KB free, largest block %ld KB",
+			where, tot >> 10, big >> 10);
+}
+
+/* MEMMAP.TST: who holds the heap. Every allocated chunk carries its
+ * caller's address (libcmini malloc, HMalloc); the chunks of an arena lie
+ * end to end. Logs the 40 largest holders as text offsets
+ * (tools/memmap.sh maps them to functions). */
+void
+atari_heap_map (const char *where)
+{
+	static struct { unsigned long tag; long bytes; long n; } t[400];
+	struct mem_chunk *q;
+	int i, k, nt = 0;
+	long used = 0;
+	extern void atari_startup (void);
+	for (q = _mchunk_free_list.next; q != &_mchunk_free_list; q = q->next)
+		if (q->valid == 0xb04d0abcUL)
+		{
+			char *p = (char *) q + 20, *end = p + *(unsigned long *) (q + 1);
+			while (p < end)
+			{
+				struct mem_chunk *c = (struct mem_chunk *) p;
+				if (c->size < 16)
+					break;
+				if (c->valid == 0xa11c0abcL)
+				{
+					unsigned long tag = (unsigned long) c->next;
+					for (i = 0; i < nt && t[i].tag != tag; i++)
+						;
+					if (i == nt && nt < 399)
+						nt++, t[i].tag = tag, t[i].bytes = 0, t[i].n = 0;
+					t[i].bytes += c->size;
+					t[i].n++;
+					used += c->size;
+				}
+				p += c->size;
+			}
+		}
+	log_add (log_Info, "heap map at %s: %ld KB in use, %d callers"
+			" (ref atari_startup = %lx)", where, used >> 10, nt,
+			(long) atari_startup);
+	for (k = 0; k < 40; k++)
+	{
+		int best = -1;
+		for (i = 0; i < nt; i++)
+			if (t[i].bytes && (best < 0 || t[i].bytes > t[best].bytes))
+				best = i;
+		if (best < 0)
+			break;
+		log_add (log_Info, "  map %lx %ld bytes in %ld blocks", t[best].tag,
+				t[best].bytes, t[best].n);
+		t[best].bytes = 0;
+	}
+}
+
 /* Test hooks: a file of this name in the game folder triggers a one-shot
  * shortcut (used by the Hatari scripts). */
 int

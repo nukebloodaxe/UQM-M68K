@@ -25,6 +25,14 @@
 #include "libs/misc.h"
 
 
+#ifdef __ATARI__
+/* heap map: tag the block with our caller (see amain.c atari_heap_map) */
+#define MEM_TAG(p) do { if (p) ((void **) (p))[-3] = \
+		__builtin_return_address (0); } while (0)
+#else
+#define MEM_TAG(p)
+#endif
+
 bool
 mem_init (void)
 {	// This is a stub
@@ -47,6 +55,7 @@ HMalloc (size_t size)
 		fflush (stderr);
 		explode ();
 	}
+	MEM_TAG (p);
 
 	return p;
 }
@@ -64,6 +73,7 @@ HCalloc (size_t size)
 
 	p = HMalloc (size);
 	memset (p, 0, size);
+	MEM_TAG (p);
 
 	return p;
 }
@@ -78,6 +88,7 @@ HRealloc (void *p, size_t size)
 		fflush (stderr);
 		explode ();
 	}
+	MEM_TAG (p);
 
 	return p;
 }

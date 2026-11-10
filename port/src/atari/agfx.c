@@ -330,6 +330,69 @@ atari_set_palette (const Color *p)
 }
 
 /* ------------------------------------------------------------ canvases */
+/* ------------------------------------------------------------ shared tables
+ * Image palettes and pen tables are the same for all the frames of an
+ * animation: one copy each, counted (they were 1 KB + 256 bytes per
+ * image: 700 KB at a battle's start). Never written through a canvas. */
+typedef struct Blob
+{
+	struct Blob *next;
+	unsigned long hash;
+	short refs, len;
+} Blob;
+#define BLOB_DATA(b) ((void *) ((b) + 1))
+static Blob *blob_tab[64];
+static const Color zero_pal[256];
+
+static void *
+blob_intern (const void *data, int len)
+{
+	const unsigned char *d = data;
+	unsigned long h = 2166136261UL;
+	Blob *b;
+	int i;
+	for (i = 0; i < len; i++)
+		h = ((h << 5) + h) ^ d[i];
+	for (b = blob_tab[h & 63]; b; b = b->next)
+		if (b->hash == h && b->len == len && !memcmp (BLOB_DATA (b), data, len))
+		{
+			b->refs++;
+			return BLOB_DATA (b);
+		}
+	b = malloc (sizeof *b + len);
+	if (!b)
+		return NULL;
+	b->hash = h;
+	b->len = len;
+	b->refs = 1;
+	b->next = blob_tab[h & 63];
+	blob_tab[h & 63] = b;
+	memcpy (BLOB_DATA (b), data, len);
+	return BLOB_DATA (b);
+}
+
+static void
+blob_release (const void *data)
+{
+	Blob *b, **pp;
+	if (!data || data == (const void *) zero_pal)
+		return;
+	b = (Blob *) data - 1;
+	if (--b->refs > 0)
+		return;
+	for (pp = &blob_tab[b->hash & 63]; *pp; pp = &(*pp)->next)
+		if (*pp == b)
+		{
+			*pp = b->next;
+			break;
+		}
+	free (b);
+}
+
+/* a canvas's palette: n entries (pal[] must not be read past ncolors) */
+static void
+set_pal (struct Canvas *c, const Color *pal, int n);
+
 static Canvas *
 new_planar (int w, int h, int withmask)
 {
@@ -365,6 +428,24 @@ new_rgb (int w, int h)
 	return c;
 }
 
+static void
+set_pal (Canvas *c, const Color *pal, int n)
+{
+	const Color *old = c->pal;
+	c->pal = blob_intern (pal, n * (int) sizeof (Color));
+	c->ncolors = c->pal ? n : 0;
+	if (!c->pal)
+		log_add (log_Fatal, "out of memory: palette");
+	blob_release (old);
+}
+
+static inline Color
+pal_get (const Canvas *c, int i)
+{
+	Color z = {0, 0, 0, 0};
+	return (unsigned) i < (unsigned) c->ncolors ? c->pal[i] : z;
+}
+
 static Canvas *
 new_idx (int w, int h)
 {
@@ -373,7 +454,7 @@ new_idx (int w, int h)
 	c->w = w;
 	c->h = h;
 	c->idx = calloc (MUL16 (w, h), 1);
-	c->pal = calloc (256, sizeof (Color));
+	c->pal = (Color *) zero_pal;	/* shared; set_pal replaces it */
 	c->ncolors = 256;
 	c->trans = -1;
 	return c;
@@ -403,6 +484,8 @@ make_pre (Canvas *p)
 	if (p->pre || p->wpl != 1 || p->h > 16 || p->h < 1
 			|| pre_bytes + p->h * 320L > PRE_POOL)
 		return;
+	if (atari_heap_free (NULL) < 400 * 1024L)
+		return;		/* an extra: not when the heap is getting short */
 	o = malloc (p->h * 320L);
 	if (!o)
 		return;
@@ -438,9 +521,9 @@ free_canvas (Canvas *c)
 		free (c->pl);
 	free (c->mask);
 	free (c->idx);
-	free (c->pal);
+	blob_release (c->pal);
 	free (c->rgb);
-	free (c->cache_pens);
+	blob_release (c->cache_pens);
 	free (c->used);
 	free_canvas (c->cache);
 	free (c);
@@ -648,12 +731,13 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 				seen[c->idx[k]] = 1;
 			if (c->trans >= 0)
 				seen[c->trans & 255] = 0;
-			c->used = malloc (256);
 			c->nused = 0;
+			for (i = 0; i < 256; i++)
+				if (seen[i])
+					seen[c->nused++] = i;	/* (i >= nused: in place) */
+			c->used = malloc (c->nused ? c->nused : 1);
 			if (c->used)
-				for (i = 0; i < 256; i++)
-					if (seen[i])
-						c->used[c->nused++] = i;
+				memcpy (c->used, seen, c->nused);
 		}
 		if (pens && c->used)
 		{
@@ -702,10 +786,11 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 			for (i = 0; i < c->ncolors; i++)
 				pens[i] = pen (c->pal[i]);
 		}
-		if (!c->cache_pens)
-			c->cache_pens = malloc (256);
-		if (c->cache_pens)
-			memcpy (c->cache_pens, pens, 256);
+		{
+			const void *oldp = c->cache_pens;
+			c->cache_pens = blob_intern (pens, 256);
+			blob_release (oldp);
+		}
 		{	/* lookup tables for c2p_row (ablit.s), a few kept: keyed by
 			 * the colormap pens' serial (0 = compare the pens) and the
 			 * transparent index */
@@ -1178,8 +1263,8 @@ put_any (Canvas *t, int x, int y, Color c)
 		long bd = 0x7fffffffL;
 		for (i = 0; i < 256; i++)
 		{
-			long dr = c.r - t->pal[i].r, dg = c.g - t->pal[i].g,
-					db = c.b - t->pal[i].b;
+			Color q = pal_get (t, i);
+			long dr = c.r - q.r, dg = c.g - q.g, db = c.b - q.b;
 			long d = dr * dr + dg * dg + db * db;
 			if (i != t->trans && d < bd) { bd = d; best = i; }
 		}
@@ -1199,7 +1284,7 @@ get_any (Canvas *c, int x, int y)
 	if (c->kind == CV_IDX)
 	{
 		int v = c->idx[MUL16 (y, c->w) + x];
-		z = c->pal[v];
+		z = pal_get (c, v);
 		z.a = (v == c->trans) ? 0 : 255;
 		return z;
 	}
@@ -1965,6 +2050,7 @@ atari_arena_begin (void)
 				if (!m)
 				{
 					log_add (log_Warning, "arena: no memory for buffer %d", i);
+					atari_heap_log ("arena");
 					return;		/* no memory: stay single-buffered */
 				}
 				buf[i] = (unsigned short *) (((long) m + 255) & ~255L);
@@ -2272,7 +2358,7 @@ TFB_DrawCanvas_New_Paletted (int w, int h, Color palette[256], int ti)
 {
 	Canvas *c = new_idx (w, h);
 	if (palette)
-		memcpy (c->pal, palette, 256 * sizeof (Color));
+		set_pal (c, palette, 256);
 	c->trans = ti;
 	return c;
 }
@@ -2490,8 +2576,8 @@ TFB_DrawCanvas_ExtractPalette (TFB_Canvas canvas)
 	Color *p;
 	if (c->kind != CV_IDX)
 		return NULL;
-	p = HMalloc (256 * sizeof (Color));
-	memcpy (p, c->pal, 256 * sizeof (Color));
+	p = HCalloc (256 * sizeof (Color));
+	memcpy (p, c->pal, c->ncolors * sizeof (Color));
 	return p;
 }
 
@@ -2501,7 +2587,7 @@ TFB_DrawCanvas_SetPalette (TFB_Canvas target, Color palette[256])
 	Canvas *c = target;
 	if (c->kind == CV_IDX)
 	{
-		memcpy (c->pal, palette, 256 * sizeof (Color));
+		set_pal (c, palette, 256);
 		invalidate (c);
 	}
 }
@@ -2528,7 +2614,7 @@ TFB_DrawCanvas_GetTransparentColor (TFB_Canvas canvas, Color *color)
 	Canvas *c = canvas;
 	if (c->kind == CV_IDX && c->trans >= 0)
 	{
-		*color = c->pal[c->trans];
+		*color = pal_get (c, c->trans);
 		return TRUE;
 	}
 	return FALSE;
@@ -2552,12 +2638,14 @@ TFB_DrawCanvas_SetTransparentColor (TFB_Canvas canvas, Color color,
 	else if (c->kind == CV_IDX)
 	{
 		for (i = 0; i < 256; i++)
-			if (c->pal[i].r == color.r && c->pal[i].g == color.g
-					&& c->pal[i].b == color.b)
+		{
+			Color q = pal_get (c, i);
+			if (q.r == color.r && q.g == color.g && q.b == color.b)
 			{
 				c->trans = i;
 				break;
 			}
+		}
 		invalidate (c);
 	}
 }
@@ -2748,13 +2836,17 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 	c = new_idx (w, h);
 	c->trans = (short) ((f[8] << 8) | f[9]);
 	n = (f[10] << 8) | f[11];
-	c->ncolors = n ? n : 1;
-	for (i = 0; i < n && i < 256; i++)
 	{
-		c->pal[i].r = f[12 + i * 3];
-		c->pal[i].g = f[13 + i * 3];
-		c->pal[i].b = f[14 + i * 3];
-		c->pal[i].a = 255;
+		static Color tmp[256];
+		memset (tmp, 0, sizeof tmp);
+		for (i = 0; i < n && i < 256; i++)
+		{
+			tmp[i].r = f[12 + i * 3];
+			tmp[i].g = f[13 + i * 3];
+			tmp[i].b = f[14 + i * 3];
+			tmp[i].a = 255;
+		}
+		set_pal (c, tmp, n ? (n < 256 ? n : 256) : 1);
 	}
 	memcpy (c->idx, f + 12 + n * 3, MUL16 (w, h));
 	free (f);
@@ -2796,6 +2888,15 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		mainc = c;
 		hw_set_screen (d);
 		log_add (log_Info, "display at %p", d);
+		/* the battle arena's two other buffers, while the heap is whole
+		 * (made at the first battle they could fail: 10 fps battles) */
+		buf[0] = c->pl;
+		for (i = 1; i < NBUF; i++)
+		{
+			unsigned char *m = calloc (160L * 290 + 256, 1);
+			if (m)
+				buf[i] = (unsigned short *) (((long) m + 255) & ~255L);
+		}
 	}
 	for (i = 1; i < TFB_GFX_NUMSCREENS; i++)
 		screens[i] = new_planar (320, 240, 0);

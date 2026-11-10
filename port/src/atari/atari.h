@@ -69,6 +69,9 @@ void atari_startup (void);
 void atari_main_pump (void);
 void atari_shutdown (void);
 int atari_test_flag (const char *name);
+long atari_heap_free (long *largest);
+void atari_heap_log (const char *where);
+void atari_heap_map (const char *where);
 void atari_prof_mark2 (void);
 
 #define ATARI_SCREEN_W 320

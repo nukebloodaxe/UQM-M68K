@@ -303,6 +303,41 @@ DoBattle (BATTLE_STATE *bs)
 					|| (bframe == 650 && atari_test_flag ("FRZ650.TST")))
 				for (;;)	/* hold this frame for a screenshot */
 					;
+			{	/* slowest 24-frame stretch (one game second) and the
+				 * largest element count seen */
+				static TimeCount ring[24];
+				static long worst, worst_at;
+				static int maxel;
+				TimeCount now = GetTimeCounter ();
+				int k = bframe % 24, n = 0;
+				HELEMENT h, hn;
+				if (bframe >= 124 && bframe <= 700
+						&& (long) (now - ring[k]) > worst)
+				{
+					worst = now - ring[k];
+					worst_at = bframe;
+				}
+				ring[k] = now;
+				if (!(bframe & 7))
+				{
+					for (h = GetHeadElement (); h; h = hn)
+					{
+						ELEMENT *e;
+						LockElement (h, &e);
+						hn = GetSuccElement (e);
+						UnlockElement (h);
+						n++;
+					}
+					if (n > maxel)
+						maxel = n;
+				}
+				if (bframe == 700 && worst)
+					log_add (log_Info, "BENCH: slowest second %ld.%ld fps"
+							" (frames %ld-%ld), most elements %d",
+							24L * ONE_SECOND / worst,
+							(240L * ONE_SECOND / worst) % 10, worst_at - 24,
+							worst_at, maxel);
+			}
 			if (bframe == 300 || bframe == 500 || bframe == 700)
 			{	/* state hash: any change in game behaviour shows here */
 				HELEMENT h, hn;
@@ -661,6 +696,11 @@ Battle (BattleFrameCallback *callback)
 		}
 
 		BattleSong (TRUE);
+#ifdef __ATARI__
+		atari_heap_log ("battle start");
+		if (atari_test_flag ("MEMMAP.TST"))
+			atari_heap_map ("battle start");
+#endif
 		bs.NextTime = 0;
 #ifdef NETPLAY
 		initBattleStateDataConnections ();
