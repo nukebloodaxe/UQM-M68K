@@ -61,11 +61,34 @@ loadIndices (uio_DirHandle *dir)
 	return numLoaded;
 }
 
+/* An addon's small files (.rmp index, texts) are in UQM.PAK under
+ * addons/<name>/ (tools/mkpack.py with the addon's zip); what it plays
+ * is in a sound pack: 3domusic needs MUSIC3DO.PAK (tools/mkmusic.py).
+ * Without that pack the addon is not loaded, so the PC music plays. */
 BOOLEAN
 loadAddon (const char *addon)
 {
-	(void) addon;
-	return FALSE;
+	extern int asnd_addon_ok (const char *addon);
+	uio_DirHandle *d;
+	char path[64];
+	int n;
+	if (!asnd_addon_ok (addon))
+	{
+		log_add (log_Info, "addon '%s': not available on the STE (or its"
+				" sound pack is missing)", addon);
+		return FALSE;
+	}
+	snprintf (path, sizeof path, "addons/%s", addon);
+	d = uio_openDirRelative (contentDir, path, 0);
+	if (!d)
+	{
+		log_add (log_Info, "addon '%s': not in UQM.PAK", addon);
+		return FALSE;
+	}
+	n = loadIndices (d);
+	uio_closeDir (d);
+	log_add (log_Info, "addon '%s': %d index file(s)", addon, n);
+	return n > 0;
 }
 
 void

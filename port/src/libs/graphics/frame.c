@@ -207,7 +207,11 @@ atari_preconvert_frames (FRAME f)
 	for (i = 0; i < n; i++)
 		if (f->parent->Frame[i].Type != SCREEN_DRAWABLE
 				&& f->parent->Frame[i].image)
+		{
+			extern void asnd_poll (void);
 			atari_preconvert_image (f->parent->Frame[i].image);
+			asnd_poll ();	/* (music read-ahead during loads) */
+		}
 }
 
 /* TFB_Prim_Stamp for DrawBatch's arena fast path (screen, unscaled,

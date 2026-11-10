@@ -1,7 +1,7 @@
 /* asnd_dma.c - STE DMA-sound kernel.
  *
- * One 8-bit mono DMA stream at 12517 (or 6258) Hz, looping over a small
- * ring. The VBL keeps the ring filled LEAD bytes ahead of the DMA's play
+ * One 8-bit DMA stream at 12517 or 6258 Hz, mono or stereo (the sound pack
+ * decides: tools/mkmusic.py RATE=, CH=), looping over a small ring. The VBL keeps the ring filled LEAD bytes ahead of the DMA's play
  * position (asnd_vbl, called from hw.s):
  *   music  = pre-rendered PCM streamed from MUSIC.PAK (tools/mkmusic.py):
  *            main code reads it in chunks into a second ring (asnd_poll),
@@ -12,6 +12,12 @@
  *            are mixed four samples at a time by long adds that cannot
  *            carry between bytes (asnd.s); a third effect is added byte
  *            by byte with saturation.
+ * Stereo: music is interleaved L R in the pack; an effect stays mono and
+ * goes through a pan table (asnd.s asnd_smix*), so positional effects
+ * cost nothing extra. Effects come from the sound pack at its rate (from
+ * UQM.PAK, 12517 Hz mono, only without one).
+ * Sound packs: MUSIC.PAK, MUSIC3DO.PAK (3DO music addon); all must have
+ * the rate and channels of the first one found.
  * No Timer A, no GEMDOS call in an interrupt. Without MUSIC.PAK the game
  * has effects only and a tune that does not loop "plays" for 3 seconds.
  */
@@ -34,13 +40,20 @@ extern void asnd_mixz1 (signed char *d, const signed char *fx, long n);
 extern void asnd_mixz2 (signed char *d, const signed char *fx1,
 		const signed char *fx2, long n);
 extern void asnd_addsat (signed char *d, const signed char *s, long n);
+extern void asnd_smix1 (signed char *d, const signed char *mus,
+		const signed char *fx, long n, const short *tab);
+extern void asnd_smix2 (signed char *d, const signed char *mus,
+		const signed char *fx1, const signed char *fx2, long n,
+		const short *tab1, const short *tab2);
+extern void asnd_saddsat (signed char *d, const signed char *fx, long n,
+		const short *tab);
 extern void asnd_dma_on (void *start, void *end, int mode);
 extern void asnd_dma_off (void);
 extern int atari_test_flag (const char *name);
 
 #define TICKS_200 (*(volatile unsigned long *) 0x4baL)
 
-#define RING 2048		/* DMA ring, bytes (power of 2) */
+#define RING 4096		/* DMA ring, bytes (power of 2) */
 #define SRING 32768L		/* music read-ahead ring (power of 2) */
 #define CHUNK 4096L		/* one disk read */
 #define NVOICE 5
@@ -51,6 +64,9 @@ volatile unsigned char asnd_on;	/* hw.s: call asnd_vbl */
 static unsigned short lead;	/* bytes kept ahead of the play position */
 static unsigned short wpos;	/* next byte to fill (VBL only) */
 static unsigned long snd_rate;
+static unsigned char snd_st;	/* stereo DMA */
+#define NPAN 5			/* pan positions, 2 = centre */
+static short pantab[NPAN][69];	/* stereo: (L, R) of an effect byte */
 static unsigned char nosfx, snd_off;	/* NOSFX.TST, NOSOUND.TST */
 
 /* effects: main code sets ptr/len, then len last; the VBL counts down */
@@ -59,6 +75,7 @@ static struct voice
 	const signed char * volatile ptr;
 	volatile long len;	/* bytes left, a multiple of 4; 0 = free */
 	unsigned long start;	/* (order of starting: the oldest is dropped) */
+	unsigned char pan;	/* 0..NPAN-1 (stereo only) */
 } voice[NVOICE];
 static unsigned long voice_seq;
 static volatile unsigned char asnd_nvoice;	/* 0: no voice has a length */
@@ -69,9 +86,17 @@ static volatile unsigned short st_r;	/* VBL */
 static volatile unsigned short st_w;	/* main */
 static volatile unsigned char st_on, st_eof, st_pause, st_usevol;
 static signed char st_vol[256];
-static long mus_fh = -1;
-static struct tune { unsigned long hash, off, total, loop, once; } *tunes;
-static long ntunes;
+#define FXENT 0xffffffffUL	/* tune.loop of an effect entry */
+struct tune { unsigned long hash, off, total, loop, once; };
+#define NPACK 2
+static struct spack
+{
+	long fh;
+	struct tune *t;
+	long n;
+} pack[NPACK] = { { -1, 0, 0 }, { -1, 0, 0 } };
+static const char *const pack_name[NPACK] = { "MUSIC.PAK", "MUSIC3DO.PAK" };
+static long mus_fh = -1;	/* the streaming tune's pack */
 static long st_pos, st_end, st_loop, st_fpos = -1;
 static unsigned long st_base;
 static int st_looping;
@@ -83,6 +108,8 @@ volatile unsigned long asnd_resyncs, asnd_starved, asnd_filled;
 static signed char *cap;
 static long cap_n, cap_max;
 static volatile unsigned char cap_go;	/* armed by the first tune */
+static unsigned long poll_last, poll_gap;	/* longest stretch without */
+static void *poll_gap_at, *poll_gap_from, *poll_prev; /* asnd_poll while streaming */
 
 static void
 fill (signed char *d, long n)
@@ -153,16 +180,35 @@ fill (signed char *d, long n)
 			vb = NULL;
 		if (!va)
 			va = vb, vb = NULL;
-		if (va && va->len < seg)
-			seg = va->len;
-		if (vb && vb->len < seg)
-			seg = vb->len;
+		{	/* stereo: a mono effect byte covers L and R */
+			int sh = snd_st;
+			if (va && (va->len << sh) < seg)
+				seg = va->len << sh;
+			if (vb && (vb->len << sh) < seg)
+				seg = vb->len << sh;
+		}
 		if (!va)
 		{
 			if (!src)
 				asnd_zero (dd, seg);
 			else if (src != dd)
 				asnd_copy (dd, src, seg);
+		}
+		else if (snd_st)
+		{
+			if (!src)
+				asnd_zero (dd, seg), src = dd;
+			if (!vb)
+				asnd_smix1 (dd, src, va->ptr, seg, pantab[va->pan]);
+			else
+			{
+				asnd_smix2 (dd, src, va->ptr, vb->ptr, seg,
+						pantab[va->pan], pantab[vb->pan]);
+				vb->ptr += seg >> 1;
+				vb->len -= seg >> 1;
+			}
+			va->ptr += seg >> 1;
+			va->len -= seg >> 1;
 		}
 		else
 		{
@@ -187,7 +233,14 @@ fill (signed char *d, long n)
 		}
 		off += seg;
 	}
-	if (vc)
+	if (vc && snd_st)
+	{
+		long k = 2 * vc->len < n ? 2 * vc->len : n;
+		asnd_saddsat (d, vc->ptr, k, pantab[vc->pan]);
+		vc->ptr += k >> 1;
+		vc->len -= k >> 1;
+	}
+	else if (vc)
 	{
 		long k = vc->len < n ? vc->len : n;
 		asnd_addsat (d, vc->ptr, k);
@@ -239,10 +292,10 @@ asnd_vbl (void)
 
 /* ------------------------------------------------------------ set-up */
 static void
-set_rate (unsigned long rate)
+set_rate (unsigned long rate, int st)
 {
 	int mode;
-	if (rate == snd_rate || snd_off)
+	if ((rate == snd_rate && st == snd_st) || snd_off)
 		return;
 	if (rate != 6258 && rate != 12517 && rate != 25033)
 	{
@@ -255,16 +308,37 @@ set_rate (unsigned long rate)
 	asnd_on = 0;
 	asnd_dma_off ();
 	snd_rate = rate;
-	mode = 0x80 | (rate == 6258 ? 0 : rate == 12517 ? 1 : 2);
-	lead = (rate / 25 + 15) & ~15;		/* two VBLs */
+	snd_st = st;
+	mode = (st ? 0 : 0x80) | (rate == 6258 ? 0 : rate == 12517 ? 1 : 2);
+	lead = ((rate << st) / 25 + 15) & ~15;		/* two VBLs */
 	memset (dring, 0, RING);
 	wpos = lead;
 	asnd_dma_on (dring, dring + RING, mode);
 	asnd_on = 1;
-	log_add (log_Info, "sound: DMA %lu Hz mono, lead %u bytes", rate, lead);
+	log_add (log_Info, "sound: DMA %lu Hz %s, lead %u bytes", rate,
+			st ? "stereo" : "mono", lead);
 }
 
-void asnd_rate (unsigned long rate) { set_rate (rate); }
+void asnd_rate (unsigned long rate) { set_rate (rate, 0); }
+int asnd_stereo (void) { return snd_st; }
+
+/* pan tables: L and R gains per position (x 256), centre = mono level */
+static void
+make_pantab (void)
+{
+	static const short g[NPAN][2] = {
+		{ 256, 77 }, { 256, 166 }, { 256, 256 }, { 166, 256 }, { 77, 256 }
+	};
+	int p, v;
+	for (p = 0; p < NPAN; p++)
+		for (v = 0; v < 69; v++)
+		{
+			int s = v - 34;
+			int l = (s * g[p][0] + (s < 0 ? -128 : 128)) / 256 + 34;
+			int r = (s * g[p][1] + (s < 0 ? -128 : 128)) / 256 + 34;
+			pantab[p][v] = (short) ((l << 8) | r);
+		}
+}
 unsigned long asnd_get_rate (void) { return snd_rate; }
 
 /* the assembler loops against plain C, on every start */
@@ -318,6 +392,44 @@ selftest (void)
 				bad++;
 		}
 	}
+	make_pantab ();
+	for (k = 0; k < 60; k++)
+	{	/* stereo: fx bytes pre-doubled, n output bytes from n/2 */
+		int n = 4 + (k % 7) * 8, op = k % 3, i2;
+		const short *ta = pantab[k % NPAN], *tb = pantab[(k / 3) % NPAN];
+		for (i = 0; i < 64; i++)
+		{
+			r = r * 1103515245UL + 12345;
+			m[i] = (signed char) ((r >> 16) % 117) - 58;
+			f1[i] = (signed char) (2 * ((r >> 8) % 69));
+			f2[i] = (signed char) (2 * ((r >> 24) % 69));
+		}
+		memcpy (c, m, 64);
+		switch (op)
+		{
+		case 0: asnd_smix1 (c + 4, m + 4, f1, n, ta); break;
+		case 1: asnd_smix2 (c + 4, m + 4, f1, f2, n, ta, tb); break;
+		case 2: asnd_saddsat (c + 4, f1, n, ta); break;
+		}
+		for (i = 0; i < 64; i++)
+		{
+			int want = m[i], j = i - 4, v;
+			if (j >= 0 && j < n)
+			{
+				int sh = (j & 1) ? 0 : 8;
+				i2 = (unsigned char) f1[j >> 1] >> 1;
+				v = ((ta[i2] >> sh) & 255) - 34;
+				if (op == 1)
+					v += ((tb[(unsigned char) f2[j >> 1] >> 1] >> sh)
+							& 255) - 34;
+				want = m[i] + v;
+				if (op == 2)
+					want = want > 127 ? 127 : want < -128 ? -128 : want;
+			}
+			if (c[i] != (signed char) want)
+				bad++;
+		}
+	}
 	memset (c, 1, 64);
 	asnd_zero (c + 8, 44);
 	for (i = 0; i < 64; i++)
@@ -341,34 +453,57 @@ asnd_init (void)
 		snd_off = 1;
 		return;
 	}
-	mus_fh = Fopen ("MUSIC.PAK", 0);
-	if (mus_fh < 0 || Fread (mus_fh, 16, hdr) != 16
-			|| memcmp (hdr, "UQMS", 4))
 	{
-		if (mus_fh >= 0)
-			Fclose (mus_fh);
-		mus_fh = -1;
-		log_add (log_Info, "sound: no MUSIC.PAK - effects only");
-	}
-	else
-	{
-		unsigned long rate;
-		memcpy (&rate, hdr + 4, 4);
-		memcpy (&ntunes, hdr + 8, 4);
-		tunes = malloc (ntunes * sizeof *tunes);
-		sring = malloc (SRING);
-		if (!tunes || !sring || Fread (mus_fh, ntunes * sizeof *tunes,
-				tunes) != (long) (ntunes * sizeof *tunes))
+		int k, first = -1;
+		unsigned long rate0 = 0, ch0 = 0;
+		for (k = 0; k < NPACK; k++)
 		{
-			Fclose (mus_fh);
-			mus_fh = -1;
-			ntunes = 0;
+			long fh = Fopen (pack_name[k], 0);
+			unsigned long rate, ch, n;
+			struct tune *t;
+			if (fh < 0)
+				continue;
+			if (Fread (fh, 16, hdr) != 16 || memcmp (hdr, "UQMS", 4))
+			{
+				Fclose (fh);
+				continue;
+			}
+			memcpy (&rate, hdr + 4, 4);
+			memcpy (&n, hdr + 8, 4);
+			memcpy (&ch, hdr + 12, 4);
+			ch = ch == 2 ? 2 : 1;
+			if (first >= 0 && (rate != rate0 || ch != ch0))
+			{
+				log_add (log_Warning, "sound: %s is %lu Hz %s, %s is %lu"
+						" Hz %s - not used (use one variant)",
+						pack_name[k], rate, ch == 2 ? "stereo" : "mono",
+						pack_name[first], rate0,
+						ch0 == 2 ? "stereo" : "mono");
+				Fclose (fh);
+				continue;
+			}
+			t = malloc (n * sizeof *t);
+			if (!t || Fread (fh, n * sizeof *t, t) != (long) (n * sizeof *t))
+			{
+				free (t);
+				Fclose (fh);
+				continue;
+			}
+			pack[k].fh = fh;
+			pack[k].t = t;
+			pack[k].n = n;
+			if (first < 0)
+				first = k, rate0 = rate, ch0 = ch;
+			log_add (log_Info, "sound: %s, %ld entries, %lu Hz %s",
+					pack_name[k], (long) n, rate,
+					ch == 2 ? "stereo" : "mono");
 		}
+		if (first < 0)
+			log_add (log_Info, "sound: no MUSIC.PAK - effects only");
+		else if ((sring = malloc (SRING)) == NULL)
+			log_add (log_Warning, "sound: no memory for the music ring");
 		else
-		{
-			log_add (log_Info, "sound: MUSIC.PAK, %ld tunes", ntunes);
-			set_rate (rate);
-		}
+			set_rate (rate0, ch0 == 2);
 	}
 	if (atari_test_flag ("SNDCAP.TST"))
 	{	/* test: keep what goes to the DMA ring, written at exit */
@@ -376,6 +511,135 @@ asnd_init (void)
 		cap = malloc (cap_max);
 	}
 	(void) i;
+}
+
+/* the entry of a content path in a pack, or NULL; fx: effects only, else
+ * tunes only */
+static struct tune *
+pack_find (const char *path, int fx, int *pk)
+{
+	unsigned long h = 2166136261UL;
+	int k;
+	if (*path == '/')
+		path++;
+	for (; *path; path++)
+	{
+		unsigned char c = *path;
+		if (c >= 'A' && c <= 'Z')
+			c += 32;
+		h = (h ^ c) * 16777619UL;
+	}
+	for (k = 0; k < NPACK; k++)
+	{
+		long lo = 0, hi = pack[k].n - 1;
+		while (lo <= hi)
+		{
+			long mid = (lo + hi) >> 1;
+			struct tune *t = pack[k].t + mid;
+			if (t->hash == h)
+			{
+				if ((t->loop == FXENT) != !!fx)
+					break;
+				*pk = k;
+				return t;
+			}
+			if (t->hash < h)
+				lo = mid + 1;
+			else
+				hi = mid - 1;
+		}
+	}
+	return NULL;
+}
+
+/* can this addon be used (its sound pack is open)? */
+int
+asnd_addon_ok (const char *addon)
+{
+	if (!strcmp (addon, "3domusic"))
+		return pack[1].fh >= 0 && sring;
+	return 0;	/* 3dovoice: no speech player yet; remix, 3dovideo */
+}
+
+/* an effect from the sound pack, at the DMA rate (NULL: not there, use
+ * UQM.PAK's): s + 34 bytes, padded to 4; asnd_fx_prepare still to do */
+signed char *
+asnd_fx_load_raw (const char *path, unsigned long *len)
+{
+	int k;
+	struct tune *t = pack_find (path, 1, &k);
+	signed char *d;
+	unsigned long n;
+	if (!t || snd_off)
+		return NULL;
+	n = t->total;
+	d = malloc (n + 4);
+	if (!d)
+		return NULL;
+	st_fpos = -1;	/* (the streaming position must be sought again) */
+	if (Fseek (t->off, pack[k].fh, 0) != (long) t->off
+			|| Fread (pack[k].fh, n, d) != (long) n)
+	{
+		free (d);
+		return NULL;
+	}
+	while (n & 3)
+		d[n++] = 34;
+	*len = n;
+	return d;
+}
+
+/* LMC1992 master volume (0..40 = -80..0 dB) through the Microwire; 40 is
+ * left alone until something else is asked */
+static int lmc_master = 40, lmc_set;
+static void
+mw_write (unsigned short v)
+{
+	volatile unsigned short *mask = (volatile unsigned short *) 0xffff8924L;
+	volatile unsigned short *data = (volatile unsigned short *) 0xffff8922L;
+	long guard;
+	for (guard = 0; *mask != 0x07ff && guard < 20000; guard++)
+		;	/* (the previous word still shifting out) */
+	*mask = 0x07ff;
+	*data = v;
+	for (guard = 0; *mask == 0x07ff && guard < 200; guard++)
+		;	/* (until the shift has started) */
+}
+
+void
+asnd_master (int step)
+{
+	if (step < 0)
+		step = 0;
+	if (step > 40)
+		step = 40;
+	if (step == lmc_master || snd_off)
+		return;
+	lmc_master = step;
+	lmc_set = 1;
+	mw_write (0x4c0 | step);	/* %10 011 dddddd: master volume */
+}
+
+/* an effect sample just loaded (s + 34 bytes): stereo plays it through
+ * the pan tables, which take 2 * byte as the offset */
+void
+asnd_fx_prepare (signed char *d, unsigned long n)
+{
+	if (!snd_st)
+		return;
+	while (n--)
+	{
+		*d = (signed char) (2 * (unsigned char) *d);
+		d++;
+	}
+}
+
+void
+asnd_pan (int ch, int x)
+{	/* x: pixels from the middle of the battle screen (UQM's position) */
+	int p = x < -80 ? 0 : x < -24 ? 1 : x <= 24 ? 2 : x <= 80 ? 3 : 4;
+	if (ch >= 0 && ch < NVOICE)
+		voice[ch].pan = p;
 }
 
 static void
@@ -388,7 +652,9 @@ cap_write (void)
 		Fclose (fh);
 	}
 	log_add (log_Info, "sound: capture written, %ld bytes; %lu resyncs,"
-			" %lu starved fills", cap_n, asnd_resyncs, asnd_starved);
+			" %lu starved fills; longest poll gap %lu ms (%p to %p)",
+			cap_n, asnd_resyncs, asnd_starved, poll_gap * 5, poll_gap_from,
+			poll_gap_at);
 	cap = NULL;
 }
 
@@ -397,6 +663,8 @@ asnd_exit (void)
 {
 	asnd_on = 0;
 	asnd_dma_off ();
+	if (lmc_set)
+		mw_write (0x4c0 | 40);	/* (0 dB again for the desktop) */
 	if (cap && cap_n)
 		cap_write ();
 	log_add (log_Info, "sound: %lu bytes played, %lu resyncs, %lu starved"
@@ -435,6 +703,7 @@ asnd_play (int ch, const signed char *data, unsigned long len,
 		voice[old].len = 0;	/* the oldest makes room */
 	voice[ch].ptr = data;
 	voice[ch].start = ++voice_seq;
+	voice[ch].pan = 2;
 	voice[ch].len = len;
 	asnd_nvoice = 1;	/* (the VBL counts again) */
 }
@@ -462,26 +731,9 @@ asnd_forget_data (const signed char *data, unsigned long len)
 long
 asnd_tune_find (const char *path)
 {
-	unsigned long h = 2166136261UL;
-	long lo = 0, hi = ntunes - 1;
-	for (; *path; path++)
-	{
-		unsigned char c = *path;
-		if (c >= 'A' && c <= 'Z')
-			c += 32;
-		h = (h ^ c) * 16777619UL;
-	}
-	while (lo <= hi)
-	{
-		long mid = (lo + hi) >> 1;
-		if (tunes[mid].hash == h)
-			return mid + 1;
-		if (tunes[mid].hash < h)
-			lo = mid + 1;
-		else
-			hi = mid - 1;
-	}
-	return 0;
+	int k;
+	struct tune *t = pack_find (path, 0, &k);
+	return t ? ((long) k << 16) + (t - pack[k].t) + 1 : 0;
 }
 
 /* read the next chunk of the tune into the ring; 0 = nothing done */
@@ -530,7 +782,20 @@ void
 asnd_poll (void)
 {
 	if (st_on && !st_eof)
+	{
+		unsigned long t = TICKS_200;
+		if (poll_last && t - poll_last > poll_gap)
+		{
+			poll_gap = t - poll_last;
+			poll_gap_at = __builtin_return_address (0);
+			poll_gap_from = poll_prev;
+		}
+		poll_last = t;
+		poll_prev = __builtin_return_address (0);
 		st_read ();
+	}
+	else
+		poll_last = 0;
 	if (cap && cap_n > cap_max - RING)
 		cap_write ();	/* (SNDCAP.TST: the buffer is full) */
 }
@@ -538,29 +803,36 @@ asnd_poll (void)
 void
 asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 {
-	long t = (long) l;	/* tune handle (asound.c) */
+	long h = (long) l;	/* tune handle (asound.c) */
+	int k = h >> 16;
+	long i = (h & 0xffff) - 1;
+	struct tune *t;
 	(void) m;
 	st_on = 0;
 	mplay = 1;
 	mloop = loop;
 	mend = TICKS_200 + 3 * 200;
-	if (mus_fh < 0 || t <= 0 || t > ntunes || !asnd_on)
+	if (h <= 0 || k >= NPACK || i < 0 || i >= pack[k].n || !asnd_on
+			|| !sring)
 		return;
-	t--;
+	t = pack[k].t + i;
+	if (mus_fh != pack[k].fh)
+		st_fpos = -1;
+	mus_fh = pack[k].fh;
 	st_r = st_w = 0;
 	st_eof = 0;
 	st_pause = 0;
-	st_base = tunes[t].off;
+	st_base = t->off;
 	st_pos = 0;
 	st_looping = loop;
-	st_loop = tunes[t].loop;
-	st_end = loop ? tunes[t].total : tunes[t].once;
+	st_loop = t->loop;
+	st_end = loop ? t->total : t->once;
 	if (st_loop >= st_end)
 		st_looping = 0;
 	cap_go = 1;
 	st_on = 1;	/* (the ring is empty: the VBL plays silence) */
-	st_read ();
-	st_read ();
+	while (st_read ())	/* fill the read-ahead ring: the game may not */
+		;		/* poll for a while (battle start: ~0.65 s) */
 	mend = 0;
 }
 

@@ -116,7 +116,7 @@ MIXLOOP	macro
 .m1\@:	\1
 	dbf	d2,.m1\@
 .m4\@:	subq.w	#1,d1
-	bmi.s	.mx\@
+	bmi.w	.mx\@
 .ml\@:	\1
 	\1
 	\1
@@ -226,4 +226,108 @@ asnd_addsat:
 	endr
 	dbf	d1,.l
 	movem.l	(sp)+,d2-d3
+	rts
+
+; ---------------------------------------------------------------- stereo
+; The DMA plays interleaved L R bytes. Music is stored that way; an effect
+; is mono, one byte per frame, pre-doubled at load (2 * (s + 34), an even
+; table offset) and expanded through its pan table: 69 words, (L, R) each
+; as s' + 34 with |s'| <= 34, so the long-add bounds above still hold.
+;   asnd_smix1 (dst, mus, fx, n, tab)              n = output bytes
+;   asnd_smix2 (dst, mus, fx1, fx2, n, tab1, tab2)
+;   asnd_saddsat (dst, fx, n, tab)                 a further effect
+; An effect advances n/2 bytes. mus may be dst.
+	xdef	asnd_smix1,asnd_smix2,asnd_saddsat
+
+SB1	macro
+	move.b	(a2)+,d3
+	move.w	0(a4,d3.w),d4
+	swap	d4
+	move.b	(a2)+,d3
+	move.w	0(a4,d3.w),d4
+	move.l	(a0)+,d0
+	eor.l	d7,d0
+	add.l	d4,d0
+	sub.l	d6,d0
+	eor.l	d7,d0
+	move.l	d0,(a1)+
+	endm
+SB2	macro
+	move.b	(a2)+,d3
+	move.w	0(a4,d3.w),d4
+	swap	d4
+	move.b	(a2)+,d3
+	move.w	0(a4,d3.w),d4
+	move.b	(a3)+,d3
+	move.w	0(a5,d3.w),d5
+	swap	d5
+	move.b	(a3)+,d3
+	move.w	0(a5,d3.w),d5
+	move.l	(a0)+,d0
+	eor.l	d7,d0
+	sub.l	d6,d0
+	add.l	d4,d0
+	add.l	d5,d0
+	eor.l	d7,d0
+	move.l	d0,(a1)+
+	endm
+
+asnd_smix1:
+	movem.l	d2-d4/d6-d7/a2/a4,-(sp)
+	move.l	32(sp),a1
+	move.l	36(sp),a0
+	move.l	40(sp),a2
+	move.l	44(sp),d1
+	move.l	48(sp),a4
+	moveq	#0,d3
+	move.l	#$80808080,d7
+	move.l	#$22222222,d6
+	MIXLOOP	SB1
+	movem.l	(sp)+,d2-d4/d6-d7/a2/a4
+	rts
+
+asnd_smix2:
+	movem.l	d2-d7/a2-a5,-(sp)
+	move.l	44(sp),a1
+	move.l	48(sp),a0
+	move.l	52(sp),a2
+	move.l	56(sp),a3
+	move.l	60(sp),d1
+	move.l	64(sp),a4
+	move.l	68(sp),a5
+	moveq	#0,d3
+	move.l	#$80808080,d7
+	move.l	#$44444444,d6
+	MIXLOOP	SB2
+	movem.l	(sp)+,d2-d7/a2-a5
+	rts
+
+asnd_saddsat:
+	movem.l	d2-d5/a2,-(sp)
+	move.l	24(sp),a1
+	move.l	28(sp),a0
+	move.l	32(sp),d1
+	move.l	36(sp),a2
+	lsr.l	#1,d1
+	subq.w	#1,d1
+	moveq	#-128,d2
+	moveq	#0,d3
+	moveq	#34,d5
+.l:	move.b	(a0)+,d3
+	move.b	0(a2,d3.w),d0
+	move.b	1(a2,d3.w),d4
+	sub.b	d5,d0
+	add.b	d0,(a1)+
+	bvc.s	.r
+	smi	d0
+	eor.b	d2,d0
+	move.b	d0,-1(a1)
+.r:	sub.b	d5,d4
+	add.b	d4,(a1)+
+	bvc.s	.n
+	smi	d4
+	eor.b	d2,d4
+	move.b	d4,-1(a1)
+.n:	dbf	d1,.l
+	movem.l	(sp)+,d2-d5/a2
 	rts

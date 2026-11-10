@@ -30,7 +30,147 @@ struct tfb_soundsample
 	unsigned long rate;
 	/* music: tune handle in MUSIC.PAK (0 = none: silent) */
 	long tune;
+	/* effects: for the effects volume (re-read when it changes) */
+	struct tfb_soundsample *next;
+	char *path;
+	short gain;	/* applied, /256 */
+	unsigned char from_pack;
 };
+
+/* ------------------------------------------------------------ volumes
+ * The LMC1992's master volume (2 dB steps) is set to the louder of the
+ * two volume options; the quieter one is done in software: music through
+ * the kernel's volume table (asnd_music_volume, costs ~4 % of the CPU at
+ * 12517 Hz mono), effects scaled when they are loaded (and loaded again
+ * when the option changes). Full volume on both = no software scaling. */
+static TFB_SoundSample *fx_list;
+static int fx_gain = 256, mus_gain = 256;	/* /256 */
+static float lvl_mus = -1.0f, lvl_sfx = -1.0f;
+
+static void
+fx_scale (signed char *d, unsigned long n, int g)
+{
+	signed char t[69];
+	int v;
+	if (g >= 256)
+		return;
+	for (v = 0; v < 69; v++)
+	{
+		int x = (v - 34) * g;
+		t[v] = (signed char) ((x + (x < 0 ? -128 : 128)) / 256 + 34);
+	}
+	while (n--)
+	{
+		unsigned char c = (unsigned char) *d;
+		*d++ = t[c < 69 ? c : 34];
+	}
+}
+
+/* an effect sample is ready: volume, kernel preparation, registry */
+static TFB_SoundSample *
+fx_done (TFB_SoundSample *s, const char *path, int pack)
+{
+	fx_scale (s->data, s->length, fx_gain);
+	asnd_fx_prepare (s->data, s->length);
+	s->gain = fx_gain;
+	s->from_pack = pack;
+	s->path = strdup (path);
+	s->next = fx_list;
+	fx_list = s;
+	return s;
+}
+
+static void
+fx_unlink (TFB_SoundSample *s)
+{
+	TFB_SoundSample **pp;
+	for (pp = &fx_list; *pp; pp = &(*pp)->next)
+		if (*pp == s)
+		{
+			*pp = s->next;
+			break;
+		}
+	free (s->path);
+}
+
+/* read an effect again from where it came (same length), at fx_gain */
+static void
+fx_reload (TFB_SoundSample *s)
+{
+	signed char *d = NULL;
+	unsigned long n = 0;
+	if (!s->path || !s->data)
+		return;
+	if (s->from_pack)
+		d = asnd_fx_load_raw (s->path, &n);
+	else
+	{
+		long size;
+		unsigned char *f = auio_load (contentDir, s->path, &size);
+		if (f && size >= 12 && !memcmp (f, "ASFX", 4))
+		{
+			memcpy (&n, f + 8, 4);
+			if (n > (unsigned long) size - 12)
+				n = size - 12;
+			memmove (f, f + 12, n);
+			d = (signed char *) f;
+		}
+		else
+			free (f);
+	}
+	if (!d)
+		return;
+	if (n > s->length)
+		n = s->length;
+	asnd_forget_data (s->data, s->length);
+	memcpy (s->data, d, n);
+	free (d);
+	fx_scale (s->data, n, fx_gain);
+	asnd_fx_prepare (s->data, n);
+	s->gain = fx_gain;
+}
+
+static void
+levels (void)
+{
+	float m = musicVolumeScale, e = sfxVolumeScale, top, hw;
+	int step, g;
+	TFB_SoundSample *s;
+	if (m == lvl_mus && e == lvl_sfx)
+		return;
+	lvl_mus = m;
+	lvl_sfx = e;
+	top = m > e ? m : e;
+	/* master volume: 0..40 = -80..0 dB in 2 dB steps */
+	step = 0;
+	hw = 1.0f;
+	if (top > 0.0001f)
+	{
+		float db = 0.0f, x = top;	/* hardware at or above top */
+		while (x * 1.2589254f <= 1.0001f && db > -80.0f)
+			x *= 1.2589254f, db -= 2.0f;	/* 2 dB */
+		step = 40 + (int) (db / 2.0f);
+		for (hw = 1.0f, g = 40; g > step; g--)
+			hw /= 1.2589254f;
+	}
+	asnd_master (step);
+	mus_gain = top > 0.0001f ? (int) (m / hw * 256.0f + 0.5f) : 0;
+	g = top > 0.0001f ? (int) (e / hw * 256.0f + 0.5f) : 0;
+	if (mus_gain > 250)	/* (within 0.2 dB: no volume table) */
+		mus_gain = 256;
+	if (g > 250)
+		g = 256;
+	log_add (log_Info, "sound: volumes music %d%% effects %d%%: master %d dB,"
+			" software music %d/256 effects %d/256", (int) (m * 100 + 0.5f),
+			(int) (e * 100 + 0.5f), 2 * (step - 40), mus_gain, g);
+	if (g != fx_gain)
+	{
+		fx_gain = g;
+		for (s = fx_list; s; s = s->next)
+			if (s->gain != fx_gain)
+				fx_reload (s);
+	}
+}
 
 /* ------------------------------------------------------------ init */
 sint32 initAudio (sint32 driver, sint32 flags)
@@ -56,10 +196,22 @@ static TFB_SoundSample *
 load_wav (const char *path)
 {
 	long size;
-	unsigned char *f = auio_load (contentDir, path, &size), *p, *end;
+	unsigned char *f, *p, *end;
 	TFB_SoundSample *s;
 	unsigned bits = 8, chans = 1;
-	unsigned long rate = 11025;
+	unsigned long rate = 11025, plen;
+	signed char *pd;
+	levels ();
+	pd = asnd_fx_load_raw (path, &plen);
+	if (pd)
+	{	/* from the sound pack, at its rate */
+		s = calloc (1, sizeof *s);
+		s->data = pd;
+		s->length = plen;
+		s->rate = asnd_get_rate ();
+		return fx_done (s, path, 1);
+	}
+	f = auio_load (contentDir, path, &size);
 	if (!f)
 	{
 		log_add (log_Warning, "sound: can't load %s", path);
@@ -82,7 +234,7 @@ load_wav (const char *path)
 		s->data = (signed char *) f;
 		s->length = len;
 		s->rate = rate;
-		return s;
+		return fx_done (s, path, 0);
 	}
 	p = f + 12;
 	end = f + size;
@@ -117,6 +269,8 @@ load_wav (const char *path)
 			}
 			s->length = (m + 3) & ~3UL;
 			s->rate = out;
+			fx_done (s, path, 0);
+			s->path[0] = 0;	/* (not read again) */
 		}
 		p += 8 + len + (len & 1);
 	}
@@ -178,6 +332,7 @@ _ReleaseSoundBankData (void *data)
 		if (t && *t)
 		{
 			asnd_forget_data ((*t)->data, (*t)->length);
+			fx_unlink (*t);
 			free ((*t)->data);
 			free (*t);
 		}
@@ -269,7 +424,6 @@ PlayChannel (COUNT channel, SOUND snd, SoundPosition pos,
 		void *positional_object, unsigned char priority)
 {
 	TFB_SoundSample **t;
-	(void) pos;
 	if (channel >= NUM_CH)
 		return;
 	t = GetSoundAddress (snd);
@@ -279,13 +433,15 @@ PlayChannel (COUNT channel, SOUND snd, SoundPosition pos,
 	ch[channel].pos_obj = positional_object;
 	ch[channel].prio = priority;
 	asnd_play (channel, (*t)->data, (*t)->length, (*t)->rate);
+	if (optStereoSFX && pos.positional)
+		asnd_pan (channel, pos.x);
 }
 
 void StopChannel (COUNT c, BYTE p) { (void) p; if (c < NUM_CH) { asnd_stop (c); ch[c].s = NULL; } }
 BOOLEAN ChannelPlaying (COUNT c) { return c < NUM_CH && asnd_playing (c); }
 void *GetPositionalObject (COUNT c) { return c < NUM_CH ? ch[c].pos_obj : NULL; }
 void SetPositionalObject (COUNT c, void *o) { if (c < NUM_CH) ch[c].pos_obj = o; }
-void UpdateSoundPosition (COUNT c, SoundPosition p) { (void) c; (void) p; }
+void UpdateSoundPosition (COUNT c, SoundPosition p) { asnd_pan (c, p.positional ? p.x : 0); }
 void SetChannelVolume (COUNT c, COUNT v, BYTE p) { (void) p; if (c < NUM_CH) asnd_volume (c, v); }
 void StopSound (void) { int i; for (i = 0; i < NUM_CH; i++) StopChannel (i, 0); }
 BOOLEAN SoundPlaying (void) { int i; for (i = 0; i < NUM_CH; i++) if (asnd_playing (i)) return TRUE; return FALSE; }
@@ -322,8 +478,11 @@ void PLRResume (MUSIC_REF m) { (void) m; asnd_music_pause (0); }
 void
 SetMusicVolume (COUNT v)
 {
-	/* NORMAL_VOLUME at the option's 100 % is the pack's full level */
-	long g = (long) v * (long) (musicVolumeScale * 256.0f) / NORMAL_VOLUME;
+	/* NORMAL_VOLUME at the option's 100 % is the pack's full level (the
+	 * option's own part may be done by the LMC1992, see levels) */
+	long g;
+	levels ();
+	g = (long) v * mus_gain / NORMAL_VOLUME;
 	musicVolume = v;
 	asnd_music_volume (g > 256 ? 256 : (int) g);
 }
@@ -339,4 +498,40 @@ BOOLEAN GraphForegroundStream (uint8 *data, sint32 width, sint32 height,
 {
 	(void) data; (void) width; (void) height; (void) wantSpeech;
 	return FALSE;
+}
+
+/* test (VOLCHK.TST, battle start): effects volume 50 % and back to 100 %
+ * must give every loaded effect back byte for byte */
+void
+asnd_vol_check (void)
+{
+	TFB_SoundSample *s;
+	unsigned long sum0 = 0, sum1 = 0, mid = 0, n = 0, nb = 0;
+	float keep = sfxVolumeScale;
+	for (s = fx_list; s; s = s->next, n++)
+	{
+		unsigned long i;
+		for (i = 0; i < s->length; i++)
+			sum0 = sum0 * 31 + (unsigned char) s->data[i];
+		nb += s->length;
+	}
+	sfxVolumeScale = keep * 0.5f;
+	levels ();
+	for (s = fx_list; s; s = s->next)
+	{
+		unsigned long i;
+		for (i = 0; i < s->length; i++)
+			mid = mid * 31 + (unsigned char) s->data[i];
+	}
+	sfxVolumeScale = keep;
+	levels ();
+	for (s = fx_list; s; s = s->next)
+	{
+		unsigned long i;
+		for (i = 0; i < s->length; i++)
+			sum1 = sum1 * 31 + (unsigned char) s->data[i];
+	}
+	log_add (log_Info, "sound: volume check, %lu effects (%lu bytes): %s"
+			" (at 50 %%: %s)", n, nb, sum0 == sum1 ? "same" : "DIFFERENT",
+			mid != sum0 ? "changed" : "UNCHANGED");
 }

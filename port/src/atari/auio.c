@@ -185,6 +185,8 @@ static long
 pack_read (unsigned long off, void *buf, long n)
 {
 	long r;
+	extern void asnd_poll (void);
+	asnd_poll ();	/* (music read-ahead during loads) */
 	if (pack_pos != (long) off)
 	{
 		Fseek (off, pack_fh, 0);

@@ -713,6 +713,12 @@ Battle (BattleFrameCallback *callback)
 		BattleSong (TRUE);
 #ifdef __ATARI__
 		atari_heap_log ("battle start");
+		{
+			extern int atari_test_flag (const char *name);
+			extern void asnd_vol_check (void);
+			if (atari_test_flag ("VOLCHK.TST"))
+				asnd_vol_check ();
+		}
 		if (atari_test_flag ("MEMMAP.TST"))
 			atari_heap_map ("battle start");
 #endif
