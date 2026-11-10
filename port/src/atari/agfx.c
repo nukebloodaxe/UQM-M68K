@@ -354,17 +354,26 @@ static const Color zero_pal[256];
 static void *
 blob_intern (const void *data, int len)
 {
-	const unsigned char *d = data;
+	/* (len is a multiple of 4 and data is word-aligned: long steps -
+	 * a byte loop here cost 3 s when the melee menu loads) */
+	const unsigned long *d = data;
 	unsigned long h = 2166136261UL;
 	Blob *b;
-	int i;
-	for (i = 0; i < len; i++)
-		h = ((h << 5) + h) ^ d[i];
+	int i, n = len >> 2;
+	for (i = 0; i < n; i++)
+		h = ((h << 5) | (h >> 27)) + d[i];
+	h ^= h >> 13;
 	for (b = blob_tab[h & 63]; b; b = b->next)
-		if (b->hash == h && b->len == len && !memcmp (BLOB_DATA (b), data, len))
+		if (b->hash == h && b->len == len)
 		{
-			b->refs++;
-			return BLOB_DATA (b);
+			const unsigned long *e = BLOB_DATA (b);
+			for (i = 0; i < n && e[i] == d[i]; i++)
+				;
+			if (i == n)
+			{
+				b->refs++;
+				return BLOB_DATA (b);
+			}
 		}
 	b = malloc (sizeof *b + len);
 	if (!b)
@@ -491,8 +500,14 @@ make_pre (Canvas *p)
 	if (p->pre || p->wpl != 1 || p->h > 16 || p->h < 1
 			|| pre_bytes + p->h * 320L > PRE_POOL)
 		return;
-	if (atari_heap_free (NULL) < 400 * 1024L)
-		return;		/* an extra: not when the heap is getting short */
+	{	/* an extra: not when the heap is getting short (looked at
+		 * every 16th time: the free list is long) */
+		static int tick, low;
+		if (!(tick++ & 15))
+			low = atari_heap_free (NULL) < 400 * 1024L;
+		if (low)
+			return;
+	}
 	o = malloc (p->h * 320L);
 	if (!o)
 		return;
