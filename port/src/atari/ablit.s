@@ -976,6 +976,7 @@ atext:
 	move.w	d5,d3
 .w0:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk0
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -993,7 +994,7 @@ atext:
 	and.w	d1,2(a2)
 	and.w	d1,4(a2)
 	and.w	d1,6(a2)
-	addq.l	#8,a2
+.zk0:	addq.l	#8,a2
 	dbf	d3,.w0
 	add.l	d6,a0
 	dbf	d4,.r0
@@ -1003,6 +1004,7 @@ atext:
 	move.w	d5,d3
 .w1:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk1
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1020,7 +1022,7 @@ atext:
 	and.w	d1,2(a2)
 	and.w	d1,4(a2)
 	and.w	d1,6(a2)
-	addq.l	#8,a2
+.zk1:	addq.l	#8,a2
 	dbf	d3,.w1
 	add.l	d6,a0
 	dbf	d4,.r1
@@ -1030,6 +1032,7 @@ atext:
 	move.w	d5,d3
 .w2:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk2
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1047,7 +1050,7 @@ atext:
 	or.w	d0,2(a2)
 	and.w	d1,4(a2)
 	and.w	d1,6(a2)
-	addq.l	#8,a2
+.zk2:	addq.l	#8,a2
 	dbf	d3,.w2
 	add.l	d6,a0
 	dbf	d4,.r2
@@ -1057,6 +1060,7 @@ atext:
 	move.w	d5,d3
 .w3:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk3
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1074,7 +1078,7 @@ atext:
 	or.w	d0,2(a2)
 	and.w	d1,4(a2)
 	and.w	d1,6(a2)
-	addq.l	#8,a2
+.zk3:	addq.l	#8,a2
 	dbf	d3,.w3
 	add.l	d6,a0
 	dbf	d4,.r3
@@ -1084,6 +1088,7 @@ atext:
 	move.w	d5,d3
 .w4:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk4
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1101,7 +1106,7 @@ atext:
 	and.w	d1,2(a2)
 	or.w	d0,4(a2)
 	and.w	d1,6(a2)
-	addq.l	#8,a2
+.zk4:	addq.l	#8,a2
 	dbf	d3,.w4
 	add.l	d6,a0
 	dbf	d4,.r4
@@ -1111,6 +1116,7 @@ atext:
 	move.w	d5,d3
 .w5:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk5
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1128,7 +1134,7 @@ atext:
 	and.w	d1,2(a2)
 	or.w	d0,4(a2)
 	and.w	d1,6(a2)
-	addq.l	#8,a2
+.zk5:	addq.l	#8,a2
 	dbf	d3,.w5
 	add.l	d6,a0
 	dbf	d4,.r5
@@ -1138,6 +1144,7 @@ atext:
 	move.w	d5,d3
 .w6:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk6
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1155,7 +1162,7 @@ atext:
 	or.w	d0,2(a2)
 	or.w	d0,4(a2)
 	and.w	d1,6(a2)
-	addq.l	#8,a2
+.zk6:	addq.l	#8,a2
 	dbf	d3,.w6
 	add.l	d6,a0
 	dbf	d4,.r6
@@ -1165,6 +1172,7 @@ atext:
 	move.w	d5,d3
 .w7:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk7
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1182,7 +1190,7 @@ atext:
 	or.w	d0,2(a2)
 	or.w	d0,4(a2)
 	and.w	d1,6(a2)
-	addq.l	#8,a2
+.zk7:	addq.l	#8,a2
 	dbf	d3,.w7
 	add.l	d6,a0
 	dbf	d4,.r7
@@ -1192,6 +1200,7 @@ atext:
 	move.w	d5,d3
 .w8:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk8
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1209,7 +1218,7 @@ atext:
 	and.w	d1,2(a2)
 	and.w	d1,4(a2)
 	or.w	d0,6(a2)
-	addq.l	#8,a2
+.zk8:	addq.l	#8,a2
 	dbf	d3,.w8
 	add.l	d6,a0
 	dbf	d4,.r8
@@ -1219,6 +1228,7 @@ atext:
 	move.w	d5,d3
 .w9:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk9
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1236,7 +1246,7 @@ atext:
 	and.w	d1,2(a2)
 	and.w	d1,4(a2)
 	or.w	d0,6(a2)
-	addq.l	#8,a2
+.zk9:	addq.l	#8,a2
 	dbf	d3,.w9
 	add.l	d6,a0
 	dbf	d4,.r9
@@ -1246,6 +1256,7 @@ atext:
 	move.w	d5,d3
 .w10:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk10
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1263,7 +1274,7 @@ atext:
 	or.w	d0,2(a2)
 	and.w	d1,4(a2)
 	or.w	d0,6(a2)
-	addq.l	#8,a2
+.zk10:	addq.l	#8,a2
 	dbf	d3,.w10
 	add.l	d6,a0
 	dbf	d4,.r10
@@ -1273,6 +1284,7 @@ atext:
 	move.w	d5,d3
 .w11:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk11
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1290,7 +1302,7 @@ atext:
 	or.w	d0,2(a2)
 	and.w	d1,4(a2)
 	or.w	d0,6(a2)
-	addq.l	#8,a2
+.zk11:	addq.l	#8,a2
 	dbf	d3,.w11
 	add.l	d6,a0
 	dbf	d4,.r11
@@ -1300,6 +1312,7 @@ atext:
 	move.w	d5,d3
 .w12:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk12
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1317,7 +1330,7 @@ atext:
 	and.w	d1,2(a2)
 	or.w	d0,4(a2)
 	or.w	d0,6(a2)
-	addq.l	#8,a2
+.zk12:	addq.l	#8,a2
 	dbf	d3,.w12
 	add.l	d6,a0
 	dbf	d4,.r12
@@ -1327,6 +1340,7 @@ atext:
 	move.w	d5,d3
 .w13:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk13
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1344,7 +1358,7 @@ atext:
 	and.w	d1,2(a2)
 	or.w	d0,4(a2)
 	or.w	d0,6(a2)
-	addq.l	#8,a2
+.zk13:	addq.l	#8,a2
 	dbf	d3,.w13
 	add.l	d6,a0
 	dbf	d4,.r13
@@ -1354,6 +1368,7 @@ atext:
 	move.w	d5,d3
 .w14:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk14
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1371,7 +1386,7 @@ atext:
 	or.w	d0,2(a2)
 	or.w	d0,4(a2)
 	or.w	d0,6(a2)
-	addq.l	#8,a2
+.zk14:	addq.l	#8,a2
 	dbf	d3,.w14
 	add.l	d6,a0
 	dbf	d4,.r14
@@ -1381,6 +1396,7 @@ atext:
 	move.w	d5,d3
 .w15:	moveq	#0,d0
 	move.w	(a1)+,d0
+	beq.s	.zk15
 	swap	d0
 	lsr.l	d7,d0
 	move.l	d0,d1
@@ -1398,7 +1414,7 @@ atext:
 	or.w	d0,2(a2)
 	or.w	d0,4(a2)
 	or.w	d0,6(a2)
-	addq.l	#8,a2
+.zk15:	addq.l	#8,a2
 	dbf	d3,.w15
 	add.l	d6,a0
 	dbf	d4,.r15

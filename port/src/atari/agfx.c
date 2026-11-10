@@ -41,6 +41,9 @@ enum { CV_PLANAR = 1, CV_IDX, CV_RGB };
 extern void c2p_row (const unsigned char *src, unsigned short *pl,
 		unsigned short *mask, long groups, const unsigned long *ptab,
 		const unsigned char *mtab);
+extern void c2p_row_op (const unsigned char *src, unsigned short *pl,
+		long groups, const unsigned long *ptab);
+extern int atari_noastamp;
 static const unsigned long *c2p_ptab;
 static const unsigned char *c2p_mtab;
 
@@ -750,7 +753,12 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 				const unsigned char *s = c->idx + MUL16 (y, c->w);
 				unsigned short *d = p->pl + MUL16 (y, p->wpl) * 4;
 				unsigned short *m = p->mask + MUL16 (y, p->wpl);
-				if (full)
+				if (full && c->trans < 0 && !atari_noastamp)
+				{	/* opaque image: no mask lane */
+					c2p_row_op (s, d, full, c2p_ptab);
+					memset (m, 0xff, full * 2);
+				}
+				else if (full)
 					c2p_row (s, d, m, full, c2p_ptab, c2p_mtab);
 				if (rem)
 				{	/* the last group through a padded copy */
@@ -945,6 +953,31 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 	/* a fill of the whole canvas makes it one pen (font backings) */
 	dst->solid = (mode == 1 && !xmask && dx == 0 && dy == 0 && w == dst->w
 			&& h == dst->h) ? col : -1;
+	if (mode == 1 && !xmask && dst->mask && dx == 0 && dy == 0 && w == dst->w
+			&& h == dst->h)
+	{	/* a whole masked canvas in one pen (font backings): the generic
+		 * loop below, without its per-group source fetches */
+		unsigned short last = 0xffff << (15 - ((w - 1) & 15));
+		unsigned short c0 = (col & 1) ? 0xffff : 0, c1 = (col & 2) ? 0xffff : 0;
+		unsigned short c2 = (col & 4) ? 0xffff : 0, c3 = (col & 8) ? 0xffff : 0;
+		unsigned short *d = dst->pl, *dm = dst->mask;
+		int g, n = dst->wpl - 1;
+		for (y = 0; y < h; y++)
+		{
+			for (g = 0; g < n; g++, d += 4)
+			{
+				d[0] = c0; d[1] = c1; d[2] = c2; d[3] = c3;
+				*dm++ = 0xffff;
+			}
+			d[0] = (d[0] & ~last) | (c0 & last);
+			d[1] = (d[1] & ~last) | (c1 & last);
+			d[2] = (d[2] & ~last) | (c2 & last);
+			d[3] = (d[3] & ~last) | (c3 & last);
+			*dm++ |= last;
+			d += 4;
+		}
+		return;
+	}
 	if (mode == 1 && !dst->mask)
 	{	/* fast path: assembler solid fill */
 		int dg0 = dx >> 4, dg1 = (dx + w - 1) >> 4;

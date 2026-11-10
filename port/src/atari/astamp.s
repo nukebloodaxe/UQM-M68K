@@ -392,3 +392,40 @@ aerase_rects:
 	add.w	d4,a3
 	dbra	d3,.ef1
 .ef9:	rts
+
+;-------------------------------------------------------------------------
+; void c2p_row_op(const uint8 *src, uint16 *pl, long groups,
+;                 const uint32 *ptab)
+; c2p_row (ablit.s) for images without a transparent index: the same
+; plane words, no mask lane (the caller sets the mask words to $ffff).
+	xdef	c2p_row_op
+C2PX	macro
+	moveq	#0,d0
+	move.b	(a0)+,d0
+	add.w	d0,d0
+	add.w	d0,d0
+	add.l	\1,\1
+	or.l	(a1,d0.w),\1
+	endm
+c2p_row_op:
+	movem.l	d2/d4/a3,-(sp)
+	move.l	16(sp),a0
+	move.l	20(sp),a3
+	move.l	24(sp),d1
+	move.l	28(sp),a1
+	subq.w	#1,d1
+	bmi	.oout
+.og:	moveq	#0,d2
+	moveq	#0,d4
+	rept	8
+	C2PX	d2
+	endr
+	rept	8
+	C2PX	d4
+	endr
+	movep.l	d2,0(a3)
+	movep.l	d4,1(a3)
+	addq.l	#8,a3
+	dbf	d1,.og
+.oout:	movem.l	(sp)+,d2/d4/a3
+	rts

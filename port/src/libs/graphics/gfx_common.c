@@ -178,6 +178,12 @@ ScreenTransition (int TransType, const RECT *pRect)
 	
 	TransitionAmount = 0;
 	FlushGraphics ();
+#ifdef __ATARI__
+	/* no cross-fade on the STE (the new screen is already drawn): the
+	 * half second this loop takes would be dead time */
+	TransitionAmount = 255;
+	return;
+#endif
 	startTime = GetTimeCounter ();
 	while (TransitionAmount < 255)
 	{
