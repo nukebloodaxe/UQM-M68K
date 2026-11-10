@@ -1870,6 +1870,62 @@ atari_text_char (TFB_Char *fc, TFB_Image *backing, int x, int y, DrawMode mode)
 			h, wpl, gx & 15, t->wpl * 8L, txt.pen);
 }
 
+/* A filled rectangle on the screen, called by TFB_Prim_FillRect before it
+ * builds a draw command: what TFB_DrawScreen_Rect -> TFB_DrawCanvas_Rect
+ * -> blit would do, in 16-bit arithmetic and one function (the status
+ * panel draws five a frame while a captain's window closes: ~7000 cycles
+ * each through the layers). Returns 0 for the cases it leaves to them.
+ * RECTSLOW.TST: always 0. */
+int atari_rectslow;
+int
+atari_rect_fast (RECT *r, Color color, DrawMode mode)
+{
+	extern void atari_sync_scissor (void);
+	extern int atari_dcq_dirty;
+	Canvas *t = mainc;
+	short x, y, w, h, x0, y0, x1, y1;
+	if (atari_rectslow || atari_probe || !t
+			|| t->kind != CV_PLANAR || t->mask || arena_clear_pending
+			|| mode.kind == DRAW_ALPHA || mode.kind == DRAW_ADDITIVE)
+		return 0;
+	atari_sync_scissor ();
+	x = r->corner.x; y = r->corner.y;
+	w = r->extent.width; h = r->extent.height;
+	x0 = 0; y0 = 0; x1 = t->w; y1 = t->h;
+	if (x == 0 && y == 0 && w == x1 && h == y1)
+		return 0;	/* (a whole-canvas fill sets "solid") */
+	if (t->has_clip)
+	{
+		short cx0 = t->clip.corner.x, cy0 = t->clip.corner.y;
+		short cx1 = cx0 + t->clip.extent.width;
+		short cy1 = cy0 + t->clip.extent.height;
+		if (cx0 > x0) x0 = cx0;
+		if (cy0 > y0) y0 = cy0;
+		if (cx1 < x1) x1 = cx1;
+		if (cy1 < y1) y1 = cy1;
+	}
+	if (band_y0 > y0) y0 = band_y0;
+	if (band_y1 < y1) y1 = band_y1;
+	atari_stat_rect++;
+	atari_dcq_dirty = 1;
+	if (x < x0) { w -= x0 - x; x = x0; }
+	if (y < y0) { h -= y0 - y; y = y0; }
+	if (x + w > x1) w = x1 - x;
+	if (y + h > y1) h = y1 - y;
+	if (w <= 0 || h <= 0)
+		return 1;
+	if (mark_rows)
+		mark (x, y, w, h);
+	t->solid = -1;
+	{
+		short g0 = x >> 4, g1 = (x + w - 1) >> 4;
+		afill (t->pl + (MUL16 (y, t->wpl) + g0) * 4, h, g1 - g0 + 1,
+				t->wpl * 8L, 0xffff >> (x & 15),
+				(0xffff << (15 - ((x + w - 1) & 15))) & 0xffff, pen (color));
+	}
+	return 1;
+}
+
 void
 TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 {
@@ -2741,6 +2797,13 @@ mask_source (Canvas *c)
 	return NULL;
 }
 
+extern int aisect (const unsigned short *ra, const unsigned short *rb,
+		int sha, int shb, int ng, int rows, long stra, long strb,
+		unsigned last);
+/* 0: assembler, 1: C (NOISECT.TST), 2: both compared (ISECTCHK.TST) */
+static int isect_mode;
+unsigned long isect_n, isect_bad;
+
 BOOLEAN
 TFB_DrawCanvas_Intersect (TFB_Canvas canvas1, POINT c1org,
 		TFB_Canvas canvas2, POINT c2org, const RECT *r)
@@ -2752,6 +2815,49 @@ TFB_DrawCanvas_Intersect (TFB_Canvas canvas1, POINT c1org,
 	int w = r->extent.width, h = r->extent.height;
 	ma = mask_source (a);
 	mb = mask_source (b);
+	if (ma && mb && isect_mode != 1 && w > 0 && h > 0
+			&& ax >= 0 && ay >= 0 && ax + w <= ma->w && ay + h <= ma->h
+			&& bx >= 0 && by >= 0 && bx + w <= mb->w && by + h <= mb->h)
+	{	/* the rectangle lies inside both sprites (it is the overlap of
+		 * their boxes): the assembler loop, ~80 cycles a group */
+		static const unsigned short ones[24] = {
+			0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff,
+			0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff,
+			0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff };
+		short ng = (w + 15) >> 4;
+		int hit;
+		if (ng <= 20)
+		{
+			hit = aisect (
+				ma->mask ? ma->mask + MUL16 (ay, ma->wpl) + (ax >> 4) : ones,
+				mb->mask ? mb->mask + MUL16 (by, mb->wpl) + (bx >> 4) : ones,
+				ma->mask ? ax & 15 : 0, mb->mask ? bx & 15 : 0, ng, h,
+				ma->mask ? ma->wpl * 2L : 0L, mb->mask ? mb->wpl * 2L : 0L,
+				(0xffff << ((ng << 4) - w)) & 0xffff);
+			if (isect_mode != 2)
+				return hit;
+			/* ISECTCHK.TST: against the C loop below */
+			for (y = 0; y < h; y++)
+				for (x = 0; x < w; x += 16)
+				{
+					unsigned short m = mask16 (ma, ax + x, ay + y)
+							& mask16 (mb, bx + x, by + y);
+					if (w - x < 16)
+						m &= (unsigned short) (0xffff << (16 - (w - x)));
+					if (m)
+					{
+						isect_n++;
+						if (!hit)
+							isect_bad++;
+						return TRUE;
+					}
+				}
+			isect_n++;
+			if (hit)
+				isect_bad++;
+			return FALSE;
+		}
+	}
 	if (ma && mb)
 	{	/* 16 pixels at a time through the 1-bit masks */
 		for (y = 0; y < h; y++)
@@ -2910,6 +3016,8 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		mainc = c;
 		hw_set_screen (d);
 		log_add (log_Info, "display at %p", d);
+	{ extern void atari_startup (void);
+	  log_add (log_Info, "ref atari_startup = %lx", (long) atari_startup); }
 		/* the battle arena's two other buffers, while the heap is whole
 		 * (made at the first battle they could fail: 10 fps battles) */
 		buf[0] = c->pl;
@@ -2979,6 +3087,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_noastamp = atari_test_flag ("NOASTAMP.TST");
 	atari_nopre = atari_test_flag ("NOPRE.TST");
 	atari_notext = atari_test_flag ("NOTEXT.TST");
+	{ extern int atari_flag_present (const char *);
+	  isect_mode = atari_flag_present ("NOISECT.TST") ? 1
+			: atari_flag_present ("ISECTCHK.TST") ? 2 : 0; }
+	{ extern int atari_flag_present (const char *); atari_rectslow = atari_flag_present ("RECTSLOW.TST"); }
 	atari_nopreconv = atari_test_flag ("NOPRECONV.TST");
 	if (atari_test_flag ("ASTCHK.TST"))
 		log_add (log_Info, "astamp self-test: %d bad", astamp_selftest (240));

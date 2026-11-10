@@ -18,6 +18,7 @@ atari_shutdown (void)
 	if (!started)
 		return;
 	started = 0;
+	{ extern void asnd_exit (void); asnd_exit (); }
 	hw_border (0);
 	hw_exit ();
 	if (old_ssp)

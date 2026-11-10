@@ -20,6 +20,7 @@ void (*atari_pump_hook) (void);
 void
 atari_pump (void)
 {
+	{ extern void asnd_poll (void); asnd_poll (); }	/* music read-ahead */
 	if (pump_depth)
 		return;		/* not re-entrant (flush callbacks may sleep) */
 	pump_depth++;

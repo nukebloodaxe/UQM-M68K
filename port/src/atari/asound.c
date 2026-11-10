@@ -28,9 +28,8 @@ struct tfb_soundsample
 	signed char *data;
 	unsigned long length;
 	unsigned long rate;
-	/* music */
-	unsigned char *mod;
-	unsigned long modlen;
+	/* music: tune handle in MUSIC.PAK (0 = none: silent) */
+	long tune;
 };
 
 /* ------------------------------------------------------------ init */
@@ -49,6 +48,10 @@ static unsigned long rd32le (const unsigned char *p)
 { return p[0] | (p[1] << 8) | ((unsigned long) p[2] << 16) | ((unsigned long) p[3] << 24); }
 static unsigned rd16le (const unsigned char *p) { return p[0] | (p[1] << 8); }
 
+/* Effects come from UQM.PAK already converted (tools/mkpack.py): "ASFX",
+ * u32 rate, u32 length, samples at the DMA rate as s + 34, |s| <= 34
+ * (see asnd.s for why).
+ * A plain WAV (an add-on pack) is converted here, crudely. */
 static TFB_SoundSample *
 load_wav (const char *path)
 {
@@ -63,6 +66,24 @@ load_wav (const char *path)
 		return NULL;
 	}
 	s = calloc (1, sizeof *s);
+	if (size >= 12 && !memcmp (f, "ASFX", 4))
+	{
+		unsigned long len;
+		memcpy (&rate, f + 4, 4);
+		memcpy (&len, f + 8, 4);
+		if (len > (unsigned long) size - 12)
+			len = size - 12;
+		if (!asnd_get_rate ())
+			asnd_rate (rate);
+		/* in place: the samples move to the start of the block */
+		memmove (f, f + 12, len);
+		while (len & 3)
+			f[len++] = 34;	/* (12 header bytes of room) */
+		s->data = (signed char *) f;
+		s->length = len;
+		s->rate = rate;
+		return s;
+	}
 	p = f + 12;
 	end = f + size;
 	while (p + 8 <= end)
@@ -76,20 +97,26 @@ load_wav (const char *path)
 		}
 		else if (!memcmp (p, "data", 4))
 		{
-			unsigned long i, n;
+			unsigned long i, n, out = asnd_get_rate (), m;
 			unsigned step = (bits / 8) * chans;
+			if (!out)
+				asnd_rate (out = 12517);
 			if (len > (unsigned long) (end - p - 8))
 				len = end - p - 8;
 			n = len / step;
-			s->data = malloc (n + 1);
-			for (i = 0; i < n; i++)
+			m = (unsigned long) ((unsigned long long) n * out / rate);
+			s->data = malloc (m + 4);
+			memset (s->data, 34, m + 4);
+			for (i = 0; i < m; i++)
 			{
-				const unsigned char *q = p + 8 + i * step;
-				s->data[i] = bits == 8 ? (signed char) (q[0] ^ 0x80)
+				const unsigned char *q = p + 8
+						+ (unsigned long) ((unsigned long long) i * rate / out) * step;
+				int v = bits == 8 ? (signed char) (q[0] ^ 0x80)
 						: (signed char) q[1];
+				s->data[i] = (signed char) (v * 34 / 128 + 34);
 			}
-			s->length = n;
-			s->rate = rate;
+			s->length = (m + 3) & ~3UL;
+			s->rate = out;
 		}
 		p += 8 + len + (len & 1);
 	}
@@ -150,31 +177,13 @@ _ReleaseSoundBankData (void *data)
 		TFB_SoundSample **t = (TFB_SoundSample **) tab->strings[i].data;
 		if (t && *t)
 		{
-			asnd_forget (*t);
+			asnd_forget_data ((*t)->data, (*t)->length);
 			free ((*t)->data);
 			free (*t);
 		}
 	}
 	FreeStringTable (tab);
 	return TRUE;
-}
-
-static void *
-_GetMusicData (uio_Stream *fp, DWORD length)
-{
-	TFB_SoundSample **h = HMalloc (sizeof *h);
-	TFB_SoundSample *s = calloc (1, sizeof *s);
-	s->mod = malloc (length);
-	if (!s->mod || uio_fread (s->mod, 1, length, fp) != length)
-	{
-		free (s->mod);
-		free (s);
-		HFree (h);
-		return NULL;
-	}
-	s->modlen = length;
-	*h = s;
-	return h;
 }
 
 static BOOLEAN
@@ -186,7 +195,6 @@ _ReleaseMusicData (void *data)
 	if (*h)
 	{
 		asnd_music_stop_if (*h);
-		free ((*h)->mod);
 		free (*h);
 	}
 	HFree (h);
@@ -199,17 +207,17 @@ GetSoundBankFileData (const char *pathname, RESOURCE_DATA *resdata)
 	resdata->ptr = LoadResourceFromPath (pathname, _GetSoundBankData);
 }
 
+/* Music is not loaded: the tune of this content path is streamed from
+ * MUSIC.PAK when it plays (pre-rendered from the .mod by tools/mkmusic.py;
+ * a path that is not there - an .ogg of the 3DO packs - stays silent). */
 static void
 GetMusicFileData (const char *pathname, RESOURCE_DATA *resdata)
 {
-	const char *ext = strrchr (pathname, '.');
-	/* only MODs are playable here; ogg (3DO/remix) are ignored */
-	if (ext && strcasecmp (ext, ".mod"))
-	{
-		resdata->ptr = NULL;
-		return;
-	}
-	resdata->ptr = LoadResourceFromPath (pathname, _GetMusicData);
+	TFB_SoundSample **h = HMalloc (sizeof *h);
+	TFB_SoundSample *s = calloc (1, sizeof *s);
+	s->tune = asnd_tune_find (pathname);
+	*h = s;
+	resdata->ptr = h;
 }
 
 BOOLEAN
@@ -302,7 +310,7 @@ PLRPlaySong (MUSIC_REF m, BOOLEAN cont, BYTE prio)
 	if (!m || !*m)
 		return;
 	cur_music = *m;
-	asnd_music_play ((*m)->mod, (*m)->modlen, cont);
+	asnd_music_play (NULL, (unsigned long) (*m)->tune, cont);
 }
 /* (MUSIC_REF)~0 means "whatever is playing" in UQM */
 #define ANY_MUSIC(m) (!(m) || (m) == (MUSIC_REF) ~0)
@@ -311,7 +319,14 @@ BOOLEAN PLRPlaying (MUSIC_REF m) { return cur_music && (ANY_MUSIC (m) || *m == c
 void PLRSeek (MUSIC_REF m, DWORD pos) { (void) m; (void) pos; }
 void PLRPause (MUSIC_REF m) { (void) m; asnd_music_pause (1); }
 void PLRResume (MUSIC_REF m) { (void) m; asnd_music_pause (0); }
-void SetMusicVolume (COUNT v) { musicVolume = v; asnd_music_volume (v); }
+void
+SetMusicVolume (COUNT v)
+{
+	/* NORMAL_VOLUME at the option's 100 % is the pack's full level */
+	long g = (long) v * (long) (musicVolumeScale * 256.0f) / NORMAL_VOLUME;
+	musicVolume = v;
+	asnd_music_volume (g > 256 ? 256 : (int) g);
+}
 DWORD FadeMusic (BYTE end_vol, SIZE t) { (void) t; SetMusicVolume (end_vol); return GetTimeCounter (); }
 void snd_PlaySpeech (MUSIC_REF r) { (void) r; }
 void snd_StopSpeech (void) { }

@@ -302,7 +302,8 @@ DoBattle (BATTLE_STATE *bs)
 			}
 			if ((bframe == 250 && atari_test_flag ("FREEZE.TST"))
 					|| (bframe == 450 && atari_test_flag ("FRZ450.TST"))
-					|| (bframe == 650 && atari_test_flag ("FRZ650.TST")))
+					|| (bframe == 650 && atari_test_flag ("FRZ650.TST"))
+					|| (bframe == 500 && atari_test_flag ("FRZ500.TST")))
 				for (;;)	/* hold this frame for a screenshot */
 					;
 			{	/* slowest 24-frame stretch (one game second) and the
@@ -345,6 +346,9 @@ DoBattle (BATTLE_STATE *bs)
 				char w[24];
 				sprintf (w, "frame %ld", bframe);
 				atari_heap_log (w);
+				{ extern void asnd_log (void); asnd_log (); }
+				{ extern unsigned long isect_n, isect_bad;
+				  if (isect_n) log_add (log_Info, "isect check: %lu tests, %lu bad", isect_n, isect_bad); }
 			}
 			if (bframe == 300 || bframe == 500 || bframe == 700)
 			{	/* state hash: any change in game behaviour shows here */
@@ -396,6 +400,8 @@ DoBattle (BATTLE_STATE *bs)
 				}
 				log_add (log_Info, "BENCH: state at 300/500/700: %d %08lx, %d %08lx, %d %08lx",
 						bcount[0], bhash[0], bcount[1], bhash[1], bcount[2], bhash[2]);
+				{ extern unsigned long isect_n, isect_bad;
+				  if (isect_n) log_add (log_Info, "BENCH: isect check: %lu tests, %lu bad", isect_n, isect_bad); }
 			}
 		}
 	}

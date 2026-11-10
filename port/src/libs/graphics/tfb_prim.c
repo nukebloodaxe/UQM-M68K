@@ -106,6 +106,14 @@ TFB_Prim_FillRect (RECT *r, Color color, DrawMode mode, POINT ctxOrigin)
 				+ (GSCALE_IDENTITY >> 1)) / GSCALE_IDENTITY;
 	}
 
+#ifdef __ATARI__
+	{	/* straight to the screen, past the draw-command layers */
+		extern int atari_rect_fast (RECT *r, Color color, DrawMode mode);
+		if (_CurFramePtr->Type == SCREEN_DRAWABLE
+				&& atari_rect_fast (&rect, color, mode))
+			return;
+	}
+#endif
 	if (_CurFramePtr->Type == SCREEN_DRAWABLE)
 		TFB_DrawScreen_Rect (&rect, color, mode, TFB_SCREEN_MAIN);
 	else

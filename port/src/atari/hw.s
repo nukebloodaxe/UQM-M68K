@@ -17,6 +17,7 @@
 
 	section	.text,code
 
+	xref	asnd_on,asnd_vbl
 	xdef	hw_init,hw_exit,hw_set_screen,hw_border,hw_ticks,hw_flip,hw_flip_addr,hw_shown
 	xdef	hw_flip_count,hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
 	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state,kbd_latch,joy_latch
@@ -88,6 +89,7 @@ hw_init:
 
 hw_exit:
 	movem.l	d0-d7/a0-a6,-(sp)
+	clr.b	$ffff8901.w		; DMA sound off
 	move.w	sr,-(sp)
 	move.w	#$2700,sr
 	clr.b	TBCR.w
@@ -217,6 +219,12 @@ vbl:
 	move.b	#8,TBCR.w		; event count mode (DE)
 	bset	#0,IMRA.w
 .nb:
+	tst.b	asnd_on			; DMA sound: keep its ring filled
+	beq.s	.nsnd
+	movem.l	a2-a3,-(sp)		; (asnd_vbl is C: d0-d1/a0-a1 scratch;
+	jsr	asnd_vbl		;  its asm helpers keep the rest)
+	movem.l	(sp)+,a2-a3
+.nsnd:
 	move.l	hw_vbl_hook,d0
 	beq.s	.nh
 	move.l	d0,a0

@@ -512,3 +512,60 @@ apre1:
 	addq.l	#4,sp
 	movem.l	(sp)+,d2/d4-d5/d7/a2
 	rts
+
+; ---------------------------------------------------------------------
+; int aisect (ra, rb, sha, shb, ng, rows, stra, strb, last)
+; Pixel collision test through two 1-bit masks (TFB_DrawCanvas_Intersect):
+; ra/rb = the mask word holding each sprite's first column of the common
+; rectangle, sha/shb = that column's bit in the word (0-15), ng = 16-pixel
+; groups across the rectangle, last = mask of the last group's valid
+; pixels, stra/strb = bytes from row to row (0: an opaque sprite's row of
+; ones). Returns 1 at the first group where both have a pixel.
+; Reads one word past each row's last group (masked off by "last").
+	xdef	aisect
+aisect:
+	movem.l	d2-d7/a2-a5,-(sp)
+	move.l	44(sp),a0
+	move.l	48(sp),a1
+	move.l	52(sp),d4
+	move.l	56(sp),d5
+	move.l	60(sp),d6
+	move.l	64(sp),d7
+	move.l	68(sp),a5
+	move.l	72(sp),a4
+	move.l	76(sp),d3
+	subq.w	#1,d6
+	subq.w	#1,d7
+.row:	move.l	a0,a2
+	move.l	a1,a3
+	move.w	d6,d2
+	bra.s	.nxt
+.grp:	move.l	(a2),d0
+	lsl.l	d4,d0
+	swap	d0
+	move.l	(a3),d1
+	lsl.l	d5,d1
+	swap	d1
+	and.w	d1,d0
+	bne.s	.hit
+	addq.l	#2,a2
+	addq.l	#2,a3
+.nxt:	dbf	d2,.grp
+	move.l	(a2),d0
+	lsl.l	d4,d0
+	swap	d0
+	move.l	(a3),d1
+	lsl.l	d5,d1
+	swap	d1
+	and.w	d1,d0
+	and.w	d3,d0
+	bne.s	.hit
+	adda.l	a5,a0
+	adda.l	a4,a1
+	dbf	d7,.row
+	moveq	#0,d0
+	movem.l	(sp)+,d2-d7/a2-a5
+	rts
+.hit:	moveq	#1,d0
+	movem.l	(sp)+,d2-d7/a2-a5
+	rts
