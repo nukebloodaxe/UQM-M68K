@@ -21,7 +21,8 @@ enum { K_PACK = 1, K_HOST = 2 };
 
 struct uio_Repository { int dummy; };
 struct uio_MountHandle { int dummy; };
-struct uio_DirHandle { int kind; char path[160]; };
+struct uio_DirHandle { int kind; char path[160];
+		unsigned long h; short plen, hv; };	/* phash (path), lazily */
 
 typedef struct { unsigned long hash, offset, size; } PackEnt;
 
@@ -215,9 +216,8 @@ auio_hostpath (char *out, int outsize, uio_DirHandle *dir, const char *name)
 }
 
 static PackEnt *
-pack_find (const char *vpath)
+pack_lookup (unsigned long h)
 {
-	unsigned long h = phash (vpath);
 	long lo = 0, hi = pack_count - 1;
 	while (lo <= hi)
 	{
@@ -230,6 +230,52 @@ pack_find (const char *vpath)
 			hi = mid - 1;
 	}
 	return NULL;
+}
+
+static PackEnt *
+pack_find (const char *vpath)
+{
+	return pack_lookup (phash (vpath));
+}
+
+/* the entry for vjoin (dir->path, rel) without joining: the hash goes on
+ * from the directory's (djb2 streams) over rel, when vjoin would copy rel
+ * unchanged. *decided = 0: not that case, use vjoin + pack_find. */
+static PackEnt *
+pack_find_rel (uio_DirHandle *dir, const char *rel, int *decided)
+{
+	unsigned long h;
+	char prev = '/', c;
+	int len;
+	*decided = 0;
+	if (!rel || !*rel)
+		return NULL;
+	if (!dir->hv)
+	{
+		dir->h = phash (dir->path);
+		dir->plen = (short) strlen (dir->path);
+		dir->hv = 1;
+	}
+	h = dir->h;
+	len = dir->plen;
+	if (len)
+	{
+		h = ((h << 5) + h) ^ '/';
+		len++;
+	}
+	while ((c = *rel++) != 0)
+	{
+		if (c == '\\' || (c >= 'A' && c <= 'Z')
+				|| ((c == '.' || c == '/') && prev == '/'))
+			return NULL;
+		h = ((h << 5) + h) ^ (unsigned char) c;
+		prev = c;
+		len++;
+	}
+	if (prev == '/' || len >= 255)
+		return NULL;
+	*decided = 1;
+	return pack_lookup (h);
 }
 
 /* reads of small files go through an 8 KB window of the pack (fonts,
@@ -545,8 +591,13 @@ uio_fopen (uio_DirHandle *dir, const char *path, const char *mode)
 		PackEnt *e;
 		if (strchr (mode, 'w') || strchr (mode, 'a'))
 			return NULL;
-		vjoin (v, sizeof v, dir->path, path);
-		e = pack_find (v);
+		int ok;
+		e = pack_find_rel (dir, path, &ok);
+		if (!ok)
+		{
+			vjoin (v, sizeof v, dir->path, path);
+			e = pack_find (v);
+		}
 		if (!e || (e->size & 0x80000000UL))
 		{
 			errno = ENOENT;
@@ -848,13 +899,18 @@ uio_stat (uio_DirHandle *dir, const char *path, struct stat *st)
 	{
 		char v[256];
 		PackEnt *e;
-		vjoin (v, sizeof v, dir->path, path);
-		if (!v[0])
+		int ok;
+		e = pack_find_rel (dir, path, &ok);
+		if (!ok)
 		{
-			st->st_mode = S_IFDIR | 0555;
-			return 0;
+			vjoin (v, sizeof v, dir->path, path);
+			if (!v[0])
+			{
+				st->st_mode = S_IFDIR | 0555;
+				return 0;
+			}
+			e = pack_find (v);
 		}
-		e = pack_find (v);
 		if (!e)
 		{
 			errno = ENOENT;
@@ -917,7 +973,39 @@ uio_mkdir (uio_DirHandle *dir, const char *name, mode_t mode)
 void *
 auio_load (uio_DirHandle *dir, const char *path, long *size)
 {
-	uio_Stream *s = uio_fopen (dir, path, "rb");
+	uio_Stream *s;
+	if (dir && dir->kind == K_PACK)
+	{	/* straight from the pack: no stream, no stream buffer (two
+		 * mallocs, two frees and a copy less per file - fonts are
+		 * hundreds of tiny files) */
+		PackEnt *e;
+		int ok;
+		unsigned char *b;
+		long n;
+		e = pack_find_rel (dir, path, &ok);
+		if (!ok)
+		{
+			char v[256];
+			vjoin (v, sizeof v, dir->path, path);
+			e = pack_find (v);
+		}
+		if (!e || (e->size & 0x80000000UL))
+			return NULL;
+		n = (long) e->size;
+		b = malloc (n + 1);
+		if (!b)
+			return NULL;
+		if (pack_read (e->offset, b, n) != n)
+		{
+			free (b);
+			return NULL;
+		}
+		b[n] = 0;
+		if (size)
+			*size = n;
+		return b;
+	}
+	s = uio_fopen (dir, path, "rb");
 	struct stat st;
 	void *buf;
 	if (!s)

@@ -978,8 +978,11 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 	if (p->pre)
 		drop_pre (p);
 	p->solid = -1;
-	memset (p->pl, 0, MUL16 (p->h, p->wpl) * 8);
-	memset (p->mask, 0, MUL16 (p->h, p->wpl) * 2);
+	if (c->kind != CV_IDX)
+	{	/* (IDX: every word of every row is written below) */
+		memset (p->pl, 0, MUL16 (p->h, p->wpl) * 8);
+		memset (p->mask, 0, MUL16 (p->h, p->wpl) * 2);
+	}
 	if (c->kind == CV_IDX)
 	{
 		unsigned char pens[256];
@@ -992,9 +995,31 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 			for (i = 0; i < c->ncolors; i++)
 				pens[i] = c->spal ? i & 15 : pen (c->pal[i]);
 		}
-		{
+		{	/* with a colormap the pens are known by (index, pen serial):
+			 * the last interned table is kept for the next image (a
+			 * ship's frames all come here with the same one) */
+			static const void *memo;
+			static long memo_idx = -1, memo_ser;
 			const void *oldp = c->cache_pens;
-			c->cache_pens = blob_intern (pens, 256);
+			long ser = cmap ? cmp_cache[cmap->index & 255].pserial : 0;
+			if (cmap && ser && memo && memo_idx == cmap->index
+					&& memo_ser == ser)
+			{
+				((Blob *) memo - 1)->refs++;
+				c->cache_pens = memo;
+			}
+			else
+			{
+				c->cache_pens = blob_intern (pens, 256);
+				if (cmap && ser && c->cache_pens)
+				{
+					blob_release (memo);
+					memo = c->cache_pens;
+					((Blob *) memo - 1)->refs++;
+					memo_idx = cmap->index;
+					memo_ser = ser;
+				}
+			}
 			blob_release (oldp);
 		}
 		{	/* lookup tables for c2p_row (ablit.s), a few kept: keyed by
@@ -1039,12 +1064,36 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		{
 			int full = c->w >> 4, rem = c->w & 15;
 			unsigned short keep = 0xffff << (16 - rem);
+			int op = c->trans < 0 && !atari_noastamp;
 			for (y = 0; y < c->h; y++)
 			{
 				const unsigned char *s = c->idx + MUL16 (y, c->w);
 				unsigned short *d = p->pl + MUL16 (y, p->wpl) * 4;
 				unsigned short *m = p->mask + MUL16 (y, p->wpl);
-				if (full && c->trans < 0 && !atari_noastamp)
+				if (rem && MUL16 (c->h - y, c->w) >= (full + 1) * 16)
+				{	/* the partial last group straight from the row: the
+					 * bytes past its end are the next rows' (inside the
+					 * image), their bits are cleared after (was a padded
+					 * copy and a second call per row) */
+					if (op)
+					{
+						c2p_row_op (s, d, full + 1, c2p_ptab);
+						memset (m, 0xff, full * 2);
+						m[full] = keep;
+					}
+					else
+					{
+						c2p_row (s, d, m, full + 1, c2p_ptab, c2p_mtab);
+						m[full] &= keep;
+					}
+					d += full * 4;
+					d[0] &= keep;
+					d[1] &= keep;
+					d[2] &= keep;
+					d[3] &= keep;
+					continue;
+				}
+				if (full && op)
 				{	/* opaque image: no mask lane */
 					c2p_row_op (s, d, full, c2p_ptab);
 					memset (m, 0xff, full * 2);
@@ -3335,19 +3384,31 @@ const char *TFB_DrawCanvas_GetError (void) { return "atari canvas error"; }
  * Pack image format (".png" names are kept; content is converted):
  *   "AIMG" u16 w u16 h s16 trans u16 ncolors  ncolors*3 RGB  w*h indices
  */
+TFB_Canvas atari_canvas_from_aimg (const unsigned char *f, long size,
+		const char *fileName);
+
 TFB_Canvas
 TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 {
 	long size;
 	unsigned char *f = auio_load (dir, fileName, &size);
-	Canvas *c;
-	int w, h, n, i;
+	TFB_Canvas c;
 	if (!f)
 		return NULL;
+	c = atari_canvas_from_aimg (f, size, fileName);
+	free (f);
+	return c;
+}
+
+/* an AIMG in memory (a pack file, or a part of a font bundle) -> canvas */
+TFB_Canvas
+atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
+{
+	Canvas *c;
+	int w, h, n, i;
 	if (size < 12 || memcmp (f, "AIMG", 4))
 	{
 		log_add (log_Warning, "%s: not an AIMG", fileName);
-		free (f);
 		return NULL;
 	}
 	w = (f[4] << 8) | f[5];
@@ -3432,7 +3493,6 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 				free_canvas (p);
 		}
 	}
-	free (f);
 	return c;
 }
 

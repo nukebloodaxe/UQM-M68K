@@ -17,6 +17,7 @@
  */
 
 #include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 
 #include "options.h"
@@ -151,6 +152,42 @@ processFontChar (TFB_Char* CharPtr, TFB_Canvas canvas)
 	}
 }
 
+#ifdef __ATARI__
+/* sscanf (l, "%s %d %d %d %d", ...) for .ani lines (sscanf ~14k cycles a
+ * frame): a token, then up to four decimal numbers; stops at the first
+ * that is not there, leaving it and the rest unchanged, as sscanf does */
+static void
+atari_scan_ani (const char *l, char *name, int *a, int *b, int *c, int *d)
+{
+	int *v[4];
+	int k;
+	v[0] = a; v[1] = b; v[2] = c; v[3] = d;
+	while (*l == ' ' || (*l >= '\t' && *l <= '\r'))
+		l++;
+	if (!*l)
+		return;
+	while (*l && !(*l == ' ' || (*l >= '\t' && *l <= '\r')))
+		*name++ = *l++;
+	*name = 0;
+	for (k = 0; k < 4; k++)
+	{
+		int neg = 0, nd = 0, x = 0;
+		while (*l == ' ' || (*l >= '\t' && *l <= '\r'))
+			l++;
+		if (*l == '-' || *l == '+')
+			neg = *l++ == '-';
+		while (*l >= '0' && *l <= '9')
+		{
+			x = x * 10 + (*l++ - '0');
+			nd++;
+		}
+		if (!nd)
+			return;
+		*v[k] = neg ? -x : x;
+	}
+}
+#endif
+
 void *
 _GetCelData (uio_Stream *fp, DWORD length)
 {
@@ -247,9 +284,15 @@ _GetCelData (uio_Stream *fp, DWORD length)
 	uio_fseek (aniFile, opos, SEEK_SET);
 	while (uio_fgets (CurrentLine, sizeof (CurrentLine), aniFile) && cel_index < cel_total)
 	{
+#ifdef __ATARI__
+		atari_scan_ani (CurrentLine, &filename[n],
+			&ani[cel_index].transparent_color, &ani[cel_index].colormap_index, 
+			&ani[cel_index].hotspot_x, &ani[cel_index].hotspot_y);
+#else
 		sscanf (CurrentLine, "%s %d %d %d %d", &filename[n], 
 			&ani[cel_index].transparent_color, &ani[cel_index].colormap_index, 
 			&ani[cel_index].hotspot_x, &ani[cel_index].hotspot_y);
+#endif
 	
 		img[cel_index] = TFB_DrawCanvas_LoadFromFile (aniDir, filename);
 		if (img[cel_index] == NULL)
@@ -372,6 +415,56 @@ _GetFontData (uio_Stream *fp, DWORD length)
 	if (_cur_resfile_name == 0)
 		goto err;
 
+#ifdef __ATARI__
+	{	/* the font's glyphs in one file (mkpack.py _bundle/<dir>): no
+		 * directory listing, no file per glyph */
+		extern void *auio_load (uio_DirHandle *, const char *, long *);
+		extern TFB_Canvas atari_canvas_from_aimg (const unsigned char *,
+				long, const char *);
+		char bn[PATH_MAX];
+		long bsz = 0;
+		unsigned char *bun;
+		strcpy (bn, "_bundle/");
+		strncat (bn, _cur_resfile_name, sizeof bn - 9);
+		bun = auio_load (contentDir, bn, &bsz);
+		if (bun && bsz >= 6 && !memcmp (bun, "AFNB", 4))
+		{
+			int cnt = (bun[4] << 8) | bun[5], k;
+			long at = 6;
+			bcds = HMalloc ((cnt ? cnt : 1) * sizeof (BuildCharDesc));
+			for (k = 0; bcds && k < cnt && at + 6 <= bsz; k++)
+			{
+				unsigned code = (bun[at] << 8) | bun[at + 1];
+				long len = ((long) bun[at + 2] << 24) | ((long) bun[at + 3] << 16)
+						| ((long) bun[at + 4] << 8) | bun[at + 5];
+				TFB_Canvas canvas;
+				EXTENT size;
+				if (at + 6 + len > bsz)
+					break;
+				canvas = atari_canvas_from_aimg (bun + at + 6, len, bn);
+				at += 6 + len + (len & 1);
+				if (canvas == NULL)
+					continue;
+				TFB_DrawCanvas_GetExtent (canvas, &size);
+				if (size.width == 0 || size.height == 0)
+				{
+					TFB_DrawCanvas_Delete (canvas);
+					continue;
+				}
+				bcds[numBCDs].canvas = canvas;
+				bcds[numBCDs].index = code;
+				numBCDs++;
+			}
+			free (bun);
+			if (!bcds)
+				goto err;
+			goto atari_have_glyphs;
+		}
+		if (bun)
+			free (bun);
+	}
+#endif
+
 	if (fp != (uio_Stream*)~0)
 	{
 		// font is zipped instead of being in a directory
@@ -481,6 +574,9 @@ _GetFontData (uio_Stream *fp, DWORD length)
 		goto err;
 #endif
 
+#ifdef __ATARI__
+atari_have_glyphs:
+#endif
 	// sort on the character index
 	qsort (bcds, numBCDs, sizeof (BuildCharDesc), compareBCDIndex);
 

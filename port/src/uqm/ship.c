@@ -17,6 +17,7 @@
  */
 
 #include "ship.h"
+#include "libs/log.h"
 
 #include "build.h"
 #include "collide.h"
@@ -382,7 +383,16 @@ spawn_ship (STARSHIP *StarShipPtr)
 	HELEMENT hShip;
 	RACE_DESC *RDPtr;
 
+#ifdef __ATARI__
+	{	/* how long a ship takes to load (UQM.LOG) */
+		TimeCount t0 = GetTimeCounter ();
+		RDPtr = load_ship (StarShipPtr->SpeciesID, TRUE);
+		log_add (log_Info, "ship %d loaded in %ld ms", StarShipPtr->SpeciesID,
+				(long) (GetTimeCounter () - t0) * 1000L / ONE_SECOND);
+	}
+#else
 	RDPtr = load_ship (StarShipPtr->SpeciesID, TRUE);
+#endif
 	if (!RDPtr)
 		return FALSE;
 
