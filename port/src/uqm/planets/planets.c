@@ -266,9 +266,18 @@ LoadPlanet (FRAME SurfDefFrame)
 	StopMusic ();
 
 	pPlanetDesc = pSolarSysState->pOrbitalDesc;
+#ifdef __ATARI__
+	{ extern void atari_heap_log (const char *); atari_heap_log ("orbit start"); }
+#endif
 	GeneratePlanetSurface (pPlanetDesc, SurfDefFrame);
+#ifdef __ATARI__
+	{ extern void atari_heap_log (const char *); atari_heap_log ("orbit surface"); }
+#endif
 	SetPlanetMusic (pPlanetDesc->data_index & ~PLANET_SHIELDED);
 	GeneratePlanetSide ();
+#ifdef __ATARI__
+	{ extern void atari_heap_log (const char *); atari_heap_log ("orbit planetside"); }
+#endif
 
 	if (!PLRPlaying ((MUSIC_REF)~0))
 		PlayMusic (LanderMusic, TRUE, 1);
@@ -276,12 +285,18 @@ LoadPlanet (FRAME SurfDefFrame)
 	if (WaitMode)
 	{
 		ZoomInPlanetSphere ();
+#ifdef __ATARI__
+		{ extern void atari_heap_log (const char *); atari_heap_log ("orbit zoomed"); }
+#endif
 		DrawOrbitalDisplay (DRAW_ORBITAL_UPDATE);
 	}
 	else
 	{
 		DrawOrbitalDisplay (DRAW_ORBITAL_FULL);
 	}
+#ifdef __ATARI__
+	{ extern void atari_heap_log (const char *); atari_heap_log ("orbit shown"); }
+#endif
 }
 
 void

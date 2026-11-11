@@ -44,4 +44,5 @@ BYTE *atari_frame_idx (FRAME f, const Color **pal, int *n);
 void atari_frame_changed (FRAME f);
 void atari_frame_set_pal (FRAME f, const Color *pal, int n);
 int atari_pen_of (int r, int g, int b);
+unsigned short *atari_frame_make_planar (FRAME f, unsigned short **mask);
 #endif

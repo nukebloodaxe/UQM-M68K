@@ -22,9 +22,53 @@
 #include "libs/mathlib.h"
 #include "planets.h"
 
+#ifdef __ATARI__
+#include <string.h>
+#include "atari/aplanet.h"
+#include "libs/log.h"
+#include "libs/memlib.h"
+static unsigned long dt_rnd (void) { return RandomContext_Random (SysGenRNG); }
+static void DeltaTopography_orig (COUNT num_iterations, SBYTE *DepthArray,
+		RECT *pRect, SIZE depth_delta);
+
+/* aplanet.c's exact version; DTCHK.TST: the original too, compared */
 void
 DeltaTopography (COUNT num_iterations, SBYTE *DepthArray, RECT *pRect,
 		SIZE depth_delta)
+{
+	extern int atari_test_flag (const char *);
+	long n = (long) pRect->extent.width * pRect->extent.height;
+	SBYTE *ref = NULL;
+	DWORD seed = RandomContext_GetSeed (SysGenRNG);
+	if (atari_test_flag ("DTCHK.TST") && (ref = HMalloc (n)))
+	{
+		memcpy (ref, DepthArray, n);
+		DeltaTopography_orig (num_iterations, ref, pRect, depth_delta);
+		RandomContext_SeedRandom (SysGenRNG, seed);
+	}
+	if (!ap_delta_topo (num_iterations, (signed char *) DepthArray,
+			pRect->extent.width, pRect->extent.height, depth_delta, dt_rnd))
+	{
+		RandomContext_SeedRandom (SysGenRNG, seed);
+		DeltaTopography_orig (num_iterations, DepthArray, pRect,
+				depth_delta);
+	}
+	if (ref)
+	{
+		log_add (log_Info, "faults check: %s", memcmp (ref, DepthArray, n)
+				? "DIFFER" : "same");
+		HFree (ref);
+	}
+}
+
+static void
+DeltaTopography_orig (COUNT num_iterations, SBYTE *DepthArray, RECT *pRect,
+		SIZE depth_delta)
+#else
+void
+DeltaTopography (COUNT num_iterations, SBYTE *DepthArray, RECT *pRect,
+		SIZE depth_delta)
+#endif
 {
 	SIZE width, height, delta_y;
 	struct

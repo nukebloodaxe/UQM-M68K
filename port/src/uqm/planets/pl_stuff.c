@@ -125,7 +125,25 @@ PrepareNextRotationFrame (void)
 	rotFrameIndex ^= 1;
 
 	// Go to next point, taking care of wraparounds
+#ifdef __ATARI__
+	{	/* frames take longer than PLANET_ROTATION_RATE here: turn by the
+		 * time that went by (the PC's 12 s a revolution) */
+		static TimeCount last;
+		TimeCount now = GetTimeCounter ();
+		int steps = 1;
+		if (last && now > last)
+			steps = (int) ((now - last + PLANET_ROTATION_RATE / 2)
+					/ PLANET_ROTATION_RATE);
+		if (steps < 1)
+			steps = 1;
+		if (steps > 3)
+			steps = 1;	/* (a pause: a menu, a scan) */
+		last = now;
+		rotPointIndex += rotDirection * steps;
+	}
+#else
 	rotPointIndex += rotDirection;
+#endif
 	if (rotPointIndex < 0)
 		rotPointIndex = MAP_WIDTH - 1;
 	else if (rotPointIndex >= MAP_WIDTH)
@@ -203,11 +221,19 @@ ZoomInPlanetSphere (void)
 		if (i > 0)
 			RepairBackRect (&repairRect);
 
+#ifdef __ATARI__
+		/* (a scaled sphere is a rescale through an RGB canvas and a
+		 * conversion back every frame here: ~1 s a frame. It flies in
+		 * at full size.) */
+		(void) oldMode; (void) oldScale; (void) base;
+		DrawPlanetSphere (pt.x, pt.y);
+#else
 		oldMode = SetGraphicScaleMode (TFB_SCALE_BILINEAR);
 		oldScale = SetGraphicScale ((int)(base * scale + 0.5));
 		DrawPlanetSphere (pt.x, pt.y);
 		SetGraphicScale (oldScale);
 		SetGraphicScaleMode (oldMode);
+#endif
 
 		UnbatchGraphics ();
 

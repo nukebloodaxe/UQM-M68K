@@ -57,7 +57,27 @@ RandomContext_Copy (const RandomContext *source)
 DWORD
 RandomContext_Random (RandomContext *context)
 {
+#ifdef __ATARI__
+	{	/* as TFB_Random (random.c): the same numbers through mulu.w
+		 * (checked for all 2^32 seeds on the host) */
+#define MULU(a, b) ({ unsigned long r_ = (unsigned short) (a); \
+		__asm__ ("mulu.w %1,%0" : "+d" (r_) : "d" ((unsigned short) (b))); \
+		r_; })
+		unsigned long s = context->seed, q, r;
+		q = MULU (s >> 16, 33614U) >> 16;
+		r = s - ((q << 16) + MULU (q, 62237U));
+		while (r >= (unsigned long) Q)
+		{
+			r -= Q;
+			q++;
+		}
+		context->seed = MULU (r, A) + ((r & 0x10000UL)
+				? ((unsigned long) A << 16) : 0) - MULU (q, R);
+#undef MULU
+	}
+#else
 	context->seed = A * (context->seed % Q) - R * (context->seed / Q);
+#endif
 	if (context->seed > M) {
 		context->seed -= M;
 	} else if (context->seed == 0)

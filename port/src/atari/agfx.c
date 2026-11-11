@@ -4071,13 +4071,20 @@ atari_frame_idx (FRAME f, const Color **pal, int *n)
 	return c->idx;
 }
 
-/* the pixels of an IDX frame were written */
+/* the pixels of an IDX (or planar) frame were written */
 void
 atari_frame_changed (FRAME f)
 {
 	Canvas *c = frame_canvas (f);
 	if (!c)
 		return;
+	if (c->kind == CV_PLANAR)
+	{
+		c->solid = -1;
+		KD (c);
+		f->image->dirty = TRUE;
+		return;
+	}
 	free (c->used);
 	c->used = NULL;
 	invalidate (c);
@@ -4101,4 +4108,46 @@ int
 atari_pen_of (int r, int g, int b)
 {
 	return lut[((r & 0xf0) << 4) | (g & 0xf0) | (b >> 4)];
+}
+
+/* turn frame f into a planar canvas with a mask (written directly: the
+ * planet sphere, aplan.s); returns the planes, *mask the mask */
+unsigned short *
+atari_frame_make_planar (FRAME f, unsigned short **mask)
+{
+	Canvas *c = frame_canvas (f);
+	if (!c)
+		return NULL;
+	if (c->kind != CV_PLANAR)
+	{
+		free (c->idx);
+		c->idx = NULL;
+		free (c->rgb);
+		c->rgb = NULL;
+		blob_release (c->pal);
+		c->pal = NULL;
+		c->ncolors = 0;
+		free (c->used);
+		c->used = NULL;
+		free_canvas (c->cache);
+		c->cache = NULL;
+		c->rgbkey = 0;
+		c->kind = CV_PLANAR;
+		c->wpl = (c->w + 15) >> 4;
+		c->pl = calloc (MUL16 (c->h, c->wpl) * 4, 2);
+		c->mask = calloc (MUL16 (c->h, c->wpl), 2);
+		c->own_mem = 1;
+		c->trans = -1;
+		c->solid = -1;
+		c->mask_full = 0;
+		if (!c->pl || !c->mask)
+		{
+			log_add (log_Fatal, "out of memory: planar %dx%d", c->w, c->h);
+			return NULL;
+		}
+	}
+	if (mask)
+		*mask = c->mask;
+	f->image->dirty = TRUE;
+	return c->pl;
 }

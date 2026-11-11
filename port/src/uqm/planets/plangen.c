@@ -32,12 +32,30 @@
 #ifdef __ATARI__
 #include "atari/agfx.h"
 #include "atari/aplanet.h"
-/* The STE's orbit view (atari/aplanet.c): the topography is a palette
- * image, the sphere a palette (pen) image rendered from a texture of
+/* The STE's orbit view (atari/aplanet.c, aplan.s): the topography is a
+ * palette image, the sphere a planar image rendered from a texture of
  * palette indices + light variance. Orbit->TopoColors holds that texture
- * (unsigned short, TEX_W x MAP_HEIGHT) and Orbit->ScratchArray the shade
- * table (unsigned short, AP_Q per palette colour): FreePlanet frees both. */
+ * (unsigned short, TEX_W x MAP_HEIGHT, ap_texel4) and Orbit->ScratchArray
+ * the shade table (bytes, 4 * AP_Q per palette colour, ap_shade4):
+ * FreePlanet frees both. */
 #define TEX_W (MAP_WIDTH + AP_SPAN)
+/* time stamps of the orbit set-up's phases (PLANLOG.TST) */
+static long tlog_t0;
+static int tlog_on = -1;
+static void
+TLOG (const char *what)
+{
+	extern int atari_flag_present (const char *);
+	long t = *(volatile long *) 0x4baL;
+	if (tlog_on < 0)
+		tlog_on = atari_flag_present ("PLANLOG.TST");
+	if (tlog_on && what)
+		log_add (log_Info, "planet: %s at %ld ms", what, (t - tlog_t0) * 5);
+	if (!what)
+		tlog_t0 = t;
+}
+#else
+#define TLOG(x)
 #endif
 
 
@@ -789,13 +807,49 @@ void
 RenderPlanetSphere (FRAME MaskFrame, int offset, BOOLEAN doThrob)
 {
 	PLANET_ORBIT *Orbit = &pSolarSysState->Orbit;
-	BYTE *out = atari_frame_idx (MaskFrame, NULL, NULL);
+	unsigned short *pl = atari_frame_make_planar (MaskFrame, NULL);
 	(void) doThrob;
-	if (out && Orbit->TopoColors && Orbit->ScratchArray)
+	if (pl && Orbit->TopoColors && Orbit->ScratchArray)
 	{
-		ap_render (out, (const unsigned short *) Orbit->TopoColors, offset,
-				(const unsigned short *) Orbit->ScratchArray);
+		extern int atari_flag_present (const char *);
+		static long t0, n;
+		static int mode = -1;	/* 0 asm, 1 C (NOAPREND), 2 check */
+		long t = *(volatile long *) 0x4baL;
+		const unsigned short *tex = (const unsigned short *) Orbit->TopoColors;
+		const BYTE *shade4 = (const BYTE *) Orbit->ScratchArray;
+		if (mode < 0)
+			mode = atari_flag_present ("NOAPREND.TST") ? 1
+					: atari_flag_present ("APRCHK.TST") ? 2 : 0;
+		if (mode == 1)
+			ap_rend_c ((unsigned char *) pl, (DIAMETER + 15) >> 4, tex,
+					offset, shade4);
+		else
+			ap_rend ((unsigned char *) pl, tex, offset, shade4);
+		if (mode == 2)
+		{	/* the C version into a copy, compared */
+			static long frames, bad;
+			long sz = DIAMETER * ((DIAMETER + 15) >> 4) * 8;
+			BYTE *ref = HMalloc (sz);
+			if (ref)
+			{
+				memcpy (ref, pl, sz);
+				ap_rend_c (ref, (DIAMETER + 15) >> 4, tex, offset, shade4);
+				if (memcmp (ref, pl, sz))
+					bad++;
+				HFree (ref);
+			}
+			if (++frames % 50 == 0)
+				log_add (log_Info, "sphere check: %ld frames, %ld differ",
+						frames, bad);
+		}
 		atari_frame_changed (MaskFrame);
+		if (n == 0)
+			t0 = t;
+		if (++n == 101)
+		{	/* (the time includes drawing them) */
+			log_add (log_Info, "sphere: 100 frames in %ld ms", (t - t0) * 5);
+			n = 0;
+		}
 	}
 	SetFrameHot (MaskFrame, MAKE_HOT_SPOT (RADIUS + 1, RADIUS + 1));
 }
@@ -1438,11 +1492,8 @@ planet_orbit_init (void)
 			WANT_PIXMAP | WANT_ALPHA, DIAMETER, DIAMETER, 2));
 	for (i = 0; i < 2; i++)
 	{
-		BYTE *p;
 		f = SetAbsFrameIndex (Orbit->SphereFrame, i);
-		p = atari_frame_make_idx (f, NULL, 0, 16, 1);
-		if (p)
-			memset (p, 16, DIAMETER * DIAMETER);
+		atari_frame_make_planar (f, NULL);
 	}
 	Orbit->TintFrame = CaptureDrawable (CreateDrawable (
 			WANT_PIXMAP, MAP_WIDTH, MAP_HEIGHT, 1));
@@ -1465,6 +1516,7 @@ ste_sphere_texture (BOOLEAN shielded)
 	int n, x, y;
 	BYTE *idx = atari_frame_idx (pSolarSysState->TopoFrame, &pal, &n);
 	unsigned short *tex, *shade;
+	BYTE *shade4;
 	BYTE used[256];
 
 	if (!idx)
@@ -1476,10 +1528,12 @@ ste_sphere_texture (BOOLEAN shielded)
 		n = 256;
 	tex = HMalloc (sizeof (unsigned short) * TEX_W * MAP_HEIGHT);
 	shade = HMalloc (sizeof (unsigned short) * AP_Q * n);
-	if (!tex || !shade)
+	shade4 = HMalloc (4 * AP_Q * n);
+	if (!tex || !shade || !shade4)
 	{
 		HFree (tex);
 		HFree (shade);
+		HFree (shade4);
 		return;
 	}
 	memset (used, 0, sizeof used);
@@ -1493,12 +1547,14 @@ ste_sphere_texture (BOOLEAN shielded)
 			int sx = x < MAP_WIDTH ? x : x - MAP_WIDTH;
 			int i = s[sx] < n ? s[sx] : 0;
 			used[i] = 1;
-			t[x] = ap_texel (i, lv[sx]);
+			t[x] = ap_texel4 (i, lv[sx]);
 		}
 	}
 	ap_shade (shade, pal, n, used, shielded, atari_pen_of, atari_pal);
+	ap_shade4 (shade4, shade, n, used);
+	HFree (shade);
 	Orbit->TopoColors = (Color *) tex;
-	Orbit->ScratchArray = (Color *) shade;
+	Orbit->ScratchArray = (Color *) shade4;
 }
 #else
 static void
@@ -1948,7 +2004,9 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 
 	TopoContext = CreateContext ("Plangen.TopoContext");
 	OldContext = SetContext (TopoContext);
+	TLOG (NULL);
 	planet_orbit_init ();
+	TLOG ("init");
 
 	PlanDataPtr = &PlanData[pPlanetDesc->data_index & ~PLANET_SHIELDED];
 
@@ -2023,6 +2081,7 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 						DeltaTopography (PlanDataPtr->num_faults,
 								Orbit->lpTopoData, &r,
 								PlanDataPtr->fault_depth);
+					TLOG ("faults");
 
 					for (i = 0; i < PlanDataPtr->num_blemishes; ++i)
 					{
@@ -2064,12 +2123,15 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 								FALSE);
 					}
 
+					TLOG ("craters");
 					if (PLANALGO (PlanDataPtr->Type) == CRATERED_ALGO)
 						DitherMap (Orbit->lpTopoData);
+					TLOG ("dither");
 					ValidateMap (Orbit->lpTopoData);
 					break;
 			}
 		}
+		TLOG ("terrain");
 		pSolarSysState->TopoFrame = CaptureDrawable (
 				CreateDrawable (WANT_PIXMAP, (SIZE)MAP_WIDTH,
 				(SIZE)MAP_HEIGHT, 1));
@@ -2095,6 +2157,7 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 		pSolarSysState->XlatPtr = GetStringAddress (pSolarSysState->XlatRef);
 		RenderTopography (pSolarSysState->TopoFrame,
 				Orbit->lpTopoData, MAP_WIDTH, MAP_HEIGHT);
+		TLOG ("map");
 
 	}
 
@@ -2134,7 +2197,33 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 	if (PLANALGO (PlanDataPtr->Type) != GAS_GIANT_ALGO)
 	{	// convert topo data to a light map, based on relative
 		// map point elevations
+#ifdef __ATARI__
+		{	/* the same map, without libgcc's multiplies and divides;
+			 * LMCHK.TST: the original too, compared */
+			extern int atari_test_flag (const char *);
+			SBYTE *ref = NULL;
+			if (atari_test_flag ("LMCHK.TST"))
+			{
+				ref = HMalloc (MAP_WIDTH * MAP_HEIGHT);
+				if (ref)
+				{
+					memcpy (ref, Orbit->lpTopoData, MAP_WIDTH * MAP_HEIGHT);
+					GenerateLightMap (ref, MAP_WIDTH, MAP_HEIGHT);
+				}
+			}
+			ap_light_map (Orbit->lpTopoData, MAP_WIDTH, MAP_HEIGHT);
+			if (ref)
+			{
+				log_add (log_Info, "light map check: %s", memcmp (ref,
+						Orbit->lpTopoData, MAP_WIDTH * MAP_HEIGHT)
+						? "DIFFER" : "same");
+				HFree (ref);
+			}
+		}
+#else
 		GenerateLightMap (Orbit->lpTopoData, MAP_WIDTH, MAP_HEIGHT);
+#endif
+		TLOG ("light map");
 	}
 	else
 	{	// gas giants are pretty much flat
@@ -2154,7 +2243,23 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 	// Rotating planet sphere initialization
 #ifdef __ATARI__
 	ste_sphere_texture (shielded);
+	TLOG ("texture");
 	ap_setup (loc.x, loc.y, PlanetInfo->AxialTilt, TEX_W, MAP_HEIGHT);
+	{	/* the planar arrays and the (static) mask of both frames */
+		unsigned short *m0, *m1;
+		atari_frame_make_planar (SetAbsFrameIndex (Orbit->SphereFrame, 0),
+				&m0);
+		atari_frame_make_planar (SetAbsFrameIndex (Orbit->SphereFrame, 1),
+				&m1);
+		if (!m0 || !m1 || !ap_setup_planar (m0, (DIAMETER + 15) >> 4))
+		{
+			HFree (Orbit->TopoColors);	/* (no sphere then) */
+			Orbit->TopoColors = NULL;
+		}
+		else
+			memcpy (m1, m0, DIAMETER * ((DIAMETER + 15) >> 4) * 2);
+	}
+	TLOG ("sphere set-up");
 #else
 	GenerateSphereMask (loc);
 	CreateSphereTiltMap (PlanetInfo->AxialTilt);
@@ -2162,6 +2267,7 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 	if (shielded)
 		Orbit->ObjectFrame = CreateShieldMask ();
 	InitSphereRotation (1 - 2 * (PlanetInfo->AxialTilt & 1), shielded);
+	TLOG ("first frame");
 
 	if (shielded)
 	{	// This overwrites pSolarSysState->TopoFrame, so everything that
@@ -2171,5 +2277,6 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 
 	SetContext (OldContext);
 	DestroyContext (TopoContext);
+	TLOG ("done");
 }
 

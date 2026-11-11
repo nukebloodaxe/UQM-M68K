@@ -57,11 +57,30 @@ int ap_count;
 /* light: the sun's direction as plangen.c's GenerateSphereMask; tilt in
  * degrees as CreateSphereTiltMap; tw = texture width (MAP_WIDTH + SPAN),
  * maph = MAP_HEIGHT */
+#ifdef AP_HOST
+#define MULS(a, b) ((long) (short) (a) * (short) (b))
+#define MULU(a, b) ((unsigned long) (unsigned short) (a) * (unsigned short) (b))
+#define DIVS(a, b) ((int) ((long) (a) / (short) (b)))
+#define DIVU(a, b) ((unsigned) ((unsigned long) (a) / (unsigned short) (b)))
+#else
+#define MULS(a, b) ({ long r_ = (short) (a); \
+		__asm__ ("muls.w %1,%0" : "+d" (r_) : "d" ((short) (b))); r_; })
+#define MULU(a, b) ({ unsigned long r_ = (unsigned short) (a); \
+		__asm__ ("mulu.w %1,%0" : "+d" (r_) : "d" ((unsigned short) (b))); r_; })
+#define DIVS(a, b) ({ long r_ = (a); \
+		__asm__ ("divs.w %1,%0" : "+d" (r_) : "d" ((short) (b))); \
+		(int) (short) r_; })
+#define DIVU(a, b) ({ unsigned long r_ = (a); \
+		__asm__ ("divu.w %1,%0" : "+d" (r_) : "d" ((unsigned short) (b))); \
+		(unsigned) (unsigned short) r_; })
+#endif
+
 void
 ap_setup (int locx, int locy, int tilt, int tw, int maph)
 {
 	long lx, ly, lz, ct, st;
 	int x, y, k = 0;
+	unsigned short sq[AP_R + 1];	/* sqrt (R^2 - x^2) in 8.8 */
 	{	/* once per planet: a few doubles */
 		double lrad = sqrt ((double) locx * locx + (double) locy * locy);
 		double vx = -(double) locx, vy = -(double) locy, vz = 1.2 * lrad;
@@ -75,12 +94,17 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 		ct = (long) floor (cos (a) * 16384 + 0.5);
 		st = (long) floor (sin (a) * 16384 + 0.5);
 	}
+	for (x = 0; x <= AP_R; x++)
+		sq[x] = (unsigned short) ap_isqrt ((unsigned long) (AP_R * AP_R
+				- x * x) << 16);
 	for (y = -AP_R; y <= AP_R; y++)
 	{
 		int row = y + AP_R, first = -1, n = 0;
+		unsigned short sqy = sq[y < 0 ? -y : y];
+		long y8ly = MULS (y, ly) << 8;
 		for (x = -AP_R; x <= AP_R; x++)
 		{
-			long rad_2 = (long) x * x + (long) y * y;
+			long rad_2 = (long) MULS (x, x) + MULS (y, y);
 			long diff, dx, dy, nx, ny;
 			unsigned long rad8 = 0;
 			if (rad_2 >= (AP_R + 1) * (AP_R + 1))
@@ -88,16 +112,13 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 			if (rad_2 > AP_R * AP_R)
 				rad8 = ap_isqrt ((unsigned long) rad_2 << 16);
 			{	/* diffuse light (2.14) */
-				long x8 = (long) x << 8, y8 = (long) y << 8, z8, len8, dot;
-				z8 = (long) (ap_isqrt ((unsigned long) (AP_R * AP_R
-						- x * x) << 16) * ap_isqrt ((unsigned long) (AP_R
-						* AP_R - y * y) << 16)) / (AP_R << 8);
-				len8 = ap_isqrt ((unsigned long) (x8 * x8 + y8 * y8
-						+ z8 * z8));
-				dot = x8 * lx + y8 * ly + z8 * lz;	/* x.22 */
-				diff = len8 ? dot / len8 : 0;
-				if (diff < 0)
-					diff = 0;
+				long z8, len8, dot;
+				/* z = sqrt (R^2 - x^2) sqrt (R^2 - y^2) / R */
+				z8 = (long) DIVU (MULU (sq[x < 0 ? -x : x], sqy), AP_R << 8);
+				len8 = ap_isqrt (((unsigned long) rad_2 << 16)
+						+ MULU (z8, z8));
+				dot = (MULS (x, lx) << 8) + y8ly + MULS (z8, lz); /* x.22 */
+				diff = len8 ? (dot <= 0 ? 0 : DIVS (dot, len8)) : 0;
 				if (diff < 1638)	/* ambient 0.1 */
 					diff = 1638;
 				if (rad8)
@@ -105,16 +126,16 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 					long f = 256 - ((long) rad8 - (AP_R << 8));
 					if (f < 0)
 						f = 0;
-					diff = diff * f >> 8;
+					diff = MULU (diff, f) >> 8;
 				}
 			}
 			if (diff <= 0)
 				continue;	/* transparent */
 			/* the texel: tilt, then the sphere -> map projection */
-			dx = (long) x * ct - (long) y * st;	/* 2.14 px */
-			dy = (long) x * st + (long) y * ct;
+			dx = MULS (x, ct) - MULS (y, st);	/* 2.14 px */
+			dy = MULS (x, st) + MULS (y, ct);
 			if (rad_2 >= AP_R * AP_R)
-			{	/* (antialiasing goes beyond the radius) */
+			{	/* (antialiasing goes beyond the radius; few pixels) */
 				unsigned long r8 = rad8 ? rad8 : (unsigned long) AP_R << 8;
 				dx = dx / (long) r8 * ((AP_R << 8) - 26)
 						+ dx % (long) r8 * ((AP_R << 8) - 26) / (long) r8;
@@ -129,15 +150,23 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 			if (dy > AP_R * 16) dy = AP_R * 16;
 			nx = ap_acos[dx + AP_R * 16];	/* 1/64 texel */
 			ny = ap_acos[dy + AP_R * 16];
-			/* ya = acos (-dy / R) near 0 or pi: the centre line */
-			if (dy * 100000L <= -99875L * AP_R * 16
-					|| dy * 100000L >= 99914L * AP_R * 16)
+			/* ya = acos (-dy / R) within 0.05 of 0 or pi: the centre line
+			 * (dy <= -0.99875 R or >= 0.99914 R: for whole 1/16 px, |dy|
+			 * = 16 R) */
+			if (dy <= -AP_R * 16 || dy >= AP_R * 16)
 				nx = AP_SPAN * 32;
 			else
-			{	/* / sin (ya) */
-				long s = (long) ap_isqrt ((unsigned long) ((long) AP_R * 16
-						* AP_R * 16 - dy * dy));
-				nx = AP_SPAN * 32 + (nx - AP_SPAN * 32) * (AP_R * 16) / s;
+			{	/* / sin (ya); beyond the map's edges it is clamped */
+				long s = (long) ap_isqrt ((unsigned long) (MULS (AP_R * 16,
+						AP_R * 16) - MULS (dy, dy)));
+				long q = MULS (nx - AP_SPAN * 32, AP_R * 16);
+				long lim = MULS (s, AP_SPAN * 32 + 1);
+				if (q >= lim)
+					nx = AP_SPAN * 64 + 1;
+				else if (q <= -lim)
+					nx = -1;
+				else
+					nx = AP_SPAN * 32 + DIVS (q, s);
 			}
 			nx = (nx + 32) >> 6;
 			ny = (ny + 32) >> 6;
@@ -156,7 +185,7 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 					ap_th[k] = 0;
 				}
 			}
-			ap_off[k] = (unsigned short) (ny * tw + nx);
+			ap_off[k] = (unsigned short) (MULU (ny, tw) + nx);
 			ap_lq[k] = (unsigned char) ((diff * 16 + 8192) >> 14);
 			ap_th[k] = ap_bayer[row & 3][(x + AP_R) & 3];
 			k++;
@@ -173,7 +202,7 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 unsigned short
 ap_texel (int i, int lvf)
 {
-	return (unsigned short) (i * AP_Q + AP_QBIAS + (lvf >> 3));
+	return (unsigned short) (MULU (i, AP_Q) + AP_QBIAS + (lvf >> 3));
 }
 
 /* shade[] for palette pal[0..n-1] (entries not in used[] when used is
@@ -254,6 +283,601 @@ ap_render (unsigned char *out, const unsigned short *tex, int offset,
 		{
 			unsigned e = shade[t[*off++] + *lq++];
 			*o++ = (*th++ < (e >> 8)) ? (e >> 4) & 15 : e & 15;
+		}
+	}
+}
+
+/* ------------------------------------------------------------ light map
+ * plangen.c's GenerateLightMap, the same results (tools/hostcheck/
+ * aplancheck.c compares them), without its ~60 libgcc multiplies and
+ * divides a map point: weights from tables, the products and quotients
+ * in muls.w / divs.w (every one fits: |elevation| <= 128, weights <= 255,
+ * quotients are elevations). The map is changed in place in the same
+ * order as the original (blocks read rows already done). */
+#define LM_DIST 8		/* LMAP_MAX_DIST for MAP_HEIGHT 75 */
+#define LM_THRES 5		/* LMAP_WEIGHT_THRES */
+#define LM_BLOCKS (2 * LM_DIST + 1)
+
+/* GenerateLightMap's weights are 255 for a distance below 5, else
+ * 255 * (9 - d) / 5: all 51 * k (k = 5, 4, 3, 2, 1). A weighted sum
+ * divided by the sum of its weights is then the same with k: no
+ * multiplies, and the full sums (16 rows: 64; 17 blocks: 65) are known. */
+static const unsigned char lm_k[LM_DIST + 1] = {5, 5, 5, 5, 5, 4, 3, 2, 1};
+
+typedef struct { short min, max, avg; } lm_block;
+void lm_col16 (const signed char *e, long w, short *out);	/* aplan.s */
+
+static void
+lm_block_avg (lm_block *b, const signed char *topo, int x, int y, int w,
+		int h)
+{
+	int y0 = y - LM_DIST, y1 = y + LM_DIST, mn = 127, mx = -127, v;
+	const signed char *e;
+	long S;
+	x = x < 0 ? x + w : x >= w ? x - w : x;
+	if (y0 >= 0 && y1 <= h)
+	{	/* rows y-8 .. y+7: k 1 2 3 4 5x9 4 3 2, sum 64 */
+#ifndef AP_HOST
+		lm_col16 (topo + MULS (y0, w) + x, w, &b->min);
+		return;
+#else
+		int m, s1, s2, s3, s4;
+#define LMV(acc) v = *e; e += w; if (v > mx) mx = v; if (v < mn) mn = v; acc;
+		e = topo + MULS (y0, w) + x;
+		LMV (s1 = v)
+		LMV (s2 = v)
+		LMV (s3 = v)
+		LMV (s4 = v)
+		LMV (m = v)
+		LMV (m += v) LMV (m += v) LMV (m += v) LMV (m += v)
+		LMV (m += v) LMV (m += v) LMV (m += v) LMV (m += v)
+		LMV (s4 += v)
+		LMV (s3 += v)
+		LMV (s2 += v)
+#undef LMV
+		/* 5m + 4 s4 + 3 s3 + 2 s2 + s1 */
+		S = (long) ((m << 2) + m + (s4 << 2) + (s3 << 1) + s3 + (s2 << 1)
+				+ s1);
+		S /= 64;
+		b->avg = (short) (S / 16);
+#endif
+	}
+	else
+	{
+		int i, K = 0;
+		if (y0 < 0)
+			y0 = 0;
+		if (y1 > h)
+			y1 = h;
+		S = 0;
+		e = topo + MULS (y0, w) + x;
+		for (i = y0; i < y1; ++i, e += w)
+		{
+			int d = i - y, k = lm_k[d < 0 ? -d : d];
+			v = *e;
+			if (v > mx)
+				mx = v;
+			if (v < mn)
+				mn = v;
+			S += MULS (v, k);
+			K += k;
+		}
+		b->avg = DIVS (DIVS (S, K), y1 - y0);
+	}
+	b->min = mn;
+	b->max = mx;
+}
+
+#define LM_MAXW 256		/* map width supported (242) */
+
+void
+ap_light_map (signed char *topo, int w, int h)
+{
+	/* blocks of a row by column, -8 .. w+7 */
+	static lm_block B[LM_MAXW + 2 * LM_DIST];
+	static short S5[LM_MAXW + 2 * LM_DIST];	/* box-5 sums of avg */
+	static short dqmax[LM_MAXW + 2 * LM_DIST], dqmin[LM_MAXW + 2 * LM_DIST];
+	signed char *elev;
+	int x, y, mn = 127, mx = -128, med, spread, sfact;
+	long k, n = (long) w * h;
+
+	if (w > LM_MAXW)
+		return;
+	for (k = 0; k < n; k++)
+	{
+		int v = topo[k];
+		if (v > mx)
+			mx = v;
+		if (v < mn)
+			mn = v;
+	}
+	med = (mn + mx) / 2;
+	spread = mx - med;
+	if (spread == 0)
+	{
+		if (mx != 0)
+			memset (topo, 0, n);
+		return;
+	}
+	sfact = spread < 10 ? 30 : spread < 30 ? 60 : 100;
+	for (k = 0; k < n; k++)
+		topo[k] = (signed char) DIVS (MULS (topo[k] - med, sfact), spread);
+
+	/* The original keeps a ring of 17 blocks: those of columns -8..7 at
+	 * the row's start, then column x+8's block when it gets to x. Up to
+	 * column w-1 that block reads nothing changed yet in this row, so
+	 * they are made up front; columns w..w+7 (0..7 again, already
+	 * changed) when x reaches them, as the original. With k = box5 *
+	 * box13, the 17-block weighted sum T slides: T(x+1) = T(x)
+	 * + S5(x+7) - S5(x-6), S5(j) = avg[j-2..j+2]. */
+#define BL(i) B[(i) + LM_DIST]
+#define S5A(i) S5[(i) + LM_DIST]
+	for (y = 0, elev = topo; y < h; ++y)
+	{
+		int i, T = 0, qh0 = 0, qh1 = 0, ql0 = 0, ql1 = 0, next;
+		for (i = -LM_DIST; i < w; ++i)
+			lm_block_avg (&BL (i), topo, i, y, w, h);
+		for (i = -LM_DIST + 2; i <= w - 3; ++i)
+			S5A (i) = BL (i - 2).avg + BL (i - 1).avg + BL (i).avg
+					+ BL (i + 1).avg + BL (i + 2).avg;
+		for (i = -6; i <= 6; i++)
+			T += S5A (i);
+		/* windows' max/min: indices into B, monotonic deques */
+		for (next = -LM_DIST; next < LM_DIST; next++)
+		{
+			while (qh1 > qh0 && BL (dqmax[qh1 - 1]).max <= BL (next).max)
+				qh1--;
+			dqmax[qh1++] = next;
+			while (ql1 > ql0 && BL (dqmin[ql1 - 1]).min >= BL (next).min)
+				ql1--;
+			dqmin[ql1++] = next;
+		}
+		for (x = 0; x < w; ++x, ++elev)
+		{
+			int j = x + LM_DIST;
+			if (j >= w)
+			{	/* (a wrapped column, after the row's first x changed) */
+				lm_block_avg (&BL (j), topo, j, y, w, h);
+				/* sums through j: S5 of j-2 .. needed below */
+			}
+			if (x > 0)
+			{	/* T(x) = T(x-1) + S5(x+6) - S5(x-7) */
+				int jj = x + 6;
+				if (jj + 2 >= w)	/* (a late block in it) */
+					S5A (jj) = BL (jj - 2).avg + BL (jj - 1).avg
+							+ BL (jj).avg + BL (jj + 1).avg + BL (jj + 2).avg;
+				T += S5A (jj) - S5A (x - 7);
+			}
+			while (qh1 > qh0 && BL (dqmax[qh1 - 1]).max <= BL (j).max)
+				qh1--;
+			dqmax[qh1++] = j;
+			while (ql1 > ql0 && BL (dqmin[ql1 - 1]).min >= BL (j).min)
+				ql1--;
+			dqmin[ql1++] = j;
+			while (dqmax[qh0] < x - LM_DIST)
+				qh0++;
+			while (dqmin[ql0] < x - LM_DIST)
+				ql0++;
+			mx = BL (dqmax[qh0]).max;
+			mn = BL (dqmin[ql0]).min;
+			med = (mn + mx) / 2;
+			med = (med + DIVS (T, 65)) / 2;
+			*elev = (signed char) (*elev - med);
+		}
+	}
+#undef BL
+#undef S5A
+}
+
+/* ------------------------------------------------------------ faults
+ * gentopo.c's DeltaTopography, the same results (tools/hostcheck/
+ * dtcheck.c). Each fault adds d to one part of every row and -d to the
+ * rest, a point left alone when the sum would leave -128..127 - the only
+ * thing that makes the order matter. Here a row's changes go into a
+ * difference array; hi/lo bound the row's values (exact after a row is
+ * brought up to date, + |d| per fault after that), and while the bound
+ * stays inside the byte range nothing can be left alone, so the pending
+ * sums are exact. When it does not, the row is brought up to date and,
+ * if still needed, that fault is done point by point as the original.
+ * ~84 cycles a point and fault before (Luna: 44 s), now about one
+ * update per row and fault. The line walking is the original's. */
+typedef struct { short x_top, x_bot, x_incr, delta_x, error_term; } ap_dda;
+
+static void
+dt_flush (signed char *row, short *diff, int width, short *hi, short *lo)
+{
+	int x, run = 0, mx = -128, mn = 127;
+	for (x = 0; x < width; x++)
+	{
+		int v;
+		run += diff[x];
+		diff[x] = 0;
+		v = row[x] + run;
+		row[x] = (signed char) v;
+		if (v > mx)
+			mx = v;
+		if (v < mn)
+			mn = v;
+	}
+	diff[width] = 0;
+	*hi = mx;
+	*lo = mn;
+}
+
+/* one segment of a row: lazily (diff) or point by point */
+static void
+dt_seg (signed char *row, short *diff, int col, int n, int d, int direct)
+{
+	if (n <= 0)
+		return;
+	if (!direct)
+	{
+		diff[col] += d;
+		diff[col + n] -= d;
+		return;
+	}
+	row += col;
+	while (n--)
+	{
+		int v = *row + d;
+		if (v >= -128 && v <= 127)
+			*row = (signed char) v;
+		++row;
+	}
+}
+
+int
+ap_delta_topo (unsigned num_iterations, signed char *DepthArray, int width,
+		int height, short depth_delta, unsigned long (*rnd) (void))
+{
+	short delta_y;
+	ap_dda L0, L1;
+	short *diff, *hi, *lo;
+	int y;
+
+	diff = calloc ((size_t) (width + 1) * height + 2 * height, sizeof *diff);
+	if (!diff)
+		return 0;	/* (the caller falls back to the original) */
+	hi = diff + (long) (width + 1) * height;
+	lo = hi + height;
+	for (y = 0; y < height; y++)
+	{	/* exact bounds to start with */
+		signed char *r = DepthArray + (long) y * width;
+		int x, mx = -128, mn = 127;
+		for (x = 0; x < width; x++)
+		{
+			if (r[x] > mx) mx = r[x];
+			if (r[x] < mn) mn = r[x];
+		}
+		hi[y] = mx;
+		lo[y] = mn;
+	}
+
+	delta_y = (height - 1) << 1;
+	do
+	{
+		unsigned short h, w1, w2;
+		unsigned long rand_val;
+		int col, ad;
+		signed char *rowbase;
+		short *rdiff;
+
+		if ((rnd () & 1) == 0)
+			depth_delta = -depth_delta;
+		ad = depth_delta < 0 ? -depth_delta : depth_delta;
+
+		rand_val = rnd ();
+		w1 = (unsigned short) rand_val;
+		w2 = (unsigned short) (rand_val >> 16);
+
+		L0.x_top = (w1 & 0xff) % width;
+		L0.x_bot = (w1 >> 8) % width;
+		L0.delta_x = (L0.x_bot - L0.x_top) << 1;
+		if (L0.delta_x >= 0)
+			L0.x_incr = 1;
+		else
+		{
+			L0.x_incr = -1;
+			L0.delta_x = -L0.delta_x;
+		}
+		if (L0.delta_x > delta_y)
+			L0.error_term = -(L0.delta_x >> 1);
+		else
+			L0.error_term = -(delta_y >> 1);
+
+		L1.x_top = ((w2 & 0xff) % (width - 1)) + L0.x_top + 1;
+		L1.x_bot = ((w2 >> 8) % (width - 1)) + L0.x_bot + 1;
+		L1.delta_x = (L1.x_bot - L1.x_top) << 1;
+		if (L1.delta_x >= 0)
+			L1.x_incr = 1;
+		else
+		{
+			L1.x_incr = -1;
+			L1.delta_x = -L1.delta_x;
+		}
+		if (L1.delta_x > delta_y)
+			L1.error_term = -(L1.delta_x >> 1);
+		else
+			L1.error_term = -(delta_y >> 1);
+
+		/* lpDst = rowbase + col */
+		rowbase = DepthArray;
+		rdiff = diff;
+		col = L0.x_top;
+		y = 0;
+		h = height;
+		do
+		{
+			unsigned short w;
+			int direct = 0;
+
+			if (hi[y] + ad > 127 || lo[y] - ad < -128)
+			{	/* a point might be left alone: be exact */
+				dt_flush (rowbase, rdiff, width, &hi[y], &lo[y]);
+				if (hi[y] + ad > 127 || lo[y] - ad < -128)
+					direct = 1;
+			}
+			hi[y] += ad;
+			lo[y] -= ad;
+			if (hi[y] > 127)
+				hi[y] = 127;
+			if (lo[y] < -128)
+				lo[y] = -128;
+
+			w1 = L1.x_top - L0.x_top;
+			w2 = width - w1;
+
+			if ((int) (L0.x_top + w1) > (int) width)
+				w = width - L0.x_top;
+			else
+			{
+				w = w1;
+				L0.x_top += w1;
+			}
+			w1 -= w;
+			dt_seg (rowbase, rdiff, col, w, depth_delta, direct);
+			col += w;
+			if (w1 == 0)
+			{
+				if (L0.x_top == width)
+				{
+					L0.x_top = 0;
+					col -= width;
+				}
+			}
+			else
+			{
+				L0.x_top = w1;
+				col -= width;
+				dt_seg (rowbase, rdiff, col, w1, depth_delta, direct);
+				col += w1;
+			}
+
+			if ((int) (L0.x_top + w2) > (int) width)
+				w = width - L0.x_top;
+			else
+			{
+				w = w2;
+				L0.x_top += w2;
+			}
+			w2 -= w;
+			dt_seg (rowbase, rdiff, col, w, -depth_delta, direct);
+			col += w;
+			if (w2 == 0)
+			{
+				if (L0.x_top == width)
+				{
+					L0.x_top = 0;
+					col -= width;
+				}
+			}
+			else
+			{
+				L0.x_top = w2;
+				col -= width;
+				dt_seg (rowbase, rdiff, col, w2, -depth_delta, direct);
+				col += w2;
+			}
+
+			/* lpDst += width: the next row, same column */
+			rowbase += width;
+			rdiff += width + 1;
+			y++;
+
+			if (delta_y >= L0.delta_x)
+			{
+				if ((L0.error_term += L0.delta_x) >= 0)
+				{
+					col += L0.x_incr;
+					L0.x_top += L0.x_incr;
+					L0.error_term -= delta_y;
+				}
+			}
+			else
+			{
+				do
+				{
+					col += L0.x_incr;
+					L0.x_top += L0.x_incr;
+				} while ((L0.error_term += delta_y) < 0);
+				L0.error_term -= L0.delta_x;
+			}
+
+			if (delta_y >= L1.delta_x)
+			{
+				if ((L1.error_term += L1.delta_x) >= 0)
+				{
+					L1.x_top += L1.x_incr;
+					L1.error_term -= delta_y;
+				}
+			}
+			else
+			{
+				do
+				{
+					L1.x_top += L1.x_incr;
+				} while ((L1.error_term += delta_y) < 0);
+				L1.error_term -= L1.delta_x;
+			}
+		} while (--h);
+	} while (--num_iterations);
+
+	for (y = 0; y < height; y++)
+		dt_flush (DepthArray + (long) y * width, diff + (long) y * (width + 1),
+				width, &hi[y], &lo[y]);
+	free (diff);
+	return 1;
+}
+
+/* ------------------------------------------------------------ planar
+ * The sphere frame as a planar image written directly (aplan.s): the rows'
+ * pixels are expanded to whole 8-pixel bytes; per pixel a word offset of
+ * its texel and a word (light level * 4 + 2x2 dither phase); the shade
+ * table is 4 interleaved bytes per (colour, level) - the pen (x 4) for
+ * each dither phase - and a pen's 4 plane bits are or-ed into a long
+ * that a movep.l writes as the four plane bytes. The first and last byte
+ * of each row are and-ed with the (static) mask afterwards. */
+short *ap_pw;			/* per pixel: biased texel byte offset */
+short *ap_lw;			/* per pixel: level * 4 + phase */
+unsigned char ap_rows[AP_D * 4];	/* per row: first byte, bytes, masks */
+static const unsigned char ap_bayer2[2][2] = { {0, 2}, {3, 1} };
+/* ap_spread8[p][pen]: ap_spread[pen] << (7 - p), pixel p of a byte */
+unsigned long ap_spread8[8][16];
+
+/* after ap_setup: the expanded arrays and the planar mask (wpl words a
+ * row); returns 0 when out of memory */
+int
+ap_setup_planar (unsigned short *mask, int wpl)
+{
+	int row, k = 0, n = 0;
+	for (row = 0; row < 8; row++)
+		for (k = 0; k < 16; k++)
+			ap_spread8[row][k] = ap_spread[k] << (7 - row);
+	k = 0;
+	for (row = 0; row < AP_D; row++)
+		if (ap_nx[row])
+			n += ((ap_x0[row] + ap_nx[row] + 7) >> 3) - (ap_x0[row] >> 3);
+	free (ap_pw);
+	ap_pw = malloc ((size_t) n * 8 * 2 * sizeof (short) + 4);
+	if (!ap_pw)
+		return 0;
+	ap_lw = ap_pw + n * 8;
+	n = 0;
+	memset (mask, 0, (size_t) AP_D * wpl * 2);
+	for (row = 0; row < AP_D; row++)
+	{
+		int x0 = ap_x0[row], nx = ap_nx[row], x, b0, b1;
+		unsigned char *ri = ap_rows + row * 4;
+		if (!nx)
+		{
+			ri[0] = ri[1] = 0;
+			continue;
+		}
+		b0 = x0 >> 3;
+		b1 = (x0 + nx - 1) >> 3;
+		ri[0] = (unsigned char) b0;
+		ri[1] = (unsigned char) (b1 - b0 + 1);
+		ri[2] = (unsigned char) (0xff >> (x0 & 7));
+		ri[3] = (unsigned char) (0xff << (7 - ((x0 + nx - 1) & 7)));
+		if (b0 == b1)
+		{
+			ri[2] &= ri[3];
+			ri[3] = 0xff;
+		}
+		for (x = b0 * 8; x < (b1 + 1) * 8; x++)
+		{
+			int in = x >= x0 && x < x0 + nx, j = in ? k + x - x0 : k;
+			ap_pw[n] = (short) (ap_off[j] * 2 - 32768);
+			ap_lw[n] = (short) (in ? ap_lq[j] * 4
+					+ ap_bayer2[row & 1][x & 1] : 0);
+			if (in)
+				mask[row * wpl + (x >> 4)] |= 0x8000 >> (x & 15);
+			n++;
+		}
+		k += nx;
+	}
+	return 1;
+}
+
+/* the texel word for the planar renderer */
+unsigned short
+ap_texel4 (int i, int lvf)
+{
+	return (unsigned short) ((MULU (i, AP_Q) + AP_QBIAS + (lvf >> 3)) * 4
+			- 32768);
+}
+
+/* shade4[(i * AP_Q + q) * 4 + phase] = pen * 4, from ap_shade's table */
+void
+ap_shade4 (unsigned char *shade4, const unsigned short *shade, int n,
+		const unsigned char *used)
+{
+	int i, q, t;
+	for (i = 0; i < n; i++)
+	{
+		const unsigned short *e = shade + MULU (i, AP_Q);
+		unsigned char *o = shade4 + MULU (i, AP_Q) * 4;
+		if (used && !used[i])
+			continue;
+		for (q = 0; q < AP_Q; q++, o += 4)
+		{
+			unsigned v = e[q];
+			int r4 = ((v >> 8) * 4 + 8) >> 4;	/* mix in quarters */
+			for (t = 0; t < 4; t++)
+				o[t] = (unsigned char) (((t < r4) ? (v >> 4) & 15 : v & 15)
+						<< 2);
+		}
+	}
+}
+
+const unsigned long ap_spread[16] = {	/* a pen's plane bits, bit 0 of
+					 * each byte */
+	0x00000000UL, 0x01000000UL, 0x00010000UL, 0x01010000UL,
+	0x00000100UL, 0x01000100UL, 0x00010100UL, 0x01010100UL,
+	0x00000001UL, 0x01000001UL, 0x00010001UL, 0x01010001UL,
+	0x00000101UL, 0x01000101UL, 0x00010101UL, 0x01010101UL };
+
+/* the same as aplan.s's ap_rend, in C (the reference; NOAPREND.TST) */
+void
+ap_rend_c (unsigned char *planes, int wpl, const unsigned short *tex,
+		int offset, const unsigned char *shade4)
+{
+	const short *pw = ap_pw, *lw = ap_lw;
+	const unsigned char *tb = (const unsigned char *) tex + 32768L
+			+ offset * 2;
+	const unsigned char *sb = shade4 + 32768L;
+	int row;
+	for (row = 0; row < AP_D; row++)
+	{
+		const unsigned char *ri = ap_rows + row * 4;
+		unsigned char *d = planes + row * wpl * 8, *first = NULL, *last = NULL;
+		int b, nb = ri[1];
+		for (b = ri[0]; nb > 0; b++, nb--)
+		{
+			unsigned long acc = 0;
+			int p;
+			unsigned char *o = d + (b >> 1) * 8 + (b & 1);
+			for (p = 0; p < 8; p++)
+			{
+				short t = *(const short *) (tb + *pw++);
+				acc = (acc << 1) | ap_spread[sb[(short) (t + *lw++)] >> 2];
+			}
+			o[0] = (unsigned char) (acc >> 24);
+			o[2] = (unsigned char) (acc >> 16);
+			o[4] = (unsigned char) (acc >> 8);
+			o[6] = (unsigned char) acc;
+			if (!first)
+				first = o;
+			last = o;
+		}
+		if (first)
+		{
+			int i;
+			for (i = 0; i < 8; i += 2)
+			{
+				first[i] &= ri[2];
+				last[i] &= ri[3];
+			}
 		}
 	}
 }
