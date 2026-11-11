@@ -262,6 +262,7 @@ FreeBattleSong (void)
 int atari_bench;
 int atari_bench_cpu2;	/* CPU2.TST: see melee.c, asnd_null.c */
 extern int atari_flag_present (const char *name);
+long atari_bframe;	/* the benchmark's battle frame (logs) */
 int atari_fpslog;
 int atari_realtime;	/* setup menu "Battle Speed" (config.atari_realtime) */
 int atari_norender;	/* read by RedrawQueue */
@@ -309,6 +310,7 @@ DoBattle (BATTLE_STATE *bs)
 		if (atari_bench)
 		{
 			bframe++;
+			atari_bframe = bframe;
 			{	/* battle start: frames 1-100 and the longest of them */
 				static TimeCount bl;
 				static long bmax, bmaxat;

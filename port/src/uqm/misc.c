@@ -25,6 +25,7 @@
 #include "sounds.h"
 #include "weapon.h"
 #include "libs/mathlib.h"
+#include "libs/log.h"
 
 
 void
@@ -314,6 +315,18 @@ AbandonShip (ELEMENT *ShipPtr, ELEMENT *TargetPtr,
 	GetElementStarShip (ShipPtr, &StarShipPtr);
 	if (StarShipPtr->RaceDescPtr->ship_info.ship_flags & CREW_IMMUNE)
 		return;
+#ifdef __ATARI__
+	{	/* CREWLOG.TST: log Siren songs / marines' crew losses */
+		extern int atari_flag_present (const char *name);
+		static int on = -1;
+		if (on < 0)
+			on = atari_flag_present ("CREWLOG.TST");
+		extern long atari_bframe;
+		if (on)
+			log_add (log_Info, "crew: %d abandon ship (frame %ld)", crew_loss,
+					atari_bframe);
+	}
+#endif
 
 	ShipIntersect = ShipPtr->IntersectControl;
 	GetFrameRect (ShipIntersect.IntersectStamp.frame, &r);

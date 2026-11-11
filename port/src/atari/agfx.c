@@ -1799,6 +1799,86 @@ mode_skips (DrawMode mode)
 	return 0;
 }
 
+/* nearest pen of what the screen shows: a picture's own 16 colours when
+ * one is up (pens = its indices), else the default palette's LUT */
+static int
+disp_nearest (int r, int g, int b)
+{
+	int i, best = 0;
+	long bd = 0x7fffffffL;
+	if (!spal_on)
+		return lut[((r & 0xf0) << 4) | (g & 0xf0) | (b >> 4)];
+	for (i = 0; i < 16; i++)
+	{
+		short dr = r - spal_col[i].r, dg = g - spal_col[i].g,
+				db = b - spal_col[i].b;
+		long d = MUL16 (dr, dr) * 3 + MUL16 (dg, dg) * 4 + MUL16 (db, db) * 2;
+		if (d < bd)
+		{
+			bd = d;
+			best = i;
+		}
+	}
+	return best;
+}
+
+/* DRAW_ADDITIVE (UQM's flash overlays: the main menu's highlighted item is
+ * white text on black added at -3/16 .. +3/16): target + source * factor /
+ * 255 per pixel, factor < 0 subtracts; black source pixels change nothing
+ * (stage 9 drew the overlay as an opaque picture: a black box around the
+ * text). Per pixel in C: small images, and the flash caches its frames. */
+static void
+draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
+{
+	int i, j, x0, y0, x1, y1, lift = 0;
+	/* a highlight (the melee ship pick, the game's menus: the original at
+	 * 1.0 <-> 1.5 times its brightness) hardly moves a pen of 16 - the
+	 * cursor was invisible: above 1.0 the cell is also lifted towards
+	 * white (+76 at 1.5), black included (blue panel -> light blue) */
+	if (factor > 255)
+		lift = MUL16 (factor - 255, 5) >> 3;
+	/* a small step (the main menu's +-3/16) often lands on the same pen
+	 * of 16: doubled, the selected item visibly pulses grey -> white ->
+	 * grey -> dark grey (the PC's is a gentle glow) */
+	if (factor > -128 && factor < 128)
+		factor *= 2;
+	get_clip (t, &x0, &y0, &x1, &y1);
+	for (j = 0; j < src->h; j++)
+	{
+		int ty = y + j;
+		if (ty < y0 || ty >= y1)
+			continue;
+		for (i = 0; i < src->w; i++)
+		{
+			int tx = x + i, r, g, b;
+			Color s, d;
+			if (tx < x0 || tx >= x1 || !opaque_any (src, i, j))
+				continue;
+			s = get_any (src, i, j);
+			if (!(s.r | s.g | s.b) && !lift)
+				continue;
+			if (t->kind == CV_PLANAR)
+				d = (spal_on ? spal_col : atari_pal)[pget (t, tx, ty)];
+			else
+				d = get_any (t, tx, ty);
+			r = d.r + (MUL16 (s.r, factor) >> 8) + lift;
+			g = d.g + (MUL16 (s.g, factor) >> 8) + lift;
+			b = d.b + (MUL16 (s.b, factor) >> 8) + lift;
+			r = r < 0 ? 0 : r > 255 ? 255 : r;
+			g = g < 0 ? 0 : g > 255 ? 255 : g;
+			b = b < 0 ? 0 : b > 255 ? 255 : b;
+			if (t->kind == CV_PLANAR)
+				pset (t, tx, ty, disp_nearest (r, g, b));
+			else
+			{
+				d.r = r; d.g = g; d.b = b;
+				put_any (t, tx, ty, d);
+			}
+		}
+	}
+	invalidate (t);
+}
+
 void
 TFB_DrawCanvas_Image (TFB_Image *img, int x, int y, int scale,
 		int scaleMode, TFB_ColorMap *cmap, DrawMode mode, TFB_Canvas target)
@@ -1812,6 +1892,14 @@ TFB_DrawCanvas_Image (TFB_Image *img, int x, int y, int scale,
 			y - img->NormalHs.y - 2, y - img->NormalHs.y
 			+ ((Canvas *) img->NormalImg)->h + 2, goto out)
 	atari_stat_img++;
+	if (mode.kind == DRAW_ADDITIVE && mode.factor
+			&& (scale == 0 || scale == GSCALE_IDENTITY))
+	{	/* (the flash overlays and highlights; also subtracts) */
+		src = img->NormalImg;
+		draw_additive (src, x - img->NormalHs.x, y - img->NormalHs.y,
+				target, mode.factor);
+		goto out;
+	}
 	if (mode_skips (mode))
 		goto out;
 	if (scale != 0 && scale != GSCALE_IDENTITY)

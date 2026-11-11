@@ -2106,14 +2106,16 @@ Melee (void)
 		{ extern void atari_heap_log (const char *); atari_heap_log ("melee menu"); }
 		{	/* test hooks: busy battles for the benchmark (with CYB2.TST) */
 			extern int atari_test_flag (const char *name);
-			static const BYTE heavy[3][2] = {
+			static const BYTE heavy[4][2] = {
 				{ MELEE_URQUAN, MELEE_KOHR_AH },	/* fighters, blades */
 				{ MELEE_CHMMR, MELEE_ORZ },		/* satellites, marines */
 				{ MELEE_CHENJESU, MELEE_MYCON },	/* DOGIs, plasmoids */
+				{ MELEE_SYREEN, MELEE_EARTHLING },	/* crew, specials */
 			};
 			int h = atari_test_flag ("HEAVY1.TST") ? 0
 					: atari_test_flag ("HEAVY2.TST") ? 1
-					: atari_test_flag ("HEAVY3.TST") ? 2 : -1;
+					: atari_test_flag ("HEAVY3.TST") ? 2
+					: atari_test_flag ("HEAVY4.TST") ? 3 : -1;
 			if (h >= 0)
 			{
 				int side, i;

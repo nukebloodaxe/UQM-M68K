@@ -164,6 +164,21 @@ ship_preprocess (ELEMENT *ElementPtr)
 	{
 		cur_status_flags |= StarShipPtr->ship_input_state
 				& (LEFT | RIGHT | THRUST | WEAPON | SPECIAL);
+#ifdef __ATARI__
+		{	/* CREWLOG.TST: a human's special presses, logged */
+			extern int atari_flag_present (const char *name);
+			extern long atari_bframe;
+			static int on = -1;
+			if (on < 0)
+				on = atari_flag_present ("CREWLOG.TST");
+			if (on && (StarShipPtr->ship_input_state & SPECIAL)
+					&& !(StarShipPtr->cur_status_flags & SPECIAL)
+					&& (PlayerControl[ElementPtr->playerNr] & HUMAN_CONTROL))
+				log_add (log_Info, "special: player %d pressed (frame %ld, "
+						"energy %d)", ElementPtr->playerNr, atari_bframe,
+						StarShipPtr->RaceDescPtr->ship_info.energy_level);
+		}
+#endif
 	}
 	else
 	{	// Preprocessing for the first time
