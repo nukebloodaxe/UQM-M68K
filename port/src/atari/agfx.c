@@ -1157,6 +1157,90 @@ blt_masked (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy,
 	}
 }
 
+/* a solid pen through a sprite's mask (STAMPFILL: warp-in trails, shield
+ * and cloak flashes): the mask passes of blt_masked with a per-plane OP,
+ * s | d where the pen has the plane's bit, ~s & d where it has not */
+static void
+blt_fillmask (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy,
+		int w, int h, int col)
+{
+	int dg0 = dx >> 4, dg1 = (dx + w - 1) >> 4, nd = dg1 - dg0 + 1;
+	int sg0 = sx >> 4, sg1 = (sx + w - 1) >> 4, ns = sg1 - sg0 + 1;
+	unsigned short lm = 0xffff >> (dx & 15);
+	unsigned short rm = 0xffff << (15 - ((dx + w - 1) & 15));
+	if (nd == 1)
+	{	/* (the X count 1 + FXSR quirk: see blt_masked) */
+		lm &= rm;
+		if ((sx & 15) > (dx & 15))
+		{
+			nd = 2;
+			rm = 0;
+		}
+	}
+	int fxsr = (sx & 15) > (dx & 15);
+	int nfsr = nd + fxsr > ns;
+	int reads = nd + fxsr - nfsr;
+	int skew = ((dx & 15) - (sx & 15)) & 15;
+	unsigned short *d = dst->pl + (MUL16 (dy, dst->wpl) + dg0) * 4;
+	unsigned short *mp = src->mask + MUL16 (sy, src->wpl) + sg0;
+	int p;
+
+	atari_stat_blits++;
+	BW (0x28) = lm;
+	BW (0x2a) = 0xffff;
+	BW (0x2c) = rm;
+	BW (0x2e) = 8;
+	BW (0x30) = dst->wpl * 8 - (nd - 1) * 8;
+	BW (0x36) = nd;
+	BB (0x3a) = 2;		/* HOP: source */
+	BB (0x3d) = skew | (fxsr ? 0x80 : 0) | (nfsr ? 0x40 : 0);
+	BW (0x20) = 2;
+	BW (0x22) = src->wpl * 2 - (reads - 1) * 2;
+	for (p = 0; p < 4; p++)
+	{
+		BB (0x3b) = (col >> p) & 1 ? 7 : 4;
+		BL (0x24) = (unsigned long) mp;
+		BL (0x32) = (unsigned long) (d + p);
+		BW (0x38) = h;
+		blt_go ();
+	}
+}
+
+/* the same on the CPU */
+static void
+fill_mask_cpu (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy,
+		int w, int h, int col)
+{
+	int dg0 = dx >> 4, dg1 = (dx + w - 1) >> 4, y, g;
+	unsigned short lm = 0xffff >> (dx & 15);
+	unsigned short rm = 0xffff << (15 - ((dx + w - 1) & 15));
+	long sbit0 = ((long) dg0 << 4) - dx + sx;	/* source bit of dg0's pixel 0 */
+	int sg0 = (int) (sbit0 >> 4), sh = (int) (sbit0 & 15);
+	int ng = dg1 - dg0 + 1, swpl = src->wpl;
+	unsigned short c0 = (col & 1) ? 0xffff : 0, c1 = (col & 2) ? 0xffff : 0;
+	unsigned short c2 = (col & 4) ? 0xffff : 0, c3 = (col & 8) ? 0xffff : 0;
+	for (y = 0; y < h; y++)
+	{
+		unsigned short *d = dst->pl + (MUL16 (dy + y, dst->wpl) + dg0) * 4;
+		const unsigned short *mr = src->mask + MUL16 (sy + y, swpl);
+		for (g = 0; g < ng; g++, d += 4)
+		{
+			int sg = sg0 + g;
+			unsigned long a = (sg >= 0 && sg < swpl) ? mr[sg] : 0;
+			unsigned long b = (sg + 1 >= 0 && sg + 1 < swpl) ? mr[sg + 1] : 0;
+			unsigned short m = (unsigned short) (((a << 16) | b) >> (16 - sh));
+			if (g == 0) m &= lm;
+			if (g == ng - 1) m &= rm;
+			if (!m)
+				continue;
+			d[0] = (d[0] & ~m) | (c0 & m);
+			d[1] = (d[1] & ~m) | (c1 & m);
+			d[2] = (d[2] & ~m) | (c2 & m);
+			d[3] = (d[3] & ~m) | (c3 & m);
+		}
+	}
+}
+
 /* group-aligned rectangle to all-0 (pen 0) or all-1 (pen 15) planes:
  * one blit, the 4 planes as consecutive words */
 static void
@@ -1175,6 +1259,8 @@ blt_fill (unsigned short *d, int ng, int h, long dstride, int ones)
 	BW (0x38) = h;
 	blt_go ();
 }
+
+int atari_fillmask_blt = 1;	/* 0: StampFill on the CPU (self-test) */
 
 static void
 blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
@@ -1209,6 +1295,16 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 			*dm++ |= last;
 			d += 4;
 		}
+		return;
+	}
+	if (mode == 1 && src && src->mask && !src->mask_full && !dst->mask)
+	{	/* a sprite's shape in one pen (StampFill): was filled as its
+		 * whole bounding rectangle by the fast path below */
+		if (atari_blitter && atari_fillmask_blt
+				&& (((dx + w - 1) >> 4) - (dx >> 4) + 1) * h >= 3)
+			blt_fillmask (dst, dx, dy, src, sx, sy, w, h, col);
+		else
+			fill_mask_cpu (dst, dx, dy, src, sx, sy, w, h, col);
 		return;
 	}
 	if (mode == 1 && !dst->mask)
@@ -1369,8 +1465,17 @@ blt_selftest (int n)
 		if (cw <= 0)
 			continue;
 		atari_blitter = 0;
+		if (i % 3 == 2)
+		{	/* StampFill: a pen through the mask */
+			int col = RND () & 15;
+			fill_mask_cpu (a, dx, dy, sp, csx, csy, cw, ch, col);
+			blt_fillmask (b, dx, dy, sp, csx, csy, cw, ch, col);
+		}
+		else
+		{
 		blit (a, dx, dy, sp, csx, csy, cw, ch, 0, 0, NULL, 0);
 		blt_masked (b, dx, dy, sp, csx, csy, cw, ch);
+		}
 		if (memcmp (a->pl, b->pl, 48 * 160L))
 		{
 			if (bad < 5)
@@ -1588,6 +1693,51 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 out:
 	if (cmap)
 		TFB_ReturnColorMap (cmap);
+}
+
+/* TFB_Prim_StampFill straight onto the main screen (unscaled): the
+ * sprite's shape in one colour, clipped to the current context. The
+ * planar version (for its mask) is the one the stamps use, so filled and
+ * normal draws of one image do not rebuild each other's cache. */
+static Canvas *stamp_canvas (TFB_Image *img);
+
+void
+atari_stampfill (TFB_Image *img, int x, int y, Color color, DrawMode mode,
+		const RECT *clip)
+{
+	Canvas *src = img->NormalImg, *p;
+	int sx = 0, sy = 0, w, h, x0 = 0, y0 = 0, x1 = 320, y1 = 240;
+	PROBE (mainc, 2, x, y, (long) img->NormalImg,
+			((long) color.r << 16) | (color.g << 8) | color.b,
+			y - img->NormalHs.y - 2, y - img->NormalHs.y + src->h + 2, return)
+	if (mode.kind != DRAW_REPLACE && mode_skips (mode))
+		return;
+	x -= img->NormalHs.x;
+	y -= img->NormalHs.y;
+	w = src->w;
+	h = src->h;
+	if (clip && clip->extent.width)
+	{
+		if (clip->corner.x > 0) x0 = clip->corner.x;
+		if (clip->corner.y > 0) y0 = clip->corner.y;
+		if (clip->corner.x + clip->extent.width < 320)
+			x1 = clip->corner.x + clip->extent.width;
+		if (clip->corner.y + clip->extent.height < 240)
+			y1 = clip->corner.y + clip->extent.height;
+	}
+	if (band_y0 > y0) y0 = band_y0;
+	if (band_y1 < y1) y1 = band_y1;
+	if (x < x0) { sx = x0 - x; w -= sx; x = x0; }
+	if (y < y0) { sy = y0 - y; h -= sy; y = y0; }
+	if (x + w > x1) w = x1 - x;
+	if (y + h > y1) h = y1 - y;
+	if (w <= 0 || h <= 0)
+		return;
+	p = stamp_canvas (img);
+	if (!p)
+		p = planar_of (src, NULL);
+	if (p)
+		blit (mainc, x, y, p, sx, sy, w, h, 1, pen (color), NULL, 0);
 }
 
 /* atari_stamp for DrawBatch in the arena phase (DRAW_REPLACE, unscaled,

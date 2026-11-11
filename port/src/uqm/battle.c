@@ -271,6 +271,26 @@ static long rt_drawn;	/* frames actually drawn */
 unsigned long atari_bench_seed = 0x5eed1234;
 #endif
 
+/* FRZnnn.TST (nnn <= 60): hold battle frame nnn (battle start, warp-in) */
+static int
+atari_frz_early (long f)
+{
+	static int any = -1;
+	char n[16];
+	if (any < 0)
+		{
+			extern int atari_flag_glob (const char *);
+			any = atari_flag_glob ("FRZ*.TST");
+		}
+	if (!any)
+		return 0;
+	n[0] = 'F'; n[1] = 'R'; n[2] = 'Z';
+	n[3] = '0' + (char) (f / 100); n[4] = '0' + (char) (f / 10 % 10);
+	n[5] = '0' + (char) (f % 10);
+	strcpy (n + 6, ".TST");
+	return atari_flag_present (n);
+}
+
 static BOOLEAN
 DoBattle (BATTLE_STATE *bs)
 {
@@ -282,13 +302,30 @@ DoBattle (BATTLE_STATE *bs)
 #ifdef __ATARI__
 	{	/* benchmark: time frames 100..700 of a seeded battle */
 		static long bframe;
-		static TimeCount bt0;
+		static TimeCount bt0, bs0;
 		static long blate0, bdrawn0;
 		static unsigned long bhash[3];
 		static int bcount[3];
 		if (atari_bench)
 		{
 			bframe++;
+			{	/* battle start: frames 1-100 and the longest of them */
+				static TimeCount bl;
+				static long bmax, bmaxat;
+				TimeCount now = GetTimeCounter ();
+				if (bframe == 1)
+					bs0 = now;
+				else if (bframe <= 100 && (long) (now - bl) > bmax)
+				{
+					bmax = now - bl;
+					bmaxat = bframe;
+				}
+				bl = now;
+				if (bframe == 100)
+					log_add (log_Info, "BENCH: start, frames 1-100 in %ld ticks"
+							" (longest %ld, frame %ld)", (long) (now - bs0),
+							bmax, bmaxat);
+			}
 			if (bframe == 100)
 			{
 				extern volatile long hw_tb_late;
@@ -303,7 +340,8 @@ DoBattle (BATTLE_STATE *bs)
 			if ((bframe == 250 && atari_test_flag ("FREEZE.TST"))
 					|| (bframe == 450 && atari_test_flag ("FRZ450.TST"))
 					|| (bframe == 650 && atari_test_flag ("FRZ650.TST"))
-					|| (bframe == 500 && atari_test_flag ("FRZ500.TST")))
+					|| (bframe == 500 && atari_test_flag ("FRZ500.TST"))
+					|| (bframe <= 60 && atari_frz_early (bframe)))
 				for (;;)	/* hold this frame for a screenshot */
 					;
 			{	/* slowest 24-frame stretch (one game second) and the

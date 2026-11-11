@@ -255,6 +255,19 @@ TFB_Prim_StampFill (STAMP *stmp, Color color, DrawMode mode, POINT ctxOrigin)
 
 	if (_CurFramePtr->Type == SCREEN_DRAWABLE)
 	{
+#ifdef __ATARI__
+		/* immediate mode, clipped to the context, the sprite's shape (the
+		 * draw-command path filled its whole rectangle, unclipped) */
+		extern void atari_stampfill (TFB_Image *img, int x, int y,
+				Color color, DrawMode mode, const RECT *clip);
+		int sc = GetGraphicScale ();
+		if (sc == 0 || sc == GSCALE_IDENTITY)
+		{
+			atari_stampfill (img, x, y, color, mode,
+					_pCurContext ? &_pCurContext->ClipRect : NULL);
+			return;
+		}
+#endif
 		TFB_DrawScreen_FilledImage (img, x, y, GetGraphicScale (),
 				GetGraphicScaleMode (), color, mode, TFB_SCREEN_MAIN);
 	}

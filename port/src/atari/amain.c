@@ -177,6 +177,13 @@ atari_flag_present (const char *name)
 	return 1;
 }
 
+/* any file matching a GEMDOS wildcard (e.g. "FRZ*.TST") */
+int
+atari_flag_glob (const char *pat)
+{
+	return Fsfirst (pat, 0) == 0;
+}
+
 /* SELFTEST.TST: the long start-up self-tests (else short ones, ~1 s) */
 int
 atari_selftest_full (void)
