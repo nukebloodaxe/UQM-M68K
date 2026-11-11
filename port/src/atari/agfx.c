@@ -119,6 +119,8 @@ typedef struct Canvas
 	short ok_cmapidx;
 	unsigned short *pre;	/* planar cache, w <= 16: the 16 pre-shifted
 				 * versions for astamp (h * 20 bytes each) */
+	short spal;		/* IDX: a full-screen picture with its own 16
+				 * colours (AIMG trans -2, tools/scrpal.py) */
 } Canvas;
 /* astamp.s reads these */
 _Static_assert (offsetof (Canvas, w) == 2 && offsetof (Canvas, h) == 4
@@ -327,13 +329,17 @@ ste_word (int r, int g, int b)
 	return (r << 8) | (g << 4) | b;
 }
 
+static Color spal_col[16];
+static int spal_on;
+
 static void
 push_palette (int fade)
 {
 	int i;
+	const Color *src = spal_on ? spal_col : atari_pal;
 	for (i = 0; i < 16; i++)
 	{
-		int r = atari_pal[i].r, g = atari_pal[i].g, b = atari_pal[i].b;
+		int r = src[i].r, g = src[i].g, b = src[i].b;
 		if (fade < 255)
 		{
 			r = r * fade / 255;
@@ -366,6 +372,65 @@ atari_set_palette (const Color *p)
 	atari_pal_version++;
 	atari_gfx_serial++;
 	push_palette (fade_last < 0 ? 255 : fade_last);
+}
+
+/* ------------------------------------------------------------ screen palettes
+ * A full-screen picture with its own 16 colours (title, main menu) is
+ * stored as indices into them (tools/scrpal.py): it converts with pens =
+ * indices, and while it is the background the hardware shows its colours
+ * instead of atari_pal (fades included). The LUT and every other cache stay
+ * with the default palette (a LUT change while the title showed made the
+ * kernel's pre-converted battle graphics stale: 2% of the first battle).
+ * Black and white are pens 0 and 1 in both, so the white menu texts and
+ * the version string come out right. Any other full-screen picture puts
+ * the default colours back. The hardware palette changes only after the
+ * picture is on the screen. */
+static int pal_push_pending;
+
+static void
+pic_palette (const Canvas *c)
+{
+	if (c->kind != CV_IDX || c->w < 288 || c->h < 180)
+		return;
+	if (c->spal && c->ncolors >= 16)
+	{
+		if (spal_on && !memcmp (spal_col, c->pal, sizeof spal_col))
+			return;
+		memcpy (spal_col, c->pal, sizeof spal_col);
+		spal_on = 1;
+		pal_push_pending = 1;
+	}
+	else if (spal_on)
+	{
+		spal_on = 0;
+		pal_push_pending = 1;
+	}
+}
+
+static void
+pal_push (void)
+{
+	if (pal_push_pending)
+	{
+		pal_push_pending = 0;
+		push_palette (fade_last < 0 ? 255 : fade_last);
+	}
+}
+
+/* is a picture's own palette showing? (restart.c fades out and puts the
+ * default back when the main menu is left for the game) */
+int
+atari_pic_palette_active (void)
+{
+	return spal_on;
+}
+
+void
+atari_pic_palette_reset (void)
+{
+	spal_on = 0;
+	pal_push_pending = 1;
+	pal_push ();
 }
 
 /* ------------------------------------------------------------ canvases */
@@ -838,7 +903,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		{
 			memset (pens, 0, 256);
 			for (i = 0; i < c->ncolors; i++)
-				pens[i] = pen (c->pal[i]);
+				pens[i] = c->spal ? i & 15 : pen (c->pal[i]);
 		}
 		{
 			const void *oldp = c->cache_pens;
@@ -1440,7 +1505,10 @@ TFB_DrawCanvas_Image (TFB_Image *img, int x, int y, int scale,
 		x -= img->NormalHs.x;
 		y -= img->NormalHs.y;
 	}
+	if (target == mainc)
+		pic_palette (src);
 	draw_canvas (src, cmap, x, y, target, 0, none);
+	pal_push ();
 out:
 	if (cmap)
 		TFB_ReturnColorMap (cmap);
@@ -1482,9 +1550,11 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 	if (y + h > y1) h = y1 - y;
 	if (w > 0 && h > 0)
 	{	/* only now (visible) make sure the planar version is current */
+		pic_palette (src);
 		src = planar_of (src, cmap);
 		if (src)
 			blit (mainc, x, y, src, sx, sy, w, h, 0, 0, NULL, 0);
+		pal_push ();
 	}
 out:
 	if (cmap)
@@ -3010,18 +3080,49 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 	h = (f[6] << 8) | f[7];
 	c = new_idx (w, h);
 	c->trans = (short) ((f[8] << 8) | f[9]);
+	if (c->trans == -2)
+	{	/* a picture with its own screen palette (pic_palette) */
+		extern int atari_flag_present (const char *);
+		c->trans = -1;
+		c->spal = !atari_flag_present ("NOSPAL.TST");
+	}
 	n = (f[10] << 8) | f[11];
 	{
+		/* the frames of an animation share one palette: the same bytes as
+		 * the last file's give the same interned table without expanding
+		 * and hashing it again (~25k cycles a frame at a ship's load) */
+		static unsigned char last_raw[768];
+		static int last_n = -1;
+		static Color *last_pal;
 		static Color tmp[256];
-		memset (tmp, 0, sizeof tmp);
-		for (i = 0; i < n && i < 256; i++)
+		int m = n ? (n < 256 ? n : 256) : 1;
+		if (n > 0 && n <= 256 && n == last_n && last_pal
+				&& !memcmp (f + 12, last_raw, n * 3))
 		{
-			tmp[i].r = f[12 + i * 3];
-			tmp[i].g = f[13 + i * 3];
-			tmp[i].b = f[14 + i * 3];
-			tmp[i].a = 255;
+			((Blob *) last_pal - 1)->refs++;
+			c->pal = last_pal;
+			c->ncolors = m;
 		}
-		set_pal (c, tmp, n ? (n < 256 ? n : 256) : 1);
+		else
+		{
+			memset (tmp, 0, sizeof tmp);
+			for (i = 0; i < n && i < 256; i++)
+			{
+				tmp[i].r = f[12 + i * 3];
+				tmp[i].g = f[13 + i * 3];
+				tmp[i].b = f[14 + i * 3];
+				tmp[i].a = 255;
+			}
+			set_pal (c, tmp, m);
+			if (n > 0 && n <= 256 && c->pal && c->pal != (Color *) zero_pal)
+			{	/* (the cache holds a reference of its own) */
+				blob_release (last_pal);
+				last_pal = c->pal;
+				((Blob *) last_pal - 1)->refs++;
+				last_n = n;
+				memcpy (last_raw, f + 12, n * 3);
+			}
+		}
 	}
 	memcpy (c->idx, f + 12 + n * 3, MUL16 (w, h));
 	free (f);
