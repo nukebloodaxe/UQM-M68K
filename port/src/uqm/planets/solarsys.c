@@ -992,6 +992,49 @@ CheckShipLocation (SIZE *newRadius)
 		return TRUE;
 	}
 
+#ifdef __ATARI__
+	{	/* test hooks: IPP<n>.TST = into planet n's inner system (Sol: 2 =
+		 * Earth), then IPBASE.TST = orbit its first moon (Sol: the
+		 * starbase) or IPORBIT.TST = orbit the planet itself */
+		extern int atari_test_flag (const char *);
+		static char tried;
+		if (!playerInInnerSystem ())
+		{
+			if (!tried)
+			{
+				COUNT n;
+				char name[12];
+				tried = 1;
+				for (n = 0; n < pSolarSysState->SunDesc[0].NumPlanets; ++n)
+				{
+					sprintf (name, "IPP%u.TST", (unsigned) n);
+					if (atari_test_flag (name))
+					{
+						PLANET_DESC *p = &pSolarSysState->PlanetDesc[n];
+						pSolarSysState->WaitIntersect = MAKE_WORD (n + 1, 0);
+						enterInnerSystem (p);
+						return TRUE;
+					}
+				}
+			}
+		}
+		else if (atari_test_flag ("IPBASE.TST"))
+		{
+			enterOrbital (&pSolarSysState->MoonDesc[0]);
+			return FALSE;
+		}
+		else if (atari_test_flag ("IPM1.TST"))
+		{	/* orbit the second moon (Sol/Earth: Luna) */
+			enterOrbital (&pSolarSysState->MoonDesc[1]);
+			return FALSE;
+		}
+		else if (atari_test_flag ("IPORBIT.TST"))
+		{
+			enterOrbital (pSolarSysState->pBaseDesc->pPrevDesc);
+			return FALSE;
+		}
+	}
+#endif
 	if (GLOBAL (autopilot.x) == ~0 && GLOBAL (autopilot.y) == ~0)
 	{	// Not on autopilot -- may collide with a planet
 		PLANET_DESC *planet = CheckIntersect ();

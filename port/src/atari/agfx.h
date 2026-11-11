@@ -37,4 +37,11 @@ atari_plot (int x, int y, Color c)
 	if (col & 8) p[3] |= b; else p[3] &= ~b;
 	atari_pt.rows[y] |= 0x80000000UL >> (x >> 4);
 }
+/* indexed frames (planet views) */
+BYTE *atari_frame_make_idx (FRAME f, const Color *pal, int n, int trans,
+		int penidx);
+BYTE *atari_frame_idx (FRAME f, const Color **pal, int *n);
+void atari_frame_changed (FRAME f);
+void atari_frame_set_pal (FRAME f, const Color *pal, int n);
+int atari_pen_of (int r, int g, int b);
 #endif

@@ -51,7 +51,18 @@ HMalloc (size_t size)
 	void *p = malloc (size);
 	if (p == NULL && size > 0)
 	{
+#ifdef __ATARI__
+		{	extern void atari_heap_log (const char *);
+			extern void atari_heap_map (const char *);
+			log_add (log_Fatal, "HMalloc(%lu) FATAL: out of memory, called"
+					" from %lx", (unsigned long) size,
+					(unsigned long) __builtin_return_address (0));
+			atari_heap_log ("out of memory");
+			atari_heap_map ("out of memory");
+		}
+#else
 		log_add (log_Fatal, "HMalloc() FATAL: out of memory.");
+#endif
 		fflush (stderr);
 		explode ();
 	}
@@ -84,7 +95,18 @@ HRealloc (void *p, size_t size)
 	p = realloc (p, size);
 	if (p == NULL && size > 0)
 	{
+#ifdef __ATARI__
+		{	extern void atari_heap_log (const char *);
+			extern void atari_heap_map (const char *);
+			log_add (log_Fatal, "HRealloc(%lu) FATAL: out of memory, called"
+					" from %lx", (unsigned long) size,
+					(unsigned long) __builtin_return_address (0));
+			atari_heap_log ("out of memory");
+			atari_heap_map ("out of memory");
+		}
+#else
 		log_add (log_Fatal, "HRealloc() FATAL: out of memory.");
+#endif
 		fflush (stderr);
 		explode ();
 	}

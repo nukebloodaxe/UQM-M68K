@@ -130,6 +130,8 @@ typedef struct Canvas
 	short pkey;		/* PLANAR: colour key pen + 1 (0 none): the mask
 				 * is made from the planes when it is drawn */
 	short kdirty;		/* pkey: written since the mask was made */
+	short penidx;		/* IDX: pens = indices (palette = the hardware
+				 * one; planet sphere frames) */
 } Canvas;
 /* every TFB_DrawCanvas_* that writes into a canvas marks it */
 #define KD(t) do { if (((Canvas *) (t))->pkey) ((Canvas *) (t))->kdirty = 1; } while (0)
@@ -1063,7 +1065,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		{
 			memset (pens, 0, 256);
 			for (i = 0; i < c->ncolors; i++)
-				pens[i] = c->spal ? i & 15 : pen (c->pal[i]);
+				pens[i] = (c->spal || c->penidx) ? i & 15 : pen (c->pal[i]);
 		}
 		{	/* with a colormap the pens are known by (index, pen serial):
 			 * the last interned table is kept for the next image (a
@@ -3998,3 +4000,105 @@ void FreeNativePalette (NativePalette *p) { free (p); }
 void SetNativePaletteColor (NativePalette *p, int i, Color c) { p->colors[i] = c; }
 Color GetNativePaletteColor (NativePalette *p, int i) { return p->colors[i]; }
 
+
+/* ------------------------------------------------------------ indexed
+ * frames for the planet views (plangen.c, aplanet.c): the topography map,
+ * its scan tints and the rotating sphere are palette images here, their
+ * pixels written directly (RGB frames would be 4 bytes a pixel and every
+ * change a per-pixel colour search). */
+static Canvas *
+frame_canvas (FRAME f)
+{
+	if (!f || !f->image)
+		return NULL;
+	return (Canvas *) f->image->NormalImg;
+}
+
+/* turn frame f into an IDX canvas of its size with palette pal[n]; trans =
+ * transparent index (-1 none); penidx: pens = indices (pal unused).
+ * Returns the pixels (w per row) or NULL. */
+BYTE *
+atari_frame_make_idx (FRAME f, const Color *pal, int n, int trans,
+		int penidx)
+{
+	Canvas *c = frame_canvas (f);
+	if (!c)
+		return NULL;
+	if (c->kind != CV_IDX)
+	{
+		if (c->own_mem)
+			free (c->pl);
+		c->pl = NULL;
+		free (c->mask);
+		c->mask = NULL;
+		free (c->rgb);
+		c->rgb = NULL;
+		c->own_mem = 0;
+		c->rgbkey = 0;
+		c->pkey = 0;
+		c->kind = CV_IDX;
+		c->idx = calloc (MUL16 (c->w, c->h), 1);
+		c->pal = (Color *) zero_pal;
+		c->ncolors = 256;
+		if (!c->idx)
+		{
+			log_add (log_Fatal, "out of memory: idx %dx%d", c->w, c->h);
+			return NULL;
+		}
+	}
+	if (pal && n > 0)
+		set_pal (c, pal, n);
+	c->trans = trans;
+	c->penidx = penidx;
+	free (c->used);
+	c->used = NULL;
+	invalidate (c);
+	f->image->dirty = TRUE;
+	return c->idx;
+}
+
+/* an IDX frame's pixels and palette (NULL when it is not IDX) */
+BYTE *
+atari_frame_idx (FRAME f, const Color **pal, int *n)
+{
+	Canvas *c = frame_canvas (f);
+	if (!c || c->kind != CV_IDX)
+		return NULL;
+	if (pal)
+		*pal = c->pal;
+	if (n)
+		*n = c->ncolors;
+	return c->idx;
+}
+
+/* the pixels of an IDX frame were written */
+void
+atari_frame_changed (FRAME f)
+{
+	Canvas *c = frame_canvas (f);
+	if (!c)
+		return;
+	free (c->used);
+	c->used = NULL;
+	invalidate (c);
+	f->image->dirty = TRUE;
+}
+
+/* new palette for an IDX frame */
+void
+atari_frame_set_pal (FRAME f, const Color *pal, int n)
+{
+	Canvas *c = frame_canvas (f);
+	if (!c || c->kind != CV_IDX)
+		return;
+	set_pal (c, pal, n);
+	invalidate (c);
+	f->image->dirty = TRUE;
+}
+
+/* pen of a colour (default palette LUT), and a pen's colour */
+int
+atari_pen_of (int r, int g, int b)
+{
+	return lut[((r & 0xf0) << 4) | (g & 0xf0) | (b >> 4)];
+}

@@ -154,17 +154,17 @@ atari_heap_map (const char *where)
 int
 atari_test_flag (const char *name)
 {
-	static char used[4][16];
+	static char used[16][16];
 	int i;
 	FILE *f;
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < 16; i++)
 		if (!strcmp (used[i], name))
 			return 0;
 	f = fopen (name, "rb");
 	if (!f)
 		return 0;
 	fclose (f);
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < 16; i++)
 		if (!used[i][0])
 		{
 			strncpy (used[i], name, 15);

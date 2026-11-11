@@ -322,6 +322,11 @@ RestartMenu (MENU_STATE *pMS)
 		GLOBAL (CurrentActivity) = SUPER_MELEE;	/* test hook */
 	else if (atari_test_flag ("CREDITS.TST"))
 		GLOBAL (CurrentActivity) = (ACTIVITY)~0;	/* as on a time-out */
+	else if (atari_test_flag ("NEWGAME.TST"))
+	{	/* test hook: as if New Game had been selected */
+		LastActivity = CHECK_LOAD | CHECK_RESTART;
+		GLOBAL (CurrentActivity) = IN_INTERPLANETARY;
+	}
 	else
 #endif
 	DoInput (pMS, TRUE);
@@ -416,6 +421,9 @@ StartGame (void)
 
 		if (LastActivity & CHECK_RESTART)
 		{	// starting a new game
+#ifdef __ATARI__
+			if (!atari_test_flag ("NOINTRO.TST"))
+#endif
 			Introduction ();
 		}
 	

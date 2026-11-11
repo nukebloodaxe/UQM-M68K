@@ -76,7 +76,12 @@ InitSphereRotation (int direction, BOOLEAN shielded)
 
 	rotDirection = direction;
 	rotPointIndex = 0;
+#ifdef __ATARI__
+	throbShield = false;	/* (aplanet.c draws the PC's shield) */
+	(void) shielded;
+#else
 	throbShield = shielded && optWhichShield == OPT_3DO;
+#endif
 
 	if (throbShield)
 	{
@@ -230,6 +235,40 @@ RotatePlanetSphere (BOOLEAN keepRate)
 	PrepareNextRotationFrame ();
 }
 
+#ifdef __ATARI__
+#include "atari/agfx.h"
+/* the map's indices with tint / 2 added to its palette (the PC adds the
+ * tint over the map with DRAW_ADDITIVE, factor 1/2) */
+static void
+renderTintFrame (Color tintColor)
+{
+	PLANET_ORBIT *Orbit = &pSolarSysState->Orbit;
+	const Color *pal;
+	Color p[256];
+	int i, n;
+	BYTE *src = atari_frame_idx (pSolarSysState->TopoFrame, &pal, &n);
+	BYTE *dst;
+	if (!src)
+		return;
+	if (n > 256)
+		n = 256;
+	for (i = 0; i < n; i++)
+	{
+		int r = pal[i].r + (tintColor.r >> 1), g = pal[i].g + (tintColor.g >> 1),
+				b = pal[i].b + (tintColor.b >> 1);
+		p[i].r = r > 255 ? 255 : r;
+		p[i].g = g > 255 ? 255 : g;
+		p[i].b = b > 255 ? 255 : b;
+		p[i].a = 0xff;
+	}
+	dst = atari_frame_make_idx (Orbit->TintFrame, p, n, -1, 0);
+	if (dst)
+	{
+		memcpy (dst, src, (size_t) MAP_WIDTH * MAP_HEIGHT);
+		atari_frame_changed (Orbit->TintFrame);
+	}
+}
+#else
 static void
 renderTintFrame (Color tintColor)
 {
@@ -264,6 +303,7 @@ renderTintFrame (Color tintColor)
 
 	SetContext (oldContext);
 }
+#endif
 
 // tintColor.a is ignored
 void
