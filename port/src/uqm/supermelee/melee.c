@@ -344,6 +344,12 @@ DrawControls (COUNT which_side, BOOLEAN HiLite)
 	DrawMeleeIcon (1 + (8 * (1 - which_side)) + (HiLite ? 4 : 0) + which_icon);
 }
 
+#ifdef __ATARI__
+static int repair_on;	/* RepairMeleeFrame: its clip and origin */
+static RECT repair_clip;
+static POINT repair_org;
+#endif
+
 static void
 DrawTeams (void)
 {
@@ -359,6 +365,24 @@ DrawTeams (void)
 		{
 			MeleeShip ship = MeleeSetup_getShip(pMeleeState->meleeSetup,
 					side, index);
+#ifdef __ATARI__
+			if (repair_on)
+			{	/* a repair of a small area (a fleet value: one per ship
+				 * set, 14 for a team) drew all 28 boxes clipped away -
+				 * 0.7 s a team on the STE: only the boxes that reach it */
+				RECT b;
+				GetShipBox (&b, side, GetShipRow (index),
+						GetShipColumn (index));
+				b.corner.x += repair_org.x;
+				b.corner.y += repair_org.y;
+				if (b.corner.x >= repair_clip.corner.x + repair_clip.extent.width
+						|| b.corner.y >= repair_clip.corner.y
+						+ repair_clip.extent.height
+						|| b.corner.x + b.extent.width <= repair_clip.corner.x
+						|| b.corner.y + b.extent.height <= repair_clip.corner.y)
+					continue;
+			}
+#endif
 			DrawShipBox (side, index, ship, FALSE);
 		}
 
@@ -399,7 +423,15 @@ RepairMeleeFrame (const RECT *pRect)
 #endif
 	DrawMeleeIcon (26);  /* "Battle!" (highlighted) */
 
+#ifdef __ATARI__
+	repair_on = 1;
+	repair_clip = r;
+	repair_org = MAKE_POINT (-r.corner.x + SAFE_X, -r.corner.y + SAFE_Y);
 	DrawTeams ();
+	repair_on = 0;
+#else
+	DrawTeams ();
+#endif
 
 	if (pMeleeState->MeleeOption == BUILD_PICK)
 		DrawPickFrame (pMeleeState);
@@ -2092,6 +2124,11 @@ Melee (void)
 
 		GameSounds = CaptureSound (LoadSound (GAME_SOUNDS));
 		LoadMeleeInfo (&MenuState);
+#ifdef __ATARI__
+		/* the teams set here are drawn by InitMelee's full redraw: no
+		 * repair per ship meanwhile (~1 s at the STE's melee menu) */
+		MenuState.meleeStarted = TRUE;
+#endif
 		if (LoadMeleeConfig (&MenuState) == -1)
 		{
 			PlayerControl[0] = HUMAN_CONTROL | STANDARD_RATING;
@@ -2103,6 +2140,7 @@ Melee (void)
 		}
 
 #ifdef __ATARI__
+		MenuState.meleeStarted = FALSE;
 		{ extern void atari_heap_log (const char *); atari_heap_log ("melee menu"); }
 		{	/* test hooks: busy battles for the benchmark (with CYB2.TST) */
 			extern int atari_test_flag (const char *name);
