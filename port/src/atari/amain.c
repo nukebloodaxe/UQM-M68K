@@ -27,6 +27,9 @@ atari_shutdown (void)
 	old_ssp = NULL;
 }
 
+void *atari_planet_pool;
+long atari_planet_pool_size = 120 * 1024L;
+
 void
 atari_startup (void)
 {
@@ -37,6 +40,15 @@ atari_startup (void)
 	if (free_mem > 128 * 1024L)
 		__mallocChunkSize (free_mem - 64 * 1024L);
 
+	{	/* the planet views' big buffers (plangen.c ste_pool_alloc): taken
+		 * now, while the heap is one block - by the time a planet is
+		 * orbited it is fragmented (largest free block 34-104 KB) */
+		extern void *atari_planet_pool;
+		extern long atari_planet_pool_size;
+		atari_planet_pool = malloc (atari_planet_pool_size);
+		if (!atari_planet_pool)
+			atari_planet_pool_size = 0;
+	}
 	old_ssp = (void *) Super (0L);
 	atari_t0 = *(volatile long *) 0x4baL;
 	hw_init ();

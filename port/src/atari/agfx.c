@@ -1775,7 +1775,23 @@ static void
 put_any (Canvas *t, int x, int y, Color c)
 {
 	if (t->kind == CV_PLANAR)
-		pset (t, x, y, pen (c));
+	{
+		if (c.a < 128 && t->mask)
+		{	/* transparent (WriteFramePixelColors with alpha: the shield
+			 * halo's inside was opaque black) */
+			unsigned short *p = t->pl + (MUL16 (y, t->wpl) + (x >> 4)) * 4;
+			unsigned short nb = ~(0x8000 >> (x & 15));
+			p[0] &= nb;
+			p[1] &= nb;
+			p[2] &= nb;
+			p[3] &= nb;
+			t->mask[MUL16 (y, t->wpl) + (x >> 4)] &= nb;
+			t->solid = -1;
+			t->mask_full = 0;
+		}
+		else
+			pset (t, x, y, pen (c));
+	}
 	else if (t->kind == CV_RGB)
 		t->rgb[MUL16 (y, t->w) + x] = c;
 	else
@@ -4411,3 +4427,4 @@ atari_surf_free (void *surf)
 	free (s->band);
 	free (s);
 }
+

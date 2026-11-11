@@ -580,18 +580,27 @@ dt_seg (signed char *row, short *diff, int col, int n, int d, int direct)
 	}
 }
 
+/* scratch: (width + 1) * height + 2 * height shorts (ap_delta_topo_bytes) */
+long
+ap_delta_topo_bytes (int width, int height)
+{
+	return ((long) (width + 1) * height + 2 * height) * sizeof (short);
+}
+
 int
 ap_delta_topo (unsigned num_iterations, signed char *DepthArray, int width,
-		int height, short depth_delta, unsigned long (*rnd) (void))
+		int height, short depth_delta, unsigned long (*rnd) (void),
+		short *scratch)
 {
 	short delta_y;
 	ap_dda L0, L1;
 	short *diff, *hi, *lo;
 	int y;
 
-	diff = calloc ((size_t) (width + 1) * height + 2 * height, sizeof *diff);
+	diff = scratch;
 	if (!diff)
 		return 0;	/* (the caller falls back to the original) */
+	memset (diff, 0, ap_delta_topo_bytes (width, height));
 	hi = diff + (long) (width + 1) * height;
 	lo = hi + height;
 	for (y = 0; y < height; y++)
@@ -779,7 +788,6 @@ ap_delta_topo (unsigned num_iterations, signed char *DepthArray, int width,
 	for (y = 0; y < height; y++)
 		dt_flush (DepthArray + (long) y * width, diff + (long) y * (width + 1),
 				width, &hi[y], &lo[y]);
-	free (diff);
 	return 1;
 }
 
@@ -798,10 +806,22 @@ static const unsigned char ap_bayer2[2][2] = { {0, 2}, {3, 1} };
 /* ap_spread8[p][pen]: ap_spread[pen] << (7 - p), pixel p of a byte */
 unsigned long ap_spread8[8][16];
 
-/* after ap_setup: the expanded arrays and the planar mask (wpl words a
- * row); returns 0 when out of memory */
+/* after ap_setup: the expanded arrays (in buf: ap_planar_bytes) and the
+ * planar mask (wpl words a row); returns 0 without a buffer */
+/* bytes ap_setup_planar needs (after ap_setup) */
+long
+ap_planar_bytes (void)
+{
+	int row;
+	long n = 0;
+	for (row = 0; row < AP_D; row++)
+		if (ap_nx[row])
+			n += ((ap_x0[row] + ap_nx[row] + 7) >> 3) - (ap_x0[row] >> 3);
+	return n * 8 * 2 * sizeof (short) + 4;
+}
+
 int
-ap_setup_planar (unsigned short *mask, int wpl)
+ap_setup_planar (unsigned short *mask, int wpl, short *buf)
 {
 	int row, k = 0, n = 0;
 	for (row = 0; row < 8; row++)
@@ -811,8 +831,7 @@ ap_setup_planar (unsigned short *mask, int wpl)
 	for (row = 0; row < AP_D; row++)
 		if (ap_nx[row])
 			n += ((ap_x0[row] + ap_nx[row] + 7) >> 3) - (ap_x0[row] >> 3);
-	free (ap_pw);
-	ap_pw = malloc ((size_t) n * 8 * 2 * sizeof (short) + 4);
+	ap_pw = buf;
 	if (!ap_pw)
 		return 0;
 	ap_lw = ap_pw + n * 8;

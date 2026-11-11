@@ -344,9 +344,17 @@ FreePlanet (void)
 	DestroyDrawable (ReleaseDrawable (Orbit->WorkFrame));
 	Orbit->WorkFrame = 0;
 
+#ifdef __ATARI__
+	{	/* (the sphere's buffers may be in the planet pool) */
+		extern void ste_free (void *);
+		ste_free (Orbit->TopoColors);
+		ste_free (Orbit->ScratchArray);
+	}
+#else
 	HFree (Orbit->TopoColors);
-	Orbit->TopoColors = NULL;
 	HFree (Orbit->ScratchArray);
+#endif
+	Orbit->TopoColors = NULL;
 	Orbit->ScratchArray = NULL;
 
 	DestroyStringTable (ReleaseStringTable (

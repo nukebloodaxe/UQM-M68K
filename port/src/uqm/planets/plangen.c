@@ -39,6 +39,42 @@
  * the shade table (bytes, 4 * AP_Q per palette colour, ap_shade4):
  * FreePlanet frees both. */
 #define TEX_W (MAP_WIDTH + AP_SPAN)
+
+/* The orbit's big buffers come from a block taken at start-up (amain.c:
+ * the heap is fragmented by the time a planet is orbited), reset at each
+ * orbit; HMalloc when it is full. ste_free knows the difference. */
+extern void *atari_planet_pool;
+extern long atari_planet_pool_size;
+static long pool_used;
+static void *
+ste_pool_alloc (long n)
+{
+	n = (n + 3) & ~3L;
+	if (atari_planet_pool && pool_used + n <= atari_planet_pool_size)
+	{
+		void *p = (char *) atari_planet_pool + pool_used;
+		pool_used += n;
+		return p;
+	}
+	return HMalloc (n);
+}
+/* temporary pool space (valid until the next ste_pool_alloc) */
+void *
+ste_scratch (long n)
+{
+	if (atari_planet_pool && pool_used + n <= atari_planet_pool_size)
+		return (char *) atari_planet_pool + pool_used;
+	return NULL;
+}
+
+void
+ste_free (void *p)
+{
+	if (p && (!atari_planet_pool || (char *) p < (char *) atari_planet_pool
+			|| (char *) p >= (char *) atari_planet_pool
+			+ atari_planet_pool_size))
+		HFree (p);
+}
 /* time stamps of the orbit set-up's phases (PLANLOG.TST) */
 static long tlog_t0;
 static int tlog_on = -1;
@@ -1504,6 +1540,7 @@ planet_orbit_init (void)
 	Orbit->TopoZoomFrame = 0;	/* (made when the lander goes down) */
 	Orbit->TopoColors = NULL;	/* texture, see above */
 	Orbit->ScratchArray = NULL;	/* shade table */
+	pool_used = 0;
 }
 
 /* the sphere's texture and shade table from the (palette) map and the
@@ -1513,11 +1550,11 @@ ste_sphere_texture (BOOLEAN shielded)
 {
 	PLANET_ORBIT *Orbit = &pSolarSysState->Orbit;
 	const Color *pal;
-	int n, x, y;
+	int n, x, y, nc;
 	BYTE *idx = atari_frame_idx (pSolarSysState->TopoFrame, &pal, &n);
 	unsigned short *tex, *shade;
-	BYTE *shade4;
-	BYTE used[256];
+	BYTE *shade4, cmap[256];
+	Color cpal[256];
 
 	if (!idx)
 	{
@@ -1527,51 +1564,53 @@ ste_sphere_texture (BOOLEAN shielded)
 	atari_frame_dither (pSolarSysState->TopoFrame, 1);
 	if (n > 256)
 		n = 256;
-	tex = HMalloc (sizeof (unsigned short) * TEX_W * MAP_HEIGHT);
-	shade = HMalloc (sizeof (unsigned short) * AP_Q * n);
-	shade4 = HMalloc (4 * AP_Q * n);
+	/* the colours the map uses, numbered densely (Earth's map has a
+	 * 255-colour palette) */
+	memset (cmap, 0, sizeof cmap);
+	for (x = 0; x < MAP_WIDTH * MAP_HEIGHT; x++)
+		cmap[idx[x]] = 1;
+	for (x = 0, nc = 0; x < 256; x++)
+		if (cmap[x] && x < n)
+		{
+			cpal[nc] = pal[x];
+			cmap[x] = (BYTE) nc++;
+		}
+		else
+			cmap[x] = 0;
+	if (nc == 0)
+	{
+		cpal[0] = pal[0];
+		nc = 1;
+	}
+	tex = ste_pool_alloc (sizeof (unsigned short) * TEX_W * MAP_HEIGHT);
+	shade4 = ste_pool_alloc (4 * AP_Q * nc);
+	shade = HMalloc (sizeof (unsigned short) * AP_Q * nc);
 	if (!tex || !shade || !shade4)
 	{
-		HFree (tex);
+		ste_free (tex);
 		HFree (shade);
-		HFree (shade4);
+		ste_free (shade4);
 		return;
 	}
-	memset (used, 0, sizeof used);
 	{	/* tex = ap_texel4 (i, lvf): a base per colour + (lvf >> 3) * 4 */
-		unsigned short base[256];
+		unsigned short basev[256];
 		for (x = 0; x < 256; x++)
-			base[x] = ap_texel4 (x < n ? x : 0, 0);
+			basev[x] = ap_texel4 (cmap[x], 0);
 		for (y = 0; y < MAP_HEIGHT; y++)
 		{
 			const BYTE *s = idx + y * MAP_WIDTH;
 			const SBYTE *lv = Orbit->lpTopoData + y * MAP_WIDTH;
 			unsigned short *t = tex + y * TEX_W;
 			for (x = 0; x < MAP_WIDTH; x++)
-			{
-				BYTE i = s[x];
-				used[i] = 1;
-				t[x] = base[i] + ((lv[x] >> 3) << 2);
-			}
+				t[x] = basev[s[x]] + ((lv[x] >> 3) << 2);
 			memcpy (t + MAP_WIDTH, t, AP_SPAN * sizeof *t);
 		}
-		for (x = n; x < 256; x++)
-			if (used[x])
-			{
-				used[x] = 0;
-				used[0] = 1;
-			}
 	}
-	ap_shade (shade, pal, n, used, shielded, atari_pen_of, atari_pal);
+	ap_shade (shade, cpal, nc, NULL, shielded, atari_pen_of, atari_pal);
 	TLOG ("shade table");
-	{
-		int u = 0;
-		for (x = 0; x < n; x++)
-			u += used[x];
-		if (tlog_on > 0)
-			log_add (log_Info, "planet: %d colours, %d used", n, u);
-	}
-	ap_shade4 (shade4, shade, n, used);
+	if (tlog_on > 0)
+		log_add (log_Info, "planet: %d colours, %d used", n, nc);
+	ap_shade4 (shade4, shade, nc, NULL);
 	HFree (shade);
 	Orbit->TopoColors = (Color *) tex;
 	Orbit->ScratchArray = (Color *) shade4;
@@ -2625,9 +2664,10 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 				&m0);
 		atari_frame_make_planar (SetAbsFrameIndex (Orbit->SphereFrame, 1),
 				&m1);
-		if (!m0 || !m1 || !ap_setup_planar (m0, (DIAMETER + 15) >> 4))
+		if (!m0 || !m1 || !ap_setup_planar (m0, (DIAMETER + 15) >> 4,
+				ste_pool_alloc (ap_planar_bytes ())))
 		{
-			HFree (Orbit->TopoColors);	/* (no sphere then) */
+			ste_free (Orbit->TopoColors);	/* (no sphere then) */
 			Orbit->TopoColors = NULL;
 		}
 		else

@@ -17,6 +17,7 @@
  */
 
 #include "planets.h"
+#include "libs/log.h"
 #include "../colors.h"
 #include "../setup.h"
 #include "libs/graphics/gfx_common.h"
@@ -49,6 +50,20 @@ DrawPlanetSphere (int x, int y)
 	s.origin.y = y;
 
 	BatchGraphics ();
+#ifdef __ATARI__
+	/* the shield halo first, the planet over it: the halo's inside is
+	 * transparent and the sphere covers it, so it looks the same - and
+	 * the BLiTTER's masked blit of the 89-pixel halo over the sphere
+	 * damaged the sphere's pixels under its transparent middle (CPU
+	 * blits do not; HANDOFF "Known issues") */
+	if (Orbit->ObjectFrame)
+	{
+		s.frame = Orbit->ObjectFrame;
+		DrawStamp (&s);
+	}
+	s.frame = Orbit->SphereFrame;
+	DrawStamp (&s);
+#else
 	s.frame = Orbit->SphereFrame;
 	DrawStamp (&s);
 	if (Orbit->ObjectFrame)
@@ -56,6 +71,7 @@ DrawPlanetSphere (int x, int y)
 		s.frame = Orbit->ObjectFrame;
 		DrawStamp (&s);
 	}
+#endif
 	UnbatchGraphics ();
 }
 

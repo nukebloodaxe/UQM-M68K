@@ -24,6 +24,7 @@
 
 #ifdef __ATARI__
 #include <string.h>
+#include <stdlib.h>
 #include "atari/aplanet.h"
 #include "libs/log.h"
 #include "libs/memlib.h"
@@ -46,13 +47,31 @@ DeltaTopography (COUNT num_iterations, SBYTE *DepthArray, RECT *pRect,
 		DeltaTopography_orig (num_iterations, ref, pRect, depth_delta);
 		RandomContext_SeedRandom (SysGenRNG, seed);
 	}
-	if (!ap_delta_topo (num_iterations, (signed char *) DepthArray,
-			pRect->extent.width, pRect->extent.height, depth_delta, dt_rnd))
+	{	/* scratch: the planet pool's free part (plangen.c), else the heap */
+		extern void *ste_scratch (long n);
+		long sb = ap_delta_topo_bytes (pRect->extent.width,
+				pRect->extent.height);
+		void *scr = ste_scratch (sb);
+		int own = 0, ok;
+		if (!scr)
+		{
+			scr = malloc (sb);	/* (NULL: the original) */
+			own = 1;
+		}
+		ok = ap_delta_topo (num_iterations, (signed char *) DepthArray,
+				pRect->extent.width, pRect->extent.height, depth_delta,
+				dt_rnd, scr);
+		if (own)
+			free (scr);
+		if (ok)
+			goto done;
+	}
 	{
 		RandomContext_SeedRandom (SysGenRNG, seed);
 		DeltaTopography_orig (num_iterations, DepthArray, pRect,
 				depth_delta);
 	}
+done:
 	if (ref)
 	{
 		log_add (log_Info, "faults check: %s", memcmp (ref, DepthArray, n)

@@ -17,15 +17,17 @@ void ap_shade (unsigned short *shade, const Color *pal, int n,
 void ap_render (unsigned char *out, const unsigned short *tex, int offset,
 		const unsigned short *shade);
 void ap_light_map (signed char *topo, int w, int h);
+long ap_delta_topo_bytes (int width, int height);
 int ap_delta_topo (unsigned num_iterations, signed char *DepthArray,
 		int width, int height, short depth_delta,
-		unsigned long (*rnd) (void));
+		unsigned long (*rnd) (void), short *scratch);
 
 /* planar renderer (aplan.s) */
 extern short *ap_pw, *ap_lw;
 extern unsigned char ap_rows[];
 extern const unsigned long ap_spread[16];
-int ap_setup_planar (unsigned short *mask, int wpl);
+long ap_planar_bytes (void);
+int ap_setup_planar (unsigned short *mask, int wpl, short *buf);
 unsigned short ap_texel4 (int i, int lvf);
 void ap_shade4 (unsigned char *shade4, const unsigned short *shade, int n,
 		const unsigned char *used);
