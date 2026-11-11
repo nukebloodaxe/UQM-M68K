@@ -205,6 +205,63 @@ ap_texel (int i, int lvf)
 	return (unsigned short) (MULU (i, AP_Q) + AP_QBIAS + (lvf >> 3));
 }
 
+/* the two pens and their mix (0..16 sixteenths of p2) that show colour
+ * (r, g, b) best under an ordered dither: p1 the nearest pen; p2 the one
+ * whose best mix with p1 has the least error plus dither noise
+ * (mix(1-mix) |p2 - p1|^2 at half weight: a pale cream is not white with
+ * yellow specks). Distances weighted 3/4/2 as the LUT. */
+#define D2(dr, dg, db) (3 * MULS (dr, dr) + 4 * MULS (dg, dg) + 2 * MULS (db, db))
+int
+ap_pair (int r, int g, int b, int (*pen_of) (int r, int g, int b),
+		const Color *hw, int *pp1, int *pp2)
+{
+	int p1 = pen_of (r, g, b), p2, best2 = p1, bestk = 0;
+	int r1 = hw[p1].r, g1 = hw[p1].g, b1 = hw[p1].b;
+	int er = r - r1, eg = g - g1, eb = b - b1;
+	long besterr = D2 (er, eg, eb);
+	for (p2 = 0; p2 < 16 && besterr > 0; p2++)
+	{
+		int ar = hw[p2].r - r1, ag = hw[p2].g - g1, ab = hw[p2].b - b1, k;
+		long num, den, err;
+		if (p2 == p1)
+			continue;
+		num = 3 * MULS (er, ar) + 4 * MULS (eg, ag) + 2 * MULS (eb, ab);
+		if (num <= 0)
+			continue;
+		den = D2 (ar, ag, ab);
+		if (num >= den)
+			k = 16;
+		else
+		{	/* (divs.w: a 16-bit divisor) */
+			long n2 = num, d2 = den;
+			while (d2 > 32767)
+			{
+				n2 >>= 1;
+				d2 >>= 1;
+			}
+			k = DIVS ((n2 << 4) + (d2 >> 1), d2);
+		}
+		if (k == 0)
+			continue;
+		{
+			int mr = er - (MULS (ar, k) >> 4), mg = eg - (MULS (ag, k) >> 4),
+					mb = eb - (MULS (ab, k) >> 4);
+			/* noise at half weight: den k (16 - k) / 512 */
+			err = D2 (mr, mg, mb) + (long) (MULU (den >> 6, MULU (k, 16 - k))
+					>> 3);
+		}
+		if (err < besterr)
+		{
+			besterr = err;
+			best2 = p2;
+			bestk = k;
+		}
+	}
+	*pp1 = p1;
+	*pp2 = best2;
+	return bestk;
+}
+
 /* shade[] for palette pal[0..n-1] (entries not in used[] when used is
  * given are skipped); pens through pen_of with the hardware palette hw */
 void
@@ -212,7 +269,9 @@ ap_shade (unsigned short *shade, const Color *pal, int n,
 		const unsigned char *used, int shielded,
 		int (*pen_of) (int r, int g, int b), const Color *hw)
 {
+	static unsigned short memo[4096];
 	int i, q;
+	memset (memo, 0, sizeof memo);
 	for (i = 0; i < n; i++)
 	{
 		unsigned short *e = shade + (long) i * AP_Q;
@@ -227,7 +286,7 @@ ap_shade (unsigned short *shade, const Color *pal, int n,
 		for (q = 0; q < AP_Q; q++)
 		{
 			int f = q - AP_QBIAS;	/* light, 16 = 1.0 */
-			int r, g, b, ur, ug, ub, p1, p2, ratio = 0;
+			int r, g, b, p1, p2, ratio;
 			if (f < 0)
 				f = 0;
 			r = r0 * f >> 4;
@@ -238,26 +297,21 @@ ap_shade (unsigned short *shade, const Color *pal, int n,
 			if (r > 255) r = 255;
 			if (g > 255) g = 255;
 			if (b > 255) b = 255;
-			p1 = pen_of (r, g, b);
-			ur = 2 * r - hw[p1].r;
-			ug = 2 * g - hw[p1].g;
-			ub = 2 * b - hw[p1].b;
-			ur = ur < 0 ? 0 : ur > 255 ? 255 : ur;
-			ug = ug < 0 ? 0 : ug > 255 ? 255 : ug;
-			ub = ub < 0 ? 0 : ub > 255 ? 255 : ub;
-			p2 = pen_of (ur, ug, ub);
-			if (p2 != p1)
-			{	/* where the target lies between the two (3/4/2) */
-				long ar = hw[p2].r - hw[p1].r, ag = hw[p2].g - hw[p1].g,
-						ab = hw[p2].b - hw[p1].b;
-				long num = 3 * (r - hw[p1].r) * ar + 4 * (g - hw[p1].g) * ag
-						+ 2 * (b - hw[p1].b) * ab;
-				long den = 3 * ar * ar + 4 * ag * ag + 2 * ab * ab;
-				if (num > 0 && den > 0)
+			{	/* (one search per 12-bit colour: many entries share it) */
+				int key = ((r & 0xf0) << 4) | (g & 0xf0) | (b >> 4);
+				unsigned short mv = memo[key];
+				if (mv)
 				{
-					ratio = (int) ((num * 16 + den / 2) / den);
-					if (ratio > 16)
-						ratio = 16;
+					mv--;
+					p1 = mv & 15;
+					p2 = (mv >> 4) & 15;
+					ratio = mv >> 8;
+				}
+				else
+				{
+					ratio = ap_pair (r, g, b, pen_of, hw, &p1, &p2);
+					memo[key] = (unsigned short) ((p1 | (p2 << 4)
+							| (ratio << 8)) + 1);
 				}
 			}
 			e[q] = (unsigned short) (p1 | (p2 << 4) | (ratio << 8));

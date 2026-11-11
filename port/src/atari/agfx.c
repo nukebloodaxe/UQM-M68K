@@ -28,6 +28,7 @@
 #include "libs/uio.h"
 #include "atari/atari.h"
 #include "atari/agfx.h"
+#include "atari/aplanet.h"
 #include <mint/osbind.h>
 static long xbios_blitmode (int m) { return Blitmode (m); }
 
@@ -132,6 +133,8 @@ typedef struct Canvas
 	short kdirty;		/* pkey: written since the mask was made */
 	short penidx;		/* IDX: pens = indices (palette = the hardware
 				 * one; planet sphere frames) */
+	short dither;		/* IDX, opaque: ordered dither to the pens
+				 * (planet maps; aplanet.c ap_pair) */
 } Canvas;
 /* every TFB_DrawCanvas_* that writes into a canvas marks it */
 #define KD(t) do { if (((Canvas *) (t))->pkey) ((Canvas *) (t))->kdirty = 1; } while (0)
@@ -1065,7 +1068,8 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		{
 			memset (pens, 0, 256);
 			for (i = 0; i < c->ncolors; i++)
-				pens[i] = (c->spal || c->penidx) ? i & 15 : pen (c->pal[i]);
+				pens[i] = (c->spal || c->penidx || c->dither)
+						? i & 15 : pen (c->pal[i]);
 		}
 		{	/* with a colormap the pens are known by (index, pen serial):
 			 * the last interned table is kept for the next image (a
@@ -1133,6 +1137,55 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 			c2p_ptab = tc[e].ptab;
 			c2p_mtab = tc[e].mtab;
 		}
+		if (c->dither && c->trans < 0 && c->w <= 1024)
+		{	/* each row's pixels -> two pens and a 4x4 ordered dither
+			 * between them, then the pens through the table (pens of
+			 * this canvas are 0..15 = themselves: dither keeps them) */
+			static const unsigned char bay[4][4] = { {0, 8, 2, 10},
+					{12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5} };
+			unsigned char dp1[256], dp2[256], dk[256], *tmp;
+			int full = c->w >> 4, rem = c->w & 15, ng = full + (rem != 0),
+					i, x;
+			unsigned short keep = rem ? 0xffff << (16 - rem) : 0xffff;
+			tmp = malloc (ng * 16);
+			if (!tmp)
+				goto plain;
+			for (i = 0; i < c->ncolors && i < 256; i++)
+			{
+				int a, b2;
+				Color col = c->pal[i];
+				dk[i] = (unsigned char) ap_pair (col.r, col.g, col.b,
+						atari_pen_of, atari_pal, &a, &b2);
+				dp1[i] = (unsigned char) a;
+				dp2[i] = (unsigned char) b2;
+			}
+			for (; i < 256; i++)
+				dp1[i] = dp2[i] = dk[i] = 0;
+			memset (tmp, 0, ng * 16);
+			for (y = 0; y < c->h; y++)
+			{
+				const unsigned char *s = c->idx + MUL16 (y, c->w),
+						*by = bay[y & 3];
+				unsigned short *d = p->pl + MUL16 (y, p->wpl) * 4;
+				unsigned short *m = p->mask + MUL16 (y, p->wpl);
+				for (x = 0; x < c->w; x++)
+				{
+					int v = s[x];
+					tmp[x] = by[x & 3] < dk[v] ? dp2[v] : dp1[v];
+				}
+				c2p_row_op (tmp, d, ng, c2p_ptab);
+				memset (m, 0xff, ng * 2);
+				d += (ng - 1) * 4;
+				m[ng - 1] = keep;
+				d[0] &= keep;
+				d[1] &= keep;
+				d[2] &= keep;
+				d[3] &= keep;
+			}
+			free (tmp);
+		}
+		else
+	plain:
 		{
 			int full = c->w >> 4, rem = c->w & 15;
 			unsigned short keep = 0xffff << (16 - rem);
@@ -4150,4 +4203,180 @@ atari_frame_make_planar (FRAME f, unsigned short **mask)
 		*mask = c->mask;
 	f->image->dirty = TRUE;
 	return c->pl;
+}
+
+/* palette frame f is drawn with an ordered dither (planet maps) */
+void
+atari_frame_dither (FRAME f, int on)
+{
+	Canvas *c = frame_canvas (f);
+	if (!c || c->dither == on)
+		return;
+	c->dither = on;
+	invalidate (c);
+}
+
+/* ------------------------------------------------------------ surface
+ * The lander's planet surface (the PC's TopoZoomFrame, 968x300 RGB: 1.16
+ * MB): planar, opaque, in bands of 4 rows (one per row of the map, so a
+ * fragmented heap holds it: ~2.5 KB each), with the first SURF_WRAP
+ * columns repeated after the last so any window of the wrapping surface
+ * is one blit per band. Rows come in as palette indices (plangen.c's
+ * TopoScale4x + the map's colours) and are dithered as the map. */
+#define SURF_WRAP 256
+typedef struct
+{
+	int w, h, nb;
+	Canvas *band;		/* nb canvases, 4 rows each */
+	unsigned char dp1[256], dp2[256], dk[256];
+	unsigned long ptab[256];
+} Surf;
+
+void *
+atari_surf_new (int w, int h, const Color *pal, int n)
+{
+	static const unsigned long pen4[16] = {
+		0, 0x01000000UL, 0x10000UL, 0x01010000UL,
+		0x100UL, 0x01000100UL, 0x10100UL, 0x01010100UL,
+		1UL, 0x01000001UL, 0x10001UL, 0x01010001UL,
+		0x101UL, 0x01000101UL, 0x10101UL, 0x01010101UL };
+	Surf *s = calloc (1, sizeof *s);
+	int i, W = w + SURF_WRAP;
+	if (!s)
+		return NULL;
+	s->w = w;
+	s->h = h;
+	s->nb = (h + 3) >> 2;
+	s->band = calloc (s->nb, sizeof (Canvas));
+	if (!s->band)
+	{
+		free (s);
+		return NULL;
+	}
+	for (i = 0; i < s->nb; i++)
+	{
+		Canvas *c = &s->band[i];
+		c->kind = CV_PLANAR;
+		c->w = W;
+		c->h = (i == s->nb - 1 && (h & 3)) ? (h & 3) : 4;
+		c->wpl = (W + 15) >> 4;
+		c->pl = malloc (MUL16 (c->h, c->wpl) * 8);
+		c->own_mem = 1;
+		c->trans = -1;
+		c->solid = -1;
+		c->mask_full = 1;
+		if (!c->pl)
+		{
+			log_add (log_Warning, "surface: out of memory (band %d)", i);
+			while (--i >= 0)
+				free (s->band[i].pl);
+			free (s->band);
+			free (s);
+			return NULL;
+		}
+	}
+	for (i = 0; i < 256; i++)
+	{
+		s->ptab[i] = pen4[i & 15];
+		if (i < n)
+		{
+			int a, b;
+			s->dk[i] = (unsigned char) ap_pair (pal[i].r, pal[i].g, pal[i].b,
+					atari_pen_of, atari_pal, &a, &b);
+			s->dp1[i] = (unsigned char) a;
+			s->dp2[i] = (unsigned char) b;
+		}
+	}
+	return s;
+}
+
+/* rows y.. y+n-1 as palette indices, w each */
+void
+atari_surf_rows (void *surf, int y, const unsigned char *idx, int n)
+{
+	static const unsigned char bay[4][4] = { {0, 8, 2, 10},
+			{12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5} };
+	Surf *s = surf;
+	unsigned char *tmp;
+	int W, x;
+	if (!s)
+		return;
+	W = s->w + SURF_WRAP;
+	tmp = malloc ((W + 15) & ~15);
+	if (!tmp)
+		return;
+	memset (tmp, 0, (W + 15) & ~15);
+	for (; n > 0 && y < s->h; n--, y++, idx += s->w)
+	{
+		Canvas *c = &s->band[y >> 2];
+		const unsigned char *by = bay[y & 3];
+		for (x = 0; x < s->w; x++)
+		{
+			int v = idx[x];
+			tmp[x] = by[x & 3] < s->dk[v] ? s->dp2[v] : s->dp1[v];
+		}
+		memcpy (tmp + s->w, tmp, SURF_WRAP);
+		c2p_row_op (tmp, c->pl + MUL16 (y & 3, c->wpl) * 4, c->wpl, s->ptab);
+	}
+	free (tmp);
+}
+
+/* the surface with its top left at screen (x, y) (wrapping across: x
+ * taken modulo w), clipped to clip (screen coordinates) */
+void
+atari_surf_draw (void *surf, int x, int y, const RECT *clip)
+{
+	Surf *s = surf;
+	int x0 = 0, y0 = 0, x1 = 320, y1 = 240, k;
+	if (!s)
+		return;
+	if (clip && clip->extent.width)
+	{
+		x0 = clip->corner.x;
+		y0 = clip->corner.y;
+		x1 = x0 + clip->extent.width;
+		y1 = y0 + clip->extent.height;
+	}
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > 320) x1 = 320;
+	if (y1 > 240) y1 = 240;
+	if (x1 <= x0 || y1 <= y0)
+		return;
+	{	/* source column of screen column x0, in 0..w-1 */
+		int sx = (x0 - x) % s->w, w = x1 - x0;
+		if (sx < 0)
+			sx += s->w;
+		if (w > SURF_WRAP)
+			w = SURF_WRAP;	/* (the window is 242 wide) */
+		for (k = 0; k < s->nb; k++)
+		{
+			Canvas *c = &s->band[k];
+			int by = y + (k << 2), sy = 0, h = c->h;
+			if (by + h <= y0 || by >= y1)
+				continue;
+			if (by < y0)
+			{
+				sy = y0 - by;
+				h -= sy;
+				by = y0;
+			}
+			if (by + h > y1)
+				h = y1 - by;
+			blit (mainc, x0, by, c, sx, sy, w, h, 0, 0, NULL, 0);
+		}
+	}
+}
+
+void
+atari_surf_free (void *surf)
+{
+	Surf *s = surf;
+	int i;
+	if (!s)
+		return;
+	for (i = 0; i < s->nb; i++)
+		free (s->band[i].pl);
+	free (s->band);
+	free (s);
 }

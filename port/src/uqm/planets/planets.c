@@ -327,6 +327,9 @@ FreePlanet (void)
 
 	HFree (Orbit->lpTopoData);
 	Orbit->lpTopoData = 0;
+#ifdef __ATARI__
+	{ extern void ste_lander_free (void); ste_lander_free (); }
+#endif
 	DestroyDrawable (ReleaseDrawable (Orbit->TopoZoomFrame));
 	Orbit->TopoZoomFrame = 0;
 	DestroyDrawable (ReleaseDrawable (Orbit->SphereFrame));

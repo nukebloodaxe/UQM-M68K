@@ -45,4 +45,10 @@ void atari_frame_changed (FRAME f);
 void atari_frame_set_pal (FRAME f, const Color *pal, int n);
 int atari_pen_of (int r, int g, int b);
 unsigned short *atari_frame_make_planar (FRAME f, unsigned short **mask);
+void atari_frame_dither (FRAME f, int on);
+/* the lander's surface (planar bands) */
+void *atari_surf_new (int w, int h, const Color *pal, int n);
+void atari_surf_rows (void *surf, int y, const unsigned char *idx, int n);
+void atari_surf_draw (void *surf, int x, int y, const RECT *clip);
+void atari_surf_free (void *surf);
 #endif

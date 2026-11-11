@@ -9,6 +9,8 @@
 extern int ap_count;
 void ap_setup (int locx, int locy, int tilt, int tw, int maph);
 unsigned short ap_texel (int i, int lvf);
+int ap_pair (int r, int g, int b, int (*pen_of) (int r, int g, int b),
+		const Color *hw, int *pp1, int *pp2);
 void ap_shade (unsigned short *shade, const Color *pal, int n,
 		const unsigned char *used, int shielded,
 		int (*pen_of) (int r, int g, int b), const Color *hw);

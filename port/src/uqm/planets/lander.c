@@ -143,6 +143,39 @@ extern PRIM_LINKS DisplayLinks;
 #define SURFACE_WIDTH SIS_SCREEN_WIDTH
 #define SURFACE_HEIGHT (SIS_SCREEN_HEIGHT - MAP_HEIGHT - MAP_BORDER_HEIGHT)
 
+#ifdef __ATARI__
+#include "atari/agfx.h"
+/* the surface under the lander (plangen.c ste_lander_surface: planar
+ * bands, made when the lander goes down) instead of TopoZoomFrame */
+extern void *ste_lander_surface (void);
+extern void atari_arena_begin (void);
+extern void atari_arena_end (void);
+extern void atari_arena_stop (void);
+static void *ste_surf;
+
+/* the surface with its top left at origin (context coordinates), black
+ * where it does not reach */
+static void
+ste_draw_surface (POINT origin)
+{
+	RECT r;
+	GetContextClipRect (&r);
+	if (!ste_surf || origin.y > 0
+			|| origin.y + (MAP_HEIGHT << MAG_SHIFT) < r.extent.height)
+	{	/* black where the surface does not reach (no ClearDrawable: it
+		 * is the battle's erase inside the arena) */
+		RECT c;
+		Color old = SetContextForeGroundColor (BLACK_COLOR);
+		c.corner.x = c.corner.y = 0;
+		c.extent = r.extent;
+		DrawFilledRectangle (&c);
+		SetContextForeGroundColor (old);
+	}
+	atari_surf_draw (ste_surf, r.corner.x + origin.x, r.corner.y + origin.y,
+			&r);
+}
+#endif
+
 #define REPAIR_LANDER (1 << 7)
 #define REPAIR_TRANSITION (1 << 6)
 #define KILL_CREW (1 << 5)
@@ -1145,21 +1178,31 @@ ScrollPlanetSide (SIZE dx, SIZE dy, int landingOffset)
 	OldContext = SetContext (PlanetContext);
 
 	BatchGraphics ();
+#ifdef __ATARI__
+	/* surface + sprites into a back buffer, flipped at the VBL (the
+	 * battle's arena, agfx.c): drawn straight to the screen they flicker */
+	atari_arena_begin ();
+#endif
 
 	// Display planet area, accounting for horizontal wrapping if
 	// near the edges.
 	{
 		STAMP s;
 
-		ClearDrawable ();
 		s.origin.x = -new_pt.x + (SURFACE_WIDTH >> 1);
 		s.origin.y = -new_pt.y + (SURFACE_HEIGHT >> 1);
+#ifdef __ATARI__
+		ste_draw_surface (s.origin);
+		(void) s;
+#else
+		ClearDrawable ();
 		s.frame = pSolarSysState->Orbit.TopoZoomFrame;
 		DrawStamp (&s);
 		s.origin.x += MAP_WIDTH << MAG_SHIFT;
 		DrawStamp (&s);
 		s.origin.x -= MAP_WIDTH << (MAG_SHIFT + 1);
 		DrawStamp (&s);
+#endif
 	}
 
 	BuildObjectList ();
@@ -1243,6 +1286,9 @@ ScrollPlanetSide (SIZE dx, SIZE dy, int landingOffset)
 		}
 	}
 
+#ifdef __ATARI__
+	atari_arena_end ();	/* (the map and panels: all buffers) */
+#endif
 	RedrawSurfaceScan (&new_pt);
 
 	if (lander_flags & KILL_CREW)
@@ -1396,6 +1442,10 @@ InitPlanetSide (POINT pt)
 
 	curLanderLoc = pt;
 
+#ifdef __ATARI__
+	if (!ste_surf)
+		ste_surf = ste_lander_surface ();
+#endif
 	SetContext (PlanetContext);
 	SetContextFont (TinyFont);
 
@@ -1413,15 +1463,20 @@ InitPlanetSide (POINT pt)
 			// Note - This code is the same as in ScrollPlanetSize,
 			// Display planet area, accounting for horizontal wrapping if
 			// near the edges.
-			ClearDrawable ();
 			s.origin.x = -pt.x + (SURFACE_WIDTH >> 1);
 			s.origin.y = -pt.y + (SURFACE_HEIGHT >> 1);
+#ifdef __ATARI__
+			ste_draw_surface (s.origin);
+			(void) s;
+#else
+			ClearDrawable ();
 			s.frame = pSolarSysState->Orbit.TopoZoomFrame;
 			DrawStamp (&s);
 			s.origin.x += MAP_WIDTH << MAG_SHIFT;
 			DrawStamp (&s);
 			s.origin.x -= MAP_WIDTH << (MAG_SHIFT + 1);
 			DrawStamp (&s);
+#endif
 		}
 
 		ScreenTransition (3, &r);
@@ -2004,6 +2059,11 @@ PlanetSide (POINT planetLoc)
 
 	ZeroVelocityComponents (&GLOBAL (velocity));
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
+#ifdef __ATARI__
+	atari_arena_stop ();
+	atari_surf_free (ste_surf);
+	ste_surf = NULL;
+#endif
 }
 
 void

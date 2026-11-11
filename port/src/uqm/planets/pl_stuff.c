@@ -290,6 +290,7 @@ renderTintFrame (Color tintColor)
 	dst = atari_frame_make_idx (Orbit->TintFrame, p, n, -1, 0);
 	if (dst)
 	{
+		atari_frame_dither (Orbit->TintFrame, 1);
 		memcpy (dst, src, (size_t) MAP_WIDTH * MAP_HEIGHT);
 		atari_frame_changed (Orbit->TintFrame);
 	}

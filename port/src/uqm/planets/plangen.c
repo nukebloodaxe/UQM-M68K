@@ -1524,6 +1524,7 @@ ste_sphere_texture (BOOLEAN shielded)
 		log_add (log_Warning, "planet map is not a palette image");
 		return;
 	}
+	atari_frame_dither (pSolarSysState->TopoFrame, 1);
 	if (n > 256)
 		n = 256;
 	tex = HMalloc (sizeof (unsigned short) * TEX_W * MAP_HEIGHT);
@@ -1537,20 +1538,39 @@ ste_sphere_texture (BOOLEAN shielded)
 		return;
 	}
 	memset (used, 0, sizeof used);
-	for (y = 0; y < MAP_HEIGHT; y++)
-	{
-		const BYTE *s = idx + y * MAP_WIDTH;
-		const SBYTE *lv = Orbit->lpTopoData + y * MAP_WIDTH;
-		unsigned short *t = tex + y * TEX_W;
-		for (x = 0; x < TEX_W; x++)
+	{	/* tex = ap_texel4 (i, lvf): a base per colour + (lvf >> 3) * 4 */
+		unsigned short base[256];
+		for (x = 0; x < 256; x++)
+			base[x] = ap_texel4 (x < n ? x : 0, 0);
+		for (y = 0; y < MAP_HEIGHT; y++)
 		{
-			int sx = x < MAP_WIDTH ? x : x - MAP_WIDTH;
-			int i = s[sx] < n ? s[sx] : 0;
-			used[i] = 1;
-			t[x] = ap_texel4 (i, lv[sx]);
+			const BYTE *s = idx + y * MAP_WIDTH;
+			const SBYTE *lv = Orbit->lpTopoData + y * MAP_WIDTH;
+			unsigned short *t = tex + y * TEX_W;
+			for (x = 0; x < MAP_WIDTH; x++)
+			{
+				BYTE i = s[x];
+				used[i] = 1;
+				t[x] = base[i] + ((lv[x] >> 3) << 2);
+			}
+			memcpy (t + MAP_WIDTH, t, AP_SPAN * sizeof *t);
 		}
+		for (x = n; x < 256; x++)
+			if (used[x])
+			{
+				used[x] = 0;
+				used[0] = 1;
+			}
 	}
 	ap_shade (shade, pal, n, used, shielded, atari_pen_of, atari_pal);
+	TLOG ("shade table");
+	{
+		int u = 0;
+		for (x = 0; x < n; x++)
+			u += used[x];
+		if (tlog_on > 0)
+			log_add (log_Info, "planet: %d colours, %d used", n, u);
+	}
 	ap_shade4 (shade4, shade, n, used);
 	HFree (shade);
 	Orbit->TopoColors = (Color *) tex;
@@ -1579,16 +1599,31 @@ planet_orbit_init (void)
 }
 #endif
 
+#ifdef __ATARI__
+static unsigned frandom_seed = 0x12345678;
+unsigned
+ste_frandom_seed (int set, unsigned v)
+{
+	if (set)
+		frandom_seed = v;
+	return frandom_seed;
+}
+#endif
 static unsigned
 frandom (void)
 {
+#ifdef __ATARI__
+#define seed frandom_seed
+#else
 	static unsigned seed = 0x12345678;
+#endif
 	
 	if (seed == 0)
 		seed = 15807;
 	seed = (seed >> 4) * 227;
 
 	return seed;
+#undef seed
 }
 
 static inline int
@@ -1986,6 +2021,258 @@ GenerateLightMap (SBYTE *pTopo, int w, int h)
 	}
 }
 
+#ifdef __ATARI__
+static SBYTE *ste_elev;		/* elevations for the lander (or NULL) */
+static int ste_faults, ste_fvar;
+
+/* TopoScale4x's arithmetic in 16-bit operations: frandom's 32-bit
+ * product from two mulu.w, the variance's modulo as a multiply of the
+ * random's high word (the same range, uniform), the steps' / 3 by divs.w
+ * (|quotient| < 32768), |step| * allowed by mulu.w */
+#define MULU16(a, b) ({ unsigned long r_ = (unsigned short) (a); \
+		__asm__ ("mulu.w %1,%0" : "+d" (r_) : "d" ((unsigned short) (b))); \
+		r_; })
+static inline unsigned
+frandom16 (void)
+{	/* frandom: seed = (seed >> 4) * 227 */
+	unsigned seed = frandom_seed, s4;
+	if (seed == 0)
+		seed = 15807;
+	s4 = seed >> 4;
+	seed = (MULU16 (s4 >> 16, 227) << 16) + MULU16 (s4 & 0xffff, 227);
+	frandom_seed = seed;
+	return seed;
+}
+static inline unsigned
+umod32_16 (unsigned x, unsigned f)
+{	/* x % f, f <= 65535 */
+	unsigned long r = x >> 16;
+	__asm__ ("divu.w %1,%0" : "+d" (r) : "d" ((unsigned short) f));
+	r = (r & 0xffff0000UL) | (x & 0xffff);
+	__asm__ ("divu.w %1,%0" : "+d" (r) : "d" ((unsigned short) f));
+	return r >> 16;
+}
+static inline int
+divs_small (int v, int d)
+{	/* v / d (d 2..4), divs.w when the quotient fits */
+	long r = v;
+	if (v <= -32767 * d || v >= 32767 * d)
+		return v / d;
+	__asm__ ("divs.w %1,%0" : "+d" (r) : "d" ((short) d));
+	return (short) r;
+}
+#define div3(v) divs_small ((v), 3)
+static inline int
+var_factor (int step, int allowed, int min)
+{
+	unsigned a = step < 0 ? -step : step;
+	if (a > 65535 || allowed > 65535)
+		return ((abs (step) * allowed) >> SCALE_SHIFT) + min;
+	return (int) (MULU16 (a, allowed) >> SCALE_SHIFT) + min;
+}
+static inline int
+var_calc (int factor)
+{
+	if (factor == 0)
+		return 0;
+	if ((unsigned) factor <= 65535)
+	{	/* uniform in 0..factor-1 as the PC's % factor, by a multiply
+		 * (frandom's sequence depends on what was made before it on
+		 * the PC too: the surfaces are never the same twice) */
+		unsigned r = frandom16 () >> 16;
+		return (int) (MULU16 (r, factor) >> 16) - (factor >> 1);
+	}
+	return (frandom16 () % factor) - (factor >> 1);
+}
+
+/* the lander's surface: TopoScale4x (same algorithm, 4 output rows per
+ * map row) into atari_surf bands through the map's colours; NULL when
+ * there is none (no elevations kept, no xlat table) */
+void *
+ste_lander_surface (void)
+{
+	static const struct { int x0, y0, x1, y1, dx, dy; } fill_lines[4][6] =
+	{
+		{ { 0, 2, 2, 0, 1, -1}, { 0, 3, 3, 0, 1, -1}, { 0, 4, 4, 0, 1, -1},
+		  { 1, 4, 4, 1, 1, -1}, { 2, 4, 4, 2, 1, -1}, {-1, -1, -1, -1, 0, 0} },
+		{ { 0, 2, 2, 4, 1, 1}, { 0, 1, 3, 4, 1, 1}, { 0, 0, 4, 4, 1, 1},
+		  { 1, 0, 4, 3, 1, 1}, { 2, 0, 4, 2, 1, 1}, {-1, -1, -1, -1, 0, 0} },
+		{ { 0, 1, 4, 1, 1, 0}, { 0, 2, 4, 2, 1, 0}, { 0, 3, 4, 3, 1, 0},
+		  {-1, -1, -1, -1, 0, 0} },
+		{ { 1, 0, 1, 4, 0, 1}, { 2, 0, 2, 4, 0, 1}, { 3, 0, 3, 4, 0, 1},
+		  {-1, -1, -1, -1, 0, 0} },
+	};
+	const int w = MAP_WIDTH, h = MAP_HEIGHT, spitch = MAP_WIDTH;
+	const int dpitch = MAP_WIDTH * 4;
+	const PlanetFrame *PlanDataPtr;
+	const XLAT_DESC *xlatDesc;
+	const BYTE *xlat_tab;
+	BYTE *cbase, *out, idxmap[256];
+	const Color *pal;
+	int n, x, y, var_allow, var_min, base, gas, i;
+	int *prevrow, *prow, elev[5][5];
+	const SBYTE *pSrc;
+	void *surf;
+	long t0 = *(volatile long *) 0x4baL;
+
+	if (!ste_elev || !pSolarSysState->XlatRef
+			|| !atari_frame_idx (pSolarSysState->TopoFrame, &pal, &n))
+		return NULL;
+	if (n > 256)
+		n = 256;
+	PlanDataPtr = &PlanData[
+			pSolarSysState->pOrbitalDesc->data_index & ~PLANET_SHIELDED];
+	gas = PLANALGO (PlanDataPtr->Type) == GAS_GIANT_ALGO;
+	base = PlanDataPtr->base_elevation;
+	xlatDesc = (const XLAT_DESC *) pSolarSysState->XlatPtr;
+	xlat_tab = (const BYTE *) xlatDesc->xlat_tab;
+	cbase = GetColorMapAddress (pSolarSysState->OrbitalCMap);
+	for (i = 0; i < 256; i++)
+	{	/* elevation byte (+128) -> palette index, as RenderTopography */
+		int d = (SBYTE) (i - 128);
+		if (gas)
+			d &= 255;
+		else
+		{
+			d += base;
+			d = d < 0 ? 0 : d > 255 ? 255 : d;
+		}
+		d = xlat_tab[d] - cbase[0];
+		idxmap[i] = (BYTE) (d < 0 ? 0 : d >= n ? n - 1 : d);
+	}
+	surf = atari_surf_new (MAP_WIDTH * 4, MAP_HEIGHT * 4, pal, n);
+	prevrow = HMalloc ((MAP_WIDTH * 4 + 1) * sizeof (int));
+	out = HMalloc (dpitch * 4);
+	if (!surf || !prevrow || !out)
+	{
+		atari_surf_free (surf);
+		HFree (prevrow);
+		HFree (out);
+		return NULL;
+	}
+
+	var_allow = (ste_faults << SCALE_SHIFT) / AVG_VARIANCE;
+	var_min = ste_fvar << SCALE_SHIFT;
+
+	pSrc = ste_elev;
+	prow = prevrow;
+	prow[0] = ((int) pSrc[0]) << SCALE_SHIFT;
+	for (x = 0; x < w; ++x, ++pSrc, prow += 4)
+	{
+		int x2, val, step, rndfact;
+		if (x < w - 1)
+			prow[4] = ((int) pSrc[1]) << SCALE_SHIFT;
+		else
+			prow[4] = ((int) pSrc[1 - spitch]) << SCALE_SHIFT;
+		val = prow[0];
+		step = div3 (prow[4] - val);
+		rndfact = var_factor (step, var_allow, var_min);
+		for (x2 = 1, val += step; x2 < 4; ++x2, val += step)
+			prow[x2] = val + var_calc (rndfact);
+	}
+
+	pSrc = ste_elev;
+	for (y = 0; y < h; ++y)
+	{
+		int x2, y2, val, step, rndfact;
+		BYTE *pDst = out;
+
+		prow = prevrow;
+		elev[4][0] = prow[0];
+		if (y < h - 1)
+			elev[4][4] = ((int) pSrc[spitch]) << SCALE_SHIFT;
+		else
+			elev[4][4] = elev[4][0];
+		val = elev[4][0];
+		step = div3 (elev[4][4] - val);
+		rndfact = var_factor (step, var_allow, var_min);
+		for (y2 = 1, val += step; y2 < 4; ++y2, val += step)
+			elev[4][y2] = val + var_calc (rndfact);
+
+		for (x = 0; x < w; ++x, ++pSrc, pDst += 4, prow += 4)
+		{
+			int k;
+			for (x2 = 0; x2 <= 4; ++x2)
+				elev[x2][0] = prow[x2];
+			for (y2 = 1; y2 <= 4; ++y2)
+				elev[0][y2] = elev[4][y2];
+			if (y < h - 1)
+				elev[4][4] = ((int) pSrc[(x < w - 1) ? 1 + spitch : 1])
+						<< SCALE_SHIFT;
+			else
+				elev[4][4] = elev[4][0];
+
+			val = elev[0][4];
+			step = div3 (elev[4][4] - val);
+			rndfact = var_factor (step, var_allow, var_min);
+			for (x2 = 1, val += step; x2 < 4; ++x2, val += step)
+				elev[x2][4] = val + var_calc (rndfact);
+
+			val = elev[4][0];
+			step = div3 (elev[4][4] - val);
+			rndfact = var_factor (step, var_allow, var_min);
+			for (y2 = 1, val += step; y2 < 4; ++y2, val += step)
+				elev[4][y2] = val + var_calc (rndfact);
+
+			for (k = frandom16 () & 3, i = 0; fill_lines[k][i].x0 >= 0; ++i)
+			{
+				int num_steps;
+				x2 = fill_lines[k][i].x0;
+				y2 = fill_lines[k][i].y0;
+				val = elev[x2][y2];
+				num_steps = fill_lines[k][i].x1 - fill_lines[k][i].x0;
+				if (num_steps == 0)
+					num_steps = fill_lines[k][i].y1 - fill_lines[k][i].y0;
+				step = divs_small (elev[fill_lines[k][i].x1][fill_lines[k][i].y1]
+						- val, num_steps);
+				rndfact = var_factor (step, var_allow, var_min);
+				for (x2 += fill_lines[k][i].dx, y2 += fill_lines[k][i].dy,
+						val += step;
+						x2 != fill_lines[k][i].x1 || y2 != fill_lines[k][i].y1;
+						x2 += fill_lines[k][i].dx, y2 += fill_lines[k][i].dy,
+						val += step)
+					elev[x2][y2] = val + var_calc (rndfact);
+			}
+
+			for (y2 = 0; y2 < 4; ++y2)
+			{
+				BYTE *p = pDst + y2 * dpitch;
+				for (x2 = 0; x2 < 4; ++x2, ++p)
+				{
+					int e = elev[x2][y2] >> SCALE_SHIFT;
+					if (e > 127)
+						e = 127;
+					else if (e < -128)
+						e = -128;
+					*p = idxmap[e + 128];
+				}
+			}
+			for (x2 = 0; x2 < 4; ++x2)
+				prow[x2] = elev[x2][4];
+		}
+		prow[0] = elev[4][4];
+		atari_surf_rows (surf, y * 4, out, 4);
+		if (!(y & 7))
+		{	/* (the music read-ahead) */
+			extern void atari_pump (void);
+			atari_pump ();
+		}
+	}
+	HFree (prevrow);
+	HFree (out);
+	log_add (log_Info, "lander surface made in %ld ms",
+			(*(volatile long *) 0x4baL - t0) * 5);
+	return surf;
+}
+
+void
+ste_lander_free (void)
+{
+	HFree (ste_elev);
+	ste_elev = NULL;
+}
+#endif
+
 // Sets the SysGenRNG to the required state first.
 void
 GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
@@ -2161,7 +2448,21 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 
 	}
 
-#ifndef __ATARI__
+#ifdef __ATARI__
+	/* the lander's surface is made when it goes down (ste_lander_surface):
+	 * keep the elevations it is made from */
+	HFree (ste_elev);
+	ste_elev = NULL;
+	if (!shielded && PlanetInfo->AtmoDensity != GAS_GIANT_ATMOSPHERE)
+	{
+		ste_elev = HMalloc (MAP_WIDTH * MAP_HEIGHT);
+		if (ste_elev)
+			memcpy (ste_elev, Orbit->lpTopoData, MAP_WIDTH * MAP_HEIGHT);
+		ste_faults = PlanDataPtr->num_faults;
+		ste_fvar = PlanDataPtr->fault_depth
+				* (PLANALGO (PlanDataPtr->Type) == CRATERED_ALGO ? 2 : 1);
+	}
+#else
 	if (!shielded && PlanetInfo->AtmoDensity != GAS_GIANT_ATMOSPHERE)
 	{	// produce 4x scaled topo image for Planetside
 		// for the planets that we can land on
