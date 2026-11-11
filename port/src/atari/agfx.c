@@ -122,6 +122,7 @@ typedef struct Canvas
 				 * versions for astamp (h * 20 bytes each) */
 	short spal;		/* IDX: a full-screen picture with its own 16
 				 * colours (AIMG trans -2, tools/scrpal.py) */
+	short preplanar;	/* spal: cache came planar from the pack */
 } Canvas;
 /* astamp.s reads these */
 _Static_assert (offsetof (Canvas, w) == 2 && offsetof (Canvas, h) == 4
@@ -887,6 +888,8 @@ cmap_pens (TFB_ColorMap *cmap)
 
 /* Build/refresh the planar cache of an IDX or RGB canvas. cmap may be
  * NULL. Returns the planar canvas to draw. */
+int atari_c2plog;	/* C2PLOG.TST: log large conversions */
+
 static Canvas *
 planar_of (Canvas *c, TFB_ColorMap *cmap)
 {
@@ -897,6 +900,8 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 	if (c->kind == CV_PLANAR)
 		return c;
 	p = c->cache;
+	if (p && c->preplanar && !cmap && c->spal)
+		return p;	/* pens = indices: whatever the palette */
 	if (p && c->cache_pal == atari_pal_version && c->cache_cmap == cmv
 			&& (!cmap || c->cache_cmapidx == cmap->index))
 		return p;
@@ -967,6 +972,9 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		}
 	}
 	atari_stat_rebuild++;
+	if (atari_c2plog && MUL16 (c->w, c->h) >= 8000)
+		log_add (log_Info, "c2p %dx%d kind %d spal %d cmap %d (t %ld)", c->w, c->h,
+				c->kind, c->spal, cmap ? cmap->index : -1, *(volatile long *) 0x4baL);
 	if (p->pre)
 		drop_pre (p);
 	p->solid = -1;
@@ -1098,6 +1106,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 static void
 invalidate (Canvas *c)
 {
+	c->preplanar = 0;
 	if (c->cache)
 		c->cache_pal = -1;
 	c->ok_serial = 0;
@@ -3057,6 +3066,8 @@ TFB_DrawCanvas_SetTransparentIndex (TFB_Canvas canvas, int i, BOOLEAN rle)
 {
 	Canvas *c = canvas;
 	(void) rle;
+	if (c->kind == CV_IDX && c->trans == i)
+		return;		/* (the .ani loader's "no transparency" again) */
 	if (c->kind == CV_IDX)
 	{
 		c->trans = i;
@@ -3388,6 +3399,39 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 		}
 	}
 	memcpy (c->idx, f + 12 + n * 3, MUL16 (w, h));
+	{	/* a screen picture's planar version from the pack (mkpack.py
+		 * planar16): no c2p of 320x240 (~0.45 s) when it is shown */
+		long at = 12 + n * 3 + MUL16 (w, h);
+		int wpl = (w + 15) >> 4;
+		long pb = MUL16 (h, wpl) * 8L;
+		if (c->spal && size >= at + 4 + pb && !memcmp (f + at, "PLN0", 4))
+		{
+			Canvas *p = new_planar (w, h, 1);
+			if (p && p->pl && p->mask)
+			{
+				unsigned short last = (w & 15) ? (unsigned short)
+						(0xffff << (16 - (w & 15))) : 0xffff;
+				unsigned short *m = p->mask;
+				int r, k;
+				memcpy (p->pl, f + at + 4, pb);
+				for (r = 0; r < h; r++)
+				{
+					for (k = 1; k < wpl; k++)
+						*m++ = 0xffff;
+					*m++ = last;
+				}
+				p->mask_full = 1;
+				p->solid = -1;
+				c->cache = p;
+				c->cache_pal = atari_pal_version;
+				c->cache_cmap = -1;
+				c->cache_cmapidx = -1;
+				c->preplanar = 1;
+			}
+			else if (p)
+				free_canvas (p);
+		}
+	}
 	free (f);
 	return c;
 }
@@ -3566,6 +3610,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			: atari_flag_present ("ISECTCHK.TST") ? 2 : 0; }
 	{ extern int atari_flag_present (const char *); atari_rectslow = atari_flag_present ("RECTSLOW.TST"); }
 	atari_nopreconv = atari_test_flag ("NOPRECONV.TST");
+	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); }
 	if (atari_test_flag ("ASTCHK.TST"))
 		log_add (log_Info, "astamp self-test: %d bad", astamp_selftest (240));
 	hw_border (1);
