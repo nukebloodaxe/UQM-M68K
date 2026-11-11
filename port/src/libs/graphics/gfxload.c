@@ -288,6 +288,7 @@ _GetCelData (uio_Stream *fp, DWORD length)
 	 * graphics): one lookup and one read instead of one per frame */
 	unsigned char *bun = NULL;
 	long bat = 6, bsz = 0;
+	int bprev_ok = 0;	/* the line before made an image */
 	if (!aniMount && _cur_resfile_name && !atari_noanib)
 	{
 		extern void *auio_load (uio_DirHandle *, const char *, long *);
@@ -319,11 +320,16 @@ _GetCelData (uio_Stream *fp, DWORD length)
 			img[cel_index] = NULL;
 			if (bat + 4 <= bsz)
 			{
-				len = ((long) bun[bat] << 24) | ((long) bun[bat + 1] << 16)
+				extern int atari_aimg_same_pal;
+				len = ((long) (bun[bat] & 0x7f) << 24) | ((long) bun[bat + 1] << 16)
 						| ((long) bun[bat + 2] << 8) | bun[bat + 3];
+				/* bit 31: same palette as the bundle's previous image */
+				atari_aimg_same_pal = (bun[bat] & 0x80) && bprev_ok;
 				if (bat + 4 + len <= bsz)
 					img[cel_index] = atari_canvas_from_aimg (bun + bat + 4,
 							len, filename);
+				atari_aimg_same_pal = 0;
+				bprev_ok = img[cel_index] != NULL;
 				bat += 4 + len + (len & 1);
 			}
 		}

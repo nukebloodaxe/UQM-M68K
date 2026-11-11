@@ -3602,6 +3602,8 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 }
 
 /* an AIMG in memory (a pack file, or a part of a font bundle) -> canvas */
+int atari_aimg_same_pal;	/* (gfxload.c, .ani bundles) the palette is the
+				 * previous image's: no compare */
 int atari_nopln1;	/* NOPLN1.TST: ignore the pack's planar versions */
 int atari_plnchk;	/* PLNCHK.TST: compare them with c2p */
 long atari_plnchk_n, atari_plnchk_bad;
@@ -3635,13 +3637,16 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 		static int last_n = -1;
 		static Color *last_pal;
 		static Color tmp[256];
-		int m = n ? (n < 256 ? n : 256) : 1;
+		static int last_ok;	/* last_* hold the previous call's palette */
+		int m = n ? (n < 256 ? n : 256) : 1, ok = 0;
 		if (n > 0 && n <= 256 && n == last_n && last_pal
-				&& !memcmp (f + 12, last_raw, n * 3))
+				&& ((atari_aimg_same_pal && last_ok)
+				|| !memcmp (f + 12, last_raw, n * 3)))
 		{
 			((Blob *) last_pal - 1)->refs++;
 			c->pal = last_pal;
 			c->ncolors = m;
+			ok = 1;
 		}
 		else
 		{
@@ -3661,8 +3666,10 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 				((Blob *) last_pal - 1)->refs++;
 				last_n = n;
 				memcpy (last_raw, f + 12, n * 3);
+				ok = 1;
 			}
 		}
+		last_ok = ok;
 	}
 	memcpy (c->idx, f + 12 + n * 3, MUL16 (w, h));
 	{	/* a screen picture's planar version from the pack (mkpack.py
