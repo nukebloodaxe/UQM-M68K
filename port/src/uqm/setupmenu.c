@@ -114,12 +114,22 @@ static HANDLER button_handlers[BUTTON_COUNT] = {
 /* These refer to uninitialized widgets, but that's OK; we'll fill
  * them in before we touch them */
 static WIDGET *main_widgets[] = {
+#ifdef __ATARI__
+	/* the STE has none of the graphics options (resolution, aspect,
+	 * window, gamma, scaler, scanlines) or the advanced ones (FPS, audio
+	 * driver and resampler quality), and the resources page is a
+	 * placeholder on the PC too */
+	(WIDGET *)(&buttons[3]),
+	(WIDGET *)(&buttons[4]),
+	(WIDGET *)(&buttons[6]),
+#else
 	(WIDGET *)(&buttons[2]),
 	(WIDGET *)(&buttons[3]),
 	(WIDGET *)(&buttons[4]),
 	(WIDGET *)(&buttons[5]),
 	(WIDGET *)(&buttons[6]),
 	(WIDGET *)(&buttons[7]),
+#endif
 	(WIDGET *)(&buttons[0]),
 	NULL };
 
@@ -136,11 +146,16 @@ static WIDGET *graphics_widgets[] = {
 static WIDGET *audio_widgets[] = {
 	(WIDGET *)(&sliders[0]),
 	(WIDGET *)(&sliders[1]),
+#ifndef __ATARI__
+	/* (no speech player and no remix packs on the STE yet) */
 	(WIDGET *)(&sliders[2]),
+#endif
 	(WIDGET *)(&choices[14]),
 	(WIDGET *)(&choices[9]),
+#ifndef __ATARI__
 	(WIDGET *)(&choices[21]),
 	(WIDGET *)(&choices[22]),
+#endif
 	(WIDGET *)(&buttons[1]),
 	NULL };
 
