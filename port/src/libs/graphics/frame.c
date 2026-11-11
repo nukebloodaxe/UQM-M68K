@@ -102,6 +102,40 @@ _Static_assert (offsetof (struct star_job, screen) == 32
 extern long astars_layer (const struct atari_star *s,
 		const struct star_job *j, struct star_hit *out);
 
+/* the plot case in fewer steps (ablit.s astars_fplot), when the visible
+ * rows are one interval: screen x = (u + kx) >> r, y = (d + cy) >> r */
+struct star_fjob {
+	short b, ya, yw, r, kx, cy, pen, pad;
+	const unsigned long *xt, *yt;
+};
+_Static_assert (offsetof (struct star_fjob, xt) == 16
+		&& offsetof (struct star_fjob, yt) == 20, "star_fjob (astars_fplot)");
+extern long astars_fplot (const struct atari_star *s,
+		const struct star_fjob *j);
+extern void **pt_list, **pt_lend;
+static int star_nofplot = -1;		/* NOFPLOT.TST: astars_layer only */
+static unsigned long star_xt[ATARI_SCREEN_W];	/* x -> group << 16 | bit */
+static struct { const void *pl; unsigned long t[ATARI_SCREEN_H]; } star_yt[4];
+
+static const unsigned long *
+star_ytab (unsigned short *pl)
+{	/* y -> row address, one table per display buffer */
+	static int next;
+	int i, y;
+	for (i = 0; i < 4; i++)
+		if (star_yt[i].pl == pl)
+			return star_yt[i].t;
+	i = next++ & 3;
+	star_yt[i].pl = pl;
+	for (y = 0; y < ATARI_SCREEN_H; y++)
+		star_yt[i].t[y] = (unsigned long) pl + y * 160L;
+	if (!star_xt[1])
+		for (y = 0; y < ATARI_SCREEN_W; y++)
+			star_xt[y] = ((unsigned long) ((y >> 4) << 3) << 16)
+					| (0x8000U >> (y & 15));
+	return star_yt[i].t;
+}
+
 /* the visible stars of a layer: plot != 0 plots them (points of one pen),
  * else lists them in out. Returns the count, or -1 when the layer needs
  * the full walk (projection near 16-bit limits, odd raw values) */
@@ -110,7 +144,8 @@ star_fast (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
 		long yhi, struct star_hit *out, int plot, POINT origin, int pen)
 {
 	long W = (long) L->xmask + 1, h = L->h, vlo, vhi, ulo, uhi, run[4];
-	int r = L->r, k, nrun, n = 0;
+	long vylo = 0;
+	int r = L->r, k, nrun, n = 0, shifted = 0;
 	struct star_job J;
 	if (!L->yok || W > 32768 || (unsigned short) L->offx >= W
 			|| (unsigned short) L->offy >= h
@@ -119,7 +154,8 @@ star_fast (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
 			|| xlo < -16000 || xhi > 16000 || ylo < -16000 || yhi > 16000)
 		return -1;
 	{	/* rows: wrap (y + offy) in [dy + (ylo << r), dy + (yhi << r)) */
-		long vylo = L->dy + (ylo << r), vyhi = L->dy + (yhi << r), ya, yb;
+		long vyhi = L->dy + (yhi << r), ya, yb;
+		vylo = L->dy + (ylo << r);
 		if (vylo < 0) vylo = 0;
 		if (vyhi > h) vyhi = h;
 		if (vylo >= vyhi)
@@ -154,6 +190,7 @@ star_fast (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
 	{
 		ulo += W;
 		uhi += W;
+		shifted = 1;	/* run [ulo, W): v = u + offx - W */
 	}
 	run[0] = ulo;
 	if (uhi <= W)
@@ -181,6 +218,32 @@ star_fast (const struct atari_star_layer *L, long xlo, long xhi, long ylo,
 	J.screen = atari_pt.pl;
 	J.rows = atari_pt.rows;
 	J.pen = pen;
+	if (star_nofplot < 0)
+		star_nofplot = atari_test_flag ("NOFPLOT.TST");
+	if (plot && !J.yinv && r <= 6 && !star_nofplot
+			&& pt_lend - pt_list >= L->n)
+	{	/* every pixel of the window stays below 16 bits << r */
+		struct star_fjob F;
+		F.ya = J.ya;
+		F.yw = J.yw;
+		F.r = r;
+		F.cy = (short) (vylo - L->dy + ((long) origin.y << r));
+		F.pen = pen;
+		F.xt = star_xt;
+		F.yt = star_ytab (atari_pt.pl);
+		for (k = 0; k < nrun; k++)
+		{
+			long a = run[k * 2], cx = (k == 0 && shifted) ? L->offx - W
+					: L->offx;
+			int i = L->bucket[a >> L->bshift];
+			while (L->s[i].u < a)
+				i++;
+			F.b = run[k * 2 + 1];
+			F.kx = (short) (cx - L->dx + ((long) origin.x << r));
+			n += astars_fplot (L->s + i, &F);
+		}
+		return n;
+	}
 	for (k = 0; k < nrun; k++)
 	{
 		long a = run[k * 2];

@@ -61,7 +61,28 @@ static DWORD seed = 12345L; /* random number seed */
 DWORD
 TFB_Random (void)
 {
+#ifdef __ATARI__
+	/* the same numbers without 32-bit divides (gcc's __udivsi3 and
+	 * __umodsi3: ~1500 cycles a call). q = seed / Q is estimated from the
+	 * high word (never above, at most one below), r = seed % Q follows;
+	 * every product fits mulu.w. Checked against the original for all
+	 * 2^32 seeds on the host. */
+#define MULU(a, b) ({ unsigned long r_ = (unsigned short) (a); \
+		__asm__ ("mulu.w %1,%0" : "+d" (r_) : "d" ((unsigned short) (b))); \
+		r_; })
+	unsigned long s = seed, q, r;
+	q = MULU (s >> 16, 33614U) >> 16;
+	r = s - ((q << 16) + MULU (q, 62237U));
+	while (r >= (unsigned long) Q)
+	{
+		r -= Q;
+		q++;
+	}
+	seed = MULU (r, A) + ((r & 0x10000UL) ? ((unsigned long) A << 16) : 0)
+			- MULU (q, R);
+#else
 	seed = A * (seed % Q) - R * (seed / Q);
+#endif
 	if (seed > M)
 		return (seed -= M);
 	else if (seed)

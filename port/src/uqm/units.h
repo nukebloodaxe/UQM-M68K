@@ -207,7 +207,22 @@ universeToLogy (COORD uy)
 extern SIZE sinetab[];
 #define SINVAL(a) sinetab[NORMALIZE_ANGLE(a)]
 #define COSVAL(a) SINVAL((a)+QUADRANT)
+#ifdef __ATARI__
+/* a table value (|s| <= 16384) times m: one muls.w when m fits 16 bits
+ * signed or unsigned (gcc called __mulsi3 for (long) COUNT); same value */
+static inline long
+atari_sinmul (short s, long m)
+{
+	if ((unsigned long) (m + 32768L) < 65536UL)
+		return (long) s * (short) m;
+	if ((unsigned long) m < 65536UL)
+		return (long) s * (short) m + ((long) s << 16);
+	return (long) s * m;
+}
+#define SINE(a,m) ((SIZE)(atari_sinmul (SINVAL(a), (long)(m))>>SIN_SHIFT))
+#else
 #define SINE(a,m) ((SIZE)((((long)SINVAL(a))*(long)(m))>>SIN_SHIFT))
+#endif
 #define COSINE(a,m) SINE((a)+QUADRANT,m)
 extern COUNT ARCTAN (SIZE delta_x, SIZE delta_y);
 

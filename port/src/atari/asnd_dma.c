@@ -65,6 +65,9 @@ static unsigned short lead;	/* bytes kept ahead of the play position */
 static unsigned short wpos;	/* next byte to fill (VBL only) */
 static unsigned long snd_rate;
 static unsigned char snd_st;	/* stereo DMA */
+static unsigned char fx_tab;	/* stereo + positional: effects stay mono and
+				 * go through the pan tables; stereo without:
+				 * stored L = R at load, mixed as mono bytes */
 #define NPAN 5			/* pan positions, 2 = centre */
 static short pantab[NPAN][69];	/* stereo: (L, R) of an effect byte */
 static unsigned char nosfx, snd_off;	/* NOSFX.TST, NOSOUND.TST */
@@ -181,7 +184,7 @@ fill (signed char *d, long n)
 		if (!va)
 			va = vb, vb = NULL;
 		{	/* stereo: a mono effect byte covers L and R */
-			int sh = snd_st;
+			int sh = fx_tab;
 			if (va && (va->len << sh) < seg)
 				seg = va->len << sh;
 			if (vb && (vb->len << sh) < seg)
@@ -194,7 +197,7 @@ fill (signed char *d, long n)
 			else if (src != dd)
 				asnd_copy (dd, src, seg);
 		}
-		else if (snd_st)
+		else if (fx_tab)
 		{
 			if (!src)
 				asnd_zero (dd, seg), src = dd;
@@ -233,7 +236,7 @@ fill (signed char *d, long n)
 		}
 		off += seg;
 	}
-	if (vc && snd_st)
+	if (vc && fx_tab)
 	{
 		long k = 2 * vc->len < n ? 2 * vc->len : n;
 		asnd_saddsat (d, vc->ptr, k, pantab[vc->pan]);
@@ -620,18 +623,51 @@ asnd_master (int step)
 	mw_write (0x4c0 | step);	/* %10 011 dddddd: master volume */
 }
 
-/* an effect sample just loaded (s + 34 bytes): stereo plays it through
- * the pan tables, which take 2 * byte as the offset */
-void
-asnd_fx_prepare (signed char *d, unsigned long n)
+/* how stereo effects are kept (asound.c, from the Positional Sound
+ * Effects option); 1 = the format changed: effects must be loaded again */
+int
+asnd_fx_mode (int positional)
 {
+	int t = snd_st && positional;
+	if (t == fx_tab)
+		return 0;
+	fx_tab = t;
+	return 1;
+}
+
+/* an effect sample just loaded (s + 34 bytes, n a multiple of 4), made
+ * ready for the kernel: mono as it is; stereo + positional: 2 * byte
+ * (pan-table offsets); stereo: every byte twice (L = R), so the mono
+ * mixers do it at their cost. *d and *n may change. */
+void
+asnd_fx_prepare (signed char **pd, unsigned long *pn)
+{
+	signed char *d = *pd, *q;
+	unsigned long n = *pn, i;
 	if (!snd_st)
 		return;
-	while (n--)
+	if (fx_tab)
 	{
-		*d = (signed char) (2 * (unsigned char) *d);
-		d++;
+		for (i = 0; i < n; i++)
+			d[i] = (signed char) (2 * (unsigned char) d[i]);
+		return;
 	}
+	q = malloc (2 * n);
+	if (!q)
+	{	/* (no memory: the first half, in place) */
+		log_add (log_Warning, "sound: no memory for a stereo effect");
+		n /= 2;
+		n &= ~3UL;
+		for (i = n; i-- > 0; )
+			d[2 * i] = d[2 * i + 1] = d[i];
+		*pn = 2 * n;
+		return;
+	}
+	for (i = 0; i < n; i++)
+		q[2 * i] = q[2 * i + 1] = d[i];
+	free (d);
+	*pd = q;
+	*pn = 2 * n;
 }
 
 void

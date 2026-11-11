@@ -71,7 +71,7 @@ static TFB_SoundSample *
 fx_done (TFB_SoundSample *s, const char *path, int pack)
 {
 	fx_scale (s->data, s->length, fx_gain);
-	asnd_fx_prepare (s->data, s->length);
+	asnd_fx_prepare (&s->data, &s->length);
 	s->gain = fx_gain;
 	s->from_pack = pack;
 	s->path = strdup (path);
@@ -93,13 +93,14 @@ fx_unlink (TFB_SoundSample *s)
 	free (s->path);
 }
 
-/* read an effect again from where it came (same length), at fx_gain */
+/* read an effect again from where it came, at fx_gain and in the
+ * kernel's current format (its length may change) */
 static void
 fx_reload (TFB_SoundSample *s)
 {
 	signed char *d = NULL;
 	unsigned long n = 0;
-	if (!s->path || !s->data)
+	if (!s->path || !s->path[0] || !s->data)
 		return;
 	if (s->from_pack)
 		d = asnd_fx_load_raw (s->path, &n);
@@ -113,6 +114,8 @@ fx_reload (TFB_SoundSample *s)
 			if (n > (unsigned long) size - 12)
 				n = size - 12;
 			memmove (f, f + 12, n);
+			while (n & 3)
+				f[n++] = 34;	/* (12 header bytes of room) */
 			d = (signed char *) f;
 		}
 		else
@@ -120,13 +123,12 @@ fx_reload (TFB_SoundSample *s)
 	}
 	if (!d)
 		return;
-	if (n > s->length)
-		n = s->length;
+	fx_scale (d, n, fx_gain);
+	asnd_fx_prepare (&d, &n);
 	asnd_forget_data (s->data, s->length);
-	memcpy (s->data, d, n);
-	free (d);
-	fx_scale (s->data, n, fx_gain);
-	asnd_fx_prepare (s->data, n);
+	free (s->data);
+	s->data = d;
+	s->length = n;
 	s->gain = fx_gain;
 }
 
@@ -134,8 +136,12 @@ static void
 levels (void)
 {
 	float m = musicVolumeScale, e = sfxVolumeScale, top, hw;
-	int step, g;
+	int step, g, remode;
 	TFB_SoundSample *s;
+	remode = asnd_fx_mode (optStereoSFX);	/* (stereo effect format) */
+	if (remode)
+		for (s = fx_list; s; s = s->next)
+			fx_reload (s);
 	if (m == lvl_mus && e == lvl_sfx)
 		return;
 	lvl_mus = m;

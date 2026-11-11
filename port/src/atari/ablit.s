@@ -1760,3 +1760,125 @@ star_project2:
 	dbf	d1,.p2l
 .p2o:	movem.l	(sp)+,d2-d7/a2
 	rts
+
+;-------------------------------------------------------------------------
+; long astars_fplot(const atari_star *s, const star_fjob *j)
+; astars_layer's plot case for one run when the visible rows are one
+; interval (yinv = 0), in fewer steps: for a star of the run whose raw y
+; passes d = y - ya < yw (unsigned),
+;   x = (u + kx) >> r,  y = (d + cy) >> r       (screen pixel, exact:
+; frame.c folds offx, the run's wrap, dx and the origin into kx, and
+; vylo, dy and the origin into cy; 16 bits suffice for visible stars)
+; then the pixel in the job's pen through xt (x -> group offset << 16 |
+; bit) and yt (y -> row address in this buffer), its group address to the
+; erase list. The caller made sure the list has room for every star of
+; the layer. Returns the count; pt_list / pt_count move on.
+; star_fjob: +0 b.w +2 ya.w +4 yw.w +6 r.w +8 kx.w +10 cy.w +12 pen.w
+;            +16 xt.l +20 yt.l
+	xdef	astars_fplot
+	section	.text,code
+FJ_B	equ	0
+FJ_YA	equ	2
+FJ_YW	equ	4
+FJ_R	equ	6
+FJ_KX	equ	8
+FJ_CY	equ	10
+FJ_PEN	equ	12
+FJ_XT	equ	16
+FJ_YT	equ	20
+
+astars_fplot:
+	movem.l	d2-d7/a2-a4,-(sp)
+	move.l	40(sp),a0		; s
+	move.l	44(sp),a1		; job
+	move.w	FJ_B(a1),d7
+	move.w	FJ_YA(a1),d2
+	move.w	FJ_YW(a1),d3
+	move.w	FJ_R(a1),d4
+	move.w	FJ_KX(a1),d5
+	move.w	FJ_CY(a1),d6
+	move.l	FJ_XT(a1),a3
+	move.l	FJ_YT(a1),a4
+	move.w	FJ_PEN(a1),d0
+	move.l	pt_list,a2
+	move.l	a2,-(sp)		; (start, for the count)
+	and.w	#15,d0
+	add.w	d0,d0
+	move.w	.ft(pc,d0.w),d0
+	jmp	.ft(pc,d0.w)
+.ft:	dc.w	.f0-.ft,.f1-.ft,.f2-.ft,.f3-.ft,.f4-.ft,.f5-.ft,.f6-.ft,.f7-.ft
+	dc.w	.f8-.ft,.f9-.ft,.f10-.ft,.f11-.ft,.f12-.ft,.f13-.ft,.f14-.ft,.f15-.ft
+.fdone:	move.l	a2,d0
+	move.l	a2,pt_list
+	sub.l	(sp)+,d0
+	lsr.l	#2,d0
+	add.l	d0,pt_count
+	movem.l	(sp)+,d2-d7/a2-a4
+	rts
+
+FLOOP	macro				; \1 = pen
+.l\@:	move.w	(a0),d0
+	cmp.w	d7,d0
+	bhs	.fdone
+	move.w	2(a0),d1
+	sub.w	d2,d1
+	cmp.w	d3,d1
+	bhs.s	.n\@
+	add.w	d5,d0
+	lsr.w	d4,d0
+	add.w	d6,d1
+	lsr.w	d4,d1
+	add.w	d0,d0
+	add.w	d0,d0
+	move.l	0(a3,d0.w),d0		; group offset << 16 | bit
+	add.w	d1,d1
+	add.w	d1,d1
+	move.l	0(a4,d1.w),a1		; row
+	swap	d0
+	add.w	d0,a1
+	swap	d0
+	move.l	a1,(a2)+
+	ifne	((\1)&15)-15
+	move.w	d0,d1
+	not.w	d1
+	endc
+	ifne	(\1)&1
+	or.w	d0,(a1)
+	else
+	and.w	d1,(a1)
+	endc
+	ifne	(\1)&2
+	or.w	d0,2(a1)
+	else
+	and.w	d1,2(a1)
+	endc
+	ifne	(\1)&4
+	or.w	d0,4(a1)
+	else
+	and.w	d1,4(a1)
+	endc
+	ifne	(\1)&8
+	or.w	d0,6(a1)
+	else
+	and.w	d1,6(a1)
+	endc
+.n\@:	addq.l	#8,a0
+	bra.s	.l\@
+	endm
+
+.f0:	FLOOP	0
+.f1:	FLOOP	1
+.f2:	FLOOP	2
+.f3:	FLOOP	3
+.f4:	FLOOP	4
+.f5:	FLOOP	5
+.f6:	FLOOP	6
+.f7:	FLOOP	7
+.f8:	FLOOP	8
+.f9:	FLOOP	9
+.f10:	FLOOP	10
+.f11:	FLOOP	11
+.f12:	FLOOP	12
+.f13:	FLOOP	13
+.f14:	FLOOP	14
+.f15:	FLOOP	15
