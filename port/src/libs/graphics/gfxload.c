@@ -188,6 +188,9 @@ atari_scan_ani (const char *l, char *name, int *a, int *b, int *c, int *d)
 }
 #endif
 
+#ifdef __ATARI__
+extern int atari_noanib;
+#endif
 void *
 _GetCelData (uio_Stream *fp, DWORD length)
 {
@@ -280,6 +283,26 @@ _GetCelData (uio_Stream *fp, DWORD length)
 		return NULL;
 	}
 
+#ifdef __ATARI__
+	/* the frames in one file (mkpack.py _bundle/<ani path>, battle
+	 * graphics): one lookup and one read instead of one per frame */
+	unsigned char *bun = NULL;
+	long bat = 6, bsz = 0;
+	if (!aniMount && _cur_resfile_name && !atari_noanib)
+	{
+		extern void *auio_load (uio_DirHandle *, const char *, long *);
+		char bn[PATH_MAX];
+		strcpy (bn, "_bundle/");
+		strncat (bn, _cur_resfile_name, sizeof bn - 9);
+		bun = auio_load (contentDir, bn, &bsz);
+		if (bun && (bsz < 6 || memcmp (bun, "AANB", 4)
+				|| ((bun[4] << 8) | bun[5]) != cel_total))
+		{
+			free (bun);
+			bun = NULL;
+		}
+	}
+#endif
 	cel_index = 0;
 	uio_fseek (aniFile, opos, SEEK_SET);
 	while (uio_fgets (CurrentLine, sizeof (CurrentLine), aniFile) && cel_index < cel_total)
@@ -288,6 +311,23 @@ _GetCelData (uio_Stream *fp, DWORD length)
 		atari_scan_ani (CurrentLine, &filename[n],
 			&ani[cel_index].transparent_color, &ani[cel_index].colormap_index, 
 			&ani[cel_index].hotspot_x, &ani[cel_index].hotspot_y);
+		if (bun)
+		{
+			extern TFB_Canvas atari_canvas_from_aimg (const unsigned char *,
+					long, const char *);
+			long len = 0;
+			img[cel_index] = NULL;
+			if (bat + 4 <= bsz)
+			{
+				len = ((long) bun[bat] << 24) | ((long) bun[bat + 1] << 16)
+						| ((long) bun[bat + 2] << 8) | bun[bat + 3];
+				if (bat + 4 + len <= bsz)
+					img[cel_index] = atari_canvas_from_aimg (bun + bat + 4,
+							len, filename);
+				bat += 4 + len + (len & 1);
+			}
+		}
+		else
 #else
 		sscanf (CurrentLine, "%s %d %d %d %d", &filename[n], 
 			&ani[cel_index].transparent_color, &ani[cel_index].colormap_index, 
@@ -313,6 +353,10 @@ _GetCelData (uio_Stream *fp, DWORD length)
 			break;
 	}
 
+#ifdef __ATARI__
+	if (bun)
+		free (bun);
+#endif
 	Drawable = NULL;
 	if (cel_index && (Drawable = AllocDrawable (cel_index)))
 	{
@@ -352,6 +396,10 @@ _GetCelData (uio_Stream *fp, DWORD length)
 	HFree (ani);
 	return Drawable;
 }
+
+#ifdef __ATARI__
+int atari_noanib;	/* NOANIB.TST: frames file by file */
+#endif
 
 BOOLEAN
 _ReleaseCelData (void *handle)

@@ -88,6 +88,13 @@ atari_heap_log (const char *where)
 	long t = (*(volatile long *) 0x4baL - atari_t0) / 2;
 	log_add (log_Info, "heap at %s: %ld KB free, largest block %ld KB (t %ld.%02ld s)",
 			where, tot >> 10, big >> 10, t / 100, t % 100);
+	{
+		extern int atari_plnchk;
+		extern long atari_plnchk_n, atari_plnchk_bad;
+		if (atari_plnchk)
+			log_add (log_Info, "PLN1 check: %ld images, %ld differ",
+					atari_plnchk_n, atari_plnchk_bad);
+	}
 }
 
 /* MEMMAP.TST: who holds the heap. Every allocated chunk carries its

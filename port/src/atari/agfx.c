@@ -390,6 +390,8 @@ push_palette (int fade)
 	hw_pal_dirty = 1;
 }
 
+static int pal_default;	/* atari_pal is apal.c's (the pack's PLN1 pens) */
+
 void
 atari_set_palette (const Color *p)
 {
@@ -406,6 +408,7 @@ atari_set_palette (const Color *p)
 			if (p[k].r != def_lut_pal[k * 3] || p[k].g != def_lut_pal[k * 3 + 1]
 					|| p[k].b != def_lut_pal[k * 3 + 2])
 				break;
+		pal_default = k == 16;
 		if (k == 16)
 			memcpy (lut, def_lut, sizeof lut);
 		else
@@ -980,6 +983,18 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 	{	/* colormap changed: rebuild only if the pens actually differ */
 		const unsigned char *pens = cmap ? cmap_pens (cmap) : NULL;
 		int i, same = 1;
+		if (pens && !c->used)
+		{	/* all of the palette's pens the same: no need to know which
+			 * indices are used (that scan of every pixel was ~0.3 s of a
+			 * ship's load once its planar versions came from the pack) */
+			if (!memcmp (pens, c->cache_pens, c->ncolors))
+			{
+				c->cache_cmap = cmv;
+				c->cache_cmapidx = cmap->index;
+				c->cache_pserial = cmp_cache[cmap->index & 255].pserial;
+				return p;
+			}
+		}
 		if (pens && !c->used)
 		{	/* list the indices the image actually uses (once) */
 			unsigned char seen[256];
@@ -3587,6 +3602,10 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 }
 
 /* an AIMG in memory (a pack file, or a part of a font bundle) -> canvas */
+int atari_nopln1;	/* NOPLN1.TST: ignore the pack's planar versions */
+int atari_plnchk;	/* PLNCHK.TST: compare them with c2p */
+long atari_plnchk_n, atari_plnchk_bad;
+
 TFB_Canvas
 atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 {
@@ -3674,6 +3693,82 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 				c->cache_cmap = -1;
 				c->cache_cmapidx = -1;
 				c->preplanar = 1;
+			}
+			else if (p)
+				free_canvas (p);
+		}
+		/* battle graphics' planar version for the default palette
+		 * (mkpack.py planar_def): no c2p at a ship's load (~0.75 s) */
+		else if (!c->spal && pal_default && !atari_nopln1
+				&& size >= at + 4 + pb + pb / 4 && !memcmp (f + at, "PLN1", 4))
+		{
+			Canvas *p = new_planar (w, h, 1);
+			if (p && p->pl && p->mask)
+			{
+				unsigned short last = (w & 15) ? (unsigned short)
+						(0xffff << (16 - (w & 15))) : 0xffff;
+				const unsigned short *m;
+				int r, k;
+				memcpy (p->pl, f + at + 4, pb);
+				memcpy (p->mask, f + at + 4 + pb, pb / 4);
+				p->solid = -1;
+				p->mask_full = 1;
+				for (m = p->mask, r = 0; r < h && p->mask_full; r++)
+				{
+					for (k = 1; k < wpl; k++)
+						if (*m++ != 0xffff)
+							p->mask_full = 0;
+					if (*m++ != last)
+						p->mask_full = 0;
+				}
+				c->cache = p;
+				c->cache_pal = atari_pal_version;
+				c->cache_cmap = -1;
+				c->cache_cmapidx = -1;
+				{	/* the pens it was made with: drawn through a colormap
+					 * (the ships are), planar_of keeps it when that gives
+					 * the same pens for the indices used */
+					static const Color *pp;	/* (both referenced here) */
+					static const void *pt;
+					if (c->pal != pp || !pt || c->pal == (Color *) zero_pal)
+					{
+						unsigned char pens[256];
+						memset (pens, 0, 256);
+						for (k = 0; k < c->ncolors; k++)
+							pens[k] = pen (c->pal[k]);
+						blob_release (pt);
+						blob_release (pp);
+						pt = blob_intern (pens, 256);
+						pp = c->pal;
+						if (pp != (Color *) zero_pal)
+							((Blob *) pp - 1)->refs++;
+						else
+							pp = NULL;
+					}
+					if (pt)
+						((Blob *) pt - 1)->refs++;
+					c->cache_pens = pt;
+				}
+				if (atari_plnchk)
+				{	/* PLNCHK.TST: the same as the run-time conversion? */
+					Canvas *q;
+					c->cache = NULL;
+					q = planar_of (c, NULL);
+					if (q && (memcmp (q->pl, p->pl, pb)
+							|| memcmp (q->mask, p->mask, pb / 4)
+							|| q->mask_full != p->mask_full))
+					{
+						atari_plnchk_bad++;
+						log_add (log_Warning, "PLN1 differs: %s", fileName);
+					}
+					atari_plnchk_n++;
+					if (q)
+						free_canvas (q);
+					c->cache = p;
+					c->cache_pal = atari_pal_version;
+					c->cache_cmap = -1;
+					c->cache_cmapidx = -1;
+				}
 			}
 			else if (p)
 				free_canvas (p);
@@ -3856,6 +3951,9 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			: atari_flag_present ("ISECTCHK.TST") ? 2 : 0; }
 	{ extern int atari_flag_present (const char *); atari_rectslow = atari_flag_present ("RECTSLOW.TST"); }
 	atari_nopreconv = atari_test_flag ("NOPRECONV.TST");
+	atari_nopln1 = atari_test_flag ("NOPLN1.TST");
+	atari_plnchk = atari_test_flag ("PLNCHK.TST");
+	{ extern int atari_noanib; atari_noanib = atari_test_flag ("NOANIB.TST"); }
 	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); }
 	if (atari_test_flag ("ASTCHK.TST"))
 		log_add (log_Info, "astamp self-test: %d bad", astamp_selftest (240));
