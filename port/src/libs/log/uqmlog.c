@@ -41,7 +41,11 @@ static log_Entry msgNoThread;
 static char msgBuf[16384];
 
 static int maxLevel = log_Error;
+#ifdef __ATARI__
+static int maxStreamLevel = log_Info;	/* (UQM.LOG: a GEMDOS write a line) */
+#else
 static int maxStreamLevel = log_Debug;
+#endif
 static int maxDisp = 10;
 static int qtotal = 0;
 static int qhead = 0;
@@ -185,6 +189,10 @@ void
 log_addV (log_Level level, const char *fmt, va_list list)
 {
 	log_Entry full_msg;
+#ifdef __ATARI__
+	if ((int)level > maxStreamLevel && (int)level > maxLevel)
+		return;	/* (formatting cost ~10k cycles a message) */
+#endif
 	vsnprintf (full_msg, sizeof (full_msg) - 1, fmt, list);
 	full_msg[sizeof (full_msg) - 1] = '\0';
 	

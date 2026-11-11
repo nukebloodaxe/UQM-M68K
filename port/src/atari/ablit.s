@@ -1882,3 +1882,65 @@ FLOOP	macro				; \1 = pen
 .f13:	FLOOP	13
 .f14:	FLOOP	14
 .f15:	FLOOP	15
+
+; int memcmp(const void *s1, const void *s2, size_t n)
+; (replaces libcmini's byte loop, ~50 cycles a byte). Both pointers even:
+; 16 bytes a step with cmpm.l, then bytes from the differing long on.
+; Returns *s1 - *s2 of the first differing bytes (unsigned), else 0.
+	xdef	memcmp
+memcmp:
+	move.l	4(sp),a0
+	move.l	8(sp),a1
+	move.w	a0,d0
+	move.w	a1,d1
+	or.w	d1,d0
+	move.l	12(sp),d1
+	beq.s	.mc_eq
+	btst	#0,d0
+	bne.s	.mc_bytes
+	move.l	d1,d0
+	lsr.l	#4,d0			; 16-byte blocks
+	beq.s	.mc_tail
+	and.w	#15,d1
+.mc_blk:
+	cmpm.l	(a1)+,(a0)+
+	bne.s	.mc_back4
+	cmpm.l	(a1)+,(a0)+
+	bne.s	.mc_back4
+	cmpm.l	(a1)+,(a0)+
+	bne.s	.mc_back4
+	cmpm.l	(a1)+,(a0)+
+	bne.s	.mc_back4
+	subq.l	#1,d0
+	bne.s	.mc_blk
+	tst.w	d1
+	beq.s	.mc_eq
+	bra.s	.mc_bytes
+.mc_back4:
+	subq.l	#4,a0
+	subq.l	#4,a1
+	moveq	#4,d1			; the difference is in these 4 bytes
+	bra.s	.mc_bytes
+.mc_tail:
+	tst.l	d1
+	beq.s	.mc_eq
+.mc_bytes:
+	subq.l	#1,d1
+.mc_bl:
+	cmpm.b	(a1)+,(a0)+
+	dbne	d1,.mc_bl
+	bne.s	.mc_ne
+	; dbne counts 16 bits: a long count > 65536 continues here
+	clr.w	d1
+	subq.l	#1,d1
+	bpl.s	.mc_bl
+.mc_eq:
+	moveq	#0,d0
+	rts
+.mc_ne:
+	moveq	#0,d0
+	moveq	#0,d1
+	move.b	-(a0),d0
+	move.b	-(a1),d1
+	sub.l	d1,d0
+	rts

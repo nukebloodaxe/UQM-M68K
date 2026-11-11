@@ -10,6 +10,7 @@
 
 extern void __mallocChunkSize (size_t);
 static void *old_ssp;
+long atari_t0;	/* $4ba at start: the heap lines give the time since */
 static int started;
 
 void
@@ -37,6 +38,7 @@ atari_startup (void)
 		__mallocChunkSize (free_mem - 64 * 1024L);
 
 	old_ssp = (void *) Super (0L);
+	atari_t0 = *(volatile long *) 0x4baL;
 	hw_init ();
 	started = 1;
 	atexit (atari_shutdown);
@@ -83,8 +85,9 @@ void
 atari_heap_log (const char *where)
 {
 	long big, tot = atari_heap_free (&big);
-	log_add (log_Info, "heap at %s: %ld KB free, largest block %ld KB",
-			where, tot >> 10, big >> 10);
+	long t = (*(volatile long *) 0x4baL - atari_t0) / 2;
+	log_add (log_Info, "heap at %s: %ld KB free, largest block %ld KB (t %ld.%02ld s)",
+			where, tot >> 10, big >> 10, t / 100, t % 100);
 }
 
 /* MEMMAP.TST: who holds the heap. Every allocated chunk carries its
@@ -172,6 +175,16 @@ atari_flag_present (const char *name)
 		return 0;
 	fclose (f);
 	return 1;
+}
+
+/* SELFTEST.TST: the long start-up self-tests (else short ones, ~1 s) */
+int
+atari_selftest_full (void)
+{
+	static int v = -1;
+	if (v < 0)
+		v = atari_flag_present ("SELFTEST.TST");
+	return v;
 }
 
 /* empty: a breakpoint target for tools/prof.sh (BPOFF=atari_prof_mark) */

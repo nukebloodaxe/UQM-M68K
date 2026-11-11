@@ -271,11 +271,43 @@ nearest (int r, int g, int b)
 static void
 build_lut (void)
 {
-	int r, g, b;
+	/* the same choice as nearest (r * 17, g * 17, b * 17) for every
+	 * 4-bit r, g, b, from per-gun distance tables: adds only (with three
+	 * __mulsi3 per test it was 196608 calls, ~7 s, per palette change) */
+	static unsigned long dr[16][16], dg[16][16], db[16][16]; /* [level][pen] */
+	unsigned long srg[16];
+	int r, g, b, i;
+	for (i = 0; i < 16; i++)
+		for (r = 0; r < 16; r++)
+		{
+			short v = r * 17, e;
+			e = v - atari_pal[i].r; dr[r][i] = (unsigned long) MUL16 (e, e) * 3;
+			e = v - atari_pal[i].g; dg[r][i] = (unsigned long) MUL16 (e, e) * 4;
+			e = v - atari_pal[i].b; db[r][i] = (unsigned long) MUL16 (e, e) * 2;
+		}
 	for (r = 0; r < 16; r++)
 		for (g = 0; g < 16; g++)
+		{
+			unsigned char *o = &lut[(r << 8) | (g << 4)];
+			for (i = 0; i < 16; i++)
+				srg[i] = dr[r][i] + dg[g][i];
 			for (b = 0; b < 16; b++)
-				lut[(r << 8) | (g << 4) | b] = nearest (r * 17, g * 17, b * 17);
+			{
+				const unsigned long *q = db[b];
+				unsigned long bd = srg[0] + q[0];
+				int best = 0;
+				for (i = 1; i < 16; i++)
+				{
+					unsigned long d = srg[i] + q[i];
+					if (d < bd)
+					{
+						bd = d;
+						best = i;
+					}
+				}
+				o[b] = best;
+			}
+		}
 }
 
 static inline int
@@ -1189,6 +1221,8 @@ blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 	(void) shift;
 }
 
+extern int atari_selftest_full (void);
+
 /* Blitter self-test: random masked blits, hardware vs the CPU routine.
  * Returns the number of mismatching cases (0 = good). */
 static int
@@ -1196,9 +1230,11 @@ blt_selftest (int n)
 {
 	Canvas *a = new_planar (320, 48, 0), *b = new_planar (320, 48, 0);
 	Canvas *sp = new_planar (64, 40, 1);
-	unsigned long r = 12345;
+	unsigned short r = 12345;
 	int i, bad = 0, keep = atari_blitter;
-#define RND() (r = r * 1103515245UL + 12345UL, (int) ((r >> 16) & 0x7fff))
+	/* xorshift16: word shifts only (the 32-bit LCG went through __mulsi3
+	 * ~5000 times a case: 400 cases were 130 s of black screen at boot) */
+#define RND() (r ^= r << 7, r ^= r >> 9, r ^= r << 8, (int) (r & 0x7fff))
 	if (!a || !b || !sp || !a->pl || !b->pl || !sp->pl || !sp->mask)
 		return -1;
 	for (i = 0; i < n; i++)
@@ -1209,9 +1245,12 @@ blt_selftest (int n)
 		if (sx + w > 64) w = 64 - sx;
 		if (sy + h > 40) h = 40 - sy;
 		cw = w; ch = h;
-		/* random sprite, 0 outside its mask */
+		/* random sprite, 0 outside its mask (a new one every 4th case;
+		 * the cases between take other shifts and clips of it) */
+		if ((i & 3) == 0)
+		{
 		for (k = 0; k < 40 * 4 * 4; k++)
-			sp->pl[k] = RND ();
+			sp->pl[k] = RND () ^ (r << 1);
 		for (k = 0; k < 40 * 4; k++)
 			sp->mask[k] = RND () | RND ();
 		for (y = 0; y < 40; y++)
@@ -1221,8 +1260,15 @@ blt_selftest (int n)
 				for (k = 0; k < 4; k++)
 					sp->pl[(y * 4 + x) * 4 + k] &= m;
 			}
-		for (k = 0; k < 48 * 80; k++)
-			a->pl[k] = b->pl[k] = RND ();
+		}
+		/* random background now and then; else the last case's result
+		 * (a and b are equal after a good case) */
+		if ((i & 7) == 0)
+		{
+			for (k = 0; k < 48 * 80; k++)
+				a->pl[k] = RND () ^ (r << 1);
+			memcpy (b->pl, a->pl, 48 * 160L);
+		}
 		if (dx < 0) { csx -= dx; cw += dx; dx = 0; }
 		if (dx + cw > 320) cw = 320 - dx;
 		if (dy + ch > 48) ch = 48 - dy;
@@ -1247,6 +1293,7 @@ blt_selftest (int n)
 					}
 			}
 			bad++;
+			memcpy (b->pl, a->pl, 48 * 160L);
 		}
 	}
 #undef RND
@@ -3031,13 +3078,68 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	for (i = 1; i < TFB_GFX_NUMSCREENS; i++)
 		screens[i] = new_planar (320, 240, 0);
 	atari_set_default_palette ();
+	if (atari_test_flag ("LUTCHK.TST"))
+	{	/* build_lut against the plain nearest () search, default + 20
+		 * random palettes */
+		Color keep[16];
+		int k, n, bad = 0;
+		unsigned short q = 777;
+		memcpy (keep, atari_pal, sizeof keep);
+		for (k = 0; k <= 20; k++)
+		{
+			if (k)
+			{
+				for (n = 0; n < 16; n++)
+				{
+					q ^= q << 7; q ^= q >> 9; q ^= q << 8; atari_pal[n].r = q;
+					q ^= q << 7; q ^= q >> 9; q ^= q << 8; atari_pal[n].g = q;
+					q ^= q << 7; q ^= q >> 9; q ^= q << 8; atari_pal[n].b = (k & 1) ? q & 0xf0 : q;
+				}
+				build_lut ();
+			}
+			for (n = 0; n < 4096; n++)
+				if (lut[n] != nearest ((n >> 8) * 17, ((n >> 4) & 15) * 17, (n & 15) * 17))
+					bad++;
+		}
+		memcpy (atari_pal, keep, sizeof keep);
+		build_lut ();
+		log_add (log_Info, "lut self-test: %d bad", bad);
+	}
 	if (c2p_selftest ())
 		log_add (log_Warning, "c2p_row self-test FAILED");
+	{	/* memcmp (ablit.s) against a byte loop: lengths, alignments,
+		 * where the difference is, its sign */
+		static unsigned char ma[80], mb[80];
+		int k, bad = 0;
+		unsigned short q = 4321;
+		for (k = 0; k < 600; k++)
+		{
+			int oa, ob, n, j, d, ref = 0;
+			q ^= q << 7; q ^= q >> 9; q ^= q << 8;
+			oa = q & 1; ob = (k & 1) ? oa : (q >> 1) & 1;
+			n = (q >> 2) % 70; d = (q >> 9) % 72;
+			for (j = 0; j < 80; j++)
+				ma[j] = mb[j] = j * 7 + k;
+			if (d < n)
+				mb[ob + d] += (q & 0x8000) ? 1 : 255;
+			for (j = 0; j < n; j++)
+				if (ma[oa + j] != mb[ob + j])
+				{
+					ref = ma[oa + j] - mb[ob + j];
+					break;
+				}
+			j = memcmp (ma + oa, mb + ob, n);
+			if ((j < 0) != (ref < 0) || (j > 0) != (ref > 0))
+				bad++;
+		}
+		if (bad)
+			log_add (log_Warning, "memcmp self-test FAILED (%d)", bad);
+	}
 	{	/* asm square_root against UQM's C one */
 		extern COUNT square_root (DWORD), square_root_c (DWORD);
 		unsigned long v = 1, bad = 0;
-		int k;
-		for (k = 0; k < 4000; k++)
+		int k, step = atari_selftest_full () ? 1 : 9;
+		for (k = 0; k < 4000; k += step)
 		{	/* random values of every size, and squares and their
 			 * neighbours up to 65535 * 65535 */
 			unsigned long q = (unsigned long) k * 16 + (k & 15);
@@ -3054,7 +3156,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		long bm = xbios_blitmode (-1);
 		if ((bm & 2) && !atari_test_flag ("NOBLIT.TST"))
 		{
-			int bad = blt_selftest (400);
+			int bad = blt_selftest (atari_selftest_full () ? 160 : 48);
 			if (atari_test_flag ("BLTTIME.TST"))
 			{	/* blitter vs CPU timing for sprite sizes (200 Hz ticks) */
 				Canvas *a = new_planar (320, 64, 0), *sp = new_planar (64, 48, 1);

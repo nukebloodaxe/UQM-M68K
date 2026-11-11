@@ -353,7 +353,9 @@ selftest (void)
 	unsigned long r = 12345;
 	for (i = 0; i < 256; i++)
 		t[i] = (signed char) i / 2;
-	for (k = 0; k < 96; k++)
+	extern int atari_selftest_full (void);
+	int full = atari_selftest_full ();
+	for (k = 0; k < 96; k += full ? 1 : 3)	/* (3: every op, every size) */
 	{
 		int n = 4 + (k % 13) * 4, op = k % 8;
 		for (i = 0; i < 64; i++)
@@ -396,7 +398,7 @@ selftest (void)
 		}
 	}
 	make_pantab ();
-	for (k = 0; k < 60; k++)
+	for (k = 0; k < 60; k += full ? 1 : 4)
 	{	/* stereo: fx bytes pre-doubled, n output bytes from n/2 */
 		int n = 4 + (k % 7) * 8, op = k % 3, i2;
 		const short *ta = pantab[k % NPAN], *tb = pantab[(k / 3) % NPAN];
@@ -530,7 +532,9 @@ pack_find (const char *path, int fx, int *pk)
 		unsigned char c = *path;
 		if (c >= 'A' && c <= 'Z')
 			c += 32;
-		h = (h ^ c) * 16777619UL;
+		h ^= c;	/* h *= 16777619 (2^24 + 0x193) without __mulsi3 */
+		h = (h << 24) + (unsigned long) (unsigned short) h * 0x193U
+				+ ((unsigned long) (unsigned short) (h >> 16) * 0x193U << 16);
 	}
 	for (k = 0; k < NPACK; k++)
 	{

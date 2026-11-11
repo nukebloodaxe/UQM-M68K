@@ -49,65 +49,77 @@ static struct uio_MountHandle the_mount;
 /* ------------------------------------------------------------ helpers */
 static unsigned long
 fnv (const char *s)
-{
+{	/* h *= 16777619 = 2^24 + 0x193: no __mulsi3 (a call per character) */
 	unsigned long h = 2166136261UL;
 	for (; *s; s++)
 	{
 		h ^= (unsigned char) *s;
-		h *= 16777619UL;
+		h = (h << 24) + (unsigned long) (unsigned short) h * 0x193U
+				+ ((unsigned long) (unsigned short) (h >> 16) * 0x193U << 16);
 	}
 	return h;
 }
 
 /* join and normalise a virtual path: lower case, '/' separators, no
- * leading '/', '.' and '..' resolved */
+ * leading '/', '.' and '..' resolved. (One pass; the same result as
+ * snprintf "%s/%s" truncated to 255, split, rejoined with strncat.) */
 static void
 vjoin (char *out, int size, const char *base, const char *rel)
 {
-	char tmp[256];
-	char *parts[32];
-	int n = 0, i;
-	char *p, *q;
-
+	char buf[256], comp[256];
+	short start[32];
+	int n = 0, len = 0, cl = 0, total = 0, pass;
+	const char *s;
 	if (rel && (*rel == '/' || *rel == '\\'))
 		base = "";
-	snprintf (tmp, sizeof tmp, "%s/%s", base ? base : "", rel ? rel : "");
-	for (p = tmp; *p; p++)
+	for (pass = 0; pass < 3; pass++)
 	{
-		if (*p == '\\')
-			*p = '/';
-		*p = tolower ((unsigned char) *p);
-	}
-	p = tmp;
-	while (*p)
-	{
-		while (*p == '/')
-			p++;
-		if (!*p)
-			break;
-		q = p;
-		while (*q && *q != '/')
-			q++;
-		if (*q)
-			*q++ = 0;
-		if (!strcmp (p, ".") || !*p)
-			;
-		else if (!strcmp (p, ".."))
+		s = pass == 0 ? (base ? base : "") : pass == 1 ? "/" : (rel ? rel : "");
+		for (;; s++)
 		{
-			if (n)
-				n--;
+			char c = *s;
+			int end = !c || total >= 255;
+			if (end && pass < 2 && total < 255)
+				break;	/* (next source; a component may go on) */
+			if (!end)
+				total++;
+			if (!end && c != '/' && c != '\\')
+			{
+				if (c >= 'A' && c <= 'Z')
+					c += 'a' - 'A';
+				comp[cl++] = c;
+				continue;
+			}
+			/* a component ends */
+			if (cl == 0 || (cl == 1 && comp[0] == '.'))
+				;
+			else if (cl == 2 && comp[0] == '.' && comp[1] == '.')
+			{
+				if (n)
+				{
+					n--;
+					len = n ? start[n] - 1 : 0;
+				}
+			}
+			else if (n < 32)
+			{
+				if (n)
+					buf[len++] = '/';
+				start[n++] = len;
+				memcpy (buf + len, comp, cl);
+				len += cl;
+			}
+			cl = 0;
+			if (end)
+				break;
 		}
-		else if (n < 32)
-			parts[n++] = p;
-		p = q;
+		if (total >= 255)
+			break;
 	}
-	out[0] = 0;
-	for (i = 0; i < n; i++)
-	{
-		if (i)
-			strncat (out, "/", size - strlen (out) - 1);
-		strncat (out, parts[i], size - strlen (out) - 1);
-	}
+	if (len > size - 1)
+		len = size - 1;
+	memcpy (out, buf, len);
+	out[len] = 0;
 }
 
 /* 8.3-mangle one path component into out (upper case) */
@@ -181,12 +193,18 @@ pack_find (const char *vpath)
 	return NULL;
 }
 
+/* reads of small files go through an 8 KB window of the pack (fonts,
+ * .ani, string tables: hundreds of files side by side; one GEMDOS read -
+ * on a real disk one seek - instead of one each) */
+#define PC_SIZE 8192L
+static unsigned char pc_buf[PC_SIZE];
+static unsigned long pc_off;
+static long pc_len;
+
 static long
-pack_read (unsigned long off, void *buf, long n)
+pack_read_raw (unsigned long off, void *buf, long n)
 {
 	long r;
-	extern void asnd_poll (void);
-	asnd_poll ();	/* (music read-ahead during loads) */
 	if (pack_pos != (long) off)
 	{
 		Fseek (off, pack_fh, 0);
@@ -198,6 +216,30 @@ pack_read (unsigned long off, void *buf, long n)
 	else
 		pack_pos = -1;
 	return r;
+}
+
+static long
+pack_read (unsigned long off, void *buf, long n)
+{
+	extern void asnd_poll (void);
+	asnd_poll ();	/* (music read-ahead during loads) */
+	if (n >= PC_SIZE / 2 || n <= 0)
+		return pack_read_raw (off, buf, n);
+	if (pc_len <= 0 || off < pc_off || off + n > pc_off + pc_len)
+	{
+		unsigned long a = off & ~511UL;	/* (sector aligned) */
+		pc_len = pack_read_raw (a, pc_buf, PC_SIZE);
+		pc_off = a;
+		if (pc_len <= 0 || off >= pc_off + pc_len)
+		{
+			pc_len = 0;
+			return -1;
+		}
+	}
+	if (off + n > pc_off + pc_len)
+		n = pc_off + pc_len - off;	/* (end of the pack) */
+	memcpy (buf, pc_buf + (off - pc_off), n);
+	return n;
 }
 
 int
@@ -613,15 +655,39 @@ uio_fgets (char *buf, int size, uio_Stream *s)
 	int i = 0, c = 0;
 	if (s->kind == K_HOST)
 		return fgets (buf, size, s->fp);
-	while (i < size - 1)
+	if (s->unget >= 0 && i < size - 1)
 	{
-		c = uio_fgetc (s);
-		if (c == EOF)
-			break;
+		c = s->unget;
+		s->unget = -1;
 		buf[i++] = c;
+		if (c == '\n')
+			goto done;
+	}
+	while (i < size - 1)
+	{	/* a run from the buffer at a time (was fillbuf per byte) */
+		long avail = fillbuf (s), k;
+		const unsigned char *p;
+		if (avail <= 0)
+		{
+			s->eof = 1;
+			c = EOF;
+			break;
+		}
+		if (avail > size - 1 - i)
+			avail = size - 1 - i;
+		p = s->buf + (s->pos - s->bufstart);
+		for (k = 0; k < avail; )
+		{
+			c = p[k++];
+			buf[i++] = c;
+			if (c == '\n')
+				break;
+		}
+		s->pos += k;
 		if (c == '\n')
 			break;
 	}
+done:
 	buf[i] = 0;
 	return (i == 0 && c == EOF) ? NULL : buf;
 }

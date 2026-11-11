@@ -54,7 +54,11 @@ LoadResourceFromPath (const char *path, ResourceLoadFileFun *loadFun)
 	}
 
 	dataLen = LengthResFile (stream);
+#ifdef __ATARI__
+	log_add (log_Debug, "\t'%s' -- %lu bytes", path, dataLen);	/* (a GEMDOS write each) */
+#else
 	log_add (log_Info, "\t'%s' -- %lu bytes", path, dataLen);
+#endif
 	
 	if (dataLen == 0)
 	{
