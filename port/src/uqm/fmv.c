@@ -101,7 +101,18 @@ SplashScreen (void (* DoProcessing)(DWORD TimeOut))
 	 * with the proper operation of the quit operation.
 	 * --Michael */
 
+#ifdef __ATARI__
+	{	/* the splash stays up while the kernel loads (seconds here, a
+		 * moment on a PC): only wait for what is left of the PC's
+		 * 3.5 s (fade-in + 3 s) */
+		long left = (long) (TimeOut - ONE_SECOND / 2) + ONE_SECOND * 7 / 2
+				- (long) GetTimeCounter ();
+		if (left > 0)
+			WaitForAnyButton (FALSE, left, TRUE);
+	}
+#else
 	WaitForAnyButton (FALSE, ONE_SECOND * 3, TRUE);
+#endif
 	if (GLOBAL (CurrentActivity) & CHECK_ABORT)
 	{
 		return;

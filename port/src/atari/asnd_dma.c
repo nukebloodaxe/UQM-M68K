@@ -350,7 +350,11 @@ selftest (void)
 {
 	static signed char m[64], f1[64], f2[64], c[64], t[256];
 	int i, k, bad = 0;
-	unsigned long r = 12345;
+	/* xorshift16, ranges by mulu.w (the LCG and % went through
+	 * __mulsi3/__umodsi3: ~1 s at every start) */
+	unsigned short xr = 12345;
+#define XR() (xr ^= xr << 7, xr ^= xr >> 9, xr ^= xr << 8, xr)
+#define RANGE(n) ((int) (((unsigned long) (unsigned short) XR () * (unsigned short) (n)) >> 16))
 	for (i = 0; i < 256; i++)
 		t[i] = (signed char) i / 2;
 	extern int atari_selftest_full (void);
@@ -360,11 +364,9 @@ selftest (void)
 		int n = 4 + (k % 13) * 4, op = k % 8;
 		for (i = 0; i < 64; i++)
 		{
-			r = r * 1103515245UL + 12345;
-			m[i] = (k & 16) ? ((r >> 16) & 1 ? 58 : -58)
-					: (signed char) ((r >> 16) % 117) - 58;
-			f1[i] = (k & 16) ? ((r >> 17) & 1 ? 68 : 0) : (r >> 8) % 69;
-			f2[i] = (k & 32) ? ((r >> 18) & 1 ? 68 : 0) : (r >> 24) % 69;
+			m[i] = (k & 16) ? (XR () & 1 ? 58 : -58) : RANGE (117) - 58;
+			f1[i] = (k & 16) ? (XR () & 1 ? 68 : 0) : RANGE (69);
+			f2[i] = (k & 32) ? (XR () & 1 ? 68 : 0) : RANGE (69);
 		}
 		memcpy (c, m, 64);
 		switch (op)
@@ -404,10 +406,9 @@ selftest (void)
 		const short *ta = pantab[k % NPAN], *tb = pantab[(k / 3) % NPAN];
 		for (i = 0; i < 64; i++)
 		{
-			r = r * 1103515245UL + 12345;
-			m[i] = (signed char) ((r >> 16) % 117) - 58;
-			f1[i] = (signed char) (2 * ((r >> 8) % 69));
-			f2[i] = (signed char) (2 * ((r >> 24) % 69));
+			m[i] = RANGE (117) - 58;
+			f1[i] = (signed char) (2 * RANGE (69));
+			f2[i] = (signed char) (2 * RANGE (69));
 		}
 		memcpy (c, m, 64);
 		switch (op)
@@ -440,6 +441,8 @@ selftest (void)
 	for (i = 0; i < 64; i++)
 		if (c[i] != (i >= 8 && i < 52 ? 0 : 1))
 			bad++;
+#undef XR
+#undef RANGE
 	return bad;
 }
 
@@ -450,7 +453,12 @@ asnd_init (void)
 {
 	unsigned char hdr[16];
 	long i;
-	log_add (log_Info, "sound: mixer self-test %d bad", selftest ());
+	{
+		long t0 = *(volatile long *) 0x4baL;
+		int bad = selftest ();
+		log_add (log_Info, "sound: mixer self-test %d bad (%ld ticks)", bad,
+				*(volatile long *) 0x4baL - t0);
+	}
 	nosfx = atari_test_flag ("NOSFX.TST");
 	if (atari_test_flag ("NOSOUND.TST"))
 	{

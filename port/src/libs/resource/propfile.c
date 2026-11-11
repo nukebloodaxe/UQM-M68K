@@ -26,6 +26,64 @@
 void
 PropFile_from_string (char *d, PROPERTY_HANDLER handler, const char *prefix)
 {
+#ifdef __ATARI__
+	/* the same parse with pointers up to the NUL and an inline space
+	 * test (index and length checks per character: ~0.9 s for the
+	 * resource indexes at start-up) */
+#define SPC(c) ((c) == ' ' || ((c) >= '\t' && (c) <= '\r'))
+	char *p = d;
+	for (;;)
+	{
+		char *ks, *ke, *vs, *ve, *next;
+		while (SPC (*p)) p++;
+		if (!*p) break;
+		if (*p == '#')
+		{
+			while (*p && *p != '\n') p++;
+			if (!*p) break;
+			continue;
+		}
+		ks = p;
+		while (*p && *p != '=' && *p != '\n' && *p != '#') p++;
+		if (!*p)
+		{
+			log_add (log_Warning, "Warning: Bare keyword at EOF");
+			break;
+		}
+		if (*p != '=')
+		{
+			log_add (log_Warning, "Warning: Key without value");
+			while (*p && *p != '\n') p++;
+			if (!*p) break;
+			continue;
+		}
+		ke = p;
+		while (ke > ks && SPC (ke[-1])) ke--;
+		p++;
+		while (*p && *p != '#' && *p != '\n' && SPC (*p)) p++;
+		vs = p;
+		while (*p && *p != '#' && *p != '\n') p++;
+		ve = p;
+		while (ve > vs && SPC (ve[-1])) ve--;
+		while (*p && *p != '\n') p++;
+		next = *p ? p + 1 : NULL;
+		*ke = '\0';
+		*ve = '\0';
+		if (prefix) {
+			char buf[256];
+			snprintf(buf, 255, "%s%s", prefix, ks);
+			buf[255]=0;
+			handler(buf, vs);
+		} else {
+			handler (ks, vs);
+		}
+		if (!next)
+			break;
+		p = next;
+	}
+#undef SPC
+	return;
+#endif
 	int len, i;
 
 	len = strlen(d);

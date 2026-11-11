@@ -429,8 +429,29 @@ _GetFontData (uio_Stream *fp, DWORD length)
 
 		char_name = GetDirEntryAddress (SetAbsDirEntryTableIndex (
 				fontDir, dirEntryI));
+#ifdef __ATARI__
+		{	/* "%x." without sscanf (~14k cycles a glyph) */
+			const char *q = char_name;
+			int nd = 0;
+			charIndex = 0;
+			for (;; q++, nd++)
+			{
+				char ch = *q;
+				if (ch >= '0' && ch <= '9') ch -= '0';
+				else if (ch >= 'a' && ch <= 'f') ch -= 'a' - 10;
+				else if (ch >= 'A' && ch <= 'F') ch -= 'A' - 10;
+				else break;
+				charIndex = (charIndex << 4) | (unsigned) ch;
+				if (nd > 8)
+					break;
+			}
+			if (!nd || nd > 8)
+				continue;
+		}
+#else
 		if (sscanf (char_name, "%x.", &charIndex) != 1)
 			continue;
+#endif
 			
 		if (charIndex > 0xffff)
 			continue;

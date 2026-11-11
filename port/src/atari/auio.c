@@ -5,7 +5,9 @@
  *   count x { u32 hash, u32 offset, u32 size }   sorted by hash
  *   names: NUL-separated virtual paths (only read for directory listings)
  *   file data
- * hash = FNV-1a over the lower-case path without a leading '/'.
+ * hash = h * 33 ^ c from 5381 (djb2, xor variant) over the lower-case path
+ * without a leading '/' ("UQP2"; "UQMP" packs had FNV-1a: ~15k cycles a
+ * lookup on the 68000).
  */
 #include <stdlib.h>
 #include <string.h>
@@ -48,16 +50,51 @@ static struct uio_MountHandle the_mount;
 
 /* ------------------------------------------------------------ helpers */
 static unsigned long
-fnv (const char *s)
-{	/* h *= 16777619 = 2^24 + 0x193: no __mulsi3 (a call per character) */
-	unsigned long h = 2166136261UL;
-	for (; *s; s++)
-	{
-		h ^= (unsigned char) *s;
-		h = (h << 24) + (unsigned long) (unsigned short) h * 0x193U
-				+ ((unsigned long) (unsigned short) (h >> 16) * 0x193U << 16);
-	}
+phash (const char *s)
+{	/* h = h * 33 ^ c: a shift and two adds a character */
+	unsigned long h = 5381;
+	unsigned char c;
+	while ((c = (unsigned char) *s++) != 0)
+		h = ((h << 5) + h) ^ c;
 	return h;
+}
+
+/* vjoin's common case: no upper case, backslashes, '.' or '..'
+ * components, empty components or leading '/': base + '/' + rel copied.
+ * Returns 0 (nothing decided) otherwise. */
+static int
+vjoin_simple (char *out, int size, const char *base, const char *rel)
+{
+	char *o = out, *e = out + (size - 1 < 255 ? size - 1 : 255);
+	char prev = '/', c;
+	int k;
+	if (!rel || !*rel)
+		return 0;
+	for (k = 0; k < 2; k++)
+	{
+		const char *s = k ? rel : base;
+		if (!s || !*s)
+			continue;
+		if (k && o != out)
+		{
+			if (o >= e)
+				return 0;
+			*o++ = '/';
+			prev = '/';
+		}
+		while ((c = *s++) != 0)
+		{
+			if (c == '\\' || (c >= 'A' && c <= 'Z') || o >= e
+					|| ((c == '.' || c == '/') && prev == '/'))
+				return 0;
+			*o++ = c;
+			prev = c;
+		}
+		if (prev == '/')
+			return 0;
+	}
+	*o = 0;
+	return 1;
 }
 
 /* join and normalise a virtual path: lower case, '/' separators, no
@@ -70,6 +107,8 @@ vjoin (char *out, int size, const char *base, const char *rel)
 	short start[32];
 	int n = 0, len = 0, cl = 0, total = 0, pass;
 	const char *s;
+	if (vjoin_simple (out, size, base, rel))
+		return;
 	if (rel && (*rel == '/' || *rel == '\\'))
 		base = "";
 	for (pass = 0; pass < 3; pass++)
@@ -178,7 +217,7 @@ auio_hostpath (char *out, int outsize, uio_DirHandle *dir, const char *name)
 static PackEnt *
 pack_find (const char *vpath)
 {
-	unsigned long h = fnv (vpath);
+	unsigned long h = phash (vpath);
 	long lo = 0, hi = pack_count - 1;
 	while (lo <= hi)
 	{
@@ -254,9 +293,11 @@ auio_pack_open (const char *packFile)
 		return -1;
 	}
 	pack_pos = 0;
-	if (Fread (pack_fh, 16, hdr) != 16 || memcmp (hdr, "UQMP", 4))
+	if (Fread (pack_fh, 16, hdr) != 16 || memcmp (hdr, "UQP2", 4))
 	{
-		log_add (log_Fatal, "%s is not a UQM pack", packFile);
+		log_add (log_Fatal, "%s is not a UQM pack%s", packFile,
+				memcmp (hdr, "UQMP", 4) ? "" : " of this version"
+				" (rebuild it with tools/mkpack.py)");
 		return -1;
 	}
 	pack_pos = 16;

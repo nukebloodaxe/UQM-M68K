@@ -1944,3 +1944,20 @@ memcmp:
 	move.b	-(a1),d1
 	sub.l	d1,d0
 	rts
+
+; void atari_native_plut (void *dst, const void *src)
+; 256 r,g,b byte triples -> r,g,b,255 (NativePalette); src may be odd
+	xdef	atari_native_plut
+atari_native_plut:
+	move.l	4(sp),a1
+	move.l	8(sp),a0
+	moveq	#-1,d1
+	moveq	#63,d0
+.np:	rept	4
+	move.b	(a0)+,(a1)+
+	move.b	(a0)+,(a1)+
+	move.b	(a0)+,(a1)+
+	move.b	d1,(a1)+
+	endr
+	dbra	d0,.np
+	rts

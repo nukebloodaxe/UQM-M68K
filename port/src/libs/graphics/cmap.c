@@ -331,6 +331,16 @@ SetColorMap (COLORMAPPTR map)
 		oldmap = *mpp;
 		newmap = clone_colormap (oldmap, start);
 		
+#ifdef __ATARI__
+		{	/* the PLUT straight into the native palette (a call per
+			 * colour was ~1.4 s for the 136 maps at start-up) */
+			extern void atari_native_plut (NativePalette *, const UBYTE *);
+			atari_native_plut (newmap->palette, colors);
+			colors += PLUT_BYTE_SIZE;
+			i = 0;
+		}
+		if (0)
+#endif
 		for (i = 0; i < NUMBER_OF_PLUTVALS; ++i, colors += PLUTVAL_BYTE_SIZE)
 		{
 			Color color;

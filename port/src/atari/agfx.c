@@ -48,6 +48,7 @@ static const unsigned long *c2p_ptab;
 static const unsigned char *c2p_mtab;
 
 /* c2p_row against a plain C conversion; returns mismatches */
+extern int atari_selftest_full (void);
 static int
 c2p_selftest (void)
 {
@@ -55,7 +56,7 @@ c2p_selftest (void)
 	static unsigned char mt[1024];
 	unsigned char src[64];
 	unsigned short pl[16], mk[4];
-	unsigned long r = 777;
+	unsigned short r = 777;
 	int i, t, bad = 0;
 	for (i = 0; i < 256; i++)
 	{
@@ -65,14 +66,14 @@ c2p_selftest (void)
 		mt[i * 4] = i != 200;
 	}
 	pt[200] = 0;
-	for (t = 0; t < 50; t++)
+	for (t = 0; t < (atari_selftest_full () ? 50 : 16); t++)
 	{
 		for (i = 0; i < 64; i++)
 		{
-			r = r * 1103515245UL + 12345UL;
-			src[i] = (r >> 16) & 0xff;
-			if ((r >> 8) % 5 == 0)
-				src[i] = 200;
+			r ^= r << 7; r ^= r >> 9; r ^= r << 8;	/* xorshift16 */
+			src[i] = r & 0xff;
+			if (((unsigned long) (unsigned short) r * 5U) >> 16 == 0)
+				src[i] = 200;	/* (r * 5 >> 16 == 0: one in five) */
 		}
 		c2p_row (src, pl, mk, 4, pt, mt);
 		for (i = 0; i < 64; i++)
@@ -247,6 +248,7 @@ mark (int x, int y, int w, int h)
 /* ------------------------------------------------------------ palette */
 Color atari_pal[16];
 static unsigned char lut[4096];
+#include "atari/alut_def.h"
 long atari_pal_version = 1;
 static int fade_last = -1;
 
@@ -291,16 +293,36 @@ build_lut (void)
 		for (g = 0; g < 16; g++)
 		{
 			unsigned char *o = &lut[(r << 8) | (g << 4)];
+			unsigned char cand[16];
+			unsigned long u, m;
+			int nc = 0, j = 0;
 			for (i = 0; i < 16; i++)
+			{
 				srg[i] = dr[r][i] + dg[g][i];
+				if (srg[i] < srg[j])
+					j = i;
+			}
+			/* u = pen j's worst distance over b: the best distance never
+			 * exceeds it, so a pen whose r+g part alone is above u never
+			 * wins (nor ties) for any b - leave it out (4-5x fewer tests;
+			 * the order, hence the first-best tie rule, is kept) */
+			u = 0;
+			for (b = 0; b < 16; b++)
+				if ((m = srg[j] + db[b][j]) > u)
+					u = m;
+			for (i = 0; i < 16; i++)
+				if (srg[i] <= u)
+					cand[nc++] = i;
 			for (b = 0; b < 16; b++)
 			{
 				const unsigned long *q = db[b];
-				unsigned long bd = srg[0] + q[0];
-				int best = 0;
-				for (i = 1; i < 16; i++)
+				int best = cand[0], k;
+				unsigned long bd = srg[best] + q[best];
+				for (k = 1; k < nc; k++)
 				{
-					unsigned long d = srg[i] + q[i];
+					unsigned long d;
+					i = cand[k];
+					d = srg[i] + q[i];
 					if (d < bd)
 					{
 						bd = d;
@@ -368,7 +390,17 @@ atari_set_palette (const Color *p)
 	if (same)
 		return;
 	memcpy (atari_pal, p, sizeof atari_pal);
-	build_lut ();
+	{	/* the default palette's LUT is made at build time (mklut.py) */
+		int k;
+		for (k = 0; k < 16; k++)
+			if (p[k].r != def_lut_pal[k * 3] || p[k].g != def_lut_pal[k * 3 + 1]
+					|| p[k].b != def_lut_pal[k * 3 + 2])
+				break;
+		if (k == 16)
+			memcpy (lut, def_lut, sizeof lut);
+		else
+			build_lut ();
+	}
 	atari_pal_version++;
 	atari_gfx_serial++;
 	push_palette (fade_last < 0 ? 255 : fade_last);
@@ -640,22 +672,40 @@ make_pre (Canvas *p)
 	p->pre = o;
 	pre_bytes += p->h * 320L;
 	full = 0xffff << (16 - p->w);
-	for (n = 0; n < 16; n++)
+	/* row y of shift n at (n * h + y) * 10 words: ~M (2 words), the 4
+	 * planes' high words, then their low words. Each row's five longs
+	 * are shifted one bit per n (a shift by n each time cost ~1 s at
+	 * start-up) */
+	{
+		int step = p->h * 10;
 		for (y = 0; y < p->h; y++)
 		{
 			unsigned short m = (p->mask && !p->mask_full) ? p->mask[y] & full
 					: full;
-			unsigned long M = ((unsigned long) m << 16) >> n;
-			*o++ = ~(unsigned short) (M >> 16);
-			*o++ = ~(unsigned short) M;
-			for (k = 0; k < 4; k++)
-				o[k] = (unsigned short) ((((unsigned long) (p->pl[y * 4 + k]
-						& m) << 16) >> n) >> 16);
-			for (k = 0; k < 4; k++)
-				o[4 + k] = (unsigned short) (((unsigned long) (p->pl[y * 4 + k]
-						& m) << 16) >> n);
-			o += 8;
+			const unsigned short *pl = p->pl + y * 4;
+			unsigned long M = (unsigned long) m << 16;
+			unsigned long A = (unsigned long) (pl[0] & m) << 16;
+			unsigned long B = (unsigned long) (pl[1] & m) << 16;
+			unsigned long C = (unsigned long) (pl[2] & m) << 16;
+			unsigned long D = (unsigned long) (pl[3] & m) << 16;
+			unsigned short *q = o + y * 10;
+			for (n = 0; n < 16; n++, q += step)
+			{
+				q[0] = ~(unsigned short) (M >> 16);
+				q[1] = ~(unsigned short) M;
+				q[2] = (unsigned short) (A >> 16);
+				q[3] = (unsigned short) (B >> 16);
+				q[4] = (unsigned short) (C >> 16);
+				q[5] = (unsigned short) (D >> 16);
+				q[6] = (unsigned short) A;
+				q[7] = (unsigned short) B;
+				q[8] = (unsigned short) C;
+				q[9] = (unsigned short) D;
+				M >>= 1; A >>= 1; B >>= 1; C >>= 1; D >>= 1;
+			}
 		}
+	}
+	(void) k;
 }
 
 static void
@@ -1418,7 +1468,10 @@ extern int atari_selftest_full (void);
 static int
 blt_selftest (int n)
 {
-	Canvas *a = new_planar (320, 48, 0), *b = new_planar (320, 48, 0);
+	/* 128 pixels wide (alignments and shifts are what matter; at full
+	 * width the set-up and compares were most of 1.5 s at every start) */
+#define TW 128
+	Canvas *a = new_planar (TW, 48, 0), *b = new_planar (TW, 48, 0);
 	Canvas *sp = new_planar (64, 40, 1);
 	unsigned short r = 12345;
 	int i, bad = 0, keep = atari_blitter;
@@ -1430,14 +1483,15 @@ blt_selftest (int n)
 	for (i = 0; i < n; i++)
 	{
 		int w = 1 + RND () % 60, h = 1 + RND () % 40, k, x, y;
-		int sx = RND () % 8, sy = RND () % 4, dx = RND () % 300 - 8, dy = RND () % 12;
+		int sx = RND () % 8, sy = RND () % 4, dx = RND () % (TW - 20) - 8, dy = RND () % 12;
 		int cw = w, ch = h, csx = sx, csy = sy;
 		if (sx + w > 64) w = 64 - sx;
 		if (sy + h > 40) h = 40 - sy;
 		cw = w; ch = h;
-		/* random sprite, 0 outside its mask (a new one every 4th case;
-		 * the cases between take other shifts and clips of it) */
-		if ((i & 3) == 0)
+		/* random sprite, 0 outside its mask (a new one every 8th case,
+		 * every 4th with SELFTEST.TST; the cases between take other
+		 * shifts and clips of it) */
+		if ((i & (atari_selftest_full () ? 3 : 7)) == 0)
 		{
 		for (k = 0; k < 40 * 4 * 4; k++)
 			sp->pl[k] = RND () ^ (r << 1);
@@ -1455,12 +1509,12 @@ blt_selftest (int n)
 		 * (a and b are equal after a good case) */
 		if ((i & 7) == 0)
 		{
-			for (k = 0; k < 48 * 80; k++)
+			for (k = 0; k < 48 * TW / 4; k++)
 				a->pl[k] = RND () ^ (r << 1);
-			memcpy (b->pl, a->pl, 48 * 160L);
+			memcpy (b->pl, a->pl, 48 * TW / 2L);
 		}
 		if (dx < 0) { csx -= dx; cw += dx; dx = 0; }
-		if (dx + cw > 320) cw = 320 - dx;
+		if (dx + cw > TW) cw = TW - dx;
 		if (dy + ch > 48) ch = 48 - dy;
 		if (cw <= 0)
 			continue;
@@ -1476,26 +1530,27 @@ blt_selftest (int n)
 		blit (a, dx, dy, sp, csx, csy, cw, ch, 0, 0, NULL, 0);
 		blt_masked (b, dx, dy, sp, csx, csy, cw, ch);
 		}
-		if (memcmp (a->pl, b->pl, 48 * 160L))
+		if (memcmp (a->pl, b->pl, 48 * TW / 2L))
 		{
 			if (bad < 5)
 			{
 				int q, nq = 0;
 				log_add (log_Warning, "blitter test %d: w %d h %d sx %d sy %d dx %d dy %d",
 						i, cw, ch, csx, csy, dx, dy);
-				for (q = 0; q < 48 * 80 && nq < 4; q++)
+				for (q = 0; q < 48 * TW / 4 && nq < 4; q++)
 					if (a->pl[q] != b->pl[q])
 					{
 						log_add (log_Warning, "  row %d group %d plane %d: cpu %04x blt %04x",
-								q / 80, (q % 80) / 4, q % 4, a->pl[q], b->pl[q]);
+								q / (TW / 4), (q % (TW / 4)) / 4, q % 4, a->pl[q], b->pl[q]);
 						nq++;
 					}
 			}
 			bad++;
-			memcpy (b->pl, a->pl, 48 * 160L);
+			memcpy (b->pl, a->pl, 48 * TW / 2L);
 		}
 	}
 #undef RND
+#undef TW
 	atari_blitter = keep;
 	free_canvas (a);
 	free_canvas (b);
@@ -2956,6 +3011,16 @@ TFB_DrawCanvas_GetFontCharData (TFB_Canvas canvas, BYTE *outData,
 {
 	Canvas *c = canvas;
 	int x, y;
+	if (c->kind == CV_IDX)
+	{	/* (opaque_any per pixel was ~1.6 s for the fonts at start-up) */
+		const unsigned char *s = c->idx;
+		unsigned char t = (unsigned char) c->trans;
+		int tr = c->trans >= 0 && c->trans < 256;
+		for (y = 0; y < c->h; y++, outData += dataPitch, s += c->w)
+			for (x = 0; x < c->w; x++)
+				outData[x] = (tr && s[x] == t) ? 0 : 255;
+		return TRUE;
+	}
 	for (y = 0; y < c->h; y++)
 		for (x = 0; x < c->w; x++)
 			outData[y * dataPitch + x] = opaque_any (c, x, y) ? 255 : 0;
@@ -3404,14 +3469,16 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		build_lut ();
 		log_add (log_Info, "lut self-test: %d bad", bad);
 	}
+	long st_t0 = *(volatile long *) 0x4baL, st_t1, st_t2, st_t3, st_t4;
 	if (c2p_selftest ())
 		log_add (log_Warning, "c2p_row self-test FAILED");
+	st_t1 = *(volatile long *) 0x4baL;
 	{	/* memcmp (ablit.s) against a byte loop: lengths, alignments,
 		 * where the difference is, its sign */
 		static unsigned char ma[80], mb[80];
 		int k, bad = 0;
 		unsigned short q = 4321;
-		for (k = 0; k < 600; k++)
+		for (k = 0; k < (atari_selftest_full () ? 600 : 200); k++)
 		{
 			int oa, ob, n, j, d, ref = 0;
 			q ^= q << 7; q ^= q >> 9; q ^= q << 8;
@@ -3434,6 +3501,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		if (bad)
 			log_add (log_Warning, "memcmp self-test FAILED (%d)", bad);
 	}
+	st_t2 = *(volatile long *) 0x4baL;
 	{	/* asm square_root against UQM's C one */
 		extern COUNT square_root (DWORD), square_root_c (DWORD);
 		unsigned long v = 1, bad = 0;
@@ -3451,6 +3519,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		if (bad || square_root (0xffffffffUL) != square_root_c (0xffffffffUL))
 			log_add (log_Warning, "square_root self-test FAILED (%lu)", bad);
 	}
+	st_t3 = *(volatile long *) 0x4baL;
 	{	/* STE BLiTTER: XBIOS Blitmode(-1) bit 1 = present */
 		long bm = xbios_blitmode (-1);
 		if ((bm & 2) && !atari_test_flag ("NOBLIT.TST"))
@@ -3484,6 +3553,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		else
 			log_add (log_Info, "blitter: not used");
 	}
+	st_t4 = *(volatile long *) 0x4baL;
+	log_add (log_Info, "self-tests (5 ms ticks): c2p %ld, memcmp %ld,"
+			" square_root %ld, blitter %ld", st_t1 - st_t0, st_t2 - st_t1,
+			st_t3 - st_t2, st_t4 - st_t3);
 	ast_blit_min = atari_blitter ? AST_BLIT_MIN : 32767;
 	atari_noastamp = atari_test_flag ("NOASTAMP.TST");
 	atari_nopre = atari_test_flag ("NOPRE.TST");
