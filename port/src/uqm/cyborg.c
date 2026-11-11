@@ -63,13 +63,29 @@ PlotIntercept (ELEMENT *ElementPtr0, ELEMENT *ElementPtr1,
 
 	dst[0] = ElementPtr0->current.location;
 	GetCurrentVelocityComponents (&ElementPtr0->velocity, &dx_0, &dy_0);
+#ifdef __ATARI__	/* (SIZE x COUNT: muls.w, not __mulsi3) */
+	dx_0 = (SIZE)VELOCITY_TO_WORLD (atari_sinmul (dx_0, max_turns));
+#else
 	dx_0 = (SIZE)VELOCITY_TO_WORLD ((long)dx_0 * (long)max_turns);
+#endif
+#ifdef __ATARI__	/* (SIZE x COUNT: muls.w, not __mulsi3) */
+	dy_0 = (SIZE)VELOCITY_TO_WORLD (atari_sinmul (dy_0, max_turns));
+#else
 	dy_0 = (SIZE)VELOCITY_TO_WORLD ((long)dy_0 * (long)max_turns);
+#endif
 
 	dst[1] = ElementPtr1->current.location;
 	GetCurrentVelocityComponents (&ElementPtr1->velocity, &dx_1, &dy_1);
+#ifdef __ATARI__	/* (SIZE x COUNT: muls.w, not __mulsi3) */
+	dx_1 = (SIZE)VELOCITY_TO_WORLD (atari_sinmul (dx_1, max_turns));
+#else
 	dx_1 = (SIZE)VELOCITY_TO_WORLD ((long)dx_1 * (long)max_turns);
+#endif
+#ifdef __ATARI__	/* (SIZE x COUNT: muls.w, not __mulsi3) */
+	dy_1 = (SIZE)VELOCITY_TO_WORLD (atari_sinmul (dy_1, max_turns));
+#else
 	dy_1 = (SIZE)VELOCITY_TO_WORLD ((long)dy_1 * (long)max_turns);
+#endif
 
 	if (margin_of_error)
 	{

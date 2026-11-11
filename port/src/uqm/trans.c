@@ -138,11 +138,24 @@ ARCTAN (SIZE delta_x, SIZE delta_y)
 		v1 = -v1;
 	if (v2 < 0)
 		v2 = -v2;
+#ifdef __ATARI__
+	/* the quotient is at most 32 and the divisor a positive SIZE: one
+	 * divu.w gives the same result as __udivsi3 (~470 cycles) */
+#define DIVU16(n, d) ({ unsigned long q_ = (n); \
+		__asm__ ("divu.w %1,%0" : "+d" (q_) : "d" ((unsigned short) (d))); \
+		(unsigned short) q_; })
+	if (v1 > v2)
+		v1 = QUADRANT
+				- atantab[DIVU16 (((DWORD)v2 << (CIRCLE_SHIFT - 1)) + (v1 >> 1), v1)];
+	else
+		v1 = atantab[DIVU16 (((DWORD)v1 << (CIRCLE_SHIFT - 1)) + (v2 >> 1), v2)];
+#else
 	if (v1 > v2)
 		v1 = QUADRANT
 				- atantab[(((DWORD)v2 << (CIRCLE_SHIFT - 1)) + (v1 >> 1)) / v1];
 	else
 		v1 = atantab[(((DWORD)v1 << (CIRCLE_SHIFT - 1)) + (v2 >> 1)) / v2];
+#endif
 
 	if (delta_x < 0)
 		v1 = FULL_CIRCLE - v1;

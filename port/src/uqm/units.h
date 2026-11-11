@@ -208,16 +208,19 @@ extern SIZE sinetab[];
 #define SINVAL(a) sinetab[NORMALIZE_ANGLE(a)]
 #define COSVAL(a) SINVAL((a)+QUADRANT)
 #ifdef __ATARI__
-/* a table value (|s| <= 16384) times m: one muls.w when m fits 16 bits
- * signed or unsigned (gcc called __mulsi3 for (long) COUNT); same value */
+/* s times m: one muls.w when m fits 16 bits signed or unsigned (gcc calls
+ * __mulsi3 for SIZE x (long) COUNT); same value. Used by SINE/COSINE and
+ * PlotIntercept. */
 static inline long
 atari_sinmul (short s, long m)
-{
-	if ((unsigned long) (m + 32768L) < 65536UL)
-		return (long) s * (short) m;
-	if ((unsigned long) m < 65536UL)
-		return (long) s * (short) m + ((long) s << 16);
-	return (long) s * m;
+{	/* (muls.w in asm: gcc folds the C form back into __mulsi3) */
+	long r = s;
+	if ((unsigned long) m >= 65536UL && (unsigned long) (m + 32768L) >= 65536UL)
+		return (long) s * m;
+	__asm__ ("muls.w %1,%0" : "+d" (r) : "d" ((short) m));
+	if (m >= 32768L)
+		r += (long) s << 16;
+	return r;
 }
 #define SINE(a,m) ((SIZE)(atari_sinmul (SINVAL(a), (long)(m))>>SIN_SHIFT))
 #else
