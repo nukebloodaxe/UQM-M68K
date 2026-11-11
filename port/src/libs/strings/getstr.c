@@ -524,6 +524,16 @@ _GetStringData (uio_Stream *fp, DWORD length)
 		if (!all)
 			goto err;
 		got = (long) uio_fread (all, 1, length, fp);
+		if ((size_t) got + (got >> 2) + POOL_SIZE > tot_string_size)
+		{	/* room for it all at once (each realloc copies) */
+			size_t want = (size_t) got + (got >> 2) + POOL_SIZE;
+			char *nb = HRealloc (strdata, want);
+			if (nb)
+			{
+				strdata = nb;
+				tot_string_size = want;
+			}
+		}
 		if (got < 0)
 			got = 0;
 		all[got] = 0;
@@ -533,19 +543,20 @@ _GetStringData (uio_Stream *fp, DWORD length)
 		{
 			const char *line = p, *q = p;
 			long n = 0, len;
+			const char *z = NULL;
 			while (q < end && n < (long) sizeof (CurrentLine) - 1)
 			{
+				char ch = *q++;
 				n++;
-				if (*q++ == '\n')
+				if (ch == '\n')
 					break;
+				if (!ch && !z)
+					z = q - 1;
 			}
 			len = q - line;
 			p = q;
-			{	/* (a NUL in the text ends the line for strlen/strcpy) */
-				const char *z = memchr (line, 0, len);
-				if (z)
-					len = z - line;
-			}
+			if (z)	/* (a NUL in the text ends the line for strlen) */
+				len = z - line;
 			if (stringI >= MAX_STRINGS - 1)
 				break;
 			if (len && line[0] == '#')
