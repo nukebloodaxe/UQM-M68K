@@ -135,6 +135,11 @@ typedef struct Canvas
 				 * one; planet sphere frames) */
 	short dither;		/* IDX, opaque: ordered dither to the pens
 				 * (planet maps; aplanet.c ap_pair) */
+	unsigned char *bands;	/* spal: stage-12 bands ("BND0": u16 n, per
+				 * band u16 first line + 16 x r, g, b) */
+	long bc_ser;		/* IDX: the cache holds a comm-band conversion
+				 * (comm bands' serial, 0 none) ... */
+	short bc_y;		/* ... for the image's top at this screen y */
 } Canvas;
 /* every TFB_DrawCanvas_* that writes into a canvas marks it */
 #define KD(t) do { if (((Canvas *) (t))->pkey) ((Canvas *) (t))->kdirty = 1; } while (0)
@@ -368,6 +373,26 @@ ste_word (int r, int g, int b)
 
 static Color spal_col[16];
 static int spal_on;
+/* stage 12: a banded screen picture - spal_col = band 0 (the top: the
+ * shadow), the others from their first line on (Timer B splits) */
+#define PB_MAX 32
+static int spal_nb;
+static short spal_line[PB_MAX];
+static Color (*spal_bcol)[16];	/* malloc'd with the bands */
+static const unsigned char *spal_bands;
+static void pb_push (int fade);
+int pb_noflag;		/* NOPBANDS.TST: pictures with one palette */
+static void pb_off (void);
+
+/* the picture's colours shown on row y */
+static const Color *
+spal_row (int y)
+{
+	int b = 0;
+	while (b + 1 < spal_nb && spal_line[b + 1] <= y)
+		b++;
+	return spal_nb > 1 ? spal_bcol[b] : spal_col;
+}
 
 static void
 push_palette (int fade)
@@ -393,6 +418,14 @@ push_palette (int fade)
 		hw_pal_shadow[i] = ste_word (r, g, b);
 	}
 	hw_pal_dirty = 1;
+	if (spal_on && spal_nb > 1)
+		pb_push (fade);
+	else
+		pb_off ();
+	{
+		extern void atari_cb_fade (int fade);
+		atari_cb_fade (fade);
+	}
 }
 
 static int pal_default;	/* atari_pal is apal.c's (the pack's PLN1 pens) */
@@ -437,22 +470,55 @@ atari_set_palette (const Color *p)
  * picture is on the screen. */
 static int pal_push_pending;
 
+static int spal_y;	/* the banded picture's top on the screen */
+
 static void
-pic_palette (const Canvas *c)
+pic_palette (const Canvas *c, int y)
 {
 	if (c->kind != CV_IDX || c->w < 288 || c->h < 180)
 		return;
 	if (c->spal && c->ncolors >= 16)
 	{
-		if (spal_on && !memcmp (spal_col, c->pal, sizeof spal_col))
+		if (spal_on && !memcmp (spal_col, c->pal, sizeof spal_col)
+				&& spal_bands == c->bands && (!c->bands || spal_y == y))
 			return;
+		spal_y = y;
 		memcpy (spal_col, c->pal, sizeof spal_col);
 		spal_on = 1;
+		spal_bands = c->bands;
+		spal_nb = 0;
+		free (spal_bcol);
+		spal_bcol = NULL;
+		if (c->bands && !pb_noflag
+				&& (spal_bcol = malloc (PB_MAX * sizeof *spal_bcol)) != NULL)
+		{
+			const unsigned char *q = c->bands;
+			int n = (q[0] << 8) | q[1], b, i;
+			if (n > PB_MAX)
+				n = PB_MAX;
+			q += 2;
+			for (b = 0; b < n; b++, q += 50)
+			{
+				spal_line[b] = ((q[0] << 8) | q[1]) + y;
+				for (i = 0; i < 16; i++)
+				{
+					spal_bcol[b][i].r = q[2 + i * 3];
+					spal_bcol[b][i].g = q[3 + i * 3];
+					spal_bcol[b][i].b = q[4 + i * 3];
+					spal_bcol[b][i].a = 255;
+				}
+			}
+			spal_nb = n;
+		}
 		pal_push_pending = 1;
 	}
 	else if (spal_on)
 	{
 		spal_on = 0;
+		spal_nb = 0;
+		spal_bands = NULL;
+		free (spal_bcol);
+		spal_bcol = NULL;
 		pal_push_pending = 1;
 	}
 }
@@ -742,6 +808,7 @@ free_canvas (Canvas *c)
 	blob_release (c->cache_pens);
 	free (c->used);
 	free_canvas (c->cache);
+	free (c->bands);
 	free (c);
 }
 
@@ -1047,6 +1114,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		}
 	}
 	atari_stat_rebuild++;
+	c->bc_ser = 0;
 	if (atari_c2plog && MUL16 (c->w, c->h) >= 8000)
 		log_add (log_Info, "c2p %dx%d kind %d spal %d cmap %d (t %ld)", c->w, c->h,
 				c->kind, c->spal, cmap ? cmap->index : -1, *(volatile long *) 0x4baL);
@@ -1288,6 +1356,672 @@ invalidate (Canvas *c)
 		c->cache_pal = -1;
 	c->ok_serial = 0;
 }
+
+/* ------------------------------------------------------------ comm bands
+ * (stage 12) The alien window of the comm screen in many more colours:
+ * Timer B splits every H lines (hw.s cb_split) give each band of the
+ * window its own colours for the pens the frame, the status panel and the
+ * subtitles do not use on those lines. tools/commfit.py fits each race
+ * offline (_comm/<race> in UQM.PAK): per band the palette entries present
+ * there (of colormap 10, 11) and a greedy medoid order - rep 0, rep 1 ...,
+ * with the members each one takes over. Here: the free pens of a band take
+ * the first n reps; a free pen shows its rep's colour in the *current*
+ * colormap, so the comm screen's colormap animations and fades only
+ * rewrite the band palettes - the frames keep their pens, no redraw.
+ * Alien frames (IDX, drawn with colormap 10/11 into the window) convert
+ * through the band of each row (cb_planar); anything else drawn there
+ * keeps the default pens, which are left alone where they are needed. */
+#define CB_MAXB 32
+typedef struct { long off; short line, next; unsigned short col[16]; } CbEnt;
+_Static_assert (sizeof (CbEnt) == 40, "CbEnt (hw.s CB_SIZE)");
+extern void * volatile hw_cb_pend, * volatile hw_cb_active;
+extern volatile long hw_cb_late, hw_cb_splits;
+static struct
+{
+	int loaded;		/* fit read, pens made */
+	int draw;		/* alien frames convert banded */
+	int hw;			/* the hardware shows the bands */
+	int wx, wy, ww, wh;	/* the window on the screen */
+	int H, nb, ih, nS, ncm;
+	unsigned char S[8];
+	unsigned char *fit;	/* the _comm file */
+	long fitlen;
+	const unsigned char *band[CB_MAXB];	/* each band's part of it */
+	unsigned char *pm;	/* [cm 0/1][band][256] pens, 0xff not known */
+	unsigned short (*rep)[16];	/* per band: 0xffff default colour,
+					 * else (cm - 10) << 8 | index */
+	unsigned short resv[CB_MAXB];	/* pens used outside the window */
+	unsigned short tpens;	/* the subtitles' pens */
+	long ser;		/* moves when the pens change */
+	long cmver[2];		/* colormap versions the colours came from */
+	Color (*col)[16];	/* current colours (not faded) */
+	int fade;
+	long late0, splits0;
+} cb;
+static long cb_ser_next = 1;
+void atari_comm_end (void);
+int cb_logflag, cb_bltflag;	/* CBLOG.TST, CBBLT.TST */
+
+static int
+pen_at (const unsigned short *pl, int x)
+{
+	const unsigned short *g = pl + (x >> 4) * 4;
+	int k = 15 - (x & 15);
+	return ((g[0] >> k) & 1) | (((g[1] >> k) & 1) << 1)
+			| (((g[2] >> k) & 1) << 2) | (((g[3] >> k) & 1) << 3);
+}
+
+/* the pens on the window's lines left and right of it (frame, panel) */
+static int
+cb_scan (void)
+{
+	int y, x, b, changed = 0;
+	unsigned short m[CB_MAXB];
+	memset (m, 0, sizeof m);
+	for (y = cb.wy; y < cb.wy + cb.ih && y < 240; y++)
+	{
+		const unsigned short *pl = mainc->pl + MUL16 (y, 80);
+		b = (y - cb.wy) / cb.H;
+		for (x = 0; x < 320; x++)
+		{
+			if (x == cb.wx)
+				x = cb.wx + cb.ww;
+			m[b] |= 1 << pen_at (pl, x);
+		}
+	}
+	for (b = 0; b < cb.nb; b++)
+		if (m[b] != cb.resv[b])
+		{
+			cb.resv[b] = m[b];
+			changed = 1;
+		}
+	return changed;
+}
+
+static unsigned short
+rd16 (const unsigned char *p)
+{
+	return (p[0] << 8) | p[1];
+}
+
+/* pens of every member of every band from the fit, for the free pens */
+static void
+cb_pens (void)
+{
+	int b, i, k;
+	memset (cb.pm, 0xff, (long) cb.nb * 256 * cb.ncm);
+	for (b = 0; b < cb.nb; b++)
+	{
+		const unsigned char *q = cb.band[b];
+		int M = rd16 (q), nrep, nf = 0;
+		const unsigned char *mem = q + 2, *init = mem + M * 2;
+		unsigned char pen[512], fp[16];
+		unsigned short taken = cb.resv[b] | cb.tpens;
+		for (i = 0; i < cb.nS; i++)
+			taken |= 1 << cb.S[i];
+		for (i = 0; i < 16; i++)
+		{
+			cb.rep[b][i] = 0xffff;
+			if (!(taken & (1 << i)))
+				fp[nf++] = i;
+		}
+		if (M > 512)
+			M = 512;
+		for (i = 0; i < M; i++)
+			pen[i] = init[i];
+		q = init + M + (M & 1);
+		nrep = rd16 (q);
+		q += 2;
+		for (k = 0; k < nrep; k++)
+		{
+			int slot = rd16 (q), nm = rd16 (q + 2);
+			q += 4;
+			if (k < nf)
+			{
+				cb.rep[b][fp[k]] = rd16 (mem + slot * 2);
+				for (i = 0; i < nm; i++)
+				{
+					int m = rd16 (q + i * 2);
+					if (m < M)
+						pen[m] = fp[k];
+				}
+			}
+			q += nm * 2;
+		}
+		for (i = 0; i < M; i++)
+		{
+			unsigned short v = rd16 (mem + i * 2);
+			int cm = (v >> 8) & 1;
+			if (cm < cb.ncm)
+				cb.pm[((long) cm * cb.nb + b) * 256 + (v & 255)] = pen[i];
+		}
+	}
+	cb.ser = cb_ser_next++;
+}
+
+/* the bands' colours from the current colormaps (versions remembered) */
+static int
+cb_colours (void)
+{
+	Color cols[2][256];
+	int k, b, p, changed = 0;
+	for (k = 0; k < 2; k++)
+	{
+		TFB_ColorMap *cm = TFB_GetColorMap (10 + k);
+		if (cm)
+		{
+			if (cm->version != cb.cmver[k])
+				changed = 1;
+			cb.cmver[k] = cm->version;
+			GetColorMapColors (cols[k], cm);
+			TFB_ReturnColorMap (cm);
+		}
+		else
+			memset (cols[k], 0, sizeof cols[k]);
+	}
+	for (b = 0; b < cb.nb; b++)
+		for (p = 0; p < 16; p++)
+		{
+			unsigned short r = cb.rep[b][p];
+			cb.col[b][p] = r == 0xffff ? atari_pal[p] : cols[(r >> 8) & 1][r & 255];
+		}
+	return changed;
+}
+
+static unsigned short
+fade_word (Color c, int fade)
+{
+	int r = c.r, g = c.g, b = c.b;
+	if (fade < 255)
+	{
+		r = r * fade / 255;
+		g = g * fade / 255;
+		b = b * fade / 255;
+	}
+	else if (fade > 255)
+	{
+		int f = fade - 255;
+		r += (255 - r) * f / 255;
+		g += (255 - g) * f / 255;
+		b += (255 - b) * f / 255;
+	}
+	return ste_word (r, g, b);
+}
+
+/* ------------------------------------------------------------ hardware bands
+ * The tables hw.s walks (comm window, banded screen pictures): word n,
+ * then n CbEnt. Three, so the one written is never the one Timer B walks
+ * nor the one waiting for the VBL (a half-written table tore a frame). */
+#define HWB_MAX 34
+static unsigned short *hwb_buf[3];	/* (malloc'd while bands show: the
+					 * heap is tight at the intro) */
+static int hwb_owner;		/* 0 none, 1 comm, 2 picture */
+#define HWB_BYTES (2 + HWB_MAX * sizeof (CbEnt))
+
+/* while bands show, blits go through the CPU: the BLiTTER holds the bus
+ * 64 accesses at a time (shared mode), which with a split's own set-up
+ * made ~1 split in 10 miss its blank while the comm alien talked */
+extern int atari_blitter;
+static int hwb_blt_keep = -1;
+static short hwb_bmin_keep;
+
+/* n bands from line[b] with colours col[b] (faded here); restore >= 0:
+ * from that line on the shadow's colours again. No split may fall on
+ * lines 196-202 (the bottom border's Timer B). */
+static void
+hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
+		int restore)
+{
+	unsigned short *t = NULL;
+	CbEnt *e, *prev = NULL;
+	int b, p, k, cnt = 0;
+	for (k = 0; k < 3; k++)
+		if (!hwb_buf[k] && !(hwb_buf[k] = malloc (HWB_BYTES)))
+			return;		/* (no bands: the plain palette) */
+	{
+		void *act = hw_cb_active, *pend = hw_cb_pend;
+		for (k = 0; k < 3; k++)
+			if ((void *) hwb_buf[k] != act && (void *) hwb_buf[k] != pend)
+				break;
+		t = hwb_buf[k < 3 ? k : 0];
+	}
+	e = (CbEnt *) (t + 1);
+	for (b = 0; b < n && cnt < HWB_MAX - 1; b++)
+	{
+		unsigned short w[16];
+		for (p = 0; p < 16; p++)
+			w[p] = fade_word (col[b][p], fade);
+		if (prev && !memcmp (w, prev->col, sizeof w))
+			continue;
+		e->line = line[b];
+		if (e->line >= 196 && e->line <= 202)	/* (the border's lines) */
+			e->line = e->line < 200 ? 195 : 203;
+		if (prev && e->line <= prev->line)
+			continue;
+		e->off = (long) e->line * 160;
+		memcpy (e->col, w, sizeof w);
+		prev = e++;
+		cnt++;
+	}
+	if (restore >= 0)
+	{
+		e->line = restore;
+		e->off = ((long) restore * 160) | 0x80000000L;	/* the shadow */
+		memset (e->col, 0, sizeof e->col);
+		e++;
+		cnt++;
+	}
+	{	/* DE ends to count after each split: to the next one's line L-2,
+		 * or to the border's (bit 15: hw.s resumes the chain after it) */
+		CbEnt *q = (CbEnt *) (t + 1);
+		for (k = 0; k < cnt; k++, q++)
+		{
+			q->next = 0;
+			if (k + 1 < cnt)
+			{
+				int l = q->line, l2 = q[1].line;
+				q->next = (l < 196 && l2 >= 203) ? (0x8000 | (196 - l))
+						: l2 - l - 1;
+			}
+		}
+	}
+	*t = cnt;
+	hwb_owner = owner;
+	if (hwb_blt_keep < 0 && !cb_bltflag)
+	{
+		hwb_blt_keep = atari_blitter;
+		hwb_bmin_keep = ast_blit_min;
+		atari_blitter = 0;
+		ast_blit_min = 32767;
+	}
+	hw_cb_pend = cnt ? (void *) t : (void *) -1L;
+}
+
+static void
+hwb_off (int owner)
+{
+	if (hwb_owner != owner)
+		return;
+	hwb_owner = 0;
+	hw_cb_pend = (void *) -1L;
+	{	/* the plain palette from the next frame on */
+		extern volatile long hw_vbl_count;
+		long v = hw_vbl_count;
+		while (hw_vbl_count == v)
+			;
+	}
+	if (hwb_blt_keep >= 0)
+	{
+		atari_blitter = hwb_blt_keep;
+		ast_blit_min = hwb_bmin_keep;
+		hwb_blt_keep = -1;
+	}
+	{	/* (no table in use after that VBL) */
+		int k;
+		for (k = 0; k < 3; k++)
+		{
+			free (hwb_buf[k]);
+			hwb_buf[k] = NULL;
+		}
+	}
+}
+
+/* comm: one band per H lines of the window, the default colours below */
+static void
+cb_push (void)
+{
+	short line[CB_MAXB];
+	int b;
+	if (!cb.hw)
+		return;
+	for (b = 0; b < cb.nb; b++)
+		line[b] = cb.wy + b * cb.H;
+	hwb_push (1, cb.nb, line, cb.col, cb.fade, cb.wy + cb.ih);
+}
+
+/* a banded screen picture: band 0 is the shadow (the top), the others
+ * from their first lines */
+static void
+pb_push (int fade)
+{
+	if (spal_nb < 2)
+		return;
+	hwb_push (2, spal_nb - 1, spal_line + 1, spal_bcol + 1, fade, -1);
+}
+
+static void
+pb_off (void)
+{
+	if (hwb_owner == 2)
+		hwb_off (2);
+}
+
+void
+atari_cb_fade (int fade)
+{
+	cb.fade = fade;
+	if (cb.hw)
+		cb_push ();
+}
+
+static void
+cb_hw_on (void)
+{
+	if (cb.hw)
+		return;
+	cb.hw = 1;
+	cb_push ();
+}
+
+static void
+cb_hw_off (void)
+{
+	if (cb.hw)
+	{
+		cb.hw = 0;
+		hwb_off (1);
+	}
+}
+
+/* comm.c: the window is drawn (frame, panel, title in place); load the
+ * race's fit. textf/textb: the subtitles' colours. */
+void
+atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
+		int ww)
+{
+	extern void *auio_load (uio_DirHandle *, const char *, long *);
+	extern uio_DirHandle *contentDir;
+	char name[64];
+	const char *a, *z;
+	const unsigned char *q;
+	int b, i;
+	atari_comm_end ();
+	if (atari_flag_present ("NOCBANDS.TST"))
+		return;
+	/* "comm.<race>.graphics" -> _comm/<race> */
+	if (strncmp (res, "comm.", 5))
+		return;
+	a = res + 5;
+	z = strchr (a, '.');
+	if (!z || z - a > 40)
+		return;
+	strcpy (name, "_comm/");
+	memcpy (name + 6, a, z - a);
+	name[6 + (z - a)] = 0;
+	cb.fit = auio_load (contentDir, name, &cb.fitlen);
+	if (!cb.fit)
+		return;
+	q = cb.fit;
+	if (cb.fitlen < 16 || memcmp (q, "ACBF", 4) || rd16 (q + 4) != 1)
+		goto bad;
+	cb.H = rd16 (q + 6);
+	cb.nb = rd16 (q + 8);
+	cb.ih = rd16 (q + 10);
+	cb.nS = q[12];
+	if (cb.H < 2 || cb.nb < 1 || cb.nb > CB_MAXB || cb.nS > 8)
+		goto bad;
+	memcpy (cb.S, q + 13, cb.nS);
+	q += 13 + cb.nS;
+	if ((q - cb.fit) & 1)
+		q++;
+	cb.ncm = 1;
+	for (b = 0; b < cb.nb; b++)
+	{	/* (the file is ours: walk it, checking only its length) */
+		int M = rd16 (q), nrep;
+		cb.band[b] = q;
+		for (i = 0; i < M; i++)
+			if (q[2 + i * 2] & 1)
+				cb.ncm = 2;	/* (colormap 11 members: Ur-Quan) */
+		q += 2 + M * 3 + (M & 1);
+		nrep = rd16 (q);
+		q += 2;
+		for (i = 0; i < nrep; i++)
+			q += 4 + rd16 (q + 2) * 2;
+		if (q > cb.fit + cb.fitlen)
+			goto bad;
+	}
+	cb.pm = malloc ((long) cb.nb * 256 * cb.ncm);
+	cb.rep = malloc ((long) cb.nb * sizeof *cb.rep);
+	cb.col = malloc ((long) cb.nb * sizeof *cb.col);
+	if (!cb.pm || !cb.rep || !cb.col)
+		goto bad;
+	cb.wx = wx;
+	cb.wy = wy;
+	cb.ww = ww;
+	cb.tpens = (1 << pen (textf)) | (1 << pen (textb));
+	cb.fade = fade_last < 0 ? 255 : fade_last;
+	cb_scan ();
+	cb_pens ();
+	cb_colours ();
+	free (cb.fit);		/* (the pens are made: up to 24 KB back) */
+	cb.fit = NULL;
+	cb.loaded = cb.draw = 1;
+	cb.late0 = hw_cb_late;
+	cb.splits0 = hw_cb_splits;
+	log_add (log_Info, "comm bands: %s, %d bands of %d lines (t %ld)", name,
+			cb.nb, cb.H, *(volatile long *) 0x4baL);
+	return;
+bad:
+	log_add (log_Warning, "comm bands: %s unusable", name);
+	atari_comm_end ();
+}
+
+/* the conversation summary covers the window with text: plain pens */
+void
+atari_comm_suspend (int on)
+{
+	if (!cb.loaded)
+		return;
+	if (on)
+	{
+		cb.draw = 0;
+		cb_hw_off ();
+	}
+	else
+		cb.draw = 1;	/* hardware again once the background is drawn */
+}
+
+void
+atari_comm_end (void)
+{
+	if (cb.loaded)
+	{
+		extern volatile short hw_cb_lhist[72], hw_cb_ld;
+		char b[300];
+		int i, n = 0;
+		for (i = 0; i < 72 && n < 280; i++)
+			if (hw_cb_lhist[i])
+				n += sprintf (b + n, " %d:%d", i, hw_cb_lhist[i]);
+		b[n] = 0;
+		log_add (log_Info, "comm bands: end, splits %ld, late %ld (left:count%s; last %d)",
+				hw_cb_splits - cb.splits0, hw_cb_late - cb.late0, b, hw_cb_ld);
+		memset ((void *) hw_cb_lhist, 0, sizeof hw_cb_lhist);
+	}
+	cb_hw_off ();
+	cb.loaded = cb.draw = 0;
+	free (cb.fit);
+	free (cb.pm);
+	free (cb.rep);
+	free (cb.col);
+	cb.fit = NULL;
+	cb.pm = NULL;
+	cb.rep = NULL;
+	cb.col = NULL;
+	cb.ser = 0;
+}
+
+/* nearest of a band's colours (members the fit never saw there) */
+static int
+cb_nearest (int b, Color c)
+{
+	int p, best = 0;
+	long bd = 0x7fffffffL;
+	unsigned short taken = cb.resv[b] | cb.tpens;
+	for (p = 0; p < 16; p++)
+	{
+		long dr, dg, db, d;
+		if ((taken & (1 << p)) && cb.rep[b][p] == 0xffff)
+		{	/* a pen kept for the panel: only if it is a static one */
+			int i, st = 0;
+			for (i = 0; i < cb.nS; i++)
+				st |= cb.S[i] == p;
+			if (!st)
+				continue;
+		}
+		dr = c.r - cb.col[b][p].r;
+		dg = c.g - cb.col[b][p].g;
+		db = c.b - cb.col[b][p].b;
+		d = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+		if (d < bd)
+		{
+			bd = d;
+			best = p;
+		}
+	}
+	return best;
+}
+
+/* an alien frame's planar version, each row through its band's pens;
+ * the image's top is at screen line ys */
+static Canvas *
+cb_planar (Canvas *c, int ys, TFB_ColorMap *cmap)
+{
+	static const unsigned long pen4[16] = {
+		0, 0x01000000UL, 0x10000UL, 0x01010000UL,
+		0x100UL, 0x01000100UL, 0x10100UL, 0x01010100UL,
+		1UL, 0x01000001UL, 0x10001UL, 0x01010001UL,
+		0x101UL, 0x01000101UL, 0x10101UL, 0x01010101UL };
+	unsigned long *ptab;
+	unsigned char *mtab;
+	Canvas *p = c->cache;
+	int y, b, lastb = -1, cmi = cmap->index & 1;
+	int full = c->w >> 4, rem = c->w & 15;
+	unsigned short keep = 0xffff << (16 - rem);
+	Color cols[256];
+	int have_cols = 0;
+	if (p && c->bc_ser == cb.ser && c->bc_y == ys)
+		return p;
+	if (!p)
+		p = c->cache = new_planar (c->w, c->h, 1);
+	if (!p || !p->pl || !p->mask)
+		return NULL;
+	ptab = malloc (256 * 4 + 1024);
+	if (!ptab)
+		return NULL;
+	mtab = (unsigned char *) (ptab + 256);
+	if (p->pre)
+		drop_pre (p);
+	atari_stat_rebuild++;
+	p->solid = -1;
+	for (y = 0; y < 256; y++)
+		mtab[y * 4] = y != c->trans;
+	for (y = 0; y < c->h; y++)
+	{
+		const unsigned char *s = c->idx + MUL16 (y, c->w);
+		unsigned short *d = p->pl + MUL16 (y, p->wpl) * 4;
+		unsigned short *m = p->mask + MUL16 (y, p->wpl);
+		b = (ys + y - cb.wy) / cb.H;
+		if (ys + y < cb.wy)
+			b = 0;
+		if (b >= cb.nb)
+			b = cb.nb - 1;
+		if (b != lastb)
+		{	/* this band's pens; indices the fit never saw in this band
+			 * (but used in these rows) get the nearest of its colours */
+			unsigned char *pm = cb.pm + ((long) cmi * cb.nb + b) * 256;
+			unsigned char used[256];
+			int i, r0 = y, r1 = cb.wy + (b + 1) * cb.H - ys;
+			lastb = b;
+			if (b == cb.nb - 1 || r1 > c->h)
+				r1 = c->h;
+			memset (used, 0, sizeof used);
+			for (i = r0; i < r1; i++)
+			{
+				const unsigned char *r = c->idx + MUL16 (i, c->w);
+				int k;
+				for (k = 0; k < c->w; k++)
+					used[r[k]] = 1;
+			}
+			for (i = 0; i < 256; i++)
+			{
+				int pn = pm[i];
+				if (pn == 0xff)
+				{
+					if (used[i] && i != c->trans)
+					{
+						if (!have_cols)
+						{
+							GetColorMapColors (cols, cmap);
+							have_cols = 1;
+						}
+						pn = pm[i] = cb_nearest (b, cols[i]);
+					}
+					else
+						pn = 0;
+				}
+				ptab[i] = pen4[pn & 15];
+			}
+			if (c->trans >= 0 && c->trans < 256)
+				ptab[c->trans] = 0;
+		}
+		if (full)
+			c2p_row (s, d, m, full, ptab, mtab);
+		if (rem)
+		{
+			unsigned char t[16];
+			memcpy (t, s + (full << 4), rem);
+			memset (t + rem, c->trans >= 0 ? c->trans : 0, 16 - rem);
+			d += full * 4;
+			m += full;
+			c2p_row (t, d, m, 1, ptab, mtab);
+			d[0] &= keep;
+			d[1] &= keep;
+			d[2] &= keep;
+			d[3] &= keep;
+			m[0] &= keep;
+		}
+	}
+	if (atari_c2plog && MUL16 (c->w, c->h) >= 8000)
+		log_add (log_Info, "c2p banded %dx%d at %d (t %ld)", c->w, c->h, ys,
+				*(volatile long *) 0x4baL);
+	free (ptab);
+	p->mask_full = 0;
+	c->cache_pal = -1;	/* (planar_of: not a plain conversion) */
+	c->ok_serial = 0;
+	c->bc_ser = cb.ser;
+	c->bc_y = ys;
+	return p;
+}
+
+/* atari_stamp: an alien frame? -> its banded planar version (else NULL) */
+static Canvas *
+cb_stamp (Canvas *src, int ys, TFB_ColorMap *cmap)
+{
+	if (!cb.draw || !cmap || cmap->index < 10 || cmap->index >= 10 + cb.ncm
+			|| src->kind != CV_IDX)
+		return NULL;
+	if (ys + src->h <= cb.wy || ys >= cb.wy + cb.ih)
+		return NULL;
+	if (cb_colours () && cb.hw)
+		cb_push ();	/* a colormap step: new band colours only */
+	if (src->w >= 200 && src->h >= 100 && cb_logflag)
+	{
+		extern volatile short hw_cb_lhist[72], hw_cb_ld;
+		char b[300];
+		int i, n = 0;
+		for (i = 0; i < 72 && n < 280; i++)
+			if (hw_cb_lhist[i])
+				n += sprintf (b + n, " %d:%d", i, hw_cb_lhist[i]);
+		b[n] = 0;
+		log_add (log_Info, "comm bands: splits %ld late %ld vbl %ld (%s; last %d)",
+				hw_cb_splits - cb.splits0, hw_cb_late - cb.late0,
+				*(volatile long *) &hw_vbl_count, b, hw_cb_ld);
+	}
+	if (!cb.hw && src->w >= 200 && src->h >= 100)
+		cb_hw_on ();	/* the background: bands from the next frame */
+	return cb_planar (src, ys, cmap);
+}
+
 
 /* ------------------------------------------------------------ blitter
  * Generic planar blit: copy src rect (sx,sy,w,h) to dst at (dx,dy).
@@ -1888,16 +2622,18 @@ mode_skips (DrawMode mode)
 /* nearest pen of what the screen shows: a picture's own 16 colours when
  * one is up (pens = its indices), else the default palette's LUT */
 static int
-disp_nearest (int r, int g, int b)
+disp_nearest (int r, int g, int b, int y)
 {
 	int i, best = 0;
 	long bd = 0x7fffffffL;
+	const Color *sc;
 	if (!spal_on)
 		return lut[((r & 0xf0) << 4) | (g & 0xf0) | (b >> 4)];
+	sc = spal_row (y);
 	for (i = 0; i < 16; i++)
 	{
-		short dr = r - spal_col[i].r, dg = g - spal_col[i].g,
-				db = b - spal_col[i].b;
+		short dr = r - sc[i].r, dg = g - sc[i].g,
+				db = b - sc[i].b;
 		long d = MUL16 (dr, dr) * 3 + MUL16 (dg, dg) * 4 + MUL16 (db, db) * 2;
 		if (d < bd)
 		{
@@ -1944,7 +2680,7 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 			if (!(s.r | s.g | s.b) && !lift)
 				continue;
 			if (t->kind == CV_PLANAR)
-				d = (spal_on ? spal_col : atari_pal)[pget (t, tx, ty)];
+				d = (spal_on ? spal_row (ty) : atari_pal)[pget (t, tx, ty)];
 			else
 				d = get_any (t, tx, ty);
 			r = d.r + (MUL16 (s.r, factor) >> 8) + lift;
@@ -1954,7 +2690,7 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 			g = g < 0 ? 0 : g > 255 ? 255 : g;
 			b = b < 0 ? 0 : b > 255 ? 255 : b;
 			if (t->kind == CV_PLANAR)
-				pset (t, tx, ty, disp_nearest (r, g, b));
+				pset (t, tx, ty, disp_nearest (r, g, b, ty));
 			else
 			{
 				d.r = r; d.g = g; d.b = b;
@@ -2002,7 +2738,7 @@ TFB_DrawCanvas_Image (TFB_Image *img, int x, int y, int scale,
 		y -= img->NormalHs.y;
 	}
 	if (target == mainc)
-		pic_palette (src);
+		pic_palette (src, y);
 	draw_canvas (src, cmap, x, y, target, 0, none);
 	pal_push ();
 out:
@@ -2046,8 +2782,9 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 	if (y + h > y1) h = y1 - y;
 	if (w > 0 && h > 0)
 	{	/* only now (visible) make sure the planar version is current */
-		pic_palette (src);
-		src = planar_of (src, cmap);
+		Canvas *bsrc = cb.draw ? cb_stamp (src, y - sy, cmap) : NULL;
+		pic_palette (src, y - sy);
+		src = bsrc ? bsrc : planar_of (src, cmap);
 		if (src)
 			blit (mainc, x, y, src, sx, sy, w, h, 0, 0, NULL, 0);
 		pal_push ();
@@ -2487,11 +3224,24 @@ atari_text_begin (TFB_Image *backing, DrawMode mode, int y)
 		long bd = 0x7fffffffL;
 		int i;
 		for (i = 0; i < 16; i++)
-		{
-			short dr = c.r - spal_col[i].r, dg = c.g - spal_col[i].g,
-					db = c.b - spal_col[i].b;
-			long d = MUL16 (dr, dr) * 3 + MUL16 (dg, dg) * 4
-					+ MUL16 (db, db) * 2;
+		{	/* (banded picture: summed over the bands the glyphs' rows
+			 * reach - a pen is a different colour in each) */
+			long d = 0;
+			int yy;
+			const Color *last = NULL;
+			for (yy = y - 10; yy <= y + 3; yy++)
+			{
+				const Color *sc = spal_row (yy);
+				short dr, dg, db;
+				if (sc == last)
+					continue;
+				last = sc;
+				dr = c.r - sc[i].r;
+				dg = c.g - sc[i].g;
+				db = c.b - sc[i].b;
+				d += MUL16 (dr, dr) * 3 + MUL16 (dg, dg) * 4
+						+ MUL16 (db, db) * 2;
+			}
 			if (d < bd)
 			{
 				bd = d;
@@ -3774,6 +4524,17 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 			}
 			else if (p)
 				free_canvas (p);
+			{	/* stage 12: its bands (mkpack "BND0") */
+				long ab = at + 4 + pb;
+				if (size >= ab + 6 && !memcmp (f + ab, "BND0", 4))
+				{
+					int nb = (f[ab + 4] << 8) | f[ab + 5];
+					long len = 2 + nb * 50L;
+					if (nb > 1 && size >= ab + 4 + len
+							&& (c->bands = malloc (len)) != NULL)
+						memcpy (c->bands, f + ab + 4, len);
+				}
+			}
 		}
 		/* battle graphics' planar version for the default palette
 		 * (mkpack.py planar_def): no c2p at a ship's load (~0.75 s) */
@@ -4033,6 +4794,12 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_plnchk = atari_test_flag ("PLNCHK.TST");
 	{ extern int atari_noanib; atari_noanib = atari_test_flag ("NOANIB.TST"); }
 	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); }
+	{	/* stage 12 test flags, read once (a GEMDOS call each) */
+		extern int pb_noflag, cb_logflag, cb_bltflag;
+		pb_noflag = atari_flag_present ("NOPBANDS.TST");
+		cb_logflag = atari_flag_present ("CBLOG.TST");
+		cb_bltflag = atari_flag_present ("CBBLT.TST");
+	}
 	if (atari_test_flag ("ASTCHK.TST"))
 		log_add (log_Info, "astamp self-test: %d bad", astamp_selftest (240));
 	hw_border (1);

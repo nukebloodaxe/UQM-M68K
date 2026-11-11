@@ -949,7 +949,16 @@ SelectConversationSummary (ENCOUNTER_STATE *pES)
 		FeedbackPlayerPhrase (pES->phrase_buf);
 
 	SummaryState.Initialized = FALSE;
+#ifdef __ATARI__
+	{	/* the summary's text over the window: no bands meanwhile */
+		extern void atari_comm_suspend (int on);
+		atari_comm_suspend (1);
+		DoConvSummary (&SummaryState);
+		atari_comm_suspend (0);	/* (on again with the full redraw) */
+	}
+#else
 	DoConvSummary (&SummaryState);
+#endif
 
 	if (pES)
 		RefreshResponses (pES);
@@ -1263,6 +1272,15 @@ HailAlien (void)
 
 		DrawSISComWindow ();
 	}
+#ifdef __ATARI__
+	{	/* stage 12: the alien window in raster bands (agfx.c) */
+		extern void atari_comm_begin (const char *res, Color f, Color b,
+				int wx, int wy, int ww);
+		atari_comm_begin (CommData.AlienFrameRes, CommData.AlienTextFColor,
+				CommData.AlienTextBColor, CommWndRect.corner.x,
+				CommWndRect.corner.y, CommWndRect.extent.width);
+	}
+#endif
 
 
 	LastActivity |= CHECK_LOAD; /* prevent spurious input */
@@ -1274,6 +1292,12 @@ HailAlien (void)
 
 	SetContext (SpaceContext);
 	SetContextFont (OldFont);
+#ifdef __ATARI__
+	{
+		extern void atari_comm_end (void);
+		atari_comm_end ();
+	}
+#endif
 
 	DestroyStringTable (ReleaseStringTable (CommData.ConversationPhrases));
 	DestroyMusic (CommData.AlienSong);

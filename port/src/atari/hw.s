@@ -22,6 +22,7 @@
 	xdef	hw_flip_count,hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
 	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state,kbd_latch,joy_latch
 	xdef	hw_tb_ltgt,hw_tb_larm,hw_tb_lvbl,hw_tb_slack,hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last
+	xdef	hw_cb_pend,hw_cb_late,hw_cb_splits,hw_cb_active,hw_cb_lhist,hw_cb_ld
 
 PAL	equ	$ffff8240
 VBASEH	equ	$ffff8201
@@ -206,13 +207,40 @@ vbl:
 	lsr.l	#8,d0
 	move.b	d0,VBASEH.w
 .nf:
+	tst.l	hw_cb_active		; bands: the top's colours every frame
+	bne.s	.wp
 	tst.b	hw_pal_dirty
 	beq.s	.np
-	clr.b	hw_pal_dirty
+.wp:	clr.b	hw_pal_dirty
 	movem.l	hw_pal_shadow,d0-d7
 	movem.l	d0-d7,PAL.w
 .np:
 	clr.b	TBCR.w
+	; raster bands (comm screens): a new table from C takes effect here
+	move.l	hw_cb_pend,d0
+	beq.s	.cbk
+	clr.l	hw_cb_pend
+	cmp.l	#-1,d0
+	bne.s	.cbs
+	moveq	#0,d0
+.cbs:	move.l	d0,hw_cb_active
+.cbk:	clr.b	cb_tob
+	move.l	hw_cb_active,d0
+	beq.s	.nocb
+	move.l	d0,a0
+	move.w	(a0)+,cb_left		; splits this frame
+	beq.s	.nocb
+	move.l	a0,cb_ptr
+	move.l	border_target,d0	; base of the buffer on display
+	sub.l	#199*160,d0
+	move.l	d0,cb_base
+	move.w	CB_LINE(a0),d0		; first split's line L: fire at the
+	subq.w	#1,d0			; end of line L-2 (L-1 DE ends)
+	move.b	d0,TBDR.w
+	move.b	#8,TBCR.w
+	bset	#0,IMRA.w
+	bra.s	.nb
+.nocb:	clr.w	cb_left
 	tst.b	border_on
 	beq.s	.nb
 	move.b	hw_border_line+1,TBDR.w	; lines to count
@@ -253,7 +281,10 @@ timer_c:
 	addq.l	#1,$4ba.w
 	bclr	#5,ISRB.w
 	rte
-.tct:	move.l	old_tc,-(sp)
+.tct:	tst.l	hw_cb_active
+	beq.s	.tct2
+	move.w	#$2500,sr		; (bands: Timer B may interrupt TOS's)
+.tct2:	move.l	old_tc,-(sp)
 	rts
 
 ; ---------------------------------------------------------------- Timer B
@@ -261,8 +292,14 @@ timer_c:
 ; wait for the video counter to move into the border and flip to 60 Hz
 ; for a moment so the 50 Hz vertical-end check is missed.
 timer_b:
+	tst.b	cb_tob			; a band chain handing over to the
+	bne.s	timer_b_border		; border (it resumes after it)
+	tst.w	cb_left
+	bne	cb_split
+timer_b_border:
 	move.w	#$2700,sr
 	movem.l	d0-d3/a0,-(sp)
+	clr.b	cb_tob
 	clr.b	TBCR.w
 	lea	$ffff8203.w,a0
 	move.l	border_target,d2	; first word of line 199
@@ -299,11 +336,93 @@ timer_b:
 	move.l	flip_armed,hw_tb_larm
 	move.l	hw_vbl_count,hw_tb_lvbl
 .late:
-	movem.l	(sp)+,d0-d3/a0
+	tst.w	cb_left			; bands below the border (pictures):
+	beq.s	.nob			; the next split fires at the end of
+	move.l	cb_ptr,a0		; its line L-2 (now: line 200)
+	move.w	CB_LINE(a0),d0
+	sub.w	#201,d0
+	bgt.s	.arb
+	moveq	#1,d0
+.arb:	move.b	d0,TBDR.w
+	move.b	#8,TBCR.w
+.nob:	movem.l	(sp)+,d0-d3/a0
 	bclr	#0,ISRA.w
 	rte
 
 MAXJ	equ	40
+
+; ---------------------------------------------------------------- raster bands
+; A table from C (agfx.c comm bands): word n, then n entries of
+;   long  offset of the split line L from the screen base (L * 160);
+;         bit 31: the colours are hw_pal_shadow's (the last split)
+;   word  L
+;   word  DE ends to count after this split until the next one fires
+;         (next L - L - 1; the last entry: computed here for the border)
+;   16 words colours
+; Timer B fires at the end of line L-2; we wait for the video counter to
+; reach the end of line L-1 (it stands still in the border) and write the
+; 16 colours in the blank (72 cycles of 192). Only pens the frame and the
+; status panel do not use on those lines change (agfx.c), so a few cycles
+; either way never show.
+CB_OFF	equ	0
+CB_LINE	equ	4
+CB_NEXT	equ	6
+CB_COL	equ	8
+CB_SIZE	equ	40
+
+cb_split:
+	move.w	#$2700,sr
+	movem.l	d0-d7/a0-a3,-(sp)
+	clr.b	TBCR.w
+	move.l	cb_ptr,a3
+	move.l	(a3),d2			; split offset (bit 31: shadow colours)
+	lea	CB_COL(a3),a2
+	bpl.s	.own
+	lea	hw_pal_shadow,a2
+	and.l	#$7fffffff,d2
+.own:	add.l	cb_base,d2		; the counter at the end of line L-1
+	movem.l	(a2),d0/d1/d3-d6/a0/a1	; the 16 colours
+	lea	$ffff8207.w,a2		; counter mid/low
+.w:	movep.w	0(a2),d7		; wait for the end of line L-1
+	sub.w	d2,d7
+	bmi.s	.w
+	movem.l	d0/d1/d3-d6/a0/a1,PAL.w
+	addq.l	#1,hw_cb_splits
+	tst.w	d7			; the counter stands still in the
+	beq.s	.ok			; blank: moved = line L already shows
+	addq.l	#1,hw_cb_late
+	move.w	cb_left,d0		; (diagnostics: which split, how far)
+	add.w	d0,d0
+	lea	hw_cb_lhist,a0
+	addq.w	#1,(a0,d0.w)
+	move.w	d7,hw_cb_ld
+.ok:	subq.w	#1,cb_left
+	beq.s	.last
+	moveq	#0,d0
+	move.w	CB_NEXT(a3),d0
+	lea	CB_SIZE(a3),a3
+	move.l	a3,cb_ptr
+	bclr	#15,d0			; bit 15: the bottom border comes first
+	beq.s	.nbd
+	st	cb_tob
+.nbd:	cmp.w	#160,d7			; past line L's end too: one DE end
+	blo.s	.arm			; less to count
+	subq.w	#1,d0
+	bgt.s	.arm
+	moveq	#1,d0
+.arm:	move.b	d0,TBDR.w
+	move.b	#8,TBCR.w
+	bra.s	.out
+.last:	tst.b	border_on		; on to the bottom border
+	beq.s	.out
+	move.w	hw_border_line,d0
+	sub.w	CB_LINE(a3),d0
+	ble.s	.out
+	move.b	d0,TBDR.w
+	move.b	#8,TBCR.w
+.out:	movem.l	(sp)+,d0-d7/a0-a3
+	bclr	#0,ISRA.w
+	rte
 	ifnd	SYNC_OFS
 SYNC_OFS	equ	110
 	endif
@@ -317,6 +436,7 @@ HOLD_NOPS	equ	11
 ; ---------------------------------------------------------------- ACIA
 ; Keyboard ACIA: make/break codes and joystick packets ($fe/$ff + byte).
 acia:
+	move.w	#$2500,sr		; Timer B (raster splits, border) first
 	movem.l	d0-d1/a0,-(sp)
 .again:
 	move.b	MIDI.w,d0		; MIDI ACIA: just drain it
@@ -420,6 +540,17 @@ hw_tb_ltgt:	ds.l	1
 hw_tb_larm:	ds.l	1
 hw_tb_lvbl:	ds.l	1
 hw_pal_shadow:	ds.w	16
+hw_cb_pend:	ds.l	1		; table from C (-1: bands off)
+hw_cb_active:	ds.l	1
+hw_cb_late:	ds.l	1
+hw_cb_splits:	ds.l	1
+cb_ptr:		ds.l	1
+cb_base:	ds.l	1
+cb_left:	ds.w	1
+cb_tob:		ds.b	1
+	even
+hw_cb_ld:	ds.w	1
+hw_cb_lhist:	ds.w	72
 hw_pal_dirty:	ds.b	1
 hw_lean:	ds.b	1
 vbl_div:	ds.b	1

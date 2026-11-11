@@ -812,6 +812,13 @@ Credits (BOOLEAN WithOuttakes)
 	STAMP s;
 
 	hMusic = LoadMusic (CREDITS_MUSIC);
+#ifdef __ATARI__
+	{	/* after the title (main menu time-out): its own colours and
+		 * bands out, the default palette back (stage 12) */
+		extern void atari_pic_palette_leave (void);
+		atari_pic_palette_leave ();
+	}
+#endif
 
 	SetContext (ScreenContext);
 	SetContextClipRect (NULL);

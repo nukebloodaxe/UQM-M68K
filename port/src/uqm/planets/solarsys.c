@@ -17,6 +17,7 @@
  */
 
 #include "solarsys.h"
+#include "../comm.h"
 #include "lander.h"
 #include "../colors.h"
 #include "../controls.h"
@@ -1005,6 +1006,18 @@ CheckShipLocation (SIZE *newRadius)
 				COUNT n;
 				char name[12];
 				tried = 1;
+				/* COMMnn.TST: a conversation with race nn (commglue.h
+				 * order: 00 Arilou ... 25 Yehat rebels) - stage 12's
+				 * comm band checks */
+				for (n = 0; n < 26; ++n)
+				{
+					sprintf (name, "COMM%02u.TST", (unsigned) n);
+					if (atari_test_flag (name))
+					{
+						InitCommunication (n);
+						return TRUE;
+					}
+				}
 				for (n = 0; n < pSolarSysState->SunDesc[0].NumPlanets; ++n)
 				{
 					sprintf (name, "IPP%u.TST", (unsigned) n);
