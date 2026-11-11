@@ -330,6 +330,10 @@ _GetCelData (uio_Stream *fp, DWORD length)
 							len, filename);
 				atari_aimg_same_pal = 0;
 				bprev_ok = img[cel_index] != NULL;
+				{	/* music read-ahead (the per-file pack reads polled) */
+					extern void asnd_poll (void);
+					asnd_poll ();
+				}
 				bat += 4 + len + (len & 1);
 			}
 		}
