@@ -123,7 +123,16 @@ typedef struct Canvas
 	short spal;		/* IDX: a full-screen picture with its own 16
 				 * colours (AIMG trans -2, tools/scrpal.py) */
 	short preplanar;	/* spal: cache came planar from the pack */
+	short rgbkey;		/* RGB: has a transparent colour (SDL colour
+				 * key: pixels of that colour drawn later are
+				 * transparent too - the credits' text frames) */
+	Color key;
+	short pkey;		/* PLANAR: colour key pen + 1 (0 none): the mask
+				 * is made from the planes when it is drawn */
+	short kdirty;		/* pkey: written since the mask was made */
 } Canvas;
+/* every TFB_DrawCanvas_* that writes into a canvas marks it */
+#define KD(t) do { if (((Canvas *) (t))->pkey) ((Canvas *) (t))->kdirty = 1; } while (0)
 /* astamp.s reads these */
 _Static_assert (offsetof (Canvas, w) == 2 && offsetof (Canvas, h) == 4
 		&& offsetof (Canvas, wpl) == 6 && offsetof (Canvas, pl) == 8
@@ -890,6 +899,52 @@ cmap_pens (TFB_ColorMap *cmap)
  * NULL. Returns the planar canvas to draw. */
 int atari_c2plog;	/* C2PLOG.TST: log large conversions */
 
+/* SDL's colour key on a planar canvas (SetTransparentColor; the credits'
+ * text frames are cleared to the key colour, then written on): drawn
+ * somewhere, it is its cache - the planes without the key pen's pixels,
+ * and a mask - rebuilt after any write into the canvas (kdirty) */
+static Canvas *
+pkey_canvas (Canvas *c)
+{
+	int k = c->pkey - 1, y, g;
+	unsigned short last = (c->w & 15) ? (unsigned short)
+			(0xffff << (16 - (c->w & 15))) : 0xffff;
+	const unsigned short *p = c->pl;
+	unsigned short *q, *m;
+	Canvas *o = c->cache;
+	if (o && !c->kdirty)
+		return o;
+	if (!o)
+	{
+		o = c->cache = new_planar (c->w, c->h, 1);
+		if (!o || !o->pl || !o->mask)
+			return c;
+	}
+	q = o->pl;
+	m = o->mask;
+	for (y = 0; y < c->h; y++)
+		for (g = 0; g < c->wpl; g++, p += 4, q += 4)
+		{
+			unsigned short eq = ((k & 1) ? p[0] : ~p[0])
+					& ((k & 2) ? p[1] : ~p[1])
+					& ((k & 4) ? p[2] : ~p[2])
+					& ((k & 8) ? p[3] : ~p[3]);
+			unsigned short mk = (unsigned short) ~eq
+					& (g == c->wpl - 1 ? last : 0xffff);
+			*m++ = mk;
+			q[0] = p[0] & mk;
+			q[1] = p[1] & mk;
+			q[2] = p[2] & mk;
+			q[3] = p[3] & mk;
+		}
+	o->mask_full = 0;
+	o->solid = -1;
+	if (o->pre)
+		drop_pre (o);
+	c->kdirty = 0;
+	return o;
+}
+
 static Canvas *
 planar_of (Canvas *c, TFB_ColorMap *cmap)
 {
@@ -898,7 +953,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 	int x, y;
 
 	if (c->kind == CV_PLANAR)
-		return c;
+		return c->pkey ? pkey_canvas (c) : c;
 	p = c->cache;
 	if (p && c->preplanar && !cmap && c->spal)
 		return p;	/* pens = indices: whatever the palette */
@@ -1125,6 +1180,9 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 			for (x = 0; x < c->w; x++)
 			{
 				if (s[x].a < 128)
+					continue;
+				if (c->rgbkey && s[x].r == c->key.r && s[x].g == c->key.g
+						&& s[x].b == c->key.b)
 					continue;
 				pset (p, x, y, pen (s[x]));
 			}
@@ -1370,9 +1428,21 @@ blt_fill (unsigned short *d, int ng, int h, long dstride, int ones)
 
 int atari_fillmask_blt = 1;	/* 0: StampFill on the CPU (self-test) */
 
+static void blit_core (Canvas *dst, int dx, int dy, Canvas *src, int sx,
+		int sy, int w, int h, int mode, int col, unsigned short *xmask,
+		int xwpl);
+
 static void
 blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 		int mode, int col, unsigned short *xmask, int xwpl)
+{
+	KD (dst);
+	blit_core (dst, dx, dy, src, sx, sy, w, h, mode, col, xmask, xwpl);
+}
+
+static void
+blit_core (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w,
+		int h, int mode, int col, unsigned short *xmask, int xwpl)
 {
 	int y;
 	if (dst == mainc && mark_rows)
@@ -1680,7 +1750,11 @@ opaque_any (Canvas *c, int x, int y)
 	if (x < 0 || y < 0 || x >= c->w || y >= c->h)
 		return 0;
 	if (c->kind == CV_RGB)
-		return c->rgb[MUL16 (y, c->w) + x].a >= 128;
+	{
+		const Color *q = &c->rgb[MUL16 (y, c->w) + x];
+		return q->a >= 128 && !(c->rgbkey && q->r == c->key.r
+				&& q->g == c->key.g && q->b == c->key.b);
+	}
 	if (c->kind == CV_IDX)
 		return c->idx[MUL16 (y, c->w) + x] != c->trans;
 	return mget (c, x, y);
@@ -1729,6 +1803,7 @@ void
 TFB_DrawCanvas_Image (TFB_Image *img, int x, int y, int scale,
 		int scaleMode, TFB_ColorMap *cmap, DrawMode mode, TFB_Canvas target)
 {
+	KD (target);
 	Canvas *src;
 	Color none = {0, 0, 0, 0};
 	if (!img)
@@ -2010,6 +2085,7 @@ void
 TFB_DrawCanvas_FilledImage (TFB_Image *img, int x, int y, int scale,
 		int scaleMode, Color color, DrawMode mode, TFB_Canvas target)
 {
+	KD (target);
 	Canvas *src;
 	if (!img || mode_skips (mode))
 		return;
@@ -2084,6 +2160,7 @@ void
 TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
 		DrawMode mode, TFB_Canvas target)
 {
+	KD (target);
 	Canvas *t = target, *bk;
 	int w, h, sx = 0, sy = 0, i, j, wpl;
 	static unsigned short *mbuf;
@@ -2357,6 +2434,7 @@ atari_rect_fast (RECT *r, Color color, DrawMode mode)
 void
 TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 {
+	KD (target);
 	atari_stat_rect++;
 	atari_stat_rect_px += MUL16 (rect->extent.width, rect->extent.height);
 	Canvas *t = target;
@@ -2762,6 +2840,7 @@ void
 TFB_DrawCanvas_Line (int x1, int y1, int x2, int y2, Color color,
 		DrawMode mode, TFB_Canvas target)
 {
+	KD (target);
 	Canvas *t = target;
 	int dx = abs (x2 - x1), dy = -abs (y2 - y1);
 	int sxs = x1 < x2 ? 1 : -1, sys = y1 < y2 ? 1 : -1;
@@ -2804,6 +2883,7 @@ void
 TFB_DrawCanvas_CopyRect (TFB_Canvas source, const RECT *srcRect,
 		TFB_Canvas target, POINT dstPt)
 {
+	KD (target);
 	Canvas *s = source, *t = target;
 	int sx = srcRect->corner.x, sy = srcRect->corner.y;
 	int w = srcRect->extent.width, h = srcRect->extent.height;
@@ -2973,6 +3053,7 @@ void
 TFB_DrawCanvas_Rescale_Nearest (TFB_Canvas src, TFB_Canvas dst, int scale,
 		HOT_SPOT *src_hs, EXTENT *size, HOT_SPOT *dst_hs)
 {
+	KD (dst);
 	Canvas *s = src, *d = dst;
 	int w, h;
 	if (scale > 0)
@@ -3045,6 +3126,7 @@ TFB_DrawCanvas_GetRotatedExtent (TFB_Canvas src, int angle, EXTENT *size)
 void
 TFB_DrawCanvas_Rotate (TFB_Canvas src, TFB_Canvas dst, int angle, EXTENT size)
 {
+	KD (dst);
 	Canvas *s = src, *d = dst;
 	long c = icos (angle), n = isin (angle);
 	int x, y;
@@ -3135,6 +3217,11 @@ TFB_DrawCanvas_GetTransparentColor (TFB_Canvas canvas, Color *color)
 		*color = pal_get (c, c->trans);
 		return TRUE;
 	}
+	if (c->kind == CV_RGB && c->rgbkey)
+	{
+		*color = c->key;
+		return TRUE;
+	}
 	return FALSE;
 }
 
@@ -3151,7 +3238,14 @@ TFB_DrawCanvas_SetTransparentColor (TFB_Canvas canvas, Color color,
 			if (c->rgb[i].r == color.r && c->rgb[i].g == color.g
 					&& c->rgb[i].b == color.b)
 				c->rgb[i].a = 0;
+		c->rgbkey = 1;
+		c->key = color;
 		invalidate (c);
+	}
+	else if (c->kind == CV_PLANAR)
+	{
+		c->pkey = pen (color) + 1;
+		c->kdirty = 1;
 	}
 	else if (c->kind == CV_IDX)
 	{
@@ -3172,6 +3266,8 @@ void
 TFB_DrawCanvas_CopyTransparencyInfo (TFB_Canvas src, TFB_Canvas dst)
 {
 	((Canvas *) dst)->trans = ((Canvas *) src)->trans;
+	((Canvas *) dst)->rgbkey = ((Canvas *) src)->rgbkey;
+	((Canvas *) dst)->key = ((Canvas *) src)->key;
 }
 
 void TFB_DrawCanvas_Initialize (void) { }
@@ -3336,6 +3432,7 @@ BOOLEAN
 TFB_DrawCanvas_SetPixelColors (TFB_Canvas canvas, const Color *pixels,
 		int w, int h)
 {
+	KD (canvas);
 	Canvas *c = canvas;
 	int x, y;
 	for (y = 0; y < h && y < c->h; y++)
@@ -3366,6 +3463,7 @@ BOOLEAN
 TFB_DrawCanvas_SetPixelIndexes (TFB_Canvas canvas, const BYTE *data, int w,
 		int h)
 {
+	KD (canvas);
 	Canvas *c = canvas;
 	int y;
 	if (c->kind != CV_IDX)

@@ -17,6 +17,7 @@
  */
 
 #include "credits.h"
+#include "libs/log.h"
 
 #include "controls.h"
 #include "colors.h"
@@ -377,8 +378,14 @@ InitCredits (void)
 	oldContext = SetContext (LocalContext);
 	// Local screen copy. We draw everything to this frame, then cut
 	// the Outtakes rect out and draw this frame to the screen.
+#ifdef __ATARI__
+	/* not colour-keyed (see processCreditsFrame) */
+	CreditsFrame = CaptureDrawable (CreateDrawable (WANT_PIXMAP,
+			CreditsExtent.width, CreditsExtent.height, 1));
+#else
 	CreditsFrame = Credits_MakeTransFrame (CreditsExtent.width,
 			CreditsExtent.height, TRANS_COLOR);
+#endif
 	SetContextFGFrame (CreditsFrame);
 	
 	// The first credits frame is fake, the height of the screen,
@@ -488,6 +495,38 @@ processCreditsFrame (void)
 		s.frame = CreditsFrame;
 
 		OldContext = SetContext (DrawContext);
+#ifdef __ATARI__
+		if (OutTakesRunning)
+		{	/* the screen copy is not colour-keyed here (16 pens: the
+			 * background's blues would go too): it is drawn around the
+			 * outtakes window instead of with a hole in it */
+			RECT keep, part[4];
+			int k;
+			GetContextClipRect (&keep);
+			part[0].corner.x = 0; part[0].corner.y = 0;
+			part[0].extent.width = CreditsExtent.width;
+			part[0].extent.height = CommWndRect.corner.y;
+			part[1].corner.x = 0;
+			part[1].corner.y = CommWndRect.corner.y + CommWndRect.extent.height;
+			part[1].extent.width = CreditsExtent.width;
+			part[1].extent.height = CreditsExtent.height - part[1].corner.y;
+			part[2].corner.x = 0; part[2].corner.y = CommWndRect.corner.y;
+			part[2].extent.width = CommWndRect.corner.x;
+			part[2].extent.height = CommWndRect.extent.height;
+			part[3].corner.x = CommWndRect.corner.x + CommWndRect.extent.width;
+			part[3].corner.y = CommWndRect.corner.y;
+			part[3].extent.width = CreditsExtent.width - part[3].corner.x;
+			part[3].extent.height = CommWndRect.extent.height;
+			for (k = 0; k < 4; k++)
+				if (part[k].extent.width > 0 && part[k].extent.height > 0)
+				{
+					SetContextClipRect (&part[k]);
+					DrawStamp (&s);
+				}
+			SetContextClipRect (&keep);
+		}
+		else
+#endif
 		DrawStamp (&s);
 		SetContext (OldContext);
 		FlushGraphics ();

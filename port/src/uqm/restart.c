@@ -320,6 +320,8 @@ RestartMenu (MENU_STATE *pMS)
 #ifdef __ATARI__
 	if (atari_test_flag ("MELEE.TST"))
 		GLOBAL (CurrentActivity) = SUPER_MELEE;	/* test hook */
+	else if (atari_test_flag ("CREDITS.TST"))
+		GLOBAL (CurrentActivity) = (ACTIVITY)~0;	/* as on a time-out */
 	else
 #endif
 	DoInput (pMS, TRUE);
