@@ -504,6 +504,101 @@ _GetStringData (uio_Stream *fp, DWORD length)
 	opos = uio_ftell (fp);
 	stringI = -1;
 	StringOffs = 0;
+#ifdef __ATARI__
+	/* the same parse over the whole resource read at once (fgets, strcpy
+	 * and strtok per line were ~1.6 s for the string tables at start-up):
+	 * "lines" as fgets would return them (through '\n', at most 1023
+	 * characters) */
+	{
+		extern int atari_flag_present (const char *);
+		static int old_way = -1;
+		if (old_way < 0)
+			old_way = atari_flag_present ("STROLD.TST");
+		if (old_way)
+			goto atari_old_way;
+	}
+	{
+		char *all = HMalloc (length + 1);
+		const char *p, *end;
+		long got;
+		if (!all)
+			goto err;
+		got = (long) uio_fread (all, 1, length, fp);
+		if (got < 0)
+			got = 0;
+		all[got] = 0;
+		p = all;
+		end = all + got;
+		while (p < end)
+		{
+			const char *line = p, *q = p;
+			long n = 0, len;
+			while (q < end && n < (long) sizeof (CurrentLine) - 1)
+			{
+				n++;
+				if (*q++ == '\n')
+					break;
+			}
+			len = q - line;
+			p = q;
+			{	/* (a NUL in the text ends the line for strlen/strcpy) */
+				const char *z = memchr (line, 0, len);
+				if (z)
+					len = z - line;
+			}
+			if (stringI >= MAX_STRINGS - 1)
+				break;
+			if (len && line[0] == '#')
+			{	/* strtok (line + 1, "()") finds a token? */
+				const char *t;
+				int tok = 0;
+				for (t = line + 1; t < line + len; t++)
+					if (*t != '(' && *t != ')')
+					{
+						tok = 1;
+						break;
+					}
+				if (tok)
+				{
+					if (stringI >= 0)
+					{
+						while (slen[stringI] > 1 &&
+								(strdata[StringOffs - 2] == '\n' ||
+								strdata[StringOffs - 2] == '\r'))
+						{
+							--slen[stringI];
+							--StringOffs;
+							strdata[StringOffs - 1] = '\0';
+						}
+					}
+					slen[++stringI] = 0;
+				}
+			}
+			else if (stringI >= 0)
+			{
+				int l = (int) len + 1;
+				if (!ensureBufSize (&strdata, &tot_string_size, StringOffs + l,
+						POOL_SIZE))
+				{
+					HFree (all);
+					goto err;
+				}
+				if (slen[stringI])
+				{
+					--slen[stringI];
+					--StringOffs;
+				}
+				memcpy (&strdata[StringOffs], line, len);
+				strdata[StringOffs + len] = '\0';
+				slen[stringI] += l;
+				StringOffs += l;
+			}
+		}
+		HFree (all);
+	}
+	if (0)
+atari_old_way:
+#endif
 	for (;;)
 	{
 		int l;
@@ -579,6 +674,27 @@ _GetStringData (uio_Stream *fp, DWORD length)
 		}
 	}
 
+#ifdef __ATARI__
+	{	/* STRHASH.TST: a hash of each table parsed (STROLD.TST: the old
+		 * per-line loop) - both ways must log the same */
+		extern int atari_flag_present (const char *);
+		static int on = -1;
+		if (on < 0)
+			on = atari_flag_present ("STRHASH.TST");
+		if (on)
+		{
+			unsigned long h = 5381;
+			int k;
+			DWORD o;
+			for (k = 0; k <= stringI; k++)
+				h = h * 33 ^ slen[k];
+			for (o = 0; o < StringOffs; o++)
+				h = h * 33 ^ (unsigned char) strdata[o];
+			log_add (log_Info, "strtab %d strings %lu bytes hash %08lx",
+					stringI + 1, (unsigned long) StringOffs, h);
+		}
+	}
+#endif
 	result = NULL;
 	if (++stringI)
 	{
