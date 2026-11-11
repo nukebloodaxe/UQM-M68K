@@ -2085,35 +2085,76 @@ var_calc (int factor)
 	return (frandom16 () % factor) - (factor >> 1);
 }
 
-/* the lander's surface: TopoScale4x (same algorithm, 4 output rows per
- * map row) into atari_surf bands through the map's colours; NULL when
- * there is none (no elevations kept, no xlat table) */
+/* the lander's surface: TopoScale4x's algorithm (each map cell becomes
+ * 4x4 points: its edges interpolated with variance, the inside by lines
+ * between opposite edge points in one of 4 random directions, with
+ * variance), 4 output rows per map row into atari_surf bands; NULL when
+ * there is none (no elevations kept, no xlat table).
+ * - Elevations in 1/64 (the PC: 1/256): every point fits a word; the
+ *   variance is scaled the same, so the same surface statistics.
+ * - The noise comes from a 16-bit xorshift seeded from frandom (uniform
+ *   in 0..factor-1 as the PC's frandom () % factor; the PC's frandom
+ *   state depends on everything generated before, so its surfaces are
+ *   never the same twice either).
+ * - A point's dither phase (4x4 Bayer) is its place in the cell, so the
+ *   16 tables pm[phase][elevation] give its pen directly (the map's
+ *   colours, the clamp to -128..127 built in). */
+#define LS_SHIFT 6
+#define LS_RANGE 512		/* pm index: (e >> LS_SHIFT) + LS_RANGE */
+static unsigned short xs16;
+static inline short
+var16 (unsigned short factor)
+{	/* (xs16 % factor) - factor / 2, uniform */
+	unsigned short x = xs16;
+	x ^= x << 7;
+	x ^= x >> 9;
+	x ^= x << 8;
+	xs16 = x;
+	return (short) ((MULU16 (x, factor) >> 16) - (factor >> 1));
+}
+static inline unsigned short
+var_f16 (short step, unsigned short allowed, unsigned short min)
+{
+	unsigned short a = step < 0 ? -step : step;
+	return (unsigned short) (MULU16 (a, allowed) >> SCALE_SHIFT) + min;
+}
+static inline short
+step_n (short a, short b, short n)
+{	/* (b - a) / n as C, |b - a| < 65536 */
+	long r = (long) b - a;
+	__asm__ ("divs.w %1,%0" : "+d" (r) : "d" (n));
+	return (short) r;
+}
+#define E(x, y) E_[(x) * 5 + (y)]
+/* points a .. b (steps n), interior ones get val + variance */
+#define LINE(xa, ya, xb, yb, n) do { \
+		short v_ = E (xa, ya), st_ = step_n (v_, E (xb, yb), n); \
+		unsigned short f_ = var_f16 (st_, var_allow, var_min); \
+		int k_; \
+		for (k_ = 1; k_ < (n); k_++) \
+		{ \
+			v_ += st_; \
+			E ((xa) + ((xb) - (xa)) / (n) * k_, \
+				(ya) + ((yb) - (ya)) / (n) * k_) = v_ + var16 (f_); \
+		} \
+	} while (0)
+
 void *
 ste_lander_surface (void)
 {
-	static const struct { int x0, y0, x1, y1, dx, dy; } fill_lines[4][6] =
-	{
-		{ { 0, 2, 2, 0, 1, -1}, { 0, 3, 3, 0, 1, -1}, { 0, 4, 4, 0, 1, -1},
-		  { 1, 4, 4, 1, 1, -1}, { 2, 4, 4, 2, 1, -1}, {-1, -1, -1, -1, 0, 0} },
-		{ { 0, 2, 2, 4, 1, 1}, { 0, 1, 3, 4, 1, 1}, { 0, 0, 4, 4, 1, 1},
-		  { 1, 0, 4, 3, 1, 1}, { 2, 0, 4, 2, 1, 1}, {-1, -1, -1, -1, 0, 0} },
-		{ { 0, 1, 4, 1, 1, 0}, { 0, 2, 4, 2, 1, 0}, { 0, 3, 4, 3, 1, 0},
-		  {-1, -1, -1, -1, 0, 0} },
-		{ { 1, 0, 1, 4, 0, 1}, { 2, 0, 2, 4, 0, 1}, { 3, 0, 3, 4, 0, 1},
-		  {-1, -1, -1, -1, 0, 0} },
-	};
 	const int w = MAP_WIDTH, h = MAP_HEIGHT, spitch = MAP_WIDTH;
 	const int dpitch = MAP_WIDTH * 4;
 	const PlanetFrame *PlanDataPtr;
-	const XLAT_DESC *xlatDesc;
+	const XLAT_DESC *xlat_tab_d;
 	const BYTE *xlat_tab;
-	BYTE *cbase, *out, idxmap[256];
+	BYTE *cbase, *out, *pm;
 	const Color *pal;
-	int n, x, y, var_allow, var_min, base, gas, i;
-	int *prevrow, *prow, elev[5][5];
+	int n, x, y, base, gas, i;
+	unsigned short var_allow, var_min;
+	short *prevrow, *prow, E_[25];
 	const SBYTE *pSrc;
 	void *surf;
-	long t0 = *(volatile long *) 0x4baL;
+	long t0 = *(volatile long *) 0x4baL, trows = 0;
 
 	if (!ste_elev || !pSolarSysState->XlatRef
 			|| !atari_frame_idx (pSolarSysState->TopoFrame, &pal, &n))
@@ -2124,134 +2165,163 @@ ste_lander_surface (void)
 			pSolarSysState->pOrbitalDesc->data_index & ~PLANET_SHIELDED];
 	gas = PLANALGO (PlanDataPtr->Type) == GAS_GIANT_ALGO;
 	base = PlanDataPtr->base_elevation;
-	xlatDesc = (const XLAT_DESC *) pSolarSysState->XlatPtr;
-	xlat_tab = (const BYTE *) xlatDesc->xlat_tab;
+	xlat_tab_d = (const XLAT_DESC *) pSolarSysState->XlatPtr;
+	xlat_tab = (const BYTE *) xlat_tab_d->xlat_tab;
 	cbase = GetColorMapAddress (pSolarSysState->OrbitalCMap);
-	for (i = 0; i < 256; i++)
-	{	/* elevation byte (+128) -> palette index, as RenderTopography */
-		int d = (SBYTE) (i - 128);
-		if (gas)
-			d &= 255;
-		else
-		{
-			d += base;
-			d = d < 0 ? 0 : d > 255 ? 255 : d;
-		}
-		d = xlat_tab[d] - cbase[0];
-		idxmap[i] = (BYTE) (d < 0 ? 0 : d >= n ? n - 1 : d);
-	}
 	surf = atari_surf_new (MAP_WIDTH * 4, MAP_HEIGHT * 4, pal, n);
-	prevrow = HMalloc ((MAP_WIDTH * 4 + 1) * sizeof (int));
+	prevrow = HMalloc ((MAP_WIDTH * 4 + 1) * sizeof (short));
 	out = HMalloc (dpitch * 4);
-	if (!surf || !prevrow || !out)
+	pm = HMalloc (16 * 2 * LS_RANGE);
+	if (!surf || !prevrow || !out || !pm)
 	{
 		atari_surf_free (surf);
 		HFree (prevrow);
 		HFree (out);
+		HFree (pm);
 		return NULL;
 	}
+	{	/* pm[phase][e + LS_RANGE]: elevation e (clamped) -> map colour
+		 * (RenderTopography) -> its dither pens at this phase */
+		static const unsigned char bay[16] = { 0, 8, 2, 10, 12, 4, 14, 6,
+				3, 11, 1, 9, 15, 7, 13, 5 };
+		static BYTE pens[256][16];
+		int e, ph;
+		for (i = 0; i < n; i++)
+		{
+			int p1, p2, k;
+			atari_surf_pair (surf, i, &p1, &p2, &k);
+			for (ph = 0; ph < 16; ph++)
+				pens[i][ph] = bay[ph] < k ? p2 : p1;
+		}
+		for (e = -LS_RANGE; e < LS_RANGE; e++)
+		{
+			int d = e < -128 ? -128 : e > 127 ? 127 : e, c;
+			if (gas)
+				d &= 255;
+			else
+			{
+				d += base;
+				d = d < 0 ? 0 : d > 255 ? 255 : d;
+			}
+			c = xlat_tab[d] - cbase[0];
+			c = c < 0 ? 0 : c >= n ? n - 1 : c;
+			for (ph = 0; ph < 16; ph++)
+				pm[ph * 2 * LS_RANGE + e + LS_RANGE] = pens[c][ph];
+		}
+	}
+	xs16 = (unsigned short) (frandom16 () >> 16) | 1;
 
-	var_allow = (ste_faults << SCALE_SHIFT) / AVG_VARIANCE;
-	var_min = ste_fvar << SCALE_SHIFT;
+	/* the PC's (num_faults << 8) / 250 and fault_var << 8, in 1/64 */
+	var_allow = (unsigned short) ((ste_faults << SCALE_SHIFT) / AVG_VARIANCE);
+	var_min = (unsigned short) (ste_fvar << LS_SHIFT);
 
 	pSrc = ste_elev;
 	prow = prevrow;
-	prow[0] = ((int) pSrc[0]) << SCALE_SHIFT;
+	prow[0] = ((short) pSrc[0]) << LS_SHIFT;
 	for (x = 0; x < w; ++x, ++pSrc, prow += 4)
 	{
-		int x2, val, step, rndfact;
-		if (x < w - 1)
-			prow[4] = ((int) pSrc[1]) << SCALE_SHIFT;
-		else
-			prow[4] = ((int) pSrc[1 - spitch]) << SCALE_SHIFT;
+		short val, step;
+		unsigned short f;
+		prow[4] = ((short) pSrc[x < w - 1 ? 1 : 1 - spitch]) << LS_SHIFT;
 		val = prow[0];
-		step = div3 (prow[4] - val);
-		rndfact = var_factor (step, var_allow, var_min);
-		for (x2 = 1, val += step; x2 < 4; ++x2, val += step)
-			prow[x2] = val + var_calc (rndfact);
+		step = step_n (val, prow[4], 3);
+		f = var_f16 (step, var_allow, var_min);
+		prow[1] = (val += step) + var16 (f);
+		prow[2] = (val += step) + var16 (f);
+		prow[3] = (val += step) + var16 (f);
 	}
 
 	pSrc = ste_elev;
 	for (y = 0; y < h; ++y)
 	{
-		int x2, y2, val, step, rndfact;
 		BYTE *pDst = out;
+		short c4[5];	/* the cell column x = 4: elev[4][0..4] */
 
 		prow = prevrow;
-		elev[4][0] = prow[0];
-		if (y < h - 1)
-			elev[4][4] = ((int) pSrc[spitch]) << SCALE_SHIFT;
-		else
-			elev[4][4] = elev[4][0];
-		val = elev[4][0];
-		step = div3 (elev[4][4] - val);
-		rndfact = var_factor (step, var_allow, var_min);
-		for (y2 = 1, val += step; y2 < 4; ++y2, val += step)
-			elev[4][y2] = val + var_calc (rndfact);
+		c4[0] = prow[0];
+		c4[4] = (y < h - 1) ? ((short) pSrc[spitch]) << LS_SHIFT : c4[0];
+		{
+			short val = c4[0], step = step_n (val, c4[4], 3);
+			unsigned short f = var_f16 (step, var_allow, var_min);
+			c4[1] = (val += step) + var16 (f);
+			c4[2] = (val += step) + var16 (f);
+			c4[3] = (val += step) + var16 (f);
+		}
 
 		for (x = 0; x < w; ++x, ++pSrc, pDst += 4, prow += 4)
 		{
-			int k;
-			for (x2 = 0; x2 <= 4; ++x2)
-				elev[x2][0] = prow[x2];
-			for (y2 = 1; y2 <= 4; ++y2)
-				elev[0][y2] = elev[4][y2];
+			short val, step;
+			unsigned short f;
+			E (0, 0) = prow[0]; E (1, 0) = prow[1]; E (2, 0) = prow[2];
+			E (3, 0) = prow[3]; E (4, 0) = prow[4];
+			E (0, 1) = c4[1]; E (0, 2) = c4[2]; E (0, 3) = c4[3];
+			E (0, 4) = c4[4];
 			if (y < h - 1)
-				elev[4][4] = ((int) pSrc[(x < w - 1) ? 1 + spitch : 1])
-						<< SCALE_SHIFT;
+				E (4, 4) = ((short) pSrc[(x < w - 1) ? 1 + spitch : 1])
+						<< LS_SHIFT;
 			else
-				elev[4][4] = elev[4][0];
-
-			val = elev[0][4];
-			step = div3 (elev[4][4] - val);
-			rndfact = var_factor (step, var_allow, var_min);
-			for (x2 = 1, val += step; x2 < 4; ++x2, val += step)
-				elev[x2][4] = val + var_calc (rndfact);
-
-			val = elev[4][0];
-			step = div3 (elev[4][4] - val);
-			rndfact = var_factor (step, var_allow, var_min);
-			for (y2 = 1, val += step; y2 < 4; ++y2, val += step)
-				elev[4][y2] = val + var_calc (rndfact);
-
-			for (k = frandom16 () & 3, i = 0; fill_lines[k][i].x0 >= 0; ++i)
+				E (4, 4) = E (4, 0);
+			val = E (0, 4);
+			step = step_n (val, E (4, 4), 3);
+			f = var_f16 (step, var_allow, var_min);
+			E (1, 4) = (val += step) + var16 (f);
+			E (2, 4) = (val += step) + var16 (f);
+			E (3, 4) = (val += step) + var16 (f);
+			val = E (4, 0);
+			step = step_n (val, E (4, 4), 3);
+			f = var_f16 (step, var_allow, var_min);
+			c4[1] = E (4, 1) = (val += step) + var16 (f);
+			c4[2] = E (4, 2) = (val += step) + var16 (f);
+			c4[3] = E (4, 3) = (val += step) + var16 (f);
+			c4[4] = E (4, 4);
+			switch (xs16 & 3)	/* (the PC: frandom () & 3) */
 			{
-				int num_steps;
-				x2 = fill_lines[k][i].x0;
-				y2 = fill_lines[k][i].y0;
-				val = elev[x2][y2];
-				num_steps = fill_lines[k][i].x1 - fill_lines[k][i].x0;
-				if (num_steps == 0)
-					num_steps = fill_lines[k][i].y1 - fill_lines[k][i].y0;
-				step = divs_small (elev[fill_lines[k][i].x1][fill_lines[k][i].y1]
-						- val, num_steps);
-				rndfact = var_factor (step, var_allow, var_min);
-				for (x2 += fill_lines[k][i].dx, y2 += fill_lines[k][i].dy,
-						val += step;
-						x2 != fill_lines[k][i].x1 || y2 != fill_lines[k][i].y1;
-						x2 += fill_lines[k][i].dx, y2 += fill_lines[k][i].dy,
-						val += step)
-					elev[x2][y2] = val + var_calc (rndfact);
+				case 0:
+					LINE (0, 2, 2, 0, 2);
+					LINE (0, 3, 3, 0, 3);
+					LINE (0, 4, 4, 0, 4);
+					LINE (1, 4, 4, 1, 3);
+					LINE (2, 4, 4, 2, 2);
+					break;
+				case 1:
+					LINE (0, 2, 2, 4, 2);
+					LINE (0, 1, 3, 4, 3);
+					LINE (0, 0, 4, 4, 4);
+					LINE (1, 0, 4, 3, 3);
+					LINE (2, 0, 4, 2, 2);
+					break;
+				case 2:
+					LINE (0, 1, 4, 1, 4);
+					LINE (0, 2, 4, 2, 4);
+					LINE (0, 3, 4, 3, 4);
+					break;
+				default:
+					LINE (1, 0, 1, 4, 4);
+					LINE (2, 0, 2, 4, 4);
+					LINE (3, 0, 3, 4, 4);
+					break;
 			}
-
-			for (y2 = 0; y2 < 4; ++y2)
-			{
-				BYTE *p = pDst + y2 * dpitch;
-				for (x2 = 0; x2 < 4; ++x2, ++p)
+			{	/* pens: phase = place in the cell */
+				const BYTE *t = pm + LS_RANGE;
+				int y2;
+				for (y2 = 0; y2 < 4; ++y2, t += 8 * LS_RANGE)
 				{
-					int e = elev[x2][y2] >> SCALE_SHIFT;
-					if (e > 127)
-						e = 127;
-					else if (e < -128)
-						e = -128;
-					*p = idxmap[e + 128];
+					BYTE *p = pDst + y2 * dpitch;
+					p[0] = t[E (0, y2) >> LS_SHIFT];
+					p[1] = t[2 * LS_RANGE + (E (1, y2) >> LS_SHIFT)];
+					p[2] = t[4 * LS_RANGE + (E (2, y2) >> LS_SHIFT)];
+					p[3] = t[6 * LS_RANGE + (E (3, y2) >> LS_SHIFT)];
 				}
 			}
-			for (x2 = 0; x2 < 4; ++x2)
-				prow[x2] = elev[x2][4];
+			prow[0] = E (0, 4); prow[1] = E (1, 4); prow[2] = E (2, 4);
+			prow[3] = E (3, 4);
 		}
-		prow[0] = elev[4][4];
-		atari_surf_rows (surf, y * 4, out, 4);
+		prow[0] = E (4, 4);
+		{
+			long t1 = *(volatile long *) 0x4baL;
+			atari_surf_pens (surf, y * 4, out, 4);
+			trows += *(volatile long *) 0x4baL - t1;
+		}
 		if (!(y & 7))
 		{	/* (the music read-ahead) */
 			extern void atari_pump (void);
@@ -2260,10 +2330,13 @@ ste_lander_surface (void)
 	}
 	HFree (prevrow);
 	HFree (out);
-	log_add (log_Info, "lander surface made in %ld ms",
-			(*(volatile long *) 0x4baL - t0) * 5);
+	HFree (pm);
+	log_add (log_Info, "lander surface made in %ld ms (bands %ld ms)",
+			(*(volatile long *) 0x4baL - t0) * 5, trows * 5);
 	return surf;
 }
+#undef E
+#undef LINE
 
 void
 ste_lander_free (void)

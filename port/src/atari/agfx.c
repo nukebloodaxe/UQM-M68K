@@ -4368,6 +4368,37 @@ atari_surf_draw (void *surf, int x, int y, const RECT *clip)
 	}
 }
 
+/* rows y.. y+n-1 already as pens (0..15), w each */
+void
+atari_surf_pens (void *surf, int y, const unsigned char *pens, int n)
+{
+	Surf *s = surf;
+	static unsigned char tmp[(1224 + 15) & ~15];
+	int W;
+	if (!s)
+		return;
+	W = s->w + SURF_WRAP;
+	if (W > (int) sizeof tmp)
+		return;
+	for (; n > 0 && y < s->h; n--, y++, pens += s->w)
+	{
+		Canvas *c = &s->band[y >> 2];
+		memcpy (tmp, pens, s->w);
+		memcpy (tmp + s->w, pens, SURF_WRAP);
+		c2p_row_op (tmp, c->pl + MUL16 (y & 3, c->wpl) * 4, c->wpl, s->ptab);
+	}
+}
+
+/* palette entry i's dither: pens p1, p2 and the mix k (of 16) */
+void
+atari_surf_pair (void *surf, int i, int *p1, int *p2, int *k)
+{
+	Surf *s = surf;
+	*p1 = s->dp1[i & 255];
+	*p2 = s->dp2[i & 255];
+	*k = s->dk[i & 255];
+}
+
 void
 atari_surf_free (void *surf)
 {

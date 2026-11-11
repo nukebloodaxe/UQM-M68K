@@ -50,5 +50,7 @@ void atari_frame_dither (FRAME f, int on);
 void *atari_surf_new (int w, int h, const Color *pal, int n);
 void atari_surf_rows (void *surf, int y, const unsigned char *idx, int n);
 void atari_surf_draw (void *surf, int x, int y, const RECT *clip);
+void atari_surf_pens (void *surf, int y, const unsigned char *pens, int n);
+void atari_surf_pair (void *surf, int i, int *p1, int *p2, int *k);
 void atari_surf_free (void *surf);
 #endif
