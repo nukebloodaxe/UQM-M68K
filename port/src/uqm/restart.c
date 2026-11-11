@@ -324,22 +324,10 @@ RestartMenu (MENU_STATE *pMS)
 #endif
 	DoInput (pMS, TRUE);
 #ifdef __ATARI__
-	{	/* the menu picture has its own palette: out to black, back to the
-		 * default one before the next screen draws anything */
-		extern int atari_pic_palette_active (void);
-		extern void atari_pic_palette_reset (void);
-		if (atari_pic_palette_active ())
-		{
-			if (pMS->flashContext)	/* (none when MELEE.TST skipped the menu) */
-				Flash_pause (pMS->flashContext);
-			SleepThreadUntil (FadeScreen (FadeAllToBlack, ONE_SECOND / 8));
-			SetContext (ScreenContext);
-			SetContextBackGroundColor (BLACK_COLOR);
-			ClearDrawable ();
-			FlushGraphics ();
-			atari_pic_palette_reset ();
-			FadeScreen (FadeAllToColor, 0);
-		}
+	{	/* the menu picture has its own colours: out to black, the default
+		 * colours back before the next screen draws anything */
+		extern void atari_pic_palette_leave (void);
+		atari_pic_palette_leave ();
 	}
 #endif
 	

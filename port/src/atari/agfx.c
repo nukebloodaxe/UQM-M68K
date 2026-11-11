@@ -433,6 +433,35 @@ atari_pic_palette_reset (void)
 	pal_push ();
 }
 
+/* leaving a screen whose picture has its own colours (main menu, intro
+ * slides) for one that may draw no full-screen picture (the game): fade
+ * the hardware palette out (~0.1 s, UQM's fade level is not touched),
+ * clear the screen, default colours back. The next screen starts black. */
+void
+atari_pic_palette_leave (void)
+{
+	extern volatile long hw_vbl_count;
+	int f, from = fade_last < 0 ? 255 : fade_last;
+	if (!spal_on)
+		return;
+	for (f = from; f > 0; f -= 48)
+	{
+		long v = hw_vbl_count;
+		push_palette (f);
+		while (hw_vbl_count == v)
+			;
+	}
+	push_palette (0);
+	{
+		long v = hw_vbl_count;
+		while (hw_vbl_count == v)
+			;
+	}
+	memset (mainc->pl, 0, 320L * 240 / 2);
+	spal_on = 0;
+	push_palette (from);
+}
+
 /* ------------------------------------------------------------ canvases */
 /* ------------------------------------------------------------ shared tables
  * Image palettes and pen tables are the same for all the frames of an
@@ -1937,6 +1966,25 @@ atari_text_begin (TFB_Image *backing, DrawMode mode, int y)
 	if (!bk || bk->solid < 0)
 		return 0;
 	txt.pen = bk->solid;
+	if (spal_on)
+	{	/* over a picture with its own colours: the nearest of those (the
+		 * slides' subtitles fade from blue to white) */
+		Color c = get_any (backing->NormalImg, 0, 0);
+		long bd = 0x7fffffffL;
+		int i;
+		for (i = 0; i < 16; i++)
+		{
+			short dr = c.r - spal_col[i].r, dg = c.g - spal_col[i].g,
+					db = c.b - spal_col[i].b;
+			long d = MUL16 (dr, dr) * 3 + MUL16 (dg, dg) * 4
+					+ MUL16 (db, db) * 2;
+			if (d < bd)
+			{
+				bd = d;
+				txt.pen = i;
+			}
+		}
+	}
 	txt.bw = bk->w;
 	txt.bh = bk->h;
 	get_clip (t, &txt.x0, &txt.y0, &txt.x1, &txt.y1);

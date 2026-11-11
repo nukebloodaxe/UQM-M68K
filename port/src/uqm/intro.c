@@ -752,6 +752,13 @@ ShowSlidePresentation (STRING PresStr)
 	pis.StartTime = GetTimeCounter ();
 	pis.LastSyncTime = pis.StartTime;
 	DoInput (&pis, TRUE);
+#ifdef __ATARI__
+	{	/* slides with their own colours: the default ones back (the game
+		 * that follows the intro draws no full-screen picture) */
+		extern void atari_pic_palette_leave (void);
+		atari_pic_palette_leave ();
+	}
+#endif
 
 	SleepThreadUntil (FadeMusic (0, ONE_SECOND));
 	StopMusic ();
