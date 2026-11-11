@@ -19,6 +19,7 @@
 #include "lander.h"
 #include "lifeform.h"
 #include "scan.h"
+#include "libs/log.h"
 #include "../build.h"
 #include "../colors.h"
 #include "../cons_res.h"
@@ -656,6 +657,16 @@ typedef struct
 			// true when player selected a location
 } PICK_PLANET_STATE;
 
+#ifdef __ATARI__
+/* IPLAND.TST / IPLANDn.TST (n = 1..9 s in the site picker): from the orbit
+ * menu straight to Scan -> Dispatch -> land at the default site (test
+ * hook; planets.c reads the flags at PlanetOrbitMenu) */
+int ste_ipl_stage, ste_ipl_wait;
+static DWORD ste_ipl_t;
+extern void ste_surf_idle (DWORD until);
+extern void ste_surf_abort (void);
+#endif
+
 static BOOLEAN
 DoPickPlanetSide (MENU_STATE *pMS)
 {
@@ -665,6 +676,20 @@ DoPickPlanetSide (MENU_STATE *pMS)
 
 	select = PulsedInputState.menu[KEY_MENU_SELECT];
 	cancel = PulsedInputState.menu[KEY_MENU_CANCEL];
+#ifdef __ATARI__
+	if (ste_ipl_stage == 3)
+	{
+		cancel = FALSE;
+		if (!ste_ipl_t)
+			ste_ipl_t = TimeIn;
+		if (TimeIn - ste_ipl_t >= (DWORD) ste_ipl_wait * ONE_SECOND)
+		{
+			select = TRUE;
+			ste_ipl_stage = 4;
+			ste_ipl_t = 0;
+		}
+	}
+#endif
 	
 	if (GLOBAL (CurrentActivity) & CHECK_ABORT)
 	{
@@ -727,6 +752,10 @@ DoPickPlanetSide (MENU_STATE *pMS)
 
 		UnbatchGraphics ();
 
+#ifdef __ATARI__
+		/* the lander's surface is made while the player picks the site */
+		ste_surf_idle (TimeIn + ONE_SECOND / 40);
+#endif
 		SleepThreadUntil (TimeIn + ONE_SECOND / 40);
 	}
 
@@ -779,16 +808,44 @@ PickPlanetSide (void)
 
 	PickState.success = false;
 	MenuState.InputFunc = DoPickPlanetSide;
+#ifdef __ATARI__
+	{	/* the planet stands still while the site is picked: a rotation
+		 * frame is ~70 ms on the STE (the cursor moved at ~8 Hz); the
+		 * time goes to the cursor (40 Hz as on the PC) and the lander's
+		 * surface (ste_surf_idle) */
+		InputFrameCallback *oldCallback = SetInputCallback (NULL);
+		DoInput (&MenuState, TRUE);
+		SetInputCallback (oldCallback);
+	}
+#else
 	DoInput (&MenuState, TRUE);
+#endif
 
 	eraseLandingFuelUsage ();
+#ifdef __ATARI__
+	if (ste_ipl_stage)
+		log_add (log_Info, "IPLAND: picker done, success %d", (int) PickState.success);
+#endif
 	if (PickState.success)
 	{	// player chose a location
 		retval = DispatchLander ();
+#ifdef __ATARI__
+		{	/* IPLAND: land a second time (the kept surface) */
+			static int landings;
+			if (ste_ipl_stage == 4 && ++landings < 2)
+			{
+				ste_ipl_stage = 1;	/* (orbit menu or scan menu next) */
+				log_add (log_Info, "IPLAND: lander back, again");
+			}
+		}
+#endif
 	}
 	else
 	{	// player bailed out
 		restorePlanetLocationImage ();
+#ifdef __ATARI__
+		ste_surf_abort ();
+#endif
 	}
 
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
@@ -1036,6 +1093,16 @@ DoScan (MENU_STATE *pMS)
 
 	select = PulsedInputState.menu[KEY_MENU_SELECT];
 	cancel = PulsedInputState.menu[KEY_MENU_CANCEL];
+#ifdef __ATARI__
+	if (ste_ipl_stage == 1 || ste_ipl_stage == 2)
+	{
+		pMS->CurState = DISPATCH_SHUTTLE;
+		select = TRUE;
+		cancel = FALSE;
+		ste_ipl_stage = 3;
+		log_add (log_Info, "IPLAND: dispatch");
+	}
+#endif
 	
 	if (GLOBAL (CurrentActivity) & CHECK_ABORT)
 		return FALSE;

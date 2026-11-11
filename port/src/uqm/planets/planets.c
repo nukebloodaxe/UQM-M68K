@@ -398,6 +398,18 @@ DoPlanetOrbit (MENU_STATE *pMS)
 			|| GLOBAL_SIS (CrewEnlisted) == (COUNT)~0)
 		return FALSE;
 
+#ifdef __ATARI__
+	{
+		extern int ste_ipl_stage;
+		if (ste_ipl_stage == 1)
+		{
+			pMS->CurState = SCAN;
+			select = TRUE;
+			ste_ipl_stage = 2;
+			goto ste_ipl;
+		}
+	}
+#endif
 	// XXX: pMS actually refers to pSolarSysState->MenuState
 	handled = DoMenuChooser (pMS, PM_SCAN);
 	if (handled)
@@ -406,6 +418,9 @@ DoPlanetOrbit (MENU_STATE *pMS)
 	if (!select)
 		return TRUE;
 
+#ifdef __ATARI__
+ste_ipl:
+#endif
 	SetFlashRect (NULL);
 
 	switch (pMS->CurState)
@@ -498,6 +513,27 @@ PlanetOrbitMenu (void)
 	MenuState.CurState = SCAN;
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
 	oldCallback = SetInputCallback (on_input_frame);
+#ifdef __ATARI__
+	{	/* test hook IPLAND[n].TST: see scan.c */
+		extern int atari_flag_present (const char *);
+		extern int ste_ipl_stage, ste_ipl_wait;
+		static int once;
+		char name[16];
+		int n;
+		if (!once)
+		{
+			once = 1;
+			if (atari_flag_present ("IPLAND.TST"))
+				ste_ipl_stage = 1, ste_ipl_wait = 0;
+			for (n = 1; n <= 9; n++)
+			{
+				sprintf (name, "IPLAND%d.TST", n);
+				if (atari_flag_present (name))
+					ste_ipl_stage = 1, ste_ipl_wait = n;
+			}
+		}
+	}
+#endif
 
 	MenuState.InputFunc = DoPlanetOrbit;
 	DoInput (&MenuState, TRUE);

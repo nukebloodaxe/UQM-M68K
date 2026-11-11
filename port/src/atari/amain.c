@@ -30,6 +30,15 @@ atari_shutdown (void)
 void *atari_planet_pool;
 long atari_planet_pool_size = 120 * 1024L;
 
+/* memory ran out (libcmini malloc): drop what can be made again */
+extern int (*__malloc_squeeze) (void);
+static int
+atari_squeeze (void)
+{
+	extern int ste_surf_squeeze (void);
+	return ste_surf_squeeze ();
+}
+
 void
 atari_startup (void)
 {
@@ -49,6 +58,7 @@ atari_startup (void)
 		if (!atari_planet_pool)
 			atari_planet_pool_size = 0;
 	}
+	__malloc_squeeze = atari_squeeze;
 	old_ssp = (void *) Super (0L);
 	atari_t0 = *(volatile long *) 0x4baL;
 	hw_init ();

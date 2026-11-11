@@ -2124,80 +2124,215 @@ var_calc (int factor)
 	return (frandom16 () % factor) - (factor >> 1);
 }
 
-/* the lander's surface: TopoScale4x's algorithm (each map cell becomes
- * 4x4 points: its edges interpolated with variance, the inside by lines
- * between opposite edge points in one of 4 random directions, with
- * variance), 4 output rows per map row into atari_surf bands; NULL when
- * there is none (no elevations kept, no xlat table).
+/* the lander's surface (stage 13): TopoScale4x's algorithm - each map cell
+ * becomes 4x4 points, its edges interpolated with variance, the inside by
+ * lines between opposite edge points in one of 4 random directions, with
+ * variance - written straight into the planar bands of atari_surf.
  * - Elevations in 1/64 (the PC: 1/256): every point fits a word; the
  *   variance is scaled the same, so the same surface statistics.
- * - The noise comes from a 16-bit xorshift seeded from frandom (uniform
- *   in 0..factor-1 as the PC's frandom () % factor; the PC's frandom
- *   state depends on everything generated before, so its surfaces are
- *   never the same twice either).
- * - A point's dither phase (4x4 Bayer) is its place in the cell, so the
- *   16 tables pm[phase][elevation] give its pen directly (the map's
- *   colours, the clamp to -128..127 built in). */
+ * - Points live in one strip of words: point (X, yy) of row y (X = 4 *
+ *   cell + x, yy = 0..4) at strip[4 * y + 5 * X + yy]: a cell's left
+ *   column is the previous cell's right column, a row's top edge the
+ *   previous row's bottom edge - nothing is copied.
+ * - Randoms: a 32-bit lagged Fibonacci generator (x[n] = x[n-55] +
+ *   x[n-24]) filled a row at a time (ls_rand: long adds) and read as
+ *   words: per row 3 for the left edge, then 16 a cell (bottom edge 3,
+ *   right edge 3, the direction 1 - top 2 bits -, the inside 9). The PC's
+ *   frandom state depends on everything generated before it, so its
+ *   surfaces are never the same twice either.
+ * - A point's dither phase (4x4 Bayer) is its place in its cell: pm[(e >>
+ *   6) * 16 + phase] = its pen * 4 (the map's colours, the -128..127 clamp
+ *   built in); pat[parity][x][pen] = its four plane bits at its place in
+ *   the byte, or-ed per row and written by movep.l (ls_cells, alsurf.s).
+ * Made a few cells at a time (ste_surf_idle: while the player picks the
+ * landing site) and finished when the lander goes down
+ * (ste_lander_surface). ls_row_c is the same in C (NOLSASM.TST; LSCHK.TST
+ * compares every row of the assembler with it). */
 #define LS_SHIFT 6
-#define LS_RANGE 512		/* pm index: (e >> LS_SHIFT) + LS_RANGE */
-static unsigned short xs16;
-static inline short
-var16 (unsigned short factor)
-{	/* (xs16 % factor) - factor / 2, uniform */
-	unsigned short x = xs16;
-	x ^= x << 7;
-	x ^= x >> 9;
-	x ^= x << 8;
-	xs16 = x;
-	return (short) ((MULU16 (x, factor) >> 16) - (factor >> 1));
-}
-static inline unsigned short
-var_f16 (short step, unsigned short allowed, unsigned short min)
-{
-	unsigned short a = step < 0 ? -step : step;
-	return (unsigned short) (MULU16 (a, allowed) >> SCALE_SHIFT) + min;
-}
-static inline short
-step_n (short a, short b, short n)
-{	/* (b - a) / n as C, |b - a| < 65536 */
-	long r = (long) b - a;
-	__asm__ ("divs.w %1,%0" : "+d" (r) : "d" (n));
-	return (short) r;
-}
-#define E(x, y) E_[(x) * 5 + (y)]
-/* points a .. b (steps n), interior ones get val + variance */
-#define LINE(xa, ya, xb, yb, n) do { \
-		short v_ = E (xa, ya), st_ = step_n (v_, E (xb, yb), n); \
-		unsigned short f_ = var_f16 (st_, var_allow, var_min); \
-		int k_; \
-		for (k_ = 1; k_ < (n); k_++) \
-		{ \
-			v_ += st_; \
-			E ((xa) + ((xb) - (xa)) / (n) * k_, \
-				(ya) + ((yb) - (ya)) / (n) * k_) = v_ + var16 (f_); \
-		} \
-	} while (0)
+#define LS_LEVELS 1024		/* pm: (e >> LS_SHIFT) + 512, 16 phases each */
+#define LS_W 242		/* MAP_WIDTH (checked in ls_begin), MAP_HEIGHT 75 */
+#define LS_RLONGS ((3 + 16 * LS_W + 1) / 2)
+#define LS_STRIP (4 * 75 + 5 * (4 * LS_W + 1) + 8)
+typedef struct
+{	/* (alsurf.s reads this layout) */
+	short *e;			/* 0: the cell's point (0, 0) in the strip */
+	const short *nb;		/* 4: E(4, 4) of each cell of the row */
+	const unsigned short *rnd;	/* 8 */
+	unsigned char *dst;		/* 12: the band byte of the cell (row 0) */
+	const unsigned char *pm;	/* 16: pm + 512 * 16 */
+	const unsigned long *pat;	/* 20: pat + 32 (longs) */
+	unsigned short allow;		/* 24 */
+	unsigned short vmin;		/* 26 */
+	short x;			/* 28: cell in the row */
+	short n;			/* 30: cells to do */
+	const unsigned short *ftab;	/* 32: f of |st| < LS_FTAB */
+} LsState;
+_Static_assert (sizeof (LsState) == 36, "LsState layout (alsurf.s)");
+#define LS_FTAB 4096		/* (alsurf.s FTAB) */
+extern void ls_cells (LsState *);
+extern void ls_rand (unsigned long *, int);
+extern void ls_wrap (unsigned char *);
+extern unsigned char *atari_surf_band (void *surf, int band, int *stride);
+extern int atari_surf_cmp (void *surf, int y, const unsigned char *pens,
+		int n);
 
-void *
-ste_lander_surface (void)
+static struct
 {
-	const int w = MAP_WIDTH, h = MAP_HEIGHT, spitch = MAP_WIDTH;
+	void *surf;
+	short *strip;
+	unsigned long *rb;	/* 55 + LS_RLONGS */
+	BYTE *pm;
+	unsigned short *ftab;
+	BYTE *pens;		/* C path / check: 4 rows of pens */
+	short *cstrip;		/* check: the strip for the C version */
+	short nb[LS_W];
+	LsState st;
+	int y, row_on, use_asm, chk, bad, rows_chk;
+	long work, t_begin;
+} lj;
+static unsigned long ls_pat[128];
+static void *ls_kept;	/* the last landing's surface (this orbit) */
+
+/* a block of randoms after the 55 of history (rb + 55 ..); then
+ * ls_block_done keeps its last 55 as the next history */
+static void
+ls_block (void)
+{
+	int i;
+	if (lj.use_asm)
+		ls_rand (lj.rb, LS_RLONGS);
+	else
+		for (i = 0; i < LS_RLONGS; i++)
+			lj.rb[55 + i] = lj.rb[i] + lj.rb[i + 31];
+}
+static void
+ls_block_done (void)
+{
+	memmove (lj.rb, lj.rb + LS_RLONGS, 55 * sizeof lj.rb[0]);
+}
+
+static inline unsigned short
+ls_f (short st, unsigned short allow, unsigned short vmin)
+{
+	unsigned short a = st < 0 ? -st : st;
+	return (unsigned short) (MULU16 (a, allow) >> SCALE_SHIFT) + vmin;
+}
+
+/* np points from strip[a] towards strip[b] (step (b - a) / n) at pts:
+ * np = n - 1 inside a cell; the edges take 3 at thirds (TopoScale4x: the
+ * third lands on the end point, with variance) */
+static inline const unsigned short *
+ls_line (short *e, int a, int b, int n, const int *pts, int np,
+		const unsigned short *r, unsigned short allow, unsigned short vmin)
+{
+	short v = e[a], st;
+	unsigned short f, half;
+	int k;
+	st = (short) (((long) e[b] - v) / n);
+	f = ls_f (st, allow, vmin);
+	half = f >> 1;
+	v -= half;
+	for (k = 0; k < np; k++)
+	{
+		v += st;
+		e[pts[k]] = (short) (v + (unsigned short) (MULU16 (*r++, f) >> 16));
+	}
+	return r;
+}
+#define EI(x, y) (5 * (x) + (y))
+
+/* one row's cells in C: the same points and randoms as ls_cells; pens
+ * into out (4 rows of MAP_WIDTH * 4) */
+static void
+ls_row_c (short *e, const short *nb, const unsigned short *r,
+		const BYTE *pm, BYTE *out, unsigned short allow,
+		unsigned short vmin)
+{
+	static const signed char cases[4][5][5] = {
+		{ {0, 2, 2, 0, 2}, {0, 3, 3, 0, 3}, {0, 4, 4, 0, 4},
+				{1, 4, 4, 1, 3}, {2, 4, 4, 2, 2} },
+		{ {0, 2, 2, 4, 2}, {0, 1, 3, 4, 3}, {0, 0, 4, 4, 4},
+				{1, 0, 4, 3, 3}, {2, 0, 4, 2, 2} },
+		{ {0, 1, 4, 1, 4}, {0, 2, 4, 2, 4}, {0, 3, 4, 3, 4},
+				{-1, 0, 0, 0, 0} },
+		{ {1, 0, 1, 4, 4}, {2, 0, 2, 4, 4}, {3, 0, 3, 4, 4},
+				{-1, 0, 0, 0, 0} } };
+	static const int bot[3] = { EI (1, 4), EI (2, 4), EI (3, 4) };
+	static const int rig[3] = { EI (4, 1), EI (4, 2), EI (4, 3) };
 	const int dpitch = MAP_WIDTH * 4;
+	int c, i;
+	for (c = 0; c < MAP_WIDTH; c++, e += 20, out += 4)
+	{
+		int cs, y2, x2;
+		e[EI (4, 4)] = *nb++;
+		r = ls_line (e, EI (0, 4), EI (4, 4), 3, bot, 3, r, allow, vmin);
+		r = ls_line (e, EI (4, 0), EI (4, 4), 3, rig, 3, r, allow, vmin);
+		cs = *r++ >> 14;
+		for (i = 0; i < 5 && cases[cs][i][0] >= 0; i++)
+		{
+			const signed char *l = cases[cs][i];
+			int n = l[4], dx = (l[2] - l[0]) / n, dy = (l[3] - l[1]) / n;
+			int pts[3], k;
+			for (k = 1; k < n; k++)
+				pts[k - 1] = EI (l[0] + dx * k, l[1] + dy * k);
+			r = ls_line (e, EI (l[0], l[1]), EI (l[2], l[3]), n, pts, n - 1, r,
+					allow, vmin);
+		}
+		for (y2 = 0; y2 < 4; y2++)
+			for (x2 = 0; x2 < 4; x2++)
+				out[y2 * dpitch + x2] = pm[((e[EI (x2, y2)] >> LS_SHIFT) + 512)
+						* 16 + y2 * 4 + x2] >> 2;
+	}
+}
+
+static void
+ls_free (void)
+{
+	atari_surf_free (lj.surf);
+	HFree (lj.strip);
+	HFree (lj.rb);
+	HFree (lj.pm);
+	HFree (lj.ftab);
+	HFree (lj.pens);
+	HFree (lj.cstrip);
+	memset (&lj, 0, sizeof lj);
+}
+
+static void
+ls_finish_log (const char *what)
+{
+	log_add (log_Info, "lander surface %s: work %ld ms, %ld ms since "
+			"started%s%s", what, lj.work * 5,
+			(*(volatile long *) 0x4baL - lj.t_begin) * 5,
+			lj.use_asm ? "" : " (C)",
+			lj.chk ? (lj.bad ? ", CHECK FAILED" : ", check: same") : "");
+	if (lj.chk)
+		log_add (log_Info, "lander surface check: %d rows, %d differ",
+				lj.rows_chk, lj.bad);
+}
+
+/* set up the job (the surface, tables, the top edge); 0 when there is no
+ * surface to make or no memory */
+static int
+ls_begin (void)
+{
 	const PlanetFrame *PlanDataPtr;
 	const XLAT_DESC *xlat_tab_d;
 	const BYTE *xlat_tab;
-	BYTE *cbase, *out, *pm;
+	BYTE *cbase;
 	const Color *pal;
-	int n, x, y, base, gas, i;
-	unsigned short var_allow, var_min;
-	short *prevrow, *prow, E_[25];
-	const SBYTE *pSrc;
-	void *surf;
-	long t0 = *(volatile long *) 0x4baL, trows = 0;
+	int n, i, gas, base;
+	unsigned short xs;
+	extern int atari_flag_present (const char *);
 
-	if (!ste_elev || !pSolarSysState->XlatRef
+	if (lj.surf)
+		return 1;
+	if (!ste_elev || !pSolarSysState->XlatRef || MAP_WIDTH != LS_W
+			|| MAP_HEIGHT > 75
 			|| !atari_frame_idx (pSolarSysState->TopoFrame, &pal, &n))
-		return NULL;
+		return 0;
+	memset (&lj, 0, sizeof lj);
+	lj.t_begin = *(volatile long *) 0x4baL;
 	if (n > 256)
 		n = 256;
 	PlanDataPtr = &PlanData[
@@ -2207,34 +2342,45 @@ ste_lander_surface (void)
 	xlat_tab_d = (const XLAT_DESC *) pSolarSysState->XlatPtr;
 	xlat_tab = (const BYTE *) xlat_tab_d->xlat_tab;
 	cbase = GetColorMapAddress (pSolarSysState->OrbitalCMap);
-	surf = atari_surf_new (MAP_WIDTH * 4, MAP_HEIGHT * 4, pal, n);
-	prevrow = HMalloc ((MAP_WIDTH * 4 + 1) * sizeof (short));
-	out = HMalloc (dpitch * 4);
-	pm = HMalloc (16 * 2 * LS_RANGE);
-	if (!surf || !prevrow || !out || !pm)
+	lj.use_asm = !atari_flag_present ("NOLSASM.TST");
+	lj.chk = lj.use_asm && atari_flag_present ("LSCHK.TST");
 	{
-		atari_surf_free (surf);
-		HFree (prevrow);
-		HFree (out);
-		HFree (pm);
-		return NULL;
+		int st;
+		lj.surf = atari_surf_new (MAP_WIDTH * 4, MAP_HEIGHT * 4, pal, n);
+		if (lj.surf && (!atari_surf_band (lj.surf, 0, &st) || st != 616))
+			lj.use_asm = lj.chk = 0;	/* (alsurf.s's band layout) */
 	}
-	{	/* pm[phase][e + LS_RANGE]: elevation e (clamped) -> map colour
-		 * (RenderTopography) -> its dither pens at this phase */
+	lj.strip = HMalloc (LS_STRIP * sizeof (short));
+	lj.rb = HMalloc ((55 + LS_RLONGS) * sizeof (unsigned long));
+	lj.pm = HMalloc (LS_LEVELS * 16);
+	lj.ftab = HMalloc (LS_FTAB * sizeof (unsigned short));
+	if (!lj.use_asm || lj.chk)
+		lj.pens = HMalloc (MAP_WIDTH * 4 * 4);
+	if (lj.chk)
+		lj.cstrip = HMalloc (LS_STRIP * sizeof (short));
+	if (!lj.surf || !lj.strip || !lj.rb || !lj.pm || !lj.ftab
+			|| ((!lj.use_asm || lj.chk) && !lj.pens)
+			|| (lj.chk && !lj.cstrip))
+	{
+		log_add (log_Warning, "lander surface: out of memory");
+		ls_free ();
+		return 0;
+	}
+	{	/* pm: elevation e (clamped) -> map colour (RenderTopography) ->
+		 * its dither pens at each phase, * 4 */
 		static const unsigned char bay[16] = { 0, 8, 2, 10, 12, 4, 14, 6,
 				3, 11, 1, 9, 15, 7, 13, 5 };
-		static BYTE pens[256][16];
-		int e, ph;
-		for (i = 0; i < n; i++)
+		static const unsigned long pen4[16] = {
+			0, 0x01000000UL, 0x10000UL, 0x01010000UL,
+			0x100UL, 0x01000100UL, 0x10100UL, 0x01010100UL,
+			1UL, 0x01000001UL, 0x10001UL, 0x01010001UL,
+			0x101UL, 0x01000101UL, 0x10101UL, 0x01010101UL };
+		BYTE pens[16];
+		int e, ph, lastc = -1;
+		for (e = 0; e < LS_LEVELS; e++)
 		{
-			int p1, p2, k;
-			atari_surf_pair (surf, i, &p1, &p2, &k);
-			for (ph = 0; ph < 16; ph++)
-				pens[i][ph] = bay[ph] < k ? p2 : p1;
-		}
-		for (e = -LS_RANGE; e < LS_RANGE; e++)
-		{
-			int d = e < -128 ? -128 : e > 127 ? 127 : e, c;
+			int d = e - 512, c;
+			d = d < -128 ? -128 : d > 127 ? 127 : d;
 			if (gas)
 				d &= 255;
 			else
@@ -2244,142 +2390,241 @@ ste_lander_surface (void)
 			}
 			c = xlat_tab[d] - cbase[0];
 			c = c < 0 ? 0 : c >= n ? n - 1 : c;
-			for (ph = 0; ph < 16; ph++)
-				pm[ph * 2 * LS_RANGE + e + LS_RANGE] = pens[c][ph];
-		}
-	}
-	xs16 = (unsigned short) (frandom16 () >> 16) | 1;
-
-	/* the PC's (num_faults << 8) / 250 and fault_var << 8, in 1/64 */
-	var_allow = (unsigned short) ((ste_faults << SCALE_SHIFT) / AVG_VARIANCE);
-	var_min = (unsigned short) (ste_fvar << LS_SHIFT);
-
-	pSrc = ste_elev;
-	prow = prevrow;
-	prow[0] = ((short) pSrc[0]) << LS_SHIFT;
-	for (x = 0; x < w; ++x, ++pSrc, prow += 4)
-	{
-		short val, step;
-		unsigned short f;
-		prow[4] = ((short) pSrc[x < w - 1 ? 1 : 1 - spitch]) << LS_SHIFT;
-		val = prow[0];
-		step = step_n (val, prow[4], 3);
-		f = var_f16 (step, var_allow, var_min);
-		prow[1] = (val += step) + var16 (f);
-		prow[2] = (val += step) + var16 (f);
-		prow[3] = (val += step) + var16 (f);
-	}
-
-	pSrc = ste_elev;
-	for (y = 0; y < h; ++y)
-	{
-		BYTE *pDst = out;
-		short c4[5];	/* the cell column x = 4: elev[4][0..4] */
-
-		prow = prevrow;
-		c4[0] = prow[0];
-		c4[4] = (y < h - 1) ? ((short) pSrc[spitch]) << LS_SHIFT : c4[0];
-		{
-			short val = c4[0], step = step_n (val, c4[4], 3);
-			unsigned short f = var_f16 (step, var_allow, var_min);
-			c4[1] = (val += step) + var16 (f);
-			c4[2] = (val += step) + var16 (f);
-			c4[3] = (val += step) + var16 (f);
-		}
-
-		for (x = 0; x < w; ++x, ++pSrc, pDst += 4, prow += 4)
-		{
-			short val, step;
-			unsigned short f;
-			E (0, 0) = prow[0]; E (1, 0) = prow[1]; E (2, 0) = prow[2];
-			E (3, 0) = prow[3]; E (4, 0) = prow[4];
-			E (0, 1) = c4[1]; E (0, 2) = c4[2]; E (0, 3) = c4[3];
-			E (0, 4) = c4[4];
-			if (y < h - 1)
-				E (4, 4) = ((short) pSrc[(x < w - 1) ? 1 + spitch : 1])
-						<< LS_SHIFT;
-			else
-				E (4, 4) = E (4, 0);
-			val = E (0, 4);
-			step = step_n (val, E (4, 4), 3);
-			f = var_f16 (step, var_allow, var_min);
-			E (1, 4) = (val += step) + var16 (f);
-			E (2, 4) = (val += step) + var16 (f);
-			E (3, 4) = (val += step) + var16 (f);
-			val = E (4, 0);
-			step = step_n (val, E (4, 4), 3);
-			f = var_f16 (step, var_allow, var_min);
-			c4[1] = E (4, 1) = (val += step) + var16 (f);
-			c4[2] = E (4, 2) = (val += step) + var16 (f);
-			c4[3] = E (4, 3) = (val += step) + var16 (f);
-			c4[4] = E (4, 4);
-			switch (xs16 & 3)	/* (the PC: frandom () & 3) */
+			if (c != lastc)
 			{
-				case 0:
-					LINE (0, 2, 2, 0, 2);
-					LINE (0, 3, 3, 0, 3);
-					LINE (0, 4, 4, 0, 4);
-					LINE (1, 4, 4, 1, 3);
-					LINE (2, 4, 4, 2, 2);
-					break;
-				case 1:
-					LINE (0, 2, 2, 4, 2);
-					LINE (0, 1, 3, 4, 3);
-					LINE (0, 0, 4, 4, 4);
-					LINE (1, 0, 4, 3, 3);
-					LINE (2, 0, 4, 2, 2);
-					break;
-				case 2:
-					LINE (0, 1, 4, 1, 4);
-					LINE (0, 2, 4, 2, 4);
-					LINE (0, 3, 4, 3, 4);
-					break;
-				default:
-					LINE (1, 0, 1, 4, 4);
-					LINE (2, 0, 2, 4, 4);
-					LINE (3, 0, 3, 4, 4);
-					break;
+				int p1, p2, k;
+				atari_surf_pair (lj.surf, c, &p1, &p2, &k);
+				for (ph = 0; ph < 16; ph++)
+					pens[ph] = (BYTE) ((bay[ph] < k ? p2 : p1) << 2);
+				lastc = c;
 			}
-			{	/* pens: phase = place in the cell */
-				const BYTE *t = pm + LS_RANGE;
-				int y2;
-				for (y2 = 0; y2 < 4; ++y2, t += 8 * LS_RANGE)
-				{
-					BYTE *p = pDst + y2 * dpitch;
-					p[0] = t[E (0, y2) >> LS_SHIFT];
-					p[1] = t[2 * LS_RANGE + (E (1, y2) >> LS_SHIFT)];
-					p[2] = t[4 * LS_RANGE + (E (2, y2) >> LS_SHIFT)];
-					p[3] = t[6 * LS_RANGE + (E (3, y2) >> LS_SHIFT)];
-				}
-			}
-			prow[0] = E (0, 4); prow[1] = E (1, 4); prow[2] = E (2, 4);
-			prow[3] = E (3, 4);
+			memcpy (lj.pm + e * 16, pens, 16);
 		}
-		prow[0] = E (4, 4);
+		for (i = 0; i < 128; i++)	/* [parity][x][pen] */
+			ls_pat[i] = pen4[i & 15] << (7 - (i >> 4));
+	}
+	/* the PC's (num_faults << 8) / 250 and fault_var << 8, in 1/64 */
+	lj.st.allow = (unsigned short) ((ste_faults << SCALE_SHIFT)
+			/ AVG_VARIANCE);
+	lj.st.vmin = (unsigned short) (ste_fvar << LS_SHIFT);
+	for (i = 0; i < LS_FTAB; i++)
+		lj.ftab[i] = ls_f ((short) i, lj.st.allow, lj.st.vmin);
+	lj.st.ftab = lj.ftab;
+	lj.st.pm = lj.pm + 512 * 16;
+	lj.st.pat = ls_pat + 32;
+	xs = (unsigned short) (frandom16 () >> 16) | 1;
+	for (i = 0; i < 55 * 2; i++)
+	{	/* the generator's history from a 16-bit xorshift */
+		xs ^= xs << 7;
+		xs ^= xs >> 9;
+		xs ^= xs << 8;
+		lj.rb[i >> 1] = (lj.rb[i >> 1] << 16) | xs;
+	}
+	lj.rb[0] |= 1;	/* (an odd member: the lagged sum's low bit runs) */
+	{	/* the top edge of row 0 */
+		const unsigned short *r;
+		short *e = lj.strip;
+		static const int tp[3] = { 5, 10, 15 };
+		long t0 = *(volatile long *) 0x4baL;
+		ls_block ();
+		r = (const unsigned short *) (lj.rb + 55);
+		e[0] = ((short) ste_elev[0]) << LS_SHIFT;
+		for (i = 0; i < MAP_WIDTH; i++, e += 20)
 		{
-			long t1 = *(volatile long *) 0x4baL;
-			atari_surf_pens (surf, y * 4, out, 4);
-			trows += *(volatile long *) 0x4baL - t1;
+			e[20] = ((short) ste_elev[(i + 1) % MAP_WIDTH]) << LS_SHIFT;
+			r = ls_line (e, 0, 20, 3, tp, 3, r, lj.st.allow, lj.st.vmin);
 		}
-		if (!(y & 7))
-		{	/* (the music read-ahead) */
-			extern void atari_pump (void);
-			atari_pump ();
+		ls_block_done ();
+		lj.work += *(volatile long *) 0x4baL - t0;
+	}
+	return 1;
+}
+
+static void
+ls_row_start (void)
+{
+	const int y = lj.y, w = MAP_WIDTH;
+	short *e = lj.strip + 4 * y;
+	static const int lp[3] = { 1, 2, 3 };
+	int x, st;
+	ls_block ();
+	if (y < MAP_HEIGHT - 1)
+	{
+		const SBYTE *b = ste_elev + (y + 1) * w;
+		for (x = 0; x < w - 1; x++)
+			lj.nb[x] = ((short) b[x + 1]) << LS_SHIFT;
+		lj.nb[w - 1] = ((short) b[0]) << LS_SHIFT;
+		e[4] = ((short) b[0]) << LS_SHIFT;
+	}
+	else
+	{
+		for (x = 0; x < w; x++)
+			lj.nb[x] = e[EI (4 * x + 4, 0)];
+		e[4] = e[0];
+	}
+	lj.st.rnd = ls_line (e, 0, 4, 3, lp, 3,
+			(const unsigned short *) (lj.rb + 55), lj.st.allow, lj.st.vmin);
+	lj.st.e = e;
+	lj.st.nb = lj.nb;
+	lj.st.dst = atari_surf_band (lj.surf, y, &st);
+	lj.st.x = 0;
+	lj.row_on = 1;
+	if (lj.chk)
+		memcpy (lj.cstrip, lj.strip, LS_STRIP * sizeof (short));
+}
+
+static void
+ls_row_end (void)
+{
+	if (lj.use_asm)
+		ls_wrap (atari_surf_band (lj.surf, lj.y, NULL));
+	if (lj.chk)
+	{	/* the C version from the same start */
+		/* (rnd: the row's block, after the 3 left-edge words) */
+		ls_row_c (lj.cstrip + 4 * lj.y, lj.nb,
+				(const unsigned short *) (lj.rb + 55) + 3, lj.pm, lj.pens,
+				lj.st.allow, lj.st.vmin);
+		int bp, bs, br, i;
+		lj.rows_chk++;
+		bp = atari_surf_cmp (lj.surf, lj.y * 4, lj.pens, 4);
+		for (bs = -1, i = 0; i < LS_STRIP; i++)
+			if (lj.cstrip[i] != lj.strip[i])
+			{
+				bs = i;
+				break;
+			}
+		br = lj.st.rnd != (const unsigned short *) (lj.rb + 55) + 3
+				+ 16 * MAP_WIDTH;
+		if (bp || bs >= 0 || br)
+		{
+			if (lj.bad++ < 4)
+				log_add (log_Warning, "lander surface check: row %d differs "
+						"(pens %d rows, strip from %d: %d v %d, rnd %d)",
+						lj.y, bp, bs, bs >= 0 ? lj.strip[bs] : 0,
+						bs >= 0 ? lj.cstrip[bs] : 0, br);
 		}
 	}
-	HFree (prevrow);
-	HFree (out);
-	HFree (pm);
-	log_add (log_Info, "lander surface made in %ld ms (bands %ld ms)",
-			(*(volatile long *) 0x4baL - t0) * 5, trows * 5);
+	ls_block_done ();
+	lj.row_on = 0;
+	lj.y++;
+}
+
+/* up to ncells cells; 1 when the surface is complete */
+static int
+ls_work (int ncells)
+{
+	long t0 = *(volatile long *) 0x4baL;
+	while (lj.y < MAP_HEIGHT && ncells > 0)
+	{
+		if (!lj.row_on)
+			ls_row_start ();
+		if (lj.use_asm)
+		{
+			int k = MAP_WIDTH - lj.st.x;
+			if (k > ncells)
+				k = ncells;
+			lj.st.n = (short) k;
+			ls_cells (&lj.st);
+			ncells -= k;
+		}
+		else
+		{
+			ls_row_c (lj.st.e, lj.nb, lj.st.rnd, lj.pm, lj.pens,
+					lj.st.allow, lj.st.vmin);
+			lj.st.rnd += 16 * MAP_WIDTH;
+			atari_surf_pens (lj.surf, lj.y * 4, lj.pens, 4);
+			lj.st.x = MAP_WIDTH;
+			ncells -= MAP_WIDTH;
+		}
+		if (lj.st.x >= MAP_WIDTH)
+			ls_row_end ();
+	}
+	lj.work += *(volatile long *) 0x4baL - t0;
+	return lj.y >= MAP_HEIGHT;
+}
+
+/* while the player picks the landing site: make the surface until the
+ * game time 'until' (GetTimeCounter) */
+void
+ste_surf_idle (DWORD until)
+{
+	if (ls_kept || (!lj.surf && !ls_begin ()))
+		return;
+	while (lj.y < MAP_HEIGHT && (long) (until - GetTimeCounter ()) > 4)
+		ls_work (lj.use_asm ? 8 : MAP_WIDTH);
+}
+
+/* the player did not land after all */
+void
+ste_surf_abort (void)
+{
+	if (lj.surf)
+	{
+		ls_finish_log ("dropped");
+		ls_free ();
+	}
+}
+
+/* the surface for the lander (the caller frees it: atari_surf_free) or
+ * NULL: finishes what ste_surf_idle began */
+void *
+ste_lander_surface (void)
+{
+	void *surf;
+	long t0 = *(volatile long *) 0x4baL;
+	if (ls_kept)
+	{	/* the same orbit's surface again (the PC makes it once an orbit) */
+		surf = ls_kept;
+		ls_kept = NULL;
+		log_add (log_Info, "lander surface: the last landing's");
+		return surf;
+	}
+	if (!lj.surf && !ls_begin ())
+		return NULL;
+	while (!ls_work (MAP_WIDTH))
+	{	/* (the music read-ahead) */
+		extern void atari_pump (void);
+		atari_pump ();
+	}
+	ls_finish_log ("made");
+	log_add (log_Info, "lander surface: waited %ld ms at landing",
+			(*(volatile long *) 0x4baL - t0) * 5);
+	surf = lj.surf;
+	lj.surf = NULL;
+	ls_free ();
 	return surf;
 }
-#undef E
-#undef LINE
+#undef EI
+
+/* the lander is back up: its surface is kept for another landing on this
+ * planet (freed with the planet, or by ste_surf_squeeze) */
+void
+ste_surf_keep (void *surf)
+{
+	if (ls_kept && ls_kept != surf)
+		atari_surf_free (ls_kept);
+	ls_kept = surf;
+}
+
+/* memory ran out (libcmini malloc's __malloc_squeeze, amain.c): drop the
+ * kept surface; nonzero if something was freed */
+int
+ste_surf_squeeze (void)
+{
+	if (!ls_kept)
+		return 0;
+	atari_surf_free (ls_kept);
+	ls_kept = NULL;
+	log_add (log_Info, "memory low: the kept lander surface is dropped");
+	return 1;
+}
 
 void
 ste_lander_free (void)
 {
+	ste_surf_abort ();
+	atari_surf_free (ls_kept);
+	ls_kept = NULL;
 	HFree (ste_elev);
 	ste_elev = NULL;
 }

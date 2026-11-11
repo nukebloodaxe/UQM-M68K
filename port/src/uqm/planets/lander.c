@@ -2061,7 +2061,10 @@ PlanetSide (POINT planetLoc)
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
 #ifdef __ATARI__
 	atari_arena_stop ();
-	atari_surf_free (ste_surf);
+	{	/* (kept for another landing on this planet) */
+		extern void ste_surf_keep (void *);
+		ste_surf_keep (ste_surf);
+	}
 	ste_surf = NULL;
 #endif
 }

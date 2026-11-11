@@ -5195,3 +5195,48 @@ atari_surf_free (void *surf)
 	free (s);
 }
 
+
+/* band k's planes (row 0) as bytes, its row stride in bytes (stage 13:
+ * plangen.c writes the lander surface straight into them) */
+unsigned char *
+atari_surf_band (void *surf, int band, int *stride)
+{
+	Surf *s = surf;
+	if (!s || band < 0 || band >= s->nb)
+		return NULL;
+	if (stride)
+		*stride = s->band[band].wpl * 8;
+	return (unsigned char *) s->band[band].pl;
+}
+
+/* rows y.. y+n-1 against pens (as atari_surf_pens would write them, wrap
+ * included): the number of rows that differ */
+int
+atari_surf_cmp (void *surf, int y, const unsigned char *pens, int n)
+{
+	Surf *s = surf;
+	static unsigned char tmp[(1224 + 15) & ~15];
+	unsigned short *pl;
+	int W, bad = 0;
+	if (!s)
+		return n;
+	W = s->w + SURF_WRAP;
+	pl = malloc (s->band[0].wpl * 8);
+	if (!pl || W > (int) sizeof tmp)
+	{
+		free (pl);
+		return n;
+	}
+	for (; n > 0 && y < s->h; n--, y++, pens += s->w)
+	{
+		Canvas *c = &s->band[y >> 2];
+		memset (tmp, 0, sizeof tmp);
+		memcpy (tmp, pens, s->w);
+		memcpy (tmp + s->w, pens, SURF_WRAP);
+		c2p_row_op (tmp, pl, c->wpl, s->ptab);
+		if (memcmp (pl, c->pl + MUL16 (y & 3, c->wpl) * 4, c->wpl * 8))
+			bad++;
+	}
+	free (pl);
+	return bad;
+}
