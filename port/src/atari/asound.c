@@ -446,13 +446,15 @@ PlayChannel (COUNT channel, SOUND snd, SoundPosition pos,
 }
 
 void StopChannel (COUNT c, BYTE p) { (void) p; if (c < NUM_CH) { asnd_stop (c); ch[c].s = NULL; } }
-BOOLEAN ChannelPlaying (COUNT c) { return c < NUM_CH && asnd_playing (c); }
+/* scripted play (autoplay vtime): effects end at once, as on the oracle
+ * (whose audio thread runs on real time) */
+BOOLEAN ChannelPlaying (COUNT c) { return !autoplay_vtime && c < NUM_CH && asnd_playing (c); }
 void *GetPositionalObject (COUNT c) { return c < NUM_CH ? ch[c].pos_obj : NULL; }
 void SetPositionalObject (COUNT c, void *o) { if (c < NUM_CH) ch[c].pos_obj = o; }
 void UpdateSoundPosition (COUNT c, SoundPosition p) { asnd_pan (c, p.positional ? p.x : 0); }
 void SetChannelVolume (COUNT c, COUNT v, BYTE p) { (void) p; if (c < NUM_CH) asnd_volume (c, v); }
 void StopSound (void) { int i; for (i = 0; i < NUM_CH; i++) StopChannel (i, 0); }
-BOOLEAN SoundPlaying (void) { int i; for (i = 0; i < NUM_CH; i++) if (asnd_playing (i)) return TRUE; return FALSE; }
+BOOLEAN SoundPlaying (void) { int i; if (autoplay_vtime) return FALSE; for (i = 0; i < NUM_CH; i++) if (asnd_playing (i)) return TRUE; return FALSE; }
 void WaitForSoundEnd (COUNT c)
 {
 	extern void atari_pump (void);
