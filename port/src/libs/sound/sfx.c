@@ -16,6 +16,7 @@
 
 #include "options.h"
 #include "sound.h"
+#include "uqm/autoplay.h"
 #include "sndintrn.h"
 #include "libs/reslib.h"
 #include "libs/log.h"
@@ -90,6 +91,10 @@ BOOLEAN
 ChannelPlaying (COUNT WhichChannel)
 {
 	audio_IntVal state;
+
+	if (autoplay_vtime)
+		return FALSE;	/* scripted play: effects end at once (the real
+				 * audio thread's timing is not the game's) */
 	
 	audio_GetSourcei (soundSource[WhichChannel].handle,
 			audio_SOURCE_STATE, &state);

@@ -17,6 +17,7 @@
  */
 
 #include "sound.h"
+#include "uqm/autoplay.h"
 #include "sndintrn.h"
 #include "libs/compiler.h"
 #include "libs/inplib.h"
@@ -82,6 +83,9 @@ BOOLEAN
 SoundPlaying (void)
 {
 	int i;
+
+	if (autoplay_vtime)
+		return FALSE;	/* scripted play: see ChannelPlaying */
 
 	for (i = 0; i < NUM_SOUNDSOURCES; ++i)
 	{
