@@ -438,6 +438,11 @@ ap_quit (int status)
 #ifdef __ATARI__
 	exit (status);
 #else
+	{	/* an ASan build (LSan): leaks now - _exit skips its check */
+		extern void __lsan_do_leak_check (void) __attribute__ ((weak));
+		if (__lsan_do_leak_check)
+			__lsan_do_leak_check ();
+	}
 	_exit (status);	/* exit () from the game thread crashes SDL */
 #endif
 }
