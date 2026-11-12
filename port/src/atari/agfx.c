@@ -141,6 +141,10 @@ typedef struct Canvas
 				 * (comm bands' serial, 0 none) ... */
 	short bc_y;		/* ... for the image's top at this screen y */
 	short pre_ix;		/* pre: its place in pre_reg (atari_pre_squeeze) */
+	short sp_state;		/* IDX: 0 not looked at, 1 sparse list, 2 no */
+	short sp_x, sp_y;	/* the screen place the list is for */
+	unsigned short *sparse;	/* (stage 18) the few opaque pixels of a
+				 * large colour-cycled overlay: {y, x, index} */
 } Canvas;
 /* every TFB_DrawCanvas_* that writes into a canvas marks it */
 #define KD(t) do { if (((Canvas *) (t))->pkey) ((Canvas *) (t))->kdirty = 1; } while (0)
@@ -938,6 +942,7 @@ free_canvas (Canvas *c)
 	free (c->used);
 	free_canvas (c->cache);
 	free (c->bands);
+	free (c->sparse);
 	free (c);
 }
 
@@ -2807,6 +2812,29 @@ disp_nearest (int r, int g, int b, int y)
  * 255 per pixel, factor < 0 subtracts; black source pixels change nothing
  * (stage 9 drew the overlay as an opaque picture: a black box around the
  * text). Per pixel in C: small images, and the flash caches its frames. */
+/* one (source pen << 4 | target pen) pair: 0x80 | pen to write, or 0x40
+ * leave the pixel (a black source without lift; the same pen where there
+ * is no mask to add to) */
+static int
+add_pair (int k, const Color *dpal, int factor, int lift, int ty, int masked)
+{
+	Color s = atari_pal[k >> 4], d = dpal[k & 15];
+	int r, g, b, np;
+	if (!(s.r | s.g | s.b) && !lift)
+		return 0x40;
+	r = d.r + (MUL16 (s.r, factor) >> 8) + lift;
+	g = d.g + (MUL16 (s.g, factor) >> 8) + lift;
+	b = d.b + (MUL16 (s.b, factor) >> 8) + lift;
+	r = r < 0 ? 0 : r > 255 ? 255 : r;
+	g = g < 0 ? 0 : g > 255 ? 255 : g;
+	b = b < 0 ? 0 : b > 255 ? 255 : b;
+	np = disp_nearest (r, g, b, ty);
+	return (np == (k & 15) && !masked) ? 0x40 : 0x80 | np;
+}
+
+int atari_noaddfast;	/* NOADDF.TST: per pixel through get_any / put_any */
+int atari_nosparse;	/* NOSPARSE.TST: colour-cycled overlays by c2p + blit */
+
 static void
 draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 {
@@ -2823,6 +2851,158 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 	if (factor > -128 && factor < 128)
 		factor *= 2;
 	get_clip (t, &x0, &y0, &x1, &y1);
+	if (src->kind == CV_PLANAR && t->kind == CV_PLANAR && !src->pkey
+			&& !atari_noaddfast)
+	{	/* (stage 18) planar onto planar - every highlight and overlay
+		 * the flash makes: the result pen only depends on the two pens
+		 * (and the row's colours under a picture palette), so it is
+		 * worked out once per pair. Was ~3500 cycles a pixel through
+		 * get_any / put_any: the shipyard's cursor took 1.9 s a flash
+		 * frame, a menu highlight ~0.2 s. Same pixels as the loop below. */
+		unsigned char memo[256];
+		const Color *dpal = NULL;
+		int i0 = x < x0 ? x0 - x : 0, i1 = src->w;
+		if (x + i1 > x1)
+			i1 = x1 - x;
+		for (j = 0; j < src->h; j++)
+		{
+			int ty = y + j;
+			const unsigned short *sp, *sm;
+			unsigned short *tp, *tm;
+			const Color *rp;
+			if (ty < y0 || ty >= y1)
+				continue;
+			rp = spal_on ? spal_row (ty) : atari_pal;
+			if (rp != dpal)
+			{
+				dpal = rp;
+				memset (memo, 0xff, sizeof memo);
+			}
+			sp = src->pl + MUL16 (j, src->wpl) * 4;
+			sm = src->mask ? src->mask + MUL16 (j, src->wpl) : NULL;
+			tp = t->pl + MUL16 (ty, t->wpl) * 4;
+			tm = t->mask ? t->mask + MUL16 (ty, t->wpl) : NULL;
+			if (i0 >= i1)
+				continue;
+			if (!(x & 15) && !i0)
+			{	/* source and target groups line up (the flash's frames):
+				 * 16 pixels at a time - every pixel of the group with
+				 * the same pen pair as its first one left is found by
+				 * plane logic and written together; flat areas take 1-3
+				 * rounds a group instead of 16 pixels at ~600 cycles */
+				int ng = (i1 + 15) >> 4, g;
+				unsigned short lastm = (i1 & 15) ? (unsigned short)
+						(0xffff << (16 - (i1 & 15))) : 0xffff;
+				const unsigned short *sq = sp;
+				unsigned short *q = tp + ((x >> 4) << 2);
+				unsigned short *tmq = tm ? tm + (x >> 4) : NULL;
+				for (g = 0; g < ng; g++, sq += 4, q += 4)
+				{
+					register unsigned short rem = sm ? sm[g] : 0xffff;
+					register unsigned short s0, s1, s2, s3, t0, t1, t2, t3;
+					unsigned short wrote = 0;
+					if (g == ng - 1)
+						rem &= lastm;
+					if (!rem)
+						continue;
+					s0 = sq[0]; s1 = sq[1]; s2 = sq[2]; s3 = sq[3];
+					t0 = q[0]; t1 = q[1]; t2 = q[2]; t3 = q[3];
+					do
+					{
+						register unsigned short b = rem & -rem, m = rem;
+						register int k = 0;
+						int np;
+						if (s0 & b) k = 16, m &= s0; else m &= ~s0;
+						if (s1 & b) k |= 32, m &= s1; else m &= ~s1;
+						if (s2 & b) k |= 64, m &= s2; else m &= ~s2;
+						if (s3 & b) k |= 128, m &= s3; else m &= ~s3;
+						if (t0 & b) k |= 1, m &= t0; else m &= ~t0;
+						if (t1 & b) k |= 2, m &= t1; else m &= ~t1;
+						if (t2 & b) k |= 4, m &= t2; else m &= ~t2;
+						if (t3 & b) k |= 8, m &= t3; else m &= ~t3;
+						rem &= ~m;
+						np = memo[k];
+						if (np == 0xff)
+							np = memo[k] = add_pair (k, dpal, factor, lift,
+									ty, tm != NULL);
+						if (np & 0x40)
+							continue;
+						wrote |= m;
+						if (np & 1) t0 |= m; else t0 &= ~m;
+						if (np & 2) t1 |= m; else t1 &= ~m;
+						if (np & 4) t2 |= m; else t2 &= ~m;
+						if (np & 8) t3 |= m; else t3 &= ~m;
+					}
+					while (rem);
+					if (wrote)
+					{
+						q[0] = t0; q[1] = t1; q[2] = t2; q[3] = t3;
+						if (tmq)
+							tmq[g] |= wrote;
+					}
+				}
+				continue;
+			}
+			{	/* running bit masks and group pointers: no variable
+				 * shifts, no indexing in the pixel loop */
+				register const unsigned short *sq = sp + ((i0 >> 4) << 2);
+				register unsigned short *q = tp + (((x + i0) >> 4) << 2);
+				register unsigned short sb = 0x8000 >> (i0 & 15);
+				register unsigned short tb = 0x8000 >> ((x + i0) & 15);
+				const unsigned short *smq = sm ? sm + (i0 >> 4) : NULL;
+				unsigned short *tmq = tm ? tm + ((x + i0) >> 4) : NULL;
+				unsigned short smw = smq ? *smq : 0xffff;
+				int n = i1 - i0;
+				do
+				{
+					if (smw & sb)
+					{
+						register int k = 0;
+						int np;
+						if (sq[0] & sb) k = 16;
+						if (sq[1] & sb) k |= 32;
+						if (sq[2] & sb) k |= 64;
+						if (sq[3] & sb) k |= 128;
+						if (q[0] & tb) k |= 1;
+						if (q[1] & tb) k |= 2;
+						if (q[2] & tb) k |= 4;
+						if (q[3] & tb) k |= 8;
+						np = memo[k];
+						if (np == 0xff)
+							np = memo[k] = add_pair (k, dpal, factor, lift,
+									ty, tm != NULL);
+						if (!(np & 0x40))
+						{
+							if (np & 1) q[0] |= tb; else q[0] &= ~tb;
+							if (np & 2) q[1] |= tb; else q[1] &= ~tb;
+							if (np & 4) q[2] |= tb; else q[2] &= ~tb;
+							if (np & 8) q[3] |= tb; else q[3] &= ~tb;
+							if (tmq)
+								*tmq |= tb;
+						}
+					}
+					if (!(sb >>= 1))
+					{
+						sb = 0x8000;
+						sq += 4;
+						if (smq)
+							smw = *++smq;
+					}
+					if (!(tb >>= 1))
+					{
+						tb = 0x8000;
+						q += 4;
+						if (tmq)
+							tmq++;
+					}
+				}
+				while (--n);
+			}
+		}
+		t->solid = -1;
+		invalidate (t);
+		return;
+	}
 	for (j = 0; j < src->h; j++)
 	{
 		int ty = y + j;
@@ -2905,6 +3085,94 @@ out:
 	(void) scaleMode;
 }
 
+/* (stage 18) A large image that is mostly holes and is drawn again and
+ * again with a moving colormap (the shipyard's power lines: 207 x 96, 969
+ * pixels, 15 colour steps a second - each one a 1.2M-cycle c2p of the
+ * whole frame and a masked blit): its opaque pixels are listed once, by
+ * palette index, for its place on the screen, and set there with the
+ * colormap's current pens (amisc.s asparse, ~100 cycles a pixel). Looked
+ * at only when the image comes back under another colormap version, used
+ * only unclipped. Same pixels as the blit. Returns 0: draw it as usual.
+ * List: word count of indices, then per index {index, n, n x {group byte
+ * offset, bit}}. */
+extern long atari_heap_free (long *largest);
+extern void asparse (void *base, const unsigned short *list, long n,
+		long pen);
+
+#define SPARSE_MIN 4096
+#define SPARSE_MAX 2048
+static int
+sparse_stamp (Canvas *c, TFB_ColorMap *cmap, int x, int y, int x0, int y0,
+		int x1, int y1)
+{
+	const unsigned char *pens;
+	const unsigned short *e;
+	int n;
+	if (c->sp_state == 2 || atari_nosparse)
+		return 0;
+	if (!c->sp_state && (MUL16 (c->w, c->h) < SPARSE_MIN || !c->cache
+			|| c->cache_cmap == cmap->version
+			|| c->cache_cmapidx != cmap->index))
+		return 0;	/* small, or not (yet) a colour cycle */
+	if (x < x0 || y < y0 || x + c->w > x1 || y + c->h > y1)
+		return 0;	/* clipped: the blit */
+	if (!c->sp_state || c->sp_x != x || c->sp_y != y)
+	{
+		long k, np = MUL16 (c->w, c->h), cnt = 0;
+		const unsigned char *s = c->idx;
+		unsigned short *o, cntof[256];
+		unsigned short *at[256];
+		int px, py, tr = c->trans, ni = 0;
+		free (c->sparse);
+		c->sparse = NULL;
+		c->sp_state = 2;
+		memset (cntof, 0, sizeof cntof);
+		for (k = 0; k < np && cnt <= SPARSE_MAX; k++)
+			if (s[k] != tr)
+			{
+				cnt++;
+				if (!cntof[s[k]]++)
+					ni++;
+			}
+		if (cnt > SPARSE_MAX || cnt * 8 > np || !cnt
+				|| atari_heap_free (NULL) < 256 * 1024L)
+			return 0;
+		o = c->sparse = malloc (2 + ni * 4L + cnt * 4);
+		if (!o)
+			return 0;
+		*o++ = ni;
+		for (k = 0; k < 256; k++)
+			if (cntof[k])
+			{
+				*o++ = k;
+				*o++ = cntof[k];
+				at[k] = o;
+				o += cntof[k] * 2;
+			}
+		for (py = 0; py < c->h; py++)
+			for (px = 0; px < c->w; px++, s++)
+				if (*s != tr)
+				{
+					int tx = x + px;
+					*at[*s]++ = MUL16 (y + py, 160) + ((tx >> 4) << 3);
+					*at[*s]++ = 0x8000 >> (tx & 15);
+				}
+		c->sp_state = 1;
+		c->sp_x = x;
+		c->sp_y = y;
+	}
+	pens = cmap_pens (cmap);
+	e = c->sparse;
+	for (n = *e++; n--; )
+	{
+		int ix = e[0], k = e[1];
+		asparse (mainc->pl, e + 2, k, pens[ix]);
+		e += 2 + k * 2;
+	}
+	mainc->solid = -1;
+	return 1;
+}
+
 /* Stamp straight onto the main screen (TFB_Prim_Stamp, unscaled):
  * clipped to the current context, no draw command. */
 void
@@ -2942,6 +3210,16 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 	{	/* only now (visible) make sure the planar version is current */
 		Canvas *bsrc = cb.draw ? cb_stamp (src, y - sy, cmap) : NULL;
 		pic_palette (src, y - sy);
+		if (!bsrc && cmap && src->kind == CV_IDX && src->trans >= 0
+				&& !src->spal && mainc->wpl == 20 && !mainc->mask
+				&& sparse_stamp (src, cmap, x - sx, y - sy, x, y, x + w,
+				y + h))
+		{
+			if (mark_rows)
+				mark (x, y, w, h);
+			pal_push ();
+			goto out;
+		}
 		src = bsrc ? bsrc : planar_of (src, cmap);
 		if (src)
 			blit (mainc, x, y, src, sx, sy, w, h, 0, 0, NULL, 0);
@@ -5166,6 +5444,8 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		pb_noflag = atari_flag_present ("NOPBANDS.TST");
 		cb_logflag = atari_flag_present ("CBLOG.TST");
 		cb_bltflag = atari_flag_present ("CBBLT.TST");
+		atari_nosparse = atari_flag_present ("NOSPARSE.TST");
+		atari_noaddfast = atari_flag_present ("NOADDF.TST");
 	}
 	if (atari_test_flag ("ASTCHK.TST"))
 		log_add (log_Info, "astamp self-test: %d bad", astamp_selftest (240));
