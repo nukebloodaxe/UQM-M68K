@@ -35,5 +35,6 @@ int autoplay_music_playing (void *ref, int real);
 
 /* platform side: screenshot (may do nothing), exit */
 void autoplay_platform_shot (const char *name);
+long autoplay_platform_solid (void *frame);	/* collidable pixels */
 
 #endif

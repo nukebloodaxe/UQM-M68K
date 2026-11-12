@@ -289,9 +289,13 @@ dump_elements (void)
 				{
 					RECT r;
 					GetFrameRect (e->current.image.frame, &r);
-					out ("      zoom-array %d rect %d,%d %dx%d\n", z,
+					out ("      zoom-array %d rect %d,%d %dx%d solid %ld"
+							" isect-solid %ld\n", z,
 							r.corner.x, r.corner.y, r.extent.width,
-							r.extent.height);
+							r.extent.height,
+							autoplay_platform_solid (e->current.image.frame),
+							autoplay_platform_solid (
+							e->IntersectControl.IntersectStamp.frame));
 				}
 			}
 		}
