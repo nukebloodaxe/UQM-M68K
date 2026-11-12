@@ -279,7 +279,11 @@ dump_elements (void)
 					e->turn_wait, e->thrust_wait,
 					e->current.image.frame
 					? GetFrameIndex (e->current.image.frame) : -1);
-			if (e->current.image.farray && e->current.image.frame)
+			/* (not for dying elements: a dead ship's frames may be freed
+			 * already - new_ship) */
+			if (e->current.image.farray && e->current.image.frame
+					&& e->life_span && !(e->state_flags & DISAPPEARING)
+					&& (e->pParent || !(e->state_flags & PLAYER_SHIP)))
 			{	/* which of the zoom levels' arrays the frame is from */
 				int z;
 				DRAWABLE d = GetFrameParentDrawable (e->current.image.frame);
@@ -869,7 +873,7 @@ autoplay_freeprim (void *element, void *caller)
 	extern PRIM_LINKS DisplayLinks;
 	static int nlog;
 	COUNT i, k = 0;
-	if (nlog >= 40)
+	if (nlog >= 40 || !ap_full)	/* (only while "full" is on) */
 		return;
 	for (i = GetPredLink (DisplayLinks); i != END_OF_LIST
 			&& k < MAX_DISPLAY_PRIMS;
