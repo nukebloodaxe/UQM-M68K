@@ -62,6 +62,7 @@ static int ap_inited;
 static FILE *ap_in, *ap_out;
 static unsigned long ap_frames;
 static TimeCount vclock;
+static long vswitches;	/* TaskSwitch calls since the last sleep */
 
 /* the running command */
 enum { C_NONE, C_KEYS, C_UNTIL, C_UNTILNOT, C_IPGO, C_TALK, C_LAND };
@@ -739,7 +740,8 @@ autoplay_sleep (TimeCount until)
 			return 0;
 	}
 #endif
-	if ((long) (until - vclock) > 0)
+	vswitches = 0;
+	if ((SDWORD) (until - vclock) > 0)	/* 32 bits on both builds */
 		vclock = until;
 	return 1;
 }
@@ -757,7 +759,14 @@ autoplay_taskswitch (void)
 			return;
 	}
 #endif
-	vclock++;
+	/* not a tick per call: on Linux the game thread also task-switches
+	 * while it waits for the renderer, a real-time number of times. Only a
+	 * real busy-wait (a million switches without a sleep) moves the clock. */
+	if (++vswitches >= 1000000L)
+	{
+		vswitches = 0;
+		vclock++;
+	}
 }
 
 int
@@ -855,5 +864,5 @@ autoplay_music_playing (void *ref, int real)
 		return 0;
 	if (play_cont)
 		return 1;
-	return (long) (GetTimeCounter () - play_start) < (long) play_len;
+	return (SDWORD) (GetTimeCounter () - play_start) < (SDWORD) play_len;
 }
