@@ -31,6 +31,7 @@
  *                   at most, default 60) until the conversation is over
  *   log TEXT        a line in the output
  *   every N         a dump every N frames (named fFRAME; 0 = off)
+ *   full [0|1]      dumps list every display element too
  *   trace [0|1]     log every change of the running input function
  *   ipgo N [MAX]    steer the flagship in IP flight to body N of the
  *                   current view (outer: planet N, inner: moon N, -1 = the
@@ -80,6 +81,7 @@ static int c_release;		/* a release frame follows */
 static char c_func[48];
 
 static int ap_trace;
+static int ap_full;	/* dumps list every element */
 static unsigned long ap_every;	/* periodic dumps */
 static void out (const char *fmt, ...);
 static int seed_set;
@@ -260,6 +262,20 @@ dump_elements (void)
 		hash = hash * 33 + e->crew_level + (e->life_span << 8);
 		hash = hash * 33 + (e->state_flags & 0xffff);
 		hash &= 0xffffffffUL;
+		if (ap_full)
+		{
+			SIZE vx, vy;
+			GetCurrentVelocityComponents (&e->velocity, &vx, &vy);
+			out ("  e%d: pl %d fl %04x at %d,%d next %d,%d v %d,%d crew %d"
+					" life %d mass %d turn %d thrust %d frame %d\n", n,
+					e->playerNr, (unsigned) (e->state_flags & 0xffff),
+					e->current.location.x, e->current.location.y,
+					e->next.location.x, e->next.location.y, vx, vy,
+					e->crew_level, e->life_span, e->mass_points,
+					e->turn_wait, e->thrust_wait,
+					e->current.image.frame
+					? GetFrameIndex (e->current.image.frame) : -1);
+		}
 		n++;
 		UnlockElement (h);
 	}
@@ -396,6 +412,8 @@ next_command (void)
 		}
 		else if (!strcmp (w[0], "every") && nw > 1)
 			ap_every = strtoul (w[1], NULL, 0);
+		else if (!strcmp (w[0], "full"))
+			ap_full = nw < 2 || atoi (w[1]);
 		else if (!strcmp (w[0], "trace"))
 			ap_trace = nw < 2 || atoi (w[1]);
 		else if (!strcmp (w[0], "vtime"))
