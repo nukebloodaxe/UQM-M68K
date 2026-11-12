@@ -1014,6 +1014,16 @@ CheckShipLocation (SIZE *newRadius)
 					sprintf (name, "COMM%02u.TST", (unsigned) n);
 					if (atari_test_flag (name))
 					{
+						extern HSHIPFRAG CloneShipFragment (COUNT, QUEUE *,
+								COUNT);
+						if (atari_test_flag ("FIGHT.TST"))
+						{	/* FIGHT.TST: one of their ships is here, so
+							 * Attack starts a battle (the flagship v it) */
+							static const COUNT ship[] = { RACE_SHIP_FOR_COMM };
+							if (ship[n] < YEHAT_REBEL_SHIP)
+								CloneShipFragment (ship[n],
+										&GLOBAL (npc_built_ship_q), 0);
+						}
 						InitCommunication (n);
 						return TRUE;
 					}

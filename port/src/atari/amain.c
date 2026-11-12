@@ -36,7 +36,8 @@ static int
 atari_squeeze (void)
 {
 	extern int ste_surf_squeeze (void);
-	return ste_surf_squeeze ();
+	extern int atari_pre_squeeze (void);
+	return ste_surf_squeeze () || atari_pre_squeeze ();
 }
 
 void

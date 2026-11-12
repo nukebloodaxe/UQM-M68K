@@ -327,6 +327,12 @@ RestartMenu (MENU_STATE *pMS)
 		LastActivity = CHECK_LOAD | CHECK_RESTART;
 		GLOBAL (CurrentActivity) = IN_INTERPLANETARY;
 	}
+	else if (atari_test_flag ("LOADGAME.TST"))
+	{	/* test hook: as if Load Game had been selected (the slot picker
+		 * comes up) */
+		LastActivity = CHECK_LOAD;
+		GLOBAL (CurrentActivity) = IN_INTERPLANETARY;
+	}
 	else
 #endif
 	DoInput (pMS, TRUE);

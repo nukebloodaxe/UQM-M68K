@@ -140,6 +140,7 @@ typedef struct Canvas
 	long bc_ser;		/* IDX: the cache holds a comm-band conversion
 				 * (comm bands' serial, 0 none) ... */
 	short bc_y;		/* ... for the image's top at this screen y */
+	short pre_ix;		/* pre: its place in pre_reg (atari_pre_squeeze) */
 } Canvas;
 /* every TFB_DrawCanvas_* that writes into a canvas marks it */
 #define KD(t) do { if (((Canvas *) (t))->pkey) ((Canvas *) (t))->kdirty = 1; } while (0)
@@ -726,12 +727,39 @@ new_idx (int w, int h)
 #define PRE_POOL 240000L
 static long pre_bytes;
 
+/* the canvases that have them (atari_pre_squeeze drops them all when
+ * memory runs out: they are an extra) */
+#define PRE_REG 1024
+static Canvas **pre_reg;
+static int pre_n;
+
 static void
 drop_pre (Canvas *p)
 {
 	pre_bytes -= p->h * 320L;
 	free (p->pre);
 	p->pre = NULL;
+	if (pre_reg && p->pre_ix >= 0 && p->pre_ix < pre_n
+			&& pre_reg[p->pre_ix] == p)
+	{	/* (the last one takes its place) */
+		Canvas *q = pre_reg[--pre_n];
+		pre_reg[p->pre_ix] = q;
+		q->pre_ix = p->pre_ix;
+	}
+	p->pre_ix = -1;
+}
+
+/* memory ran out (amain.c atari_squeeze): drop every pre-shifted copy;
+ * nonzero if any was dropped */
+int
+atari_pre_squeeze (void)
+{
+	int n = pre_n;
+	while (pre_n > 0)
+		drop_pre (pre_reg[pre_n - 1]);
+	if (n)
+		log_add (log_Info, "memory low: %d pre-shifted sprites dropped", n);
+	return n;
 }
 
 static void
@@ -750,11 +778,17 @@ make_pre (Canvas *p)
 		if (low)
 			return;
 	}
+	if (!pre_reg)
+		pre_reg = malloc (PRE_REG * sizeof *pre_reg);
+	if (!pre_reg || pre_n >= PRE_REG)
+		return;
 	o = malloc (p->h * 320L);
 	if (!o)
 		return;
 	p->pre = o;
 	pre_bytes += p->h * 320L;
+	p->pre_ix = (short) pre_n;
+	pre_reg[pre_n++] = p;
 	full = 0xffff << (16 - p->w);
 	/* row y of shift n at (n * h + y) * 10 words: ~M (2 words), the 4
 	 * planes' high words, then their low words. Each row's five longs
