@@ -275,11 +275,25 @@ dump_elements (void)
 					e->turn_wait, e->thrust_wait,
 					e->current.image.frame
 					? GetFrameIndex (e->current.image.frame) : -1);
+			if (e->current.image.farray && e->current.image.frame)
+			{	/* which of the zoom levels' arrays the frame is from */
+				int z;
+				DRAWABLE d = GetFrameParentDrawable (e->current.image.frame);
+				for (z = 0; z < 3; z++)
+					if (e->current.image.farray[z]
+							&& GetFrameParentDrawable (
+							e->current.image.farray[z]) == d)
+						break;
+				out ("      zoom-array %d\n", z);
+			}
 		}
 		n++;
 		UnlockElement (h);
 	}
-	out ("elements: %d hash %08lx\n", n, hash);
+	{
+		extern SIZE zoom_out;
+		out ("elements: %d hash %08lx zoom %d\n", n, hash, zoom_out);
+	}
 }
 
 static void
