@@ -484,13 +484,14 @@ BOOLEAN PLRPlaying (MUSIC_REF m) { return cur_music && (ANY_MUSIC (m) || *m == c
 void PLRSeek (MUSIC_REF m, DWORD pos) { (void) m; (void) pos; }
 void PLRPause (MUSIC_REF m) { (void) m; asnd_music_pause (1); }
 void PLRResume (MUSIC_REF m) { (void) m; asnd_music_pause (0); }
-static int fade_on, fade_from, fade_to;	/* see FadeMusic */
+int afade_on;	/* see FadeMusic */
+static int fade_from, fade_to;
 static TimeCount fade_start, fade_len;
 
 void
 SetMusicVolume (COUNT v)
 {
-	fade_on = 0;	/* a volume set now ends a fade (afade_poll restores it) */
+	afade_on = 0;	/* a volume set now ends a fade (afade_poll restores it) */
 	/* NORMAL_VOLUME at the option's 100 % is the pack's full level (the
 	 * option's own part may be done by the LMC1992, see levels) */
 	long g;
@@ -512,11 +513,11 @@ FadeMusic (BYTE end_vol, SIZE t)
 	extern volatile int QuitPosted;
 	if (QuitPosted || t <= 0)
 	{
-		fade_on = 0;
+		afade_on = 0;
 		SetMusicVolume (end_vol);
 		return GetTimeCounter ();
 	}
-	fade_on = 1;
+	afade_on = 1;
 	fade_from = musicVolume;
 	fade_to = end_vol;
 	fade_start = GetTimeCounter ();
@@ -529,21 +530,21 @@ afade_poll (void)
 {
 	TimeCount e;
 	int v;
-	if (!fade_on)
+	if (!afade_on)
 		return;
 	e = GetTimeCounter () - fade_start;
 	if (e >= fade_len)
 	{
-		fade_on = 0;
+		afade_on = 0;
 		v = fade_to;
 	}
 	else
 		v = fade_from + (fade_to - fade_from) * (long) e / (long) fade_len;
 	if (v != musicVolume)
 	{
-		int keep = fade_on;
+		int keep = afade_on;
 		SetMusicVolume (v);
-		fade_on = keep;
+		afade_on = keep;
 	}
 }
 void snd_PlaySpeech (MUSIC_REF r) { (void) r; }

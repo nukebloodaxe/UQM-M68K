@@ -22,7 +22,7 @@ void
 atari_pump (void)
 {
 	{ extern void asnd_poll (void); asnd_poll (); }	/* music read-ahead */
-	{ extern void afade_poll (void); afade_poll (); }	/* music fades */
+	{ extern int afade_on; extern void afade_poll (void); if (afade_on) afade_poll (); }	/* music fades */
 	if (pump_depth)
 		return;		/* not re-entrant (flush callbacks may sleep) */
 	pump_depth++;
@@ -82,12 +82,12 @@ void FinishThread (Thread t) { (void) t; }
 void ProcessThreadLifecycles (void) { }
 void PrintThreadsStats (void) { }
 
-void TaskSwitch (void) { autoplay_taskswitch (); atari_pump (); }
+void TaskSwitch (void) { if (autoplay_vtime) autoplay_taskswitch (); atari_pump (); }
 
 void
 SleepThreadUntil (TimeCount wakeTime)
 {
-	if (autoplay_sleep (wakeTime))
+	if (autoplay_vtime && autoplay_sleep (wakeTime))
 	{	/* virtual time: no waiting */
 		atari_pump ();
 		return;
