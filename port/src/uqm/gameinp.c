@@ -407,7 +407,8 @@ DoInput (void *pInputState, BOOLEAN resetInput)
 		Async_process ();
 		TaskSwitch ();
 
-		autoplay_func ((void *) ((INPUT_STATE_DESC*)pInputState)->InputFunc);
+		if (autoplay_on)
+			autoplay_func ((void *) ((INPUT_STATE_DESC*)pInputState)->InputFunc);
 		UpdateInputState ();
 
 #if DEMO_MODE || CREATE_JOURNAL

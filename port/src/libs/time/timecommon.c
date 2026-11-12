@@ -37,6 +37,8 @@ UnInitTimeSystem (void)
 TimeCount
 GetTimeCounter (void)
 {
-	return autoplay_time (NativeGetTimeCounter ());
+	if (autoplay_vtime)	/* (a flag test: GetTimeCounter is called often) */
+		return autoplay_time (NativeGetTimeCounter ());
+	return NativeGetTimeCounter ();
 }
 
