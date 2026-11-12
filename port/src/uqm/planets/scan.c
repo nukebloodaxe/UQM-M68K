@@ -560,8 +560,23 @@ RedrawSurfaceScan (const POINT *newLoc)
 	OldContext = SetContext (ScanContext);
 
 	BatchGraphics ();
+#ifdef __ATARI__
+	{	/* (stage 17) the map and its objects are drawn every lander frame
+		 * (~260k cycles + their copy to the other buffers ~130k): only
+		 * when they change, or the part the flashing cursor drew over */
+		extern void atari_memo_begin (void);
+		extern int atari_memo_end (const RECT *r);
+		RECT mr;
+		atari_memo_begin ();
+		DrawPlanet (0, BLACK_COLOR);
+		DrawScannedObjects (TRUE);
+		GetContextClipRect (&mr);
+		atari_memo_end (&mr);
+	}
+#else
 	DrawPlanet (0, BLACK_COLOR);
 	DrawScannedObjects (TRUE);
+#endif
 	if (newLoc)
 	{
 		setPlanetLoc (*newLoc, FALSE);

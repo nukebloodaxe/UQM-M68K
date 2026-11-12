@@ -812,10 +812,12 @@ static struct memo_ent memo_last[MEMO_MAX], memo_cur[MEMO_MAX];
 static int memo_n_last = -1, memo_n, memo_on, memo_ovf;
 extern int atari_memo_valid;
 extern void atari_memo_watch (const RECT *r);
-long atari_memo_skips, atari_memo_draws;
+long atari_memo_skips, atari_memo_draws, atari_memo_parts;
 
+/* (dx, dy): subtracted from every position (a replay clipped to a part
+ * of the panel: the clip's corner is the drawing origin) */
 static void
-memo_play (void)
+memo_play_at (int dx, int dy)
 {
 	int i, on = memo_on;
 	POINT origin;
@@ -828,20 +830,20 @@ memo_play (void)
 		if (e->type == 0)
 		{
 			POINT p;
-			p.x = e->x; p.y = e->y;
+			p.x = e->x - dx; p.y = e->y - dy;
 			TFB_Prim_Point (&p, e->c, mode, origin);
 		}
 		else if (e->type == 1)
 		{
 			RECT r;
-			r.corner.x = e->x; r.corner.y = e->y;
+			r.corner.x = e->x - dx; r.corner.y = e->y - dy;
 			r.extent.width = e->w; r.extent.height = e->h;
 			TFB_Prim_FillRect (&r, e->c, mode, origin);
 		}
 		else if (e->type == 2)
 		{
 			STAMP st;
-			st.origin.x = e->x; st.origin.y = e->y;
+			st.origin.x = e->x - dx; st.origin.y = e->y - dy;
 			st.frame = e->f;
 			TFB_Prim_Stamp (&st, mode, origin);
 		}
@@ -849,6 +851,12 @@ memo_play (void)
 			ClearDrawable ();
 	}
 	memo_on = on;
+}
+
+static void
+memo_play (void)
+{
+	memo_play_at (0, 0);
 }
 
 /* 1 = captured (the caller returns) */
@@ -897,6 +905,28 @@ atari_memo_end (const RECT *r)
 	if (atari_memo_valid && memo_n == memo_n_last
 			&& !memcmp (memo_cur, memo_last, memo_n * sizeof memo_cur[0]))
 	{
+		RECT d;
+		extern int atari_memo_dirty (RECT *r);
+		if (atari_memo_dirty (&d))
+		{	/* the same, but something drew over a part: that part */
+			RECT save, c;
+			GetContextClipRect (&save);
+			c = d;
+			if (c.corner.x < save.corner.x || c.corner.y < save.corner.y)
+			{	/* (cannot happen: the box is clipped to r = save) */
+				memo_play ();
+				atari_memo_watch (r);
+				atari_memo_draws++;
+				return 0;
+			}
+			SetContextClipRect (&c);
+			memo_play_at (c.corner.x - save.corner.x,
+					c.corner.y - save.corner.y);
+			SetContextClipRect (&save);
+			atari_memo_watch (r);
+			atari_memo_parts++;
+			return 1;
+		}
 		atari_memo_skips++;
 		return 1;
 	}

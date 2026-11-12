@@ -237,10 +237,12 @@ extern void acopy_rects (const void *list, long n, unsigned short *dst,
 extern void acopy_list (void **list, long n, long delta);
 long atari_stat_prist;
 
-/* draw memo (tfb_prim.c): its panel's rectangle, valid until anything
- * outside the arena phase draws there */
+/* draw memo (frame.c): its panel's rectangle on the screen; what else
+ * draws there (outside the arena phase) grows a dirty box, which the next
+ * unchanged memo puts right by replaying itself clipped to it */
 int atari_memo_valid;
 static short memo_x0, memo_y0, memo_x1, memo_y1;
+static short md_x0, md_y0, md_x1, md_y1;	/* x1 <= x0: clean */
 void
 atari_memo_watch (const RECT *r)
 {
@@ -248,7 +250,42 @@ atari_memo_watch (const RECT *r)
 	memo_y0 = r->corner.y;
 	memo_x1 = r->corner.x + r->extent.width;
 	memo_y1 = r->corner.y + r->extent.height;
+	md_x0 = md_y0 = md_x1 = md_y1 = 0;
 	atari_memo_valid = mark_rows != NULL && !arena_rec;
+}
+
+static void
+memo_touch (int x, int y, int w, int h)
+{
+	int x1 = x + w, y1 = y + h;
+	if (x < memo_x0) x = memo_x0;
+	if (y < memo_y0) y = memo_y0;
+	if (x1 > memo_x1) x1 = memo_x1;
+	if (y1 > memo_y1) y1 = memo_y1;
+	if (x1 <= x || y1 <= y)
+		return;
+	if (md_x1 <= md_x0)
+	{
+		md_x0 = x; md_y0 = y; md_x1 = x1; md_y1 = y1;
+		return;
+	}
+	if (x < md_x0) md_x0 = x;
+	if (y < md_y0) md_y0 = y;
+	if (x1 > md_x1) md_x1 = x1;
+	if (y1 > md_y1) md_y1 = y1;
+}
+
+/* the dirty box (screen): 0 = clean */
+int
+atari_memo_dirty (RECT *r)
+{
+	if (md_x1 <= md_x0)
+		return 0;
+	r->corner.x = md_x0;
+	r->corner.y = md_y0;
+	r->extent.width = md_x1 - md_x0;
+	r->extent.height = md_y1 - md_y0;
+	return 1;
 }
 
 static long arena_n0, arena_f0, arena_p0, arena_inval;
@@ -281,7 +318,7 @@ mark (int x, int y, int w, int h)
 	{
 		if (atari_memo_valid && x < memo_x1 && x + w > memo_x0
 				&& y < memo_y1 && y + h > memo_y0)
-			atari_memo_valid = 0;
+			memo_touch (x, y, w, h);
 		if (x < aw_ax1 && x + w > aw_ax0 && y < aw_y1 && y + h > aw_y0)
 		{
 			set_full_clear ();
@@ -3497,10 +3534,46 @@ arena_erase (int x, int y, int w, int h, long key)
 		atari_stat_prist++;
 	}
 	else
-	{
-		acopy_list (star_list[back], star_n[back],
-				(long) prist - (long) t->pl);
-		acopy_rects (drects[back], drect_n[back], t->pl, prist);
+	{	/* only what lies in the window's groups and rows: prist holds
+		 * nothing else (records past it - a sprite clipped at the window's
+		 * edge, the lander's group 16 - copied stray memory in) */
+		void **sl = star_list[back];
+		struct drect *d = drects[back];
+		int k, g0 = aw_ax0 >> 4, g1 = aw_ax1 >> 4;
+		long lo = (long) aw_y0 * 160, hi = (long) aw_y1 * 160;
+		for (k = star_n[back]; --k >= 0; sl++)
+		{
+			long o = (char *) *sl - (char *) t->pl;
+			int g = (int) (o % 160) >> 3;
+			if (o >= lo && o < hi && g >= g0 && g < g1)
+			{
+				unsigned long *q = (unsigned long *) *sl;
+				const unsigned long *p = (const unsigned long *)
+						((char *) prist + o);
+				q[0] = p[0];
+				q[1] = p[1];
+			}
+		}
+		for (k = drect_n[back]; --k >= 0; d++)
+		{
+			struct drect c = *d;
+			if (c.g0 < g0)
+			{
+				c.ng -= g0 - c.g0;
+				c.g0 = g0;
+			}
+			if (c.g0 + c.ng > g1)
+				c.ng = g1 - c.g0;
+			if (c.y < aw_y0)
+			{
+				c.h -= aw_y0 - c.y;
+				c.y = aw_y0;
+			}
+			if (c.y + c.h > aw_y1)
+				c.h = aw_y1 - c.y;
+			if (c.ng > 0 && c.h > 0)
+				acopy_rects (&c, 1, t->pl, prist);
+		}
 	}
 	full_clear[back] = 0;
 	arena_lists_reset ();
@@ -3991,8 +4064,9 @@ atari_point (int x, int y, Color c, DrawMode mode, const RECT *clip)
 		{
 			if (x < aw_ax1 && x >= aw_ax0 && y < aw_y1 && y >= aw_y0)
 				set_full_clear ();
-			if (x < memo_x1 && x >= memo_x0 && y < memo_y1 && y >= memo_y0)
-				atari_memo_valid = 0;
+			if (atari_memo_valid && x < memo_x1 && x >= memo_x0
+					&& y < memo_y1 && y >= memo_y0)
+				memo_touch (x, y, 1, 1);
 			if (y < sync_lo) sync_lo = y;
 			if (y + 1 > sync_hi) sync_hi = y + 1;
 		}
@@ -5256,6 +5330,8 @@ typedef struct
 {
 	int w, h, nb;
 	Canvas *band;		/* nb canvases, 4 rows each */
+	Canvas whole;		/* (stage 17) when one block holds them all: the
+				 * bands are views into it, drawn in one blit */
 	unsigned char dp1[256], dp2[256], dk[256];
 	unsigned long ptab[256];
 } Surf;
@@ -5281,6 +5357,25 @@ atari_surf_new (int w, int h, const Color *pal, int n)
 		free (s);
 		return NULL;
 	}
+	{	/* one block if the heap has it (~185 KB for 968 x 300; a 45-blit
+		 * draw becomes one: ~240k cycles a lander frame), else bands */
+		Canvas *c = &s->whole;
+		c->kind = CV_PLANAR;
+		c->w = W;
+		c->h = h;
+		c->wpl = (W + 15) >> 4;
+		long need = (long) h * c->wpl * 8, big;
+		extern long atari_heap_free (long *largest);
+		atari_heap_free (&big);
+		/* (only when it leaves 96 KB in other blocks: a failed malloc
+		 * would squeeze - drop the kept surface, the sprite copies) */
+		c->pl = big >= need + 4096 && atari_heap_free (&big) - need
+				>= 96 * 1024L ? malloc (need) : NULL;
+		c->own_mem = 0;
+		c->trans = -1;
+		c->solid = -1;
+		c->mask_full = 1;
+	}
 	for (i = 0; i < s->nb; i++)
 	{
 		Canvas *c = &s->band[i];
@@ -5288,7 +5383,8 @@ atari_surf_new (int w, int h, const Color *pal, int n)
 		c->w = W;
 		c->h = (i == s->nb - 1 && (h & 3)) ? (h & 3) : 4;
 		c->wpl = (W + 15) >> 4;
-		c->pl = malloc (MUL16 (c->h, c->wpl) * 8);
+		c->pl = s->whole.pl ? s->whole.pl + (long) i * 4 * c->wpl * 4
+				: malloc (MUL16 (c->h, c->wpl) * 8);
 		c->own_mem = 1;
 		c->trans = -1;
 		c->solid = -1;
@@ -5297,7 +5393,7 @@ atari_surf_new (int w, int h, const Color *pal, int n)
 		{
 			log_add (log_Warning, "surface: out of memory (band %d)", i);
 			while (--i >= 0)
-				free (s->band[i].pl);
+				free (s->band[i].pl);	/* (never with whole) */
 			free (s->band);
 			free (s);
 			return NULL;
@@ -5377,6 +5473,21 @@ atari_surf_draw (void *surf, int x, int y, const RECT *clip)
 			sx += s->w;
 		if (w > SURF_WRAP)
 			w = SURF_WRAP;	/* (the window is 242 wide) */
+		if (s->whole.pl)
+		{
+			int by = y, sy = 0, h = s->h;
+			if (by < y0)
+			{
+				sy = y0 - by;
+				h -= sy;
+				by = y0;
+			}
+			if (by + h > y1)
+				h = y1 - by;
+			if (h > 0)
+				blit (mainc, x0, by, &s->whole, sx, sy, w, h, 0, 0, NULL, 0);
+			return;
+		}
 		for (k = 0; k < s->nb; k++)
 		{
 			Canvas *c = &s->band[k];
@@ -5434,8 +5545,11 @@ atari_surf_free (void *surf)
 	int i;
 	if (!s)
 		return;
-	for (i = 0; i < s->nb; i++)
-		free (s->band[i].pl);
+	if (s->whole.pl)
+		free (s->whole.pl);
+	else
+		for (i = 0; i < s->nb; i++)
+			free (s->band[i].pl);
 	free (s->band);
 	free (s);
 }

@@ -21,7 +21,7 @@
 	xdef	hw_init,hw_exit,hw_set_screen,hw_border,hw_ticks,hw_flip,hw_flip_addr,hw_shown
 	xdef	hw_flip_count,hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
 	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state,kbd_latch,joy_latch
-	xdef	hw_tb_ltgt,hw_tb_larm,hw_tb_lvbl,hw_tb_slack,hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last
+	xdef	hw_tb_ltgt,hw_tb_larm,hw_tb_lvbl,hw_tb_slack,hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last,hw_tb_smax,hw_tb_wrong,hw_tb_wlast,hw_tb_wtgt
 	xdef	hw_cb_pend,hw_cb_late,hw_cb_splits,hw_cb_active,hw_cb_lhist,hw_cb_ld
 
 PAL	equ	$ffff8240
@@ -126,13 +126,20 @@ hw_ticks:
 	rts
 
 ; void hw_set_screen(void *addr)
+; (stage 17) The base registers take effect at the next VBL: the border
+; target moves only then, through the flip path (flip_armed: the VBL
+; moves it once the counter is latched into the new screen). Setting it
+; here at once made Timer B wait for an address in a screen not on
+; display for the rest of the frame: 50/60 Hz switched on a wrong line,
+; the bottom 40 lines shown plane-shifted ("flashing" in the Sol view).
 hw_set_screen:
 	move.l	4(sp),d0
+	move.w	sr,-(sp)
+	move.w	#$2700,sr
 	move.l	d0,hw_shown
-	move.l	d0,-(sp)
-	add.l	#199*160,d0
-	move.l	d0,border_target
-	move.l	(sp)+,d0
+	clr.l	hw_flip_addr		; (a flip still pending is superseded)
+	move.l	d0,flip_armed
+	move.w	(sp)+,sr
 	move.b	d0,VBASEL.w
 	lsr.l	#8,d0
 	move.b	d0,VBASEM.w
@@ -308,10 +315,15 @@ timer_b_border:
 	bhs	.late0			; already past the sync point: skip
 	move.l	d2,d1			; slack: bytes before the sync point
 	sub.l	d0,d1
+	cmp.l	#TB_SLACK_MAX,d1	; (stage 17) the counter is not near
+	bhi	.wrong			; line 199 of the target: another screen
 	cmp.l	hw_tb_slack,d1
 	bhs.s	.ns
 	move.l	d1,hw_tb_slack
-.ns:	addq.l	#4,a0			; $ffff8207: counter mid/low
+.ns:	cmp.l	hw_tb_smax,d1
+	bls.s	.ns2
+	move.l	d1,hw_tb_smax
+.ns2:	addq.l	#4,a0			; $ffff8207: counter mid/low
 .w1:	movep.w	0(a0),d0		; wait for the sync point...
 	sub.w	d2,d0
 	bmi.s	.w1
@@ -327,6 +339,10 @@ timer_b_border:
 	dcb.w	HOLD_NOPS,$4e71
 	move.b	#2,SYNC.w		; 50 Hz before line 200's display starts
 	addq.l	#1,hw_tb_ok
+	bra.s	.late
+.wrong:	addq.l	#1,hw_tb_wrong		; no switch: one frame without
+	move.l	d0,hw_tb_wlast		; the bottom border, not a wrong one
+	move.l	d2,hw_tb_wtgt
 	bra.s	.late
 .late0:	addq.l	#1,hw_tb_late
 	move.l	d0,hw_tb_last		; (diagnostics: counter and target)
@@ -348,6 +364,7 @@ timer_b_border:
 	rte
 
 MAXJ	equ	40
+TB_SLACK_MAX	equ	160*8		; normal: under 3 lines (band hand-over)
 
 ; ---------------------------------------------------------------- raster bands
 ; A table from C (agfx.c comm bands): word n, then n entries of
@@ -537,6 +554,10 @@ hw_tb_slack:	ds.l	1
 hw_tb_ltgt:	ds.l	1
 hw_tb_larm:	ds.l	1
 hw_tb_lvbl:	ds.l	1
+hw_tb_smax:	ds.l	1		; largest slack seen (bytes)
+hw_tb_wrong:	ds.l	1		; target in a screen not on display
+hw_tb_wlast:	ds.l	1
+hw_tb_wtgt:	ds.l	1
 hw_pal_shadow:	ds.w	16
 hw_cb_pend:	ds.l	1		; table from C (-1: bands off)
 hw_cb_active:	ds.l	1

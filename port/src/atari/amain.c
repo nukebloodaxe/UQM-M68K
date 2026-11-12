@@ -7,6 +7,7 @@
 #include "libs/inplib.h"
 #include "uqm/starcon.h"
 #include "atari/atari.h"
+#include "libs/log.h"
 
 extern void __mallocChunkSize (size_t);
 static void *old_ssp;
@@ -19,6 +20,14 @@ atari_shutdown (void)
 	if (!started)
 		return;
 	started = 0;
+	{	/* (stage 17) the bottom border over the whole run */
+		extern volatile long hw_tb_ok, hw_tb_late, hw_tb_smax, hw_tb_wrong,
+				hw_tb_wlast, hw_tb_wtgt;
+		log_add (log_Info, "border: %ld frames, %ld late, %ld with a target "
+				"in another screen (last: counter %lx target %lx), largest "
+				"slack %ld bytes", hw_tb_ok, hw_tb_late, hw_tb_wrong,
+				hw_tb_wlast, hw_tb_wtgt, hw_tb_smax);
+	}
 	{ extern void asnd_exit (void); asnd_exit (); }
 	hw_border (0);
 	hw_exit ();
@@ -67,7 +76,6 @@ atari_startup (void)
 	atexit (atari_shutdown);
 }
 
-#include "libs/log.h"
 void
 atari_main_pump (void)
 {
