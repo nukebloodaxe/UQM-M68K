@@ -308,6 +308,33 @@ dump_elements (void)
 		extern SIZE zoom_out;
 		out ("elements: %d hash %08lx zoom %d\n", n, hash, zoom_out);
 	}
+	if (ap_full)
+	{	/* the display list (head -> succ) and how much of it is free */
+		static unsigned char isfree[MAX_DISPLAY_PRIMS];
+		extern PRIM_LINKS DisplayLinks;
+		COUNT i, k = 0, nf = 0, nl = 0, first_free = END_OF_LIST;
+		memset (isfree, 0, sizeof isfree);
+		for (i = DisplayFreeList; i != END_OF_LIST && k < MAX_DISPLAY_PRIMS;
+				i = GetSuccLink (GetPrimLinks (&DisplayArray[i])), k++)
+			isfree[i] = 1;
+		k = 0;
+		for (i = GetPredLink (DisplayLinks); i != END_OF_LIST
+				&& k < MAX_DISPLAY_PRIMS;
+				i = GetSuccLink (GetPrimLinks (&DisplayArray[i])), k++)
+		{
+			nl++;
+			if (isfree[i])
+			{
+				if (!nf)
+					first_free = i;
+				nf++;
+			}
+		}
+		out ("display list: %d prims, %d of them free (first %d), free head"
+				" %d\n", nl, nf, first_free == END_OF_LIST ? -1
+				: (int) first_free, DisplayFreeList == END_OF_LIST ? -1
+				: (int) DisplayFreeList);
+	}
 }
 
 static void
