@@ -25,6 +25,8 @@
 #include SDL_INCLUDE(SDL.h)
 #endif
 #include "libs/heap.h"
+#include "libs/timelib.h"
+#include "uqm/autoplay.h"
 
 #include <assert.h>
 #include <stdlib.h>
@@ -78,6 +80,15 @@ Alarm_uninit(void) {
 
 static inline AlarmTime
 AlarmTime_nowMs(void) {
+	if (autoplay_vtime)
+	{	/* scripted play: alarms on the game's (virtual) clock, as the
+		 * times they are set for (the flash highlight's). On the real
+		 * clock an alarm already due was re-armed for the same past
+		 * time over and over (Async_process never returned on the STE,
+		 * whose real clock runs ahead of the virtual one) */
+		TimeCount t = GetTimeCounter ();
+		return (t / ONE_SECOND) * 1000 + (t % ONE_SECOND) * 1000 / ONE_SECOND;
+	}
 	return SDL_GetTicks();
 }
 

@@ -99,6 +99,8 @@ extern int autoplay_isect;
 static int ap_full;	/* dumps list every element */
 static unsigned long ap_every;	/* periodic dumps */
 static void out (const char *fmt, ...);
+static int ap_dirty;	/* output since the last flush (one per frame at most:
+			 * a hang shows its last line) */
 static int seed_set;
 static DWORD seed_val;
 
@@ -190,6 +192,7 @@ out (const char *fmt, ...)
 	va_list ap;
 	if (!ap_out)
 		return;
+	ap_dirty = 1;
 	va_start (ap, fmt);
 	vfprintf (ap_out, fmt, ap);
 	va_end (ap);
@@ -972,6 +975,11 @@ autoplay_input (void)
 		char n[24];
 		sprintf (n, "f%lu", ap_frames);
 		dump (n);
+	}
+	if (ap_dirty)
+	{
+		out_flush ();
+		ap_dirty = 0;
 	}
 }
 
