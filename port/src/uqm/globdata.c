@@ -274,6 +274,13 @@ InitGameStructures (void)
 			FleetPtr->growth_err_term = 255 >> 1;
 			FleetPtr->days_left = 0;
 			FleetPtr->func_index = ~0;
+#ifdef __ATARI__
+			/* UQM never sets it before a fleet moves, yet saves write it:
+			 * heap leftovers here, zeros (fresh pages) on the PC - saves
+			 * now equal the PC's byte for byte */
+			FleetPtr->dest_loc.x = 0;
+			FleetPtr->dest_loc.y = 0;
+#endif
 
 			UnlockFleetInfo (&GLOBAL (avail_race_q), hFleet);
 			PutQueue (&GLOBAL (avail_race_q), hFleet);
