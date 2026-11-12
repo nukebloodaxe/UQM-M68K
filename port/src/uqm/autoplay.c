@@ -29,8 +29,10 @@
  *   land KIND [N [MAX]] the lander fetches the nearest minerals / energy /
  *                   bio until N pick-ups (minerals), the hold is full or none
  *                   is left
- *   talk [N]        at every response menu pick the first response (N
- *                   at most, default 60) until the conversation is over
+ *   talk [N] [K]    at every response menu pick response K (default 0 =
+ *                   the first; "last" = the last one, usually goodbye) N
+ *                   times at most (default 60) until the conversation is
+ *                   over
  *   log TEXT        a line in the output
  *   every N         a dump every N frames (named fFRAME; 0 = off)
  *   full [0|1]      dumps list every display element too
@@ -40,6 +42,9 @@
  *                   planet, "out" = away from the middle: out of the
  *                   inner system / into hyperspace) until the view
  *                   changes or the flight stops
+ *   fight [MAX]     battle: player 1's ship kites the enemy ship (faces
+ *                   it and fires, runs when it is close) until DoBattle
+ *                   is left (ship picker, battle over) - MAX frames
  *   cyborg [0|1]    the game's Cyborg option: the AI flies the flagship
  *                   side in adventure battles (normal speed)
  *   quit            exit the game (exit status 0); a failed 'until' exits 3
@@ -75,11 +80,13 @@ static TimeCount vclock;
 static long vswitches;	/* TaskSwitch calls since the last sleep */
 
 /* the running command */
-enum { C_NONE, C_KEYS, C_UNTIL, C_UNTILNOT, C_IPGO, C_TALK, C_LAND };
+enum { C_NONE, C_KEYS, C_UNTIL, C_UNTILNOT, C_IPGO, C_TALK, C_LAND,
+		C_FIGHT };
 extern int autoplay_land_steer (int scan, unsigned *keys, int *level);
 static int c_level;
 extern int autoplay_ip_steer (int idx, unsigned *keys, int *view);
 static int c_arg, c_view;
+static int talk_pick;	/* talk: response to pick (-1: the last) */
 static int c_type;
 static long c_left;		/* frames left */
 static unsigned long c_menu;	/* menu keys down */
@@ -573,11 +580,24 @@ next_command (void)
 			c_release = 0;
 			return;
 		}
+		else if (!strcmp (w[0], "fight"))
+		{	/* player 1 (the flagship's side) flies by fight_steer while
+			 * DoBattle runs, MAX frames */
+			c_type = C_FIGHT;
+			c_left = nw > 1 ? atol (w[1]) : 40000;
+			c_view = 0;
+			c_menu = 0;
+			c_fly[0] = c_fly[1] = 0;
+			c_release = 0;
+			return;
+		}
 		else if (!strcmp (w[0], "talk"))
 		{	/* first response at every response menu, N times at most,
 			 * until the conversation is over */
 			c_type = C_TALK;
 			c_arg = nw > 1 ? atoi (w[1]) : 60;
+			talk_pick = nw > 2 ? (!strcmp (w[2], "last") ? -1
+					: atoi (w[2])) : 0;
 			c_view = 0;	/* frames outside the comm functions */
 			c_left = 0;	/* 1: the release frame is next */
 			c_menu = 0;
@@ -666,6 +686,68 @@ set_controls (void)
 		for (j = 0; j < NUM_KEYS; j++)
 			if ((c_fly[p] >> j) & 1)
 				ImmediateInputState.key[PlayerControls[p]][j] = 1;
+}
+
+/* "fight": player 1's ship in battle, flown as a player would kite: face
+ * the enemy ship and fire when aligned, back off (and use the special)
+ * when it is close, close in when it is far. Reads the elements only;
+ * integer maths, so both builds press the same keys. */
+static unsigned
+fight_steer (void)
+{
+	HELEMENT h, hn;
+	ELEMENT *me = NULL, *foe = NULL;
+	STARSHIP *sp;
+	long dx, dy, dist;
+	COUNT want, d;
+	unsigned k = 0;
+	for (h = GetHeadElement (); h; h = hn)
+	{
+		ELEMENT *e;
+		LockElement (h, &e);
+		hn = GetSuccElement (e);
+		if ((e->state_flags & PLAYER_SHIP) && e->crew_level
+				&& !(e->state_flags & (DISAPPEARING | NONSOLID)))
+		{
+			if (e->playerNr == 0)
+				me = e;
+			else if (e->playerNr == 1)
+				foe = e;
+		}
+		UnlockElement (h);
+	}
+	if (!me || !foe)
+		return 0;
+	GetElementStarShip (me, &sp);
+	if (!sp)
+		return 0;
+	dx = (long) foe->current.location.x - me->current.location.x;
+	dy = (long) foe->current.location.y - me->current.location.y;
+	dx = WRAP_DELTA_X (dx);
+	dy = WRAP_DELTA_Y (dy);
+	dist = square_root (dx * dx + dy * dy);
+	want = NORMALIZE_FACING (ANGLE_TO_FACING (ARCTAN ((SIZE) dx, (SIZE) dy)));
+	if (dist < DISPLAY_TO_WORLD (110))
+	{	/* too close: turn away and run, special (point defence...) */
+		want = NORMALIZE_FACING (want + ANGLE_TO_FACING (HALF_CIRCLE));
+		k |= 1u << KEY_SPECIAL;
+	}
+	d = NORMALIZE_FACING (want - sp->ShipFacing);
+	if (d)
+		k |= (d < 8) ? (1u << KEY_RIGHT) : (1u << KEY_LEFT);
+	if (dist < DISPLAY_TO_WORLD (110))
+	{
+		if (d <= 2 || d >= 14)
+			k |= 1u << KEY_UP;
+	}
+	else
+	{
+		if ((d <= 1 || d >= 15) && dist > DISPLAY_TO_WORLD (260))
+			k |= 1u << KEY_UP;
+		if (d == 0 || (dist < DISPLAY_TO_WORLD (200) && (d <= 1 || d >= 15)))
+			k |= 1u << KEY_WEAPON;
+	}
+	return k;
 }
 
 void
@@ -783,6 +865,24 @@ autoplay_input (void)
 			c_fly[0] = k;
 			break;
 		}
+		if (c_type == C_FIGHT)
+		{
+			if (strcmp (cur_func, "DoBattle"))
+			{
+				out ("## fight over at frame %lu (%s)\n", ap_frames, cur_func);
+				c_type = C_NONE;
+				c_fly[0] = 0;
+				continue;
+			}
+			if (c_left-- <= 0)
+			{
+				out ("== FAIL: fight\n");
+				dump ("fail");
+				ap_quit (3);
+			}
+			c_fly[0] = fight_steer ();
+			break;
+		}
 		if (c_type == C_TALK)
 		{
 			int in_comm = !strcmp (cur_func, "DoCommunication")
@@ -802,8 +902,24 @@ autoplay_input (void)
 				break;
 			}
 			c_view = 0;
-			if (c_left)
-				c_left = 0;	/* release frame */
+			/* c_left: 0 ready; odd = a release frame comes next; 2 + 2n =
+			 * n more moves, then select (moves: down, or one up for
+			 * "last" - the menu wraps) */
+			if (c_left & 1)
+				c_left--;	/* release frame */
+			else if (c_left == 2)
+			{
+				out ("## talk: response %d at frame %lu\n", talk_pick,
+						ap_frames);
+				c_menu = 1ul << KEY_MENU_SELECT;
+				c_left = 1;
+			}
+			else if (c_left > 2)
+			{
+				c_menu = 1ul << (talk_pick < 0 ? KEY_MENU_UP
+						: KEY_MENU_DOWN);
+				c_left -= 1;	/* release next, then one move less */
+			}
 			else if (!strcmp (cur_func, "DoCommunication") && cur_runs >= 2)
 			{
 				if (c_arg-- <= 0)
@@ -812,9 +928,19 @@ autoplay_input (void)
 					dump ("fail");
 					ap_quit (3);
 				}
-				out ("## talk: response at frame %lu\n", ap_frames);
-				c_menu = 1ul << KEY_MENU_SELECT;
-				c_left = 1;
+				c_left = 2 + 2 * (talk_pick < 0 ? 1 : talk_pick);
+				if (c_left == 2)
+				{
+					out ("## talk: response at frame %lu\n", ap_frames);
+					c_menu = 1ul << KEY_MENU_SELECT;
+					c_left = 1;
+				}
+				else
+				{
+					c_menu = 1ul << (talk_pick < 0 ? KEY_MENU_UP
+							: KEY_MENU_DOWN);
+					c_left -= 1;
+				}
 			}
 			break;
 		}
