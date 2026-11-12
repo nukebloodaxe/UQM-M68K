@@ -21,6 +21,9 @@
 #include "libs/graphics/drawcmd.h"
 #include "libs/timelib.h"
 #include "libs/misc.h"
+#ifdef __ATARI__
+#include "uqm/autoplay.h"
+#endif
 		// for TFB_DEBUG_HALT
 
 
@@ -181,8 +184,13 @@ ScreenTransition (int TransType, const RECT *pRect)
 #ifdef __ATARI__
 	/* no cross-fade on the STE (the new screen is already drawn): the
 	 * half second this loop takes would be dead time */
-	TransitionAmount = 255;
-	return;
+	if (!autoplay_vtime)
+	{
+		TransitionAmount = 255;
+		return;
+	}
+	/* scripted play: the PC's loop below (nothing is drawn by it here), so
+	 * the virtual clock moves as on the oracle; its sleeps cost nothing */
 #endif
 	startTime = GetTimeCounter ();
 	while (TransitionAmount < 255)
