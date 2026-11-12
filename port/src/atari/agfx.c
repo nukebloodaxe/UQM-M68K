@@ -5274,3 +5274,35 @@ atari_surf_cmp (void *surf, int y, const unsigned char *pens, int n)
 	free (pl);
 	return bad;
 }
+
+/* autoplay (stage 14): the pixels TFB_DrawCanvas_Intersect counts as
+ * collidable in a frame's image */
+long
+atari_canvas_solid (TFB_Canvas canvas)
+{
+	Canvas *c = canvas, *m = mask_source (c);
+	long n = 0;
+	int x, y;
+	if (!c)
+		return -1;
+	if (m)
+	{
+		for (y = 0; y < m->h; y++)
+			for (x = 0; x < m->w; x += 16)
+			{
+				unsigned short v = mask16 (m, x, y);
+				if (m->w - x < 16)
+					v &= (unsigned short) (0xffff << (16 - (m->w - x)));
+				while (v)
+				{
+					n += v & 1;
+					v >>= 1;
+				}
+			}
+		return n;
+	}
+	for (y = 0; y < c->h; y++)
+		for (x = 0; x < c->w; x++)
+			n += opaque_any (c, x, y) != 0;
+	return n;
+}

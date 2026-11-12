@@ -29,3 +29,16 @@ autoplay_platform_shot (const char *name)
 	fwrite ((void *) base, 1, 38400, f);
 	fclose (f);
 }
+
+#include "libs/graphics/drawable.h"
+#include "libs/graphics/tfb_draw.h"
+extern long atari_canvas_solid (TFB_Canvas canvas);
+
+long
+autoplay_platform_solid (void *frame)
+{
+	FRAME f = frame;
+	if (!f || !f->image)
+		return -1;
+	return atari_canvas_solid (f->image->NormalImg);
+}
