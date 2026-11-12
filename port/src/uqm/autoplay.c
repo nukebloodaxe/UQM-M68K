@@ -268,8 +268,10 @@ dump_elements (void)
 		{
 			SIZE vx, vy;
 			GetCurrentVelocityComponents (&e->velocity, &vx, &vy);
-			out ("  e%d: pl %d fl %04x at %d,%d next %d,%d v %d,%d crew %d"
-					" life %d mass %d turn %d thrust %d frame %d\n", n,
+			out ("  e%d: prim %d/%d pl %d fl %04x at %d,%d next %d,%d v %d,%d"
+					" crew %d life %d mass %d turn %d thrust %d frame %d\n", n,
+					e->PrimIndex,
+					GetPrimType (&DisplayArray[e->PrimIndex]),
 					e->playerNr, (unsigned) (e->state_flags & 0xffff),
 					e->current.location.x, e->current.location.y,
 					e->next.location.x, e->next.location.y, vx, vy,
