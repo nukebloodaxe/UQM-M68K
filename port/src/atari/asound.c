@@ -484,9 +484,13 @@ BOOLEAN PLRPlaying (MUSIC_REF m) { return cur_music && (ANY_MUSIC (m) || *m == c
 void PLRSeek (MUSIC_REF m, DWORD pos) { (void) m; (void) pos; }
 void PLRPause (MUSIC_REF m) { (void) m; asnd_music_pause (1); }
 void PLRResume (MUSIC_REF m) { (void) m; asnd_music_pause (0); }
+static int fade_on, fade_from, fade_to;	/* see FadeMusic */
+static TimeCount fade_start, fade_len;
+
 void
 SetMusicVolume (COUNT v)
 {
+	fade_on = 0;	/* a volume set now ends a fade (afade_poll restores it) */
 	/* NORMAL_VOLUME at the option's 100 % is the pack's full level (the
 	 * option's own part may be done by the LMC1992, see levels) */
 	long g;
@@ -495,7 +499,53 @@ SetMusicVolume (COUNT v)
 	musicVolume = v;
 	asnd_music_volume (g > 256 ? 256 : (int) g);
 }
-DWORD FadeMusic (BYTE end_vol, SIZE t) { (void) t; SetMusicVolume (end_vol); return GetTimeCounter (); }
+/* Music fades as on the PC (libs/sound/sound.c FadeMusic): the volume moves
+ * from where it is to end_vol over t, stepped by afade_poll (atari_pump),
+ * and the caller gets the same end time to wait for. (Until stage 14 the
+ * volume was set at once and "now" returned: every wait for a fade - the
+ * comm's 3 s replay window, fades to black - was cut short; the autoplay
+ * oracle found it.) */
+
+DWORD
+FadeMusic (BYTE end_vol, SIZE t)
+{
+	extern volatile int QuitPosted;
+	if (QuitPosted || t <= 0)
+	{
+		fade_on = 0;
+		SetMusicVolume (end_vol);
+		return GetTimeCounter ();
+	}
+	fade_on = 1;
+	fade_from = musicVolume;
+	fade_to = end_vol;
+	fade_start = GetTimeCounter ();
+	fade_len = t;
+	return fade_start + t + 1;
+}
+
+void
+afade_poll (void)
+{
+	TimeCount e;
+	int v;
+	if (!fade_on)
+		return;
+	e = GetTimeCounter () - fade_start;
+	if (e >= fade_len)
+	{
+		fade_on = 0;
+		v = fade_to;
+	}
+	else
+		v = fade_from + (fade_to - fade_from) * (long) e / (long) fade_len;
+	if (v != musicVolume)
+	{
+		int keep = fade_on;
+		SetMusicVolume (v);
+		fade_on = keep;
+	}
+}
 void snd_PlaySpeech (MUSIC_REF r) { (void) r; }
 void snd_StopSpeech (void) { }
 

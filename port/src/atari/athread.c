@@ -22,6 +22,7 @@ void
 atari_pump (void)
 {
 	{ extern void asnd_poll (void); asnd_poll (); }	/* music read-ahead */
+	{ extern void afade_poll (void); afade_poll (); }	/* music fades */
 	if (pump_depth)
 		return;		/* not re-entrant (flush callbacks may sleep) */
 	pump_depth++;
