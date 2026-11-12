@@ -191,3 +191,433 @@ lm_col16:
 	move.w	d2,(a1)
 	movem.l	(sp)+,d2-d6
 	rts
+
+; void lm_cols (const signed char *e, long w, long ncols, const short *rows,
+;               short *out)
+;
+; (stage 13) GenerateLightMap's blocks for ncols consecutive columns of a
+; row (aplanet.c lm_row_blocks): e = the first row of the window at the
+; first column; out = {min, max, avg} per column (lm_block).
+; rows: [0] number of rows n, [1] K (sum of the weights), [2] cnt (n),
+; [3] 1 = the interior window (16 rows, lm_col16's weights: unrolled),
+; [4..] the weight of each row.
+; avg = trunc (trunc (S / K) / cnt) as C divides (divs.w: |S| <= 8192).
+	xdef	lm_cols
+lm_cols:
+	movem.l	d2-d7/a2-a4,-(sp)	; 36 bytes
+	move.l	40(sp),a2		; e
+	move.l	44(sp),d1		; w
+	move.l	48(sp),d7		; ncols
+	move.l	52(sp),a3		; rows
+	move.l	56(sp),a1		; out
+	subq.w	#1,d7
+	bmi	.lcx
+	tst.w	6(a3)
+	beq	.gen
+.fcol:	move.l	a2,a0
+	moveq	#127,d4
+	moveq	#-127,d5
+	moveq	#0,d2
+	moveq	#0,d3
+	LMV	d2			; row 0: k 1
+	LMV	d3			; row 1: k 2
+	add.w	d3,d3
+	add.w	d3,d2
+	moveq	#0,d3
+	LMV	d3			; row 2: k 3
+	move.w	d3,d6
+	add.w	d3,d3
+	add.w	d6,d3
+	add.w	d3,d2
+	moveq	#0,d3
+	LMV	d3			; row 3: k 4
+	add.w	d3,d3
+	add.w	d3,d3
+	add.w	d3,d2
+	moveq	#0,d3			; rows 4-12: k 5
+	LMV	d3
+	LMV	d3
+	LMV	d3
+	LMV	d3
+	LMV	d3
+	LMV	d3
+	LMV	d3
+	LMV	d3
+	LMV	d3
+	move.w	d3,d6
+	add.w	d3,d3
+	add.w	d3,d3
+	add.w	d6,d3
+	add.w	d3,d2
+	moveq	#0,d3
+	LMV	d3			; row 13: k 4
+	add.w	d3,d3
+	add.w	d3,d3
+	add.w	d3,d2
+	moveq	#0,d3
+	LMV	d3			; row 14: k 3
+	move.w	d3,d6
+	add.w	d3,d3
+	add.w	d6,d3
+	add.w	d3,d2
+	moveq	#0,d3
+	LMV	d3			; row 15: k 2
+	add.w	d3,d3
+	add.w	d3,d2
+	tst.w	d2			; S / 64, then / 16, toward zero
+	bpl.s	.fp
+	add.w	#63,d2
+.fp:	asr.w	#6,d2
+	bpl.s	.fp2
+	add.w	#15,d2
+.fp2:	asr.w	#4,d2
+	move.w	d4,(a1)+
+	move.w	d5,(a1)+
+	move.w	d2,(a1)+
+	addq.l	#1,a2
+	dbra	d7,.fcol
+	bra	.lcx
+.gen:	move.w	(a3),d6
+	subq.w	#1,d6			; rows - 1
+.gcol:	move.l	a2,a0
+	lea	8(a3),a4		; weights
+	moveq	#127,d4
+	moveq	#-127,d5
+	moveq	#0,d2			; S
+	move.w	d6,d3
+.grow:	move.b	(a0),d0
+	ext.w	d0
+	cmp.w	d0,d4
+	ble.s	.g1
+	move.w	d0,d4
+.g1:	cmp.w	d0,d5
+	bge.s	.g2
+	move.w	d0,d5
+.g2:	muls.w	(a4)+,d0
+	add.l	d0,d2
+	adda.w	d1,a0
+	dbra	d3,.grow
+	divs.w	2(a3),d2		; / K (C truncation)
+	ext.l	d2
+	divs.w	4(a3),d2		; / cnt
+	move.w	d4,(a1)+
+	move.w	d5,(a1)+
+	move.w	d2,(a1)+
+	addq.l	#1,a2
+	dbra	d7,.gcol
+.lcx:	movem.l	(sp)+,d2-d7/a2-a4
+	rts
+
+; void lm_pass (LmPass *p)
+;
+; (stage 13) GenerateLightMap's points x0 .. x1-1 of a row (aplanet.c
+; ap_light_map): the window's max / min from the blocks of columns x-8 ..
+; x+8 through monotonic deques (entries: block byte offsets), the
+; 17-block weighted average as the sliding sum T / 65, then
+; med = ((min + max) / 2 + T / 65) / 2 (C truncations), *elev -= med.
+; LmPass: 0 elev, 4 B (block of column -8), 8 S5p (&S5[x0 - 7]),
+;   12 dqmax, 16 dqmin (word arrays), 20 qh0, 22 qh1, 24 ql0, 26 ql1
+;   (byte offsets), 28 T, 30 x0, 32 x1
+	xdef	lm_pass
+lm_pass:
+	movem.l	d2-d7/a2-a6,-(sp)	; 44 bytes
+	move.l	48(sp),a6
+	move.l	a6,-(sp)		; (the struct, at 0(sp))
+	move.l	(a6),a0
+	move.l	4(a6),a1
+	move.l	12(a6),a3
+	move.l	16(a6),a4
+	movem.w	20(a6),d2-d6		; qh0 qh1 ql0 ql1 T
+	move.w	30(a6),d7		; x
+	move.w	32(a6),a2		; x1
+	move.w	d7,d0
+	add.w	#16,d0
+	mulu.w	#6,d0
+	move.w	d0,a5			; block offset of column x + 8
+	move.l	8(a6),a6		; &S5[x - 7]
+.px:	cmp.w	a2,d7
+	bge	.pdone
+	tst.w	d7
+	beq.s	.pt
+	add.w	26(a6),d6		; T += S5[x + 6] - S5[x - 7]
+	sub.w	(a6),d6
+.pt:	addq.l	#2,a6
+	move.w	2(a1,a5.w),d0		; push j onto the max deque
+.pm:	cmp.w	d2,d3
+	ble.s	.pmd
+	move.w	-2(a3,d3.w),d1
+	cmp.w	2(a1,d1.w),d0
+	blt.s	.pmd
+	subq.w	#2,d3
+	bra.s	.pm
+.pmd:	move.w	a5,0(a3,d3.w)
+	addq.w	#2,d3
+	move.w	0(a1,a5.w),d0		; and the min deque
+.pn:	cmp.w	d4,d5
+	ble.s	.pnd
+	move.w	-2(a4,d5.w),d1
+	cmp.w	0(a1,d1.w),d0
+	bgt.s	.pnd
+	subq.w	#2,d5
+	bra.s	.pn
+.pnd:	move.w	a5,0(a4,d5.w)
+	addq.w	#2,d5
+	move.w	a5,d1			; drop entries before column x - 8
+	sub.w	#96,d1
+.em:	cmp.w	0(a3,d2.w),d1
+	ble.s	.emd
+	addq.w	#2,d2
+	bra.s	.em
+.emd:
+.en:	cmp.w	0(a4,d4.w),d1
+	ble.s	.end
+	addq.w	#2,d4
+	bra.s	.en
+.end:	move.w	0(a3,d2.w),d1
+	move.w	2(a1,d1.w),d0		; max
+	move.w	0(a4,d4.w),d1
+	add.w	0(a1,d1.w),d0		; + min
+	bpl.s	.m1
+	addq.w	#1,d0
+.m1:	asr.w	#1,d0			; (min + max) / 2
+	move.w	d6,d1			; T / 65 = |T| * 64528 >> 22
+	bpl.s	.q1
+	neg.w	d1
+	mulu.w	#64528,d1
+	swap	d1
+	lsr.w	#6,d1
+	neg.w	d1
+	bra.s	.q2
+.q1:	mulu.w	#64528,d1
+	swap	d1
+	lsr.w	#6,d1
+.q2:	add.w	d1,d0
+	bpl.s	.m2
+	addq.w	#1,d0
+.m2:	asr.w	#1,d0
+	sub.b	d0,(a0)+
+	addq.w	#6,a5
+	addq.w	#1,d7
+	bra	.px
+.pdone:	move.l	(sp)+,a2
+	move.l	a0,(a2)
+	move.l	a6,8(a2)
+	movem.w	d2-d6,20(a2)
+	move.w	d7,30(a2)
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+; void dt_flush_a (signed char *row, short *diff, long width, short *hi,
+;                  short *lo)
+;
+; (stage 13) aplanet.c dt_flush: a row's pending differences added in
+; (running sum), the differences cleared (and diff[width]), *hi = the
+; row's max, *lo = its min (of the sums, as the C).
+	xdef	dt_flush_a
+dt_flush_a:
+	movem.l	d2-d4,-(sp)
+	move.l	16(sp),a0
+	move.l	20(sp),a1
+	move.l	24(sp),d4
+	moveq	#0,d1			; run
+	moveq	#-128,d2		; max
+	moveq	#127,d3			; min
+	subq.w	#1,d4
+	bmi.s	.dfx
+.dfl:	add.w	(a1),d1
+	clr.w	(a1)+
+	move.b	(a0),d0
+	ext.w	d0
+	add.w	d1,d0
+	move.b	d0,(a0)+
+	cmp.w	d0,d2
+	bge.s	.df1
+	move.w	d0,d2
+.df1:	cmp.w	d0,d3
+	ble.s	.df2
+	move.w	d0,d3
+.df2:	dbra	d4,.dfl
+.dfx:	clr.w	(a1)
+	move.l	28(sp),a0
+	move.w	d2,(a0)
+	move.l	32(sp),a0
+	move.w	d3,(a0)
+	movem.l	(sp)+,d2-d4
+	rts
+
+; void dt_rows (DtFault *f)
+;
+; (stage 13) aplanet.c ap_delta_topo's row loop for one fault, step for
+; step (the C stays under AP_HOST; DTCHK.TST compares with the original):
+; per row the bound check (flush, maybe point by point), the two segments
+; (+d from L0 for L1 - L0 columns, -d for the rest, each wrapping), the
+; next row, the two lines' DDA steps.
+; DtFault: 0 rowbase, 4 rdiff, 8 hi, 12 lo, 16 width, 18 h, 20 d, 22 ad,
+;   24 delta_y, 26 col, 28 L0 {x_top, x_bot, x_incr, delta_x, error},
+;   38 L1 {...}, 48 direct
+	xdef	dt_rows
+	xref	dt_seg_direct
+	macro	DTSEG			; \1: the segment's length (word reg)
+	tst.w	\1
+	beq.s	.x\@
+	tst.w	48(a6)
+	bne.s	.d\@
+	move.w	d6,d0
+	add.w	d0,d0
+	add.w	d4,0(a1,d0.w)
+	move.w	d6,d0
+	add.w	\1,d0
+	add.w	d0,d0
+	sub.w	d4,0(a1,d0.w)
+	bra.s	.x\@
+.d\@:	movem.l	d0-d2/a0-a1,-(sp)	; dt_seg_direct (row, col, n, d)
+	move.w	d4,d0
+	ext.l	d0
+	move.l	d0,-(sp)
+	moveq	#0,d0
+	move.w	\1,d0
+	move.l	d0,-(sp)
+	move.w	d6,d0
+	ext.l	d0
+	move.l	d0,-(sp)
+	move.l	a0,-(sp)
+	jsr	dt_seg_direct
+	lea	16(sp),sp
+	movem.l	(sp)+,d0-d2/a0-a1
+.x\@:
+	endm
+	macro	DPART			; \1: w1 or w2 (d1 / d2)
+	move.w	d5,d0
+	ext.l	d0
+	moveq	#0,d3
+	move.w	\1,d3
+	add.l	d3,d0			; (int) (x_top + w1)
+	moveq	#0,d3
+	move.w	16(a6),d3
+	cmp.l	d3,d0
+	ble.s	.p\@
+	move.w	16(a6),d3		; w = width - x_top
+	sub.w	d5,d3
+	bra.s	.q\@
+.p\@:	move.w	\1,d3			; w = w1, x_top += w1
+	add.w	\1,d5
+.q\@:	sub.w	d3,\1			; w1 -= w
+	DTSEG	d3
+	add.w	d3,d6
+	tst.w	\1
+	bne.s	.r\@
+	cmp.w	16(a6),d5
+	bne.s	.s\@
+	clr.w	d5
+	sub.w	16(a6),d6
+	bra.s	.s\@
+.r\@:	move.w	\1,d5
+	sub.w	16(a6),d6
+	DTSEG	\1
+	add.w	\1,d6
+.s\@:
+	endm
+dt_rows:
+	movem.l	d2-d7/a2-a6,-(sp)	; 44 bytes
+	move.l	48(sp),a6
+	move.l	(a6),a0
+	move.l	4(a6),a1
+	move.l	8(a6),a2
+	move.l	12(a6),a3
+	move.w	18(a6),d7
+	move.w	26(a6),d6
+	move.w	28(a6),d5
+.row:	clr.w	48(a6)
+	move.w	22(a6),d0		; ad
+	move.w	(a2),d1
+	add.w	d0,d1
+	cmp.w	#127,d1
+	bgt.s	.fl
+	move.w	(a3),d1
+	sub.w	d0,d1
+	cmp.w	#-128,d1
+	bge.s	.nf
+.fl:	movem.l	d0-d1/a0-a1,-(sp)	; dt_flush_a (row, diff, width, hi, lo)
+	move.l	a3,-(sp)
+	move.l	a2,-(sp)
+	moveq	#0,d0
+	move.w	16(a6),d0
+	move.l	d0,-(sp)
+	move.l	a1,-(sp)
+	move.l	a0,-(sp)
+	bsr	dt_flush_a
+	lea	20(sp),sp
+	movem.l	(sp)+,d0-d1/a0-a1
+	move.w	(a2),d1
+	add.w	d0,d1
+	cmp.w	#127,d1
+	bgt.s	.dir
+	move.w	(a3),d1
+	sub.w	d0,d1
+	cmp.w	#-128,d1
+	bge.s	.nf
+.dir:	move.w	#1,48(a6)
+.nf:	move.w	(a2),d1			; hi += ad, lo -= ad, clamped
+	add.w	d0,d1
+	cmp.w	#127,d1
+	ble.s	.h1
+	moveq	#127,d1
+.h1:	move.w	d1,(a2)+
+	move.w	(a3),d1
+	sub.w	d0,d1
+	cmp.w	#-128,d1
+	bge.s	.h2
+	moveq	#-128,d1
+.h2:	move.w	d1,(a3)+
+	move.w	20(a6),d4		; +d
+	move.w	38(a6),d1
+	sub.w	d5,d1			; w1 = L1.x_top - L0.x_top
+	move.w	16(a6),d2
+	sub.w	d1,d2			; w2 = width - w1
+	DPART	d1
+	neg.w	d4			; -d
+	DPART	d2
+	move.w	16(a6),d0		; the next row
+	adda.w	d0,a0
+	add.w	d0,d0
+	addq.w	#2,d0
+	adda.w	d0,a1
+	move.w	24(a6),d0		; delta_y
+	cmp.w	34(a6),d0		; L0
+	blt.s	.l0b
+	move.w	34(a6),d1
+	add.w	d1,36(a6)
+	bmi.s	.l0d
+	move.w	32(a6),d1
+	add.w	d1,d6
+	add.w	d1,d5
+	sub.w	d0,36(a6)
+	bra.s	.l0d
+.l0b:	move.w	32(a6),d1
+.l0c:	add.w	d1,d6
+	add.w	d1,d5
+	add.w	d0,36(a6)
+	bmi.s	.l0c
+	move.w	34(a6),d1
+	sub.w	d1,36(a6)
+.l0d:	cmp.w	44(a6),d0		; L1
+	blt.s	.l1b
+	move.w	44(a6),d1
+	add.w	d1,46(a6)
+	bmi.s	.l1d
+	move.w	42(a6),d1
+	add.w	d1,38(a6)
+	sub.w	d0,46(a6)
+	bra.s	.l1d
+.l1b:	move.w	42(a6),d1
+.l1c:	add.w	d1,38(a6)
+	add.w	d0,46(a6)
+	bmi.s	.l1c
+	move.w	44(a6),d1
+	sub.w	d1,46(a6)
+.l1d:	subq.w	#1,d7
+	bne	.row
+	move.w	d6,26(a6)
+	move.w	d5,28(a6)
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts

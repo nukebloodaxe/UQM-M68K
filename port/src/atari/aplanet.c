@@ -81,6 +81,10 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 	long lx, ly, lz, ct, st;
 	int x, y, k = 0;
 	unsigned short sq[AP_R + 1];	/* sqrt (R^2 - x^2) in 8.8 */
+	/* sqrt ((16 R)^2 - dy^2) by dy (1/16 px), made as met */
+	unsigned short *stab = malloc ((AP_R * 32 + 1) * sizeof (short));
+	if (stab)
+		memset (stab, 0xff, (AP_R * 32 + 1) * sizeof (short));
 	{	/* once per planet: a few doubles */
 		double lrad = sqrt ((double) locx * locx + (double) locy * locy);
 		double vx = -(double) locx, vy = -(double) locy, vz = 1.2 * lrad;
@@ -157,8 +161,16 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 				nx = AP_SPAN * 32;
 			else
 			{	/* / sin (ya); beyond the map's edges it is clamped */
-				long s = (long) ap_isqrt ((unsigned long) (MULS (AP_R * 16,
-						AP_R * 16) - MULS (dy, dy)));
+				long s;
+				if (stab && stab[dy + AP_R * 16] != 0xffff)
+					s = stab[dy + AP_R * 16];
+				else
+				{	/* (memo per dy: stage 13) */
+					s = (long) ap_isqrt ((unsigned long) (MULS (AP_R * 16,
+							AP_R * 16) - MULS (dy, dy)));
+					if (stab)
+						stab[dy + AP_R * 16] = (unsigned short) s;
+				}
 				long q = MULS (nx - AP_SPAN * 32, AP_R * 16);
 				long lim = MULS (s, AP_SPAN * 32 + 1);
 				if (q >= lim)
@@ -195,6 +207,7 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 		ap_nx[row] = n;
 	}
 	ap_count = k;
+	free (stab);
 }
 
 /* tex[] entry of a texel: palette index i, elevation light variance lvf
@@ -360,6 +373,21 @@ static const unsigned char lm_k[LM_DIST + 1] = {5, 5, 5, 5, 5, 4, 3, 2, 1};
 
 typedef struct { short min, max, avg; } lm_block;
 void lm_col16 (const signed char *e, long w, short *out);	/* aplan.s */
+#ifndef AP_HOST
+typedef struct
+{	/* (aplan.s lm_pass reads this layout) */
+	signed char *elev;	/* 0 */
+	lm_block *B;		/* 4: the block of column -8 */
+	short *S5p;		/* 8: &S5[x0 - 7] */
+	short *dqmax, *dqmin;	/* 12, 16 */
+	short qh0, qh1, ql0, ql1;	/* 20..26: byte offsets */
+	short T, x0, x1;	/* 28, 30, 32 */
+} LmPass;
+_Static_assert (sizeof (LmPass) == 34, "LmPass layout (aplan.s)");
+void lm_cols (const signed char *e, long w, long ncols, const short *rows,
+		short *out);
+void lm_pass (LmPass *p);
+#endif
 
 static void
 lm_block_avg (lm_block *b, const signed char *topo, int x, int y, int w,
@@ -466,6 +494,72 @@ ap_light_map (signed char *topo, int w, int h)
 	 * + S5(x+7) - S5(x-6), S5(j) = avg[j-2..j+2]. */
 #define BL(i) B[(i) + LM_DIST]
 #define S5A(i) S5[(i) + LM_DIST]
+#ifndef AP_HOST
+	/* (stage 13) a row's blocks in two lm_cols calls, its points in two
+	 * lm_pass calls (aplan.s) around the 8 late blocks; the same steps
+	 * as the C below (LMCHK.TST compares with GenerateLightMap) */
+	for (y = 0, elev = topo; y < h; ++y)
+	{
+		static short rd[4 + 16];
+		LmPass P;
+		int i, T = 0, y0 = y - LM_DIST, y1 = y + LM_DIST, K = 0;
+		const signed char *row0;
+		if (y0 < 0)
+			y0 = 0;
+		if (y1 > h)
+			y1 = h;
+		rd[0] = rd[2] = (short) (y1 - y0);
+		rd[3] = (y - LM_DIST >= 0 && y + LM_DIST <= h);
+		for (i = y0; i < y1; i++)
+		{
+			int d = i - y;
+			rd[4 + i - y0] = lm_k[d < 0 ? -d : d];
+			K += rd[4 + i - y0];
+		}
+		rd[1] = (short) K;
+		row0 = topo + MULS (y0, w);
+		lm_cols (row0 + w - LM_DIST, w, LM_DIST, rd, &BL (-LM_DIST).min);
+		lm_cols (row0, w, w, rd, &BL (0).min);
+		for (i = -LM_DIST + 2; i <= w - 3; ++i)
+			S5A (i) = BL (i - 2).avg + BL (i - 1).avg + BL (i).avg
+					+ BL (i + 1).avg + BL (i + 2).avg;
+		for (i = -6; i <= 6; i++)
+			T += S5A (i);
+		P.qh0 = P.qh1 = P.ql0 = P.ql1 = 0;
+		for (i = -LM_DIST; i < LM_DIST; i++)
+		{	/* (deque entries: block byte offsets) */
+			short o = (short) ((i + LM_DIST) * 6);
+			while (P.qh1 > P.qh0 && BL (dqmax[(P.qh1 >> 1) - 1] / 6
+					- LM_DIST).max <= BL (i).max)
+				P.qh1 -= 2;
+			dqmax[P.qh1 >> 1] = o;
+			P.qh1 += 2;
+			while (P.ql1 > P.ql0 && BL (dqmin[(P.ql1 >> 1) - 1] / 6
+					- LM_DIST).min >= BL (i).min)
+				P.ql1 -= 2;
+			dqmin[P.ql1 >> 1] = o;
+			P.ql1 += 2;
+		}
+		P.elev = elev;
+		P.B = B;
+		P.S5p = &S5A (-7);
+		P.dqmax = dqmax;
+		P.dqmin = dqmin;
+		P.T = (short) T;
+		P.x0 = 0;
+		P.x1 = (short) (w - LM_DIST);
+		lm_pass (&P);
+		/* columns 0..7 again (this row's already changed), as the
+		 * original makes them when x reaches w - 8 */
+		lm_cols (row0, w, LM_DIST, rd, &BL (w).min);
+		for (i = w - 2; i <= w + 5; i++)
+			S5A (i) = BL (i - 2).avg + BL (i - 1).avg + BL (i).avg
+					+ BL (i + 1).avg + BL (i + 2).avg;
+		P.x1 = (short) w;
+		lm_pass (&P);
+		elev = P.elev;
+	}
+#else
 	for (y = 0, elev = topo; y < h; ++y)
 	{
 		int i, T = 0, qh0 = 0, qh1 = 0, ql0 = 0, ql1 = 0, next;
@@ -519,6 +613,7 @@ ap_light_map (signed char *topo, int w, int h)
 			*elev = (signed char) (*elev - med);
 		}
 	}
+#endif
 #undef BL
 #undef S5A
 }
@@ -536,7 +631,25 @@ ap_light_map (signed char *topo, int w, int h)
  * ~84 cycles a point and fault before (Luna: 44 s), now about one
  * update per row and fault. The line walking is the original's. */
 typedef struct { short x_top, x_bot, x_incr, delta_x, error_term; } ap_dda;
+#ifndef AP_HOST
+typedef struct
+{	/* (aplan.s dt_rows reads this layout) */
+	signed char *rowbase;	/* 0 */
+	short *rdiff;		/* 4 */
+	short *hi, *lo;		/* 8, 12 */
+	short width, h, d, ad, delta_y, col;	/* 16 .. 26 */
+	ap_dda L0, L1;		/* 28, 38 */
+	short direct;		/* 48 */
+} DtFault;
+_Static_assert (sizeof (DtFault) == 50, "DtFault layout (aplan.s)");
+void dt_rows (DtFault *f);
+#endif
 
+#ifndef AP_HOST
+void dt_flush_a (signed char *row, short *diff, long width, short *hi,
+		short *lo);	/* aplan.s */
+#define dt_flush(r, d, w, h, l) dt_flush_a (r, d, w, h, l)
+#else
 static void
 dt_flush (signed char *row, short *diff, int width, short *hi, short *lo)
 {
@@ -557,19 +670,15 @@ dt_flush (signed char *row, short *diff, int width, short *hi, short *lo)
 	*hi = mx;
 	*lo = mn;
 }
+#endif
 
-/* one segment of a row: lazily (diff) or point by point */
-static void
-dt_seg (signed char *row, short *diff, int col, int n, int d, int direct)
+/* one segment of a row point by point (a value would leave the byte
+ * range: the original leaves such points alone) */
+void __attribute__ ((noinline))
+dt_seg_direct (signed char *row, int col, int n, int d);
+void __attribute__ ((noinline))
+dt_seg_direct (signed char *row, int col, int n, int d)
 {
-	if (n <= 0)
-		return;
-	if (!direct)
-	{
-		diff[col] += d;
-		diff[col + n] -= d;
-		return;
-	}
 	row += col;
 	while (n--)
 	{
@@ -578,6 +687,22 @@ dt_seg (signed char *row, short *diff, int col, int n, int d, int direct)
 			*row = (signed char) v;
 		++row;
 	}
+}
+
+/* one segment of a row: lazily (diff) or point by point */
+static inline __attribute__ ((always_inline)) void
+dt_seg (signed char *row, short *diff, short col, unsigned short n, short d,
+		int direct)
+{
+	if (n == 0)
+		return;
+	if (!direct)
+	{
+		diff[col] += d;
+		diff[(short) (col + n)] -= d;
+		return;
+	}
+	dt_seg_direct (row, col, n, d);
 }
 
 /* scratch: (width + 1) * height + 2 * height shorts (ap_delta_topo_bytes) */
@@ -669,6 +794,25 @@ ap_delta_topo (unsigned num_iterations, signed char *DepthArray, int width,
 		col = L0.x_top;
 		y = 0;
 		h = height;
+#ifndef AP_HOST
+		{	/* (stage 13) the rows in assembler, the same steps */
+			DtFault F;
+			F.rowbase = rowbase;
+			F.rdiff = rdiff;
+			F.hi = hi;
+			F.lo = lo;
+			F.width = (short) width;
+			F.h = (short) h;
+			F.d = depth_delta;
+			F.ad = (short) ad;
+			F.delta_y = delta_y;
+			F.col = (short) col;
+			F.L0 = L0;
+			F.L1 = L1;
+			dt_rows (&F);
+			continue;
+		}
+#endif
 		do
 		{
 			unsigned short w;
