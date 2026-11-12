@@ -1224,7 +1224,7 @@ autoplay_sleep (TimeCount until)
 	}
 #endif
 	vswitches = 0;
-	if (ap_sleeplog)
+	if (ap_sleeplog && (SDWORD) (until - vclock) > 0)	/* the ones that count */
 		out ("  sleep f%lu v%lu until %lu\n", ap_frames, (unsigned long) vclock,
 				(unsigned long) until);
 #ifndef __ATARI__
