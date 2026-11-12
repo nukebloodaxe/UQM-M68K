@@ -1136,7 +1136,10 @@ asnd_spk_play (const struct spk_seg *s, int n, int first, unsigned long skip)
 	sp_played = 0;
 	cap_go = 1;
 	sp_on = 1;
-	for (k = 0; k < 2 && sp_read (); k++)	/* 8 KB ahead to start with */
+	(void) k;
+	/* the ring full to start with (2.5 s at 12517 Hz): the comm loop
+	 * polls unevenly - 8 KB starved once */
+	while (sp_read ())
 		;
 }
 
