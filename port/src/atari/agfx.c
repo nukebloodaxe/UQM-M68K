@@ -176,9 +176,6 @@ long atari_stat_full;
  * front before it is drawn into again. */
 #define NBUF 3
 static unsigned short *buf[NBUF];	/* display buffers (290 lines) */
-static void *buf_raw[NBUF];	/* (their calloc'd blocks) */
-static unsigned char buf_mine;	/* bits: made by the solar system view's
-				 * arena (released by atari_arena_release) */
 static int arena_from_bg;	/* atari_arena_bg is starting the arena */
 static int arena_bg_mode;
 static int back;			/* buffer being drawn (arena phase) */
@@ -3844,11 +3841,6 @@ atari_arena_begin (void)
 					return;		/* no memory: stay single-buffered */
 				}
 				buf[i] = (unsigned short *) (((long) m + 255) & ~255L);
-				buf_raw[i] = m;
-				if (arena_from_bg)
-					buf_mine |= 1 << i;
-				log_add (log_Info, "arena: buffer %d made%s", i,
-						arena_from_bg ? " (solar system view)" : "");
 			}
 		for (front = 0; front < NBUF; front++)
 			if (buf[front] == mainc->pl)
@@ -4036,38 +4028,13 @@ atari_arena_stop (void)
 	aw_y1 = 240;
 }
 
-/* (stage 17) Stop the arena and give back the buffers it made: the solar
- * system view's arena would otherwise hold ~91 KB from the first flight
- * on (stage 16 made them at the first battle) - the orbit, the lander and
- * a later battle ran with that much less (s08: a ship's frames failed to
- * load). The display moves back to buffer 0 first. Buffers that were there
- * before this arena (a battle made them) stay. */
+/* (stage 17) The solar system view's arena ends (the display buffers are
+ * made at start-up, so there is nothing to give back; the snapshot goes
+ * with the stop) */
 void
 atari_arena_release (void)
 {
-	int i;
 	atari_arena_stop ();
-	if (!buf_mine)
-		return;
-	if (buf_mine & (1 << front))
-	{
-		extern void hw_set_screen (void *);
-		extern volatile void *flip_armed;
-		memcpy (buf[0], buf[front], 160L * 240);
-		hw_set_screen (buf[0]);
-		while (flip_armed)	/* until the VBL has latched buffer 0 */
-			;
-		front = 0;
-		mainc->pl = buf[0];
-	}
-	for (i = 1; i < NBUF; i++)
-		if (buf_mine & (1 << i))
-		{
-			free (buf_raw[i]);
-			buf_raw[i] = NULL;
-			buf[i] = NULL;
-		}
-	buf_mine = 0;
 }
 
 void
