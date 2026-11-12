@@ -57,6 +57,7 @@
 
 int autoplay_on;
 int autoplay_vtime;
+int autoplay_wanted = 1;
 
 static int ap_inited;
 static FILE *ap_in, *ap_out;
@@ -529,11 +530,13 @@ ap_init (void)
 	if (!o)
 		o = "dumps.txt";
 #endif
+	autoplay_wanted = 0;
 	if (!in)
 		return;
 	ap_in = fopen (in, "r");
 	if (!ap_in)
 		return;
+	autoplay_wanted = 1;
 	ap_out = fopen (o, "w");
 	autoplay_on = 1;
 	out ("== autoplay\n");

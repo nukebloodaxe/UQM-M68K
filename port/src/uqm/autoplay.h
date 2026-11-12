@@ -15,6 +15,7 @@
 
 extern int autoplay_on;		/* a script is loaded and running */
 extern int autoplay_vtime;	/* virtual time on */
+extern int autoplay_wanted;	/* 1 until the script was looked for, then autoplay_on */
 
 void autoplay_input (void);		/* UpdateInputState: drives the controls */
 void autoplay_func (void *fn);		/* DoInput: the input function about to run */

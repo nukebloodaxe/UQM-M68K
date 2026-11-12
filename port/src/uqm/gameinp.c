@@ -242,7 +242,8 @@ UpdateInputState (void)
 	if (ExitRequested)
 		ConfirmExit ();
 
-	autoplay_input ();
+	if (autoplay_wanted)
+		autoplay_input ();
 #ifdef __ATARI__
 	{	/* nothing from the IKBD and every control up for two frames:
 		 * this frame's states would come out exactly the same */
