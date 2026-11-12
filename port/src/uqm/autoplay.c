@@ -24,7 +24,16 @@
  *   dump NAME       state dump (activity, clock, SIS, queues, game state
  *                   bits, random seed, display list hash)
  *   shot NAME       screenshot (platform; may do nothing)
+ *   land KIND [N [MAX]] the lander fetches the nearest minerals / energy /
+ *                   bio until N pick-ups (minerals), the hold is full or none
+ *                   is left
+ *   talk [N]        at every response menu pick the first response (N
+ *                   at most, default 60) until the conversation is over
  *   log TEXT        a line in the output
+ *   trace [0|1]     log every change of the running input function
+ *   ipgo N [MAX]    steer the flagship in IP flight to body N of the
+ *                   current view (outer: planet N, inner: moon N, -1 = the
+ *                   planet) until the view changes or the flight stops
  *   quit            exit the game (exit status 0); a failed 'until' exits 3
  * Menu keys: up down left right select cancel special pageup pagedown home
  * end zoomin zoomout delete backspace editcancel search next pause exit.
@@ -55,7 +64,11 @@ static unsigned long ap_frames;
 static TimeCount vclock;
 
 /* the running command */
-enum { C_NONE, C_KEYS, C_UNTIL, C_UNTILNOT };
+enum { C_NONE, C_KEYS, C_UNTIL, C_UNTILNOT, C_IPGO, C_TALK, C_LAND };
+extern int autoplay_land_steer (int scan, unsigned *keys, int *level);
+static int c_level;
+extern int autoplay_ip_steer (int idx, unsigned *keys, int *view);
+static int c_arg, c_view;
 static int c_type;
 static long c_left;		/* frames left */
 static unsigned long c_menu;	/* menu keys down */
@@ -63,6 +76,8 @@ static unsigned c_fly[2];	/* flight keys down per player */
 static int c_release;		/* a release frame follows */
 static char c_func[48];
 
+static int ap_trace;
+static void out (const char *fmt, ...);
 static int seed_set;
 static DWORD seed_val;
 
@@ -109,7 +124,11 @@ autoplay_func (void *fn)
 		if (names[i].fn == fn)
 		{
 			if (cur_func != names[i].name)
+			{
 				cur_runs = 0;
+				if (ap_trace)
+					out ("## -> %s at frame %lu\n", names[i].name, ap_frames);
+			}
 			cur_func = names[i].name;
 			cur_runs++;
 			return;
@@ -192,11 +211,14 @@ dump_fleets (void)
 	{
 		FLEET_INFO *f = (FLEET_INFO *) LockLink (q, h);
 		hn = _GetSuccLink (f);
-		out ("fleet %d: ally %d str %d/%d loc %d,%d known %d,%d dest %d,%d"
-				" days %d growth %d crew %d fn %d\n", n, f->allied_state,
+		out ("fleet %d: ally %d str %d/%d loc %d,%d known %d,%d days %d"
+				" growth %d crew %d fn %d", n, f->allied_state,
 				f->actual_strength, f->known_strength, f->loc.x, f->loc.y,
-				f->known_loc.x, f->known_loc.y, f->dest_loc.x, f->dest_loc.y,
-				f->days_left, f->growth, f->crew_level, f->func_index);
+				f->known_loc.x, f->known_loc.y, f->days_left, f->growth,
+				f->crew_level, f->func_index);
+		if (f->func_index != (BYTE) ~0)	/* else dest_loc is not set */
+			out (" dest %d,%d", f->dest_loc.x, f->dest_loc.y);
+		out ("\n");
 		UnlockLink (q, h);
 	}
 }
@@ -368,11 +390,14 @@ next_command (void)
 			seed_set = 1;
 			seed_val = (DWORD) strtoul (w[1], NULL, 0);
 		}
+		else if (!strcmp (w[0], "trace"))
+			ap_trace = nw < 2 || atoi (w[1]);
 		else if (!strcmp (w[0], "vtime"))
 		{
 			if (!autoplay_vtime)
 				vclock = GetTimeCounter ();
 			autoplay_vtime = 1;
+			ap_frames = 0;	/* frames count from here on both builds */
 		}
 		else if (!strcmp (w[0], "dump") && nw > 1)
 			dump (w[1]);
@@ -421,6 +446,44 @@ next_command (void)
 				c_left = 1;
 			c_release = !fly;
 			c_type = C_KEYS;
+			return;
+		}
+		else if (!strcmp (w[0], "land") && nw > 1)
+		{	/* lander: fetch objects of one kind (minerals, energy, bio)
+			 * N times (pick-ups by hold level for minerals), MAX frames */
+			c_type = C_LAND;
+			c_arg = !strcmp (w[1], "energy") ? 1 : !strcmp (w[1], "bio")
+					? 2 : 0;
+			c_view = nw > 2 ? atoi (w[2]) : 1000;	/* pick-ups left */
+			c_left = nw > 3 ? atol (w[3]) : 20000;
+			c_level = -1;
+			c_menu = 0;
+			c_fly[0] = c_fly[1] = 0;
+			c_release = 0;
+			return;
+		}
+		else if (!strcmp (w[0], "talk"))
+		{	/* first response at every response menu, N times at most,
+			 * until the conversation is over */
+			c_type = C_TALK;
+			c_arg = nw > 1 ? atoi (w[1]) : 60;
+			c_view = 0;	/* frames outside the comm functions */
+			c_left = 0;	/* 1: the release frame is next */
+			c_menu = 0;
+			c_fly[0] = c_fly[1] = 0;
+			c_release = 0;
+			return;
+		}
+		else if (!strcmp (w[0], "ipgo") && nw > 1)
+		{	/* steer to body N until the view changes (inner system
+			 * entered / left) or IP flight ends (orbit) */
+			c_type = C_IPGO;
+			c_arg = atoi (w[1]);
+			c_view = -1;
+			c_left = nw > 2 ? atol (w[2]) : 20000;
+			c_menu = 0;
+			c_fly[0] = c_fly[1] = 0;
+			c_release = 0;
 			return;
 		}
 		else if ((!strcmp (w[0], "until") || !strcmp (w[0], "untilnot"))
@@ -533,6 +596,94 @@ autoplay_input (void)
 						cur_func);
 				dump ("fail");
 				ap_quit (3);
+			}
+			break;
+		}
+		if (c_type == C_IPGO)
+		{
+			unsigned k;
+			int v = 0, r;
+			r = autoplay_ip_steer (c_arg, &k, &v);
+			if (!r || (c_view >= 0 && v != c_view))
+			{
+				out ("## ipgo %d done at frame %lu (%s)\n", c_arg, ap_frames,
+						!r ? "flight over" : v == 2 ? "inner system"
+						: "outer system");
+				c_type = C_NONE;
+				c_fly[0] = 0;
+				continue;
+			}
+			c_view = v;
+			if (c_left-- <= 0)
+			{
+				out ("== FAIL: ipgo %d\n", c_arg);
+				dump ("fail");
+				ap_quit (3);
+			}
+			c_fly[0] = k;
+			break;
+		}
+		if (c_type == C_LAND)
+		{	/* scan types: MINERAL_SCAN 0, ENERGY_SCAN 1, BIOLOGICAL_SCAN 2 */
+			unsigned k = 0;
+			int lv = 0, r = autoplay_land_steer (c_arg, &k, &lv);
+			if (r == 1 && c_level >= 0 && lv != c_level)
+			{
+				out ("## land: hold %d at frame %lu\n", lv, ap_frames);
+				c_view--;
+			}
+			if (r == 1)
+				c_level = lv;
+			if (r != 1 || c_view <= 0)
+			{
+				out ("## land done at frame %lu (%s, hold %d)\n", ap_frames,
+						r == 0 ? "not on the surface" : r == 2
+						? "nothing to fetch" : "count reached", lv);
+				c_type = C_NONE;
+				c_fly[0] = 0;
+				continue;
+			}
+			if (c_left-- <= 0)
+			{
+				out ("== FAIL: land\n");
+				dump ("fail");
+				ap_quit (3);
+			}
+			c_fly[0] = k;
+			break;
+		}
+		if (c_type == C_TALK)
+		{
+			int in_comm = !strcmp (cur_func, "DoCommunication")
+					|| !strcmp (cur_func, "DoTalkSegue")
+					|| !strcmp (cur_func, "DoLastReplay")
+					|| !strcmp (cur_func, "DoConvSummary");
+			c_menu = 0;
+			if (!in_comm)
+			{
+				if (++c_view >= 2)
+				{
+					out ("## talk over at frame %lu (%s)\n", ap_frames,
+							cur_func);
+					c_type = C_NONE;
+					continue;
+				}
+				break;
+			}
+			c_view = 0;
+			if (c_left)
+				c_left = 0;	/* release frame */
+			else if (!strcmp (cur_func, "DoCommunication") && cur_runs >= 2)
+			{
+				if (c_arg-- <= 0)
+				{
+					out ("== FAIL: talk: too many responses\n");
+					dump ("fail");
+					ap_quit (3);
+				}
+				out ("## talk: response at frame %lu\n", ap_frames);
+				c_menu = 1ul << KEY_MENU_SELECT;
+				c_left = 1;
 			}
 			break;
 		}

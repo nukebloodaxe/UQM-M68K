@@ -1576,6 +1576,63 @@ LanderExplosion (void)
 	return TRUE;
 }
 
+/* autoplay "land": steer the lander to the nearest object of a scan type
+ * (MINERAL_SCAN, ENERGY_SCAN, BIOLOGICAL_SCAN). Returns 0 when the lander
+ * is not on the surface, 2 when there is nothing to fetch (none left or the
+ * hold is full), 1 with *keys set; *level = the hold's element level. */
+int
+autoplay_land_steer (int scan, unsigned *keys, int *level)
+{
+	HELEMENT h, hn;
+	long best = 0x7fffffffL;
+	SIZE bx = 0, by = 0;
+	COUNT want, have, d;
+	const long W = (long) MAP_WIDTH << MAG_SHIFT;
+	if (!planetSideDesc || !crew_left || planetSideDesc->InTransit)
+		return 0;
+	*level = planetSideDesc->ElementLevel;
+	*keys = 0;
+	if (scan == MINERAL_SCAN && planetSideDesc->ElementLevel
+			>= planetSideDesc->MaxElementLevel)
+		return 2;
+	for (h = GetHeadElement (); h; h = hn)
+	{
+		ELEMENT *e;
+		long dx, dy, d2;
+		LockElement (h, &e);
+		hn = GetSuccElement (e);
+		if (e->playerNr == PS_NON_PLAYER
+				&& !(e->state_flags & (FINITE_LIFE | DISAPPEARING))
+				&& LOBYTE (e->scan_node) == scan)
+		{
+			dx = e->next.location.x - curLanderLoc.x;
+			dy = e->next.location.y - curLanderLoc.y;
+			if (dx > W / 2)
+				dx -= W;
+			else if (dx < -W / 2)
+				dx += W;
+			d2 = (dx >> 2) * (dx >> 2) + (dy >> 2) * (dy >> 2);
+			if (d2 < best)
+			{
+				best = d2;
+				bx = (SIZE) dx;
+				by = (SIZE) dy;
+			}
+		}
+		UnlockElement (h);
+	}
+	if (best == 0x7fffffffL)
+		return 2;
+	want = NORMALIZE_FACING (ANGLE_TO_FACING (ARCTAN (bx, by)));
+	have = GetFrameIndex (LanderFrame[0]);
+	d = NORMALIZE_FACING (want - have);
+	if (d)
+		*keys |= (d < 8) ? (1u << KEY_RIGHT) : (1u << KEY_LEFT);
+	if (d <= 1 || d >= 15 || best > 64 * 64)
+		*keys |= 1u << KEY_UP;	/* far away: move while turning */
+	return 1;
+}
+
 static BOOLEAN
 DoPlanetSide (LanderInputState *pMS)
 {

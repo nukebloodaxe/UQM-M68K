@@ -214,6 +214,150 @@ playerInInnerSystem (void)
 	return pSolarSysState->pBaseDesc != pSolarSysState->PlanetDesc;
 }
 
+/* autoplay "ipgo": steer the flagship towards body idx of the current view
+ * (outer system: planet idx; inner: moon idx, -1 = the planet itself).
+ * Returns 0 when not in IP flight; *view = 1 outer, 2 inner. */
+static POINT
+ap_body_pos (PLANET_DESC *p)
+{	/* the system's centre object is drawn (and collides) at the middle */
+	POINT c;
+	if (p == pSolarSysState->pBaseDesc->pPrevDesc)
+	{
+		c.x = SIS_SCREEN_WIDTH >> 1;
+		c.y = SIS_SCREEN_HEIGHT >> 1;
+		return c;
+	}
+	return p->image.origin;
+}
+
+int
+autoplay_ip_steer (int idx, unsigned *keys, int *view)
+{
+	PLANET_DESC *p;
+	SIZE dx, dy;
+	COUNT want, have, d;
+	if (!pSolarSysState || pSolarSysState->InOrbit
+			|| !pSolarSysState->InIpFlight)
+		return 0;
+	if (playerInInnerSystem ())
+	{
+		*view = 2;
+		if (idx < 0)
+			p = pSolarSysState->pBaseDesc->pPrevDesc;
+		else
+			p = &pSolarSysState->MoonDesc[idx];
+	}
+	else
+	{
+		*view = 1;
+		p = &pSolarSysState->PlanetDesc[idx < 0 ? 0 : idx];
+	}
+	dx = ap_body_pos (p).x - GLOBAL (ShipStamp.origin.x);
+	dy = ap_body_pos (p).y - GLOBAL (ShipStamp.origin.y);
+	{	/* another body near the straight path: aim beside it first */
+		PLANET_DESC *ob[MAX_MOONS + 1];
+		long rad[MAX_MOONS + 1];
+		int n = 0, i;
+		long R = 28;
+		if (*view == 2)
+		{
+			rad[n] = 30;	/* the planet is drawn large in its system */
+			ob[n++] = pSolarSysState->pBaseDesc->pPrevDesc;
+			for (i = 0; i < pSolarSysState->pBaseDesc->pPrevDesc->NumPlanets;
+					++i)
+			{
+				rad[n] = 16;
+				ob[n++] = &pSolarSysState->MoonDesc[i];
+			}
+		}
+		else
+		{
+			R = 16;
+			for (i = 0; i < pSolarSysState->SunDesc[0].NumPlanets
+					&& n < MAX_MOONS + 1; ++i)
+			{
+				rad[n] = R;
+				ob[n++] = &pSolarSysState->PlanetDesc[i];
+			}
+		}
+		if (getenv ("AP_TRACE"))
+			for (i = 0; i < n; ++i)
+				log_add (log_Info, "body %d at %d,%d", i, ap_body_pos (ob[i]).x,
+						ap_body_pos (ob[i]).y);
+		{	/* potential field: pulled to the target, pushed away from and
+			 * around the other bodies nearby (integer maths: both builds
+			 * steer the same) */
+			long l = square_root ((long) dx * dx + (long) dy * dy);
+			long fx, fy;
+			if (!l)
+				l = 1;
+			fx = (long) dx * 1024 / l;
+			fy = (long) dy * 1024 / l;
+			for (i = 0; i < n; ++i)
+			{
+				long ox, oy, dist, push, ux, uy;
+				if (ob[i] == p)
+					continue;
+				R = rad[i];
+				ox = ap_body_pos (ob[i]).x - GLOBAL (ShipStamp.origin.x);
+				oy = ap_body_pos (ob[i]).y - GLOBAL (ShipStamp.origin.y);
+				dist = square_root (ox * ox + oy * oy);
+				if (dist >= 2 * R || dist > l + R)
+					continue;	/* far, or beyond the target */
+				if (!dist)
+					dist = 1;
+				ux = ox * 1024 / dist;
+				uy = oy * 1024 / dist;
+				push = 1024 * (2 * R - dist) / R;	/* up to 2048 */
+				fx -= ux * push / 1024;
+				fy -= uy * push / 1024;
+				/* around it on the target's side */
+				if (-(long) dx * uy + (long) dy * ux >= 0)
+				{
+					fx += -uy * push / 1024;
+					fy += ux * push / 1024;
+				}
+				else
+				{
+					fx -= -uy * push / 1024;
+					fy -= ux * push / 1024;
+				}
+			}
+			dx = (SIZE) (fx / 8);
+			dy = (SIZE) (fy / 8);
+		}
+	}
+	{	/* the flagship drifts (inertial): steer the velocity, not the
+		 * nose - thrust along (wanted velocity - velocity) */
+		COUNT a = ARCTAN (dx, dy);
+		SIZE vx, vy, ex, ey;
+		BYTE m = pSolarSysState->max_ship_speed;
+		GetCurrentVelocityComponents (&GLOBAL (velocity), &vx, &vy);
+		ex = COSINE (a, m) - vx;
+		ey = SINE (a, m) - vy;
+		if ((long) ex * ex + (long) ey * ey
+				> (long) IP_SHIP_THRUST_INCREMENT * IP_SHIP_THRUST_INCREMENT)
+			a = ARCTAN (ex, ey);
+		want = NORMALIZE_FACING (ANGLE_TO_FACING (a));
+	}
+	have = GetFrameIndex (GLOBAL (ShipStamp.frame));
+	d = NORMALIZE_FACING (want - have);
+	if (getenv ("AP_TRACE"))
+	{
+		SIZE vx, vy;
+		GetCurrentVelocityComponents (&GLOBAL (velocity), &vx, &vy);
+		log_add (log_Info, "ship %d,%d tgt %d,%d v %d,%d want %d have %d",
+				GLOBAL (ShipStamp.origin.x), GLOBAL (ShipStamp.origin.y),
+				ap_body_pos (p).x, ap_body_pos (p).y, vx, vy, want, have);
+	}
+	*keys = 0;
+	if (d)
+		*keys |= (d < 8) ? (1u << KEY_RIGHT) : (1u << KEY_LEFT);
+	if (d <= 1 || d >= 15)
+		*keys |= 1u << KEY_UP;
+	return 1;
+}
+
 // Sets the SysGenRNG to the required state first.
 static void
 GenerateMoons (SOLARSYS_STATE *system, PLANET_DESC *planet)
