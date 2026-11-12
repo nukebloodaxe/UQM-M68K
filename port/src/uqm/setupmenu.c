@@ -147,16 +147,13 @@ static WIDGET *graphics_widgets[] = {
 static WIDGET *audio_widgets[] = {
 	(WIDGET *)(&sliders[0]),
 	(WIDGET *)(&sliders[1]),
-#ifndef __ATARI__
-	/* (no speech player and no remix packs on the STE yet) */
 	(WIDGET *)(&sliders[2]),
-#endif
 	(WIDGET *)(&choices[14]),
 	(WIDGET *)(&choices[9]),
 #ifndef __ATARI__
-	(WIDGET *)(&choices[21]),
-	(WIDGET *)(&choices[22]),
+	(WIDGET *)(&choices[21]),	/* (no remix packs on the STE) */
 #endif
+	(WIDGET *)(&choices[22]),
 	(WIDGET *)(&buttons[1]),
 	NULL };
 

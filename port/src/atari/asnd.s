@@ -22,7 +22,7 @@
 	section	.text,code
 	xdef	asnd_dmapos,asnd_copy,asnd_copyvol,asnd_zero,asnd_addsat
 	xdef	asnd_mix1,asnd_mix2,asnd_mixz1,asnd_mixz2
-	xdef	asnd_dma_on,asnd_dma_off
+	xdef	asnd_dma_on,asnd_dma_off,asnd_spk_add
 
 SNDCTL	equ	$ffff8901
 SNDMODE	equ	$ffff8921
@@ -330,4 +330,34 @@ asnd_saddsat:
 	move.b	d4,-1(a1)
 .n:	dbf	d1,.l
 	movem.l	(sp)+,d2-d5/a2
+	rts
+
+; ------------------------------------------------------------ speech
+; asnd_spk_add (d, s, n, rep, tab): n speech bytes s through the volume
+; table tab (256 signed bytes, indexed by the unsigned byte) are added to
+; the mix d with saturation, each to rep (1, 2 or 4) bytes of d: mono or
+; stereo (L = R), and a speech pack at half the DMA rate (stage 16).
+asnd_spk_add:
+	movem.l	d2-d4/a2,-(sp)
+	move.l	20(sp),a0
+	move.l	24(sp),a1
+	move.l	28(sp),d0
+	move.l	32(sp),d1
+	move.l	36(sp),a2
+	subq.w	#1,d1
+	moveq	#0,d2
+	tst.l	d0
+	ble.s	.x
+.l:	move.b	(a1)+,d2
+	move.b	(a2,d2.w),d4
+	move.w	d1,d3
+.r:	add.b	d4,(a0)+
+	bvc.s	.ok
+	tst.b	d4		; overflow: both had this sign
+	smi	-1(a0)		; negative: $ff -> $80, positive: $00 -> $7f
+	eori.b	#$7f,-1(a0)
+.ok:	dbf	d3,.r
+	subq.l	#1,d0
+	bne.s	.l
+.x:	movem.l	(sp)+,d2-d4/a2
 	rts

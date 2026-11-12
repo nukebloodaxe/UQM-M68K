@@ -47,11 +47,17 @@ extern void asnd_smix2 (signed char *d, const signed char *mus,
 		const short *tab1, const short *tab2);
 extern void asnd_saddsat (signed char *d, const signed char *fx, long n,
 		const short *tab);
+extern void asnd_spk_add (signed char *d, const signed char *s, long n,
+		long rep, const signed char *tab);
 extern void asnd_dma_on (void *start, void *end, int mode);
 extern void asnd_dma_off (void);
 extern int atari_test_flag (const char *name);
 
 #define TICKS_200 (*(volatile unsigned long *) 0x4baL)
+int asnd_spk_any (void);
+void asnd_spk_volume (int v);
+static int sp_read (void);
+static void set_rate (unsigned long rate, int st);
 
 #define RING 4096		/* DMA ring, bytes (power of 2) */
 #define SRING 32768L		/* music read-ahead ring (power of 2) */
@@ -105,6 +111,29 @@ static unsigned long st_base;
 static int st_looping;
 static int mplay, mloop;
 static unsigned long mend;
+
+/* speech stream (stage 16): clips of one race's pack, a list of segments
+ * given by the track player (atrack.c); read by main code, added to the
+ * mix by the VBL */
+#define VRING 32768L		/* (power of 2) */
+struct spk_seg { long off, len; };	/* off < 0: silence */
+static signed char *vring;
+static volatile unsigned short sp_r;	/* VBL */
+static volatile unsigned short sp_w;	/* main */
+static volatile unsigned char sp_on, sp_eof, sp_pause;
+static volatile unsigned long sp_played;	/* speech bytes mixed (VBL) */
+static unsigned char sp_rep = 1;	/* DMA bytes a speech byte */
+static signed char sp_vol[256];
+static unsigned char sp_vol_set;
+static const struct spk_seg *sp_seg;
+static int sp_nseg, sp_iseg;
+static long sp_segpos;		/* bytes of segment sp_iseg already read */
+static long sp_fh = -1, sp_fpos = -1;
+static struct tune *sp_t;
+static long sp_n;
+static unsigned long sp_rate;
+static char sp_name[9];
+volatile unsigned long asnd_spk_starved;
 
 /* statistics / tests */
 volatile unsigned long asnd_resyncs, asnd_starved, asnd_filled;
@@ -257,6 +286,32 @@ fill (signed char *d, long n)
 			if (v->len)
 				c++;
 		asnd_nvoice = c;
+	}
+	if (sp_on && !sp_pause)
+	{	/* speech on top */
+		long r = sp_r, rep = sp_rep, want = n / rep;
+		long avail = (unsigned short) (sp_w - r) & (VRING - 1);
+		long m = want < avail ? want : avail, left = m;
+		signed char *dd = d;
+		while (left)
+		{
+			long run = VRING - r;
+			if (run > left)
+				run = left;
+			asnd_spk_add (dd, vring + r, run, rep, sp_vol);
+			r = (r + run) & (VRING - 1);
+			left -= run;
+			dd += run * rep;
+		}
+		sp_r = r;
+		sp_played += m;
+		if (m < want)
+		{
+			if (sp_eof)
+				sp_on = 0;	/* all said */
+			else
+				asnd_spk_starved++;
+		}
 	}
 	if (cap_go && cap && cap_n + n <= cap_max)
 	{
@@ -573,7 +628,9 @@ asnd_addon_ok (const char *addon)
 {
 	if (!strcmp (addon, "3domusic"))
 		return pack[1].fh >= 0 && sring;
-	return 0;	/* 3dovoice: no speech player yet; remix, 3dovideo */
+	if (!strcmp (addon, "3dovoice"))
+		return asnd_spk_any ();
+	return 0;	/* remix, 3dovideo */
 }
 
 /* an effect from the sound pack, at the DMA rate (NULL: not there, use
@@ -724,7 +781,8 @@ asnd_log (void)
 {
 	if (snd_rate)
 		log_add (log_Info, "sound: %lu bytes played, %lu resyncs, %lu"
-				" starved fills", asnd_filled, asnd_resyncs, asnd_starved);
+				" starved fills (speech %lu)", asnd_filled, asnd_resyncs,
+				asnd_starved, asnd_spk_starved);
 }
 
 /* ------------------------------------------------------------ effects */
@@ -825,6 +883,281 @@ st_read (void)
 	return 1;
 }
 
+/* ------------------------------------------------------------ speech */
+
+static char sp_dir[64] = "SPEECH\\";
+
+/* SPEECH\ next to the program, or the folder named in SPEECH.LOC (one
+ * line, e.g. D:\UQMSPCH - the packs are large) */
+static void
+spk_dir (void)
+{
+	static unsigned char done;
+	long fh, n;
+	if (done)
+		return;
+	done = 1;
+	fh = Fopen ("SPEECH.LOC", 0);
+	if (fh < 0)
+		return;
+	n = Fread (fh, sizeof sp_dir - 2, sp_dir);
+	Fclose (fh);
+	if (n <= 0)
+	{
+		strcpy (sp_dir, "SPEECH\\");
+		return;
+	}
+	sp_dir[n] = '\0';
+	n = strcspn (sp_dir, "\r\n");
+	while (n > 0 && sp_dir[n - 1] == ' ')
+		n--;
+	if (n > 0 && sp_dir[n - 1] != '\\')
+		sp_dir[n++] = '\\';
+	sp_dir[n] = '\0';
+}
+
+/* is there any speech pack? (the 3dovoice addon is used if so) */
+int
+asnd_spk_any (void)
+{
+	char pat[80];
+	if (snd_off)
+		return 0;
+	spk_dir ();
+	strcpy (pat, sp_dir);
+	strcat (pat, "*.SPK");
+	return Fsfirst (pat, 0) == 0;
+}
+
+static unsigned long
+path_hash (const char *path)
+{
+	unsigned long h = 2166136261UL;
+	if (*path == '/')
+		path++;
+	for (; *path; path++)
+	{
+		unsigned char c = *path;
+		if (c >= 'A' && c <= 'Z')
+			c += 32;
+		h ^= c;
+		h = (h << 24) + (unsigned long) (unsigned short) h * 0x193U
+				+ ((unsigned long) (unsigned short) (h >> 16) * 0x193U << 16);
+	}
+	return h;
+}
+
+void
+asnd_spk_stop (void)
+{
+	sp_on = 0;
+	sp_seg = NULL;
+}
+
+/* conversation over: the pack, its table and the ring go */
+void
+asnd_spk_close (void)
+{
+	asnd_spk_stop ();
+	if (sp_fh >= 0)
+		Fclose (sp_fh);
+	sp_fh = -1;
+	free (sp_t);
+	sp_t = NULL;
+	sp_n = 0;
+	free (vring);
+	vring = NULL;
+	sp_name[0] = '\0';
+}
+
+/* the pack of this clip's race (addons/3dovoice/<race>/clip.ogg ->
+ * <RACE: 8 letters>.SPK) open and usable: 1 */
+int
+asnd_spk_open (const char *path)
+{
+	const char *p = strstr (path, "3dovoice/");
+	char name[9], file[80];
+	unsigned char hdr[16];
+	unsigned long rate, n, ch;
+	int i;
+	if (!p || snd_off)
+		return 0;
+	p += 9;
+	for (i = 0; i < 8 && p[i] && p[i] != '/'; i++)
+		name[i] = (p[i] >= 'a' && p[i] <= 'z') ? p[i] - 32 : p[i];
+	name[i] = '\0';
+	if (sp_fh >= 0 && !strcmp (name, sp_name))
+		return 1;
+	asnd_spk_close ();
+	spk_dir ();
+	strcpy (file, sp_dir);
+	strcat (file, name);
+	strcat (file, ".SPK");
+	sp_fh = Fopen (file, 0);
+	if (sp_fh < 0)
+	{
+		sp_fh = -1;
+		log_add (log_Info, "speech: no %s - subtitles only", file);
+		return 0;
+	}
+	if (Fread (sp_fh, 16, hdr) != 16 || memcmp (hdr, "UQMS", 4))
+		goto bad;
+	memcpy (&rate, hdr + 4, 4);
+	memcpy (&n, hdr + 8, 4);
+	memcpy (&ch, hdr + 12, 4);
+	if (ch != 1 || n == 0 || n > 4096)
+		goto bad;
+	if (!snd_rate)
+		set_rate (rate, 0);	/* (no sound pack, no effect yet) */
+	if (rate == snd_rate)
+		sp_rep = 1;
+	else if (rate * 2 >= snd_rate - 2 && rate * 2 <= snd_rate + 2)
+		sp_rep = 2;
+	else
+	{
+		log_add (log_Warning, "speech: %s is %lu Hz, the sound pack %lu Hz"
+				" - not used (a speech pack must have the sound pack's"
+				" rate or half of it)", file, rate, snd_rate);
+		goto bad2;
+	}
+	if (snd_st)
+		sp_rep <<= 1;
+	sp_t = malloc (n * sizeof *sp_t);
+	vring = malloc (VRING);
+	if (!sp_t || !vring
+			|| Fread (sp_fh, n * sizeof *sp_t, sp_t) != (long) (n * sizeof *sp_t))
+		goto bad;
+	if (!sp_vol_set)
+		asnd_spk_volume (256);
+	sp_n = n;
+	sp_rate = rate;
+	sp_fpos = -1;
+	strcpy (sp_name, name);
+	log_add (log_Info, "speech: %s, %lu clips, %lu Hz", file, n, rate);
+	return 1;
+bad:
+	log_add (log_Warning, "speech: %s cannot be used", file);
+bad2:
+	asnd_spk_close ();
+	return 0;
+}
+
+unsigned long asnd_spk_rate (void) { return sp_rate ? sp_rate : 12517; }
+
+int
+asnd_spk_clip (const char *path, unsigned long *off, unsigned long *bytes)
+{
+	unsigned long h = path_hash (path);
+	long lo = 0, hi = sp_n - 1;
+	while (lo <= hi)
+	{
+		long mid = (lo + hi) >> 1;
+		struct tune *t = sp_t + mid;
+		if (t->hash == h)
+		{
+			*off = t->off;
+			*bytes = t->total & ~3UL;
+			return 1;
+		}
+		if (t->hash < h)
+			lo = mid + 1;
+		else
+			hi = mid - 1;
+	}
+	return 0;
+}
+
+/* the next chunk of speech into its ring; 0 = nothing done */
+static int
+sp_read (void)
+{
+	long used, n, w;
+	const struct spk_seg *s;
+	if (!sp_on || sp_eof || !sp_seg)
+		return 0;
+	while (sp_iseg < sp_nseg && sp_segpos >= sp_seg[sp_iseg].len)
+		sp_iseg++, sp_segpos = 0;
+	if (sp_iseg >= sp_nseg)
+	{
+		sp_eof = 1;
+		return 0;
+	}
+	s = sp_seg + sp_iseg;
+	w = sp_w;
+	used = (unsigned short) (w - sp_r) & (VRING - 1);
+	n = VRING - 4 - used;
+	if (n < CHUNK && n < s->len - sp_segpos)
+		return 0;
+	if (n > CHUNK)
+		n = CHUNK;
+	if (n > s->len - sp_segpos)
+		n = s->len - sp_segpos;
+	if (n > VRING - w)
+		n = VRING - w;
+	if (s->off < 0)
+		memset (vring + w, 0, n);
+	else
+	{
+		long at = s->off + sp_segpos;
+		if (sp_fpos != at)
+			Fseek (at, sp_fh, 0);
+		if (Fread (sp_fh, n, vring + w) != n)
+		{	/* read error: the rest is silence */
+			sp_fpos = -1;
+			memset (vring + w, 0, n);
+		}
+		else
+			sp_fpos = at + n;
+	}
+	sp_segpos += n;
+	sp_w = (w + n) & (VRING - 1);
+	return 1;
+}
+
+/* play segments first.. of s[0..n-1] (s stays the caller's until
+ * asnd_spk_stop), skipping the first skip bytes of s[first] */
+void
+asnd_spk_play (const struct spk_seg *s, int n, int first, unsigned long skip)
+{
+	int k;
+	sp_on = 0;
+	if (!vring || sp_fh < 0 || !asnd_on)
+	{
+		sp_seg = NULL;
+		return;
+	}
+	sp_seg = s;
+	sp_nseg = n;
+	sp_iseg = first;
+	sp_segpos = (long) skip;
+	sp_r = sp_w = 0;
+	sp_eof = 0;
+	sp_pause = 0;
+	sp_played = 0;
+	cap_go = 1;
+	sp_on = 1;
+	for (k = 0; k < 2 && sp_read (); k++)	/* 8 KB ahead to start with */
+		;
+}
+
+void asnd_spk_pause (int on) { sp_pause = on; }
+unsigned long asnd_spk_played (void) { return sp_played; }
+int asnd_spk_active (void) { return sp_on; }
+
+/* v: 0..256 */
+void
+asnd_spk_volume (int v)
+{
+	int i;
+	if (v > 256)
+		v = 256;
+	if (v < 0)
+		v = 0;
+	for (i = 0; i < 256; i++)
+		sp_vol[i] = (signed char) (((signed char) i * v) >> 8);
+	sp_vol_set = 1;
+}
+
 /* main code, often: keeps the music ring topped up (one read a call) */
 void
 asnd_poll (void)
@@ -844,6 +1177,8 @@ asnd_poll (void)
 	}
 	else
 		poll_last = 0;
+	if (sp_on && !sp_eof)
+		sp_read ();
 	if (cap && cap_n > cap_max - RING)
 		cap_write ();	/* (SNDCAP.TST: the buffer is full) */
 }

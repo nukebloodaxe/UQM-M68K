@@ -1297,6 +1297,7 @@ HailAlien (void)
 	{
 		extern void atari_comm_end (void);
 		atari_comm_end ();
+		{ extern void asnd_spk_close (void); asnd_spk_close (); }
 	}
 #endif
 

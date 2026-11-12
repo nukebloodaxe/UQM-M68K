@@ -283,7 +283,7 @@ main (int argc, char *argv[])
 	atari_startup ();
 	options.meleeScale.value = TFB_SCALE_STEP;
 	options.use3doMusic.value = false;
-	options.useSpeech.value = false;
+	options.useSpeech.value = true;	/* (used when SPEECH\ has packs) */
 	options.whichFonts.value = OPT_PC;
 	options.whichShield.value = OPT_PC;
 	options.whichCoarseScan.value = OPT_PC;

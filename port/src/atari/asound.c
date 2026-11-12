@@ -46,7 +46,9 @@ struct tfb_soundsample
  * when the option changes). Full volume on both = no software scaling. */
 static TFB_SoundSample *fx_list;
 static int fx_gain = 256, mus_gain = 256;	/* /256 */
-static float lvl_mus = -1.0f, lvl_sfx = -1.0f;
+static float lvl_mus = -1.0f, lvl_sfx = -1.0f, lvl_spk = -1.0f;
+extern void asnd_spk_volume (int v);
+#include "uqm/setup.h"	/* usingSpeech */
 
 static void
 fx_scale (signed char *d, unsigned long n, int g)
@@ -143,11 +145,15 @@ levels (void)
 	if (remode)
 		for (s = fx_list; s; s = s->next)
 			fx_reload (s);
-	if (m == lvl_mus && e == lvl_sfx)
+	float sp = usingSpeech ? speechVolumeScale : 0.0f;
+	if (m == lvl_mus && e == lvl_sfx && sp == lvl_spk)
 		return;
 	lvl_mus = m;
 	lvl_sfx = e;
+	lvl_spk = sp;
 	top = m > e ? m : e;
+	if (sp > top)
+		top = sp;
 	/* master volume: 0..40 = -80..0 dB in 2 dB steps */
 	step = 0;
 	hw = 1.0f;
@@ -162,6 +168,7 @@ levels (void)
 	}
 	asnd_master (step);
 	mus_gain = top > 0.0001f ? (int) (m / hw * 256.0f + 0.5f) : 0;
+	asnd_spk_volume (top > 0.0001f ? (int) (sp / hw * 256.0f + 0.5f) : 0);
 	g = top > 0.0001f ? (int) (e / hw * 256.0f + 0.5f) : 0;
 	if (mus_gain > 250)	/* (within 0.2 dB: no volume table) */
 		mus_gain = 256;
@@ -464,7 +471,7 @@ void WaitForSoundEnd (COUNT c)
 		atari_pump ();
 }
 void SetSFXVolume (float v) { (void) v; }
-void SetSpeechVolume (float v) { (void) v; }
+void SetSpeechVolume (float v) { (void) v; levels (); }
 
 /* ------------------------------------------------------------ music */
 static TFB_SoundSample *cur_music;
