@@ -1379,7 +1379,7 @@ IP_frame (void)
 	if (locChange)
 	{
 #ifdef __ATARI__
-		atari_arena_stop ();	/* the transitions draw on the screen */
+		atari_arena_release ();	/* the transitions draw on the screen */
 #endif
 		if (playerInInnerSystem ())
 		{	// Entering inner system
@@ -1402,7 +1402,21 @@ IP_frame (void)
 		 * on the STE. Here: the battle's three buffers and VBL flips;
 		 * only what was drawn over the picture is put back. A frame that
 		 * is late is not drawn at all (the flight keeps its speed). */
-		if (ste_ip_late)
+		static signed char ip_arena = -1;	/* NOIPARENA.TST: stage 16's */
+		if (ip_arena < 0)
+		{
+			extern int atari_flag_present (const char *);
+			ip_arena = !atari_flag_present ("NOIPARENA.TST");
+		}
+		if (!ip_arena)
+		{
+			BatchGraphics ();
+			RestoreSystemView ();
+			RedrawQueue (FALSE);
+			DrawAutoPilotMessage (FALSE);
+			UnbatchGraphics ();
+		}
+		else if (ste_ip_late)
 		{
 			atari_norender = 1;
 			RedrawQueue (FALSE);
@@ -2031,7 +2045,7 @@ ExploreSolarSys (void)
 	SolarSysState.InputFunc = DoIpFlight; AP_NAME (DoIpFlight);
 	DoInput (&SolarSysState, FALSE);
 #ifdef __ATARI__
-	atari_arena_stop ();
+	atari_arena_release ();
 #endif
 	UninitSolarSys ();
 	pSolarSysState = 0;
@@ -2290,7 +2304,10 @@ DoIpFlight (SOLARSYS_STATE *pSS)
 
 #ifdef __ATARI__
 	if (pSS->InOrbit || cancel || LastActivity == CHECK_LOAD)
-		atari_arena_stop ();
+	{
+		extern void atari_arena_release_log (void);
+		atari_arena_release_log ();
+	}
 #endif
 	if (pSS->InOrbit)
 	{	// CheckShipLocation() or InitSolarSys() sent us to orbital

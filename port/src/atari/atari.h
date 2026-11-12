@@ -33,6 +33,7 @@ void atari_prof_mark (void);
 void atari_arena_begin (void);
 void atari_arena_end (void);
 void atari_arena_stop (void);
+void atari_arena_release (void);
 int atari_arena_bg (const RECT *r, long key);
 void atari_arena_bg_done (long key);
 extern int atari_arena_hold;

@@ -176,6 +176,11 @@ long atari_stat_full;
  * front before it is drawn into again. */
 #define NBUF 3
 static unsigned short *buf[NBUF];	/* display buffers (290 lines) */
+static void *buf_raw[NBUF];	/* (their calloc'd blocks) */
+static unsigned char buf_mine;	/* bits: made by the solar system view's
+				 * arena (released by atari_arena_release) */
+static int arena_from_bg;	/* atari_arena_bg is starting the arena */
+static int arena_bg_mode;
 static int back;			/* buffer being drawn (arena phase) */
 static int front;			/* newest finished buffer */
 static int dbuf_on;
@@ -789,10 +794,18 @@ static Canvas *
 new_idx (int w, int h)
 {
 	Canvas *c = calloc (1, sizeof *c);
+	if (!c)
+		return NULL;
 	c->kind = CV_IDX;
 	c->w = w;
 	c->h = h;
 	c->idx = calloc (MUL16 (w, h), 1);
+	if (!c->idx && w && h)
+	{	/* (stage 17: s08 copied a ship's frame into NULL here) */
+		log_add (log_Warning, "out of memory: image %dx%d", w, h);
+		free (c);
+		return NULL;
+	}
 	c->pal = (Color *) zero_pal;	/* shared; set_pal replaces it */
 	c->ncolors = 256;
 	c->trans = -1;
@@ -847,6 +860,11 @@ make_pre (Canvas *p)
 {
 	unsigned short *o, full;
 	int n, y, k;
+	/* (stage 17: not for the solar system view - a few sprites a frame;
+	 * its copies stayed after the flight, ~38 KB in small blocks, and the
+	 * heap later fragmented: s08's ship frames failed to load) */
+	if (arena_bg_mode)
+		return;
 	if (p->pre || p->wpl != 1 || p->h > 16 || p->h < 1
 			|| pre_bytes + p->h * 320L > PRE_POOL)
 		return;
@@ -3515,8 +3533,11 @@ arena_erase (int x, int y, int w, int h, long key)
 	}
 	/* a window with a border or a picture: from the pristine copy */
 	if (!prist)
-	{
-		prist_mem = malloc (160L * h + 16);
+	{	/* (never squeezes: only when the heap has it to spare) */
+		extern long atari_heap_free (long *largest);
+		long big, need = 160L * h + 16;
+		if (atari_heap_free (&big) - need >= 160 * 1024L && big >= need)
+			prist_mem = malloc (need);
 		if (prist_mem)
 			prist = (unsigned short *) prist_mem - (long) y * 80;
 		prist_ok = 0;
@@ -3823,6 +3844,11 @@ atari_arena_begin (void)
 					return;		/* no memory: stay single-buffered */
 				}
 				buf[i] = (unsigned short *) (((long) m + 255) & ~255L);
+				buf_raw[i] = m;
+				if (arena_from_bg)
+					buf_mine |= 1 << i;
+				log_add (log_Info, "arena: buffer %d made%s", i,
+						arena_from_bg ? " (solar system view)" : "");
 			}
 		for (front = 0; front < NBUF; front++)
 			if (buf[front] == mainc->pl)
@@ -3948,7 +3974,10 @@ atari_arena_bg (const RECT *r, long key)
 {
 	int x = r->corner.x, y = r->corner.y, w = r->extent.width,
 			h = r->extent.height;
+	arena_from_bg = 1;
 	atari_arena_begin ();
+	arena_from_bg = 0;
+	arena_bg_mode = arena_rec;
 	if (!arena_rec)
 		return -1;
 	arena_clear_pending = 0;
@@ -3983,11 +4012,18 @@ atari_arena_stop (void)
 	hw_lean = 0;
 	mark_rows = NULL;
 	atari_memo_valid = 0;
-	log_add (log_Info, "arena: %ld frames, %ld full, %ld from the copy, "
-			"invalidated %ld (last %d,%d %dx%d), window %d,%d-%d,%d%s",
-			atari_flip_n - arena_n0, atari_stat_full - arena_f0,
-			atari_stat_prist - arena_p0, arena_inval, inv_x, inv_y, inv_w,
-			inv_h, aw_x0, aw_y0, aw_x1, aw_y1, prist ? "" : " (no copy)");
+	arena_bg_mode = 0;
+	{
+		extern long atari_heap_free (long *largest);
+		long big, fr = atari_heap_free (&big);
+		log_add (log_Info, "arena: %ld frames, %ld full, %ld from the copy, "
+				"invalidated %ld (last %d,%d %dx%d), window %d,%d-%d,%d%s; "
+				"heap %ld KB free, largest %ld KB (copy still held)",
+				atari_flip_n - arena_n0, atari_stat_full - arena_f0,
+				atari_stat_prist - arena_p0, arena_inval, inv_x, inv_y, inv_w,
+				inv_h, aw_x0, aw_y0, aw_x1, aw_y1, prist ? "" : " (no copy)",
+				fr >> 10, big >> 10);
+	}
 	arena_inval = 0;
 	if (prist_mem)
 		free (prist_mem);
@@ -3998,6 +4034,47 @@ atari_arena_stop (void)
 	aw_x0 = aw_y0 = aw_ax0 = 0;
 	aw_x1 = aw_ax1 = SPACE_W;
 	aw_y1 = 240;
+}
+
+/* (stage 17) Stop the arena and give back the buffers it made: the solar
+ * system view's arena would otherwise hold ~91 KB from the first flight
+ * on (stage 16 made them at the first battle) - the orbit, the lander and
+ * a later battle ran with that much less (s08: a ship's frames failed to
+ * load). The display moves back to buffer 0 first. Buffers that were there
+ * before this arena (a battle made them) stay. */
+void
+atari_arena_release (void)
+{
+	int i;
+	atari_arena_stop ();
+	if (!buf_mine)
+		return;
+	if (buf_mine & (1 << front))
+	{
+		extern void hw_set_screen (void *);
+		extern volatile void *flip_armed;
+		memcpy (buf[0], buf[front], 160L * 240);
+		hw_set_screen (buf[0]);
+		while (flip_armed)	/* until the VBL has latched buffer 0 */
+			;
+		front = 0;
+		mainc->pl = buf[0];
+	}
+	for (i = 1; i < NBUF; i++)
+		if (buf_mine & (1 << i))
+		{
+			free (buf_raw[i]);
+			buf_raw[i] = NULL;
+			buf[i] = NULL;
+		}
+	buf_mine = 0;
+}
+
+void
+atari_arena_release_log (void)
+{
+	atari_arena_release ();
+	atari_heap_log ("solar system arena released");
 }
 
 /* Fast star plotting for DrawBatch in the arena phase (see frame.c).
@@ -4186,6 +4263,8 @@ TFB_Canvas
 TFB_DrawCanvas_New_Paletted (int w, int h, Color palette[256], int ti)
 {
 	Canvas *c = new_idx (w, h);
+	if (!c)
+		return NULL;
 	if (palette)
 		set_pal (c, palette, 256);
 	c->trans = ti;
@@ -4761,6 +4840,8 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 	w = (f[4] << 8) | f[5];
 	h = (f[6] << 8) | f[7];
 	c = new_idx (w, h);
+	if (!c)
+		return NULL;
 	c->trans = (short) ((f[8] << 8) | f[9]);
 	if (c->trans == -2)
 	{	/* a picture with its own screen palette (pic_palette) */
