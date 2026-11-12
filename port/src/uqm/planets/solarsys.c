@@ -242,7 +242,9 @@ autoplay_ip_steer (int idx, unsigned *keys, int *view)
 	if (playerInInnerSystem ())
 	{
 		*view = 2;
-		if (idx < 0)
+		if (idx == AUTOPLAY_IPGO_OUT)
+			p = NULL;
+		else if (idx < 0)
 			p = pSolarSysState->pBaseDesc->pPrevDesc;
 		else
 			p = &pSolarSysState->MoonDesc[idx];
@@ -250,10 +252,29 @@ autoplay_ip_steer (int idx, unsigned *keys, int *view)
 	else
 	{
 		*view = 1;
-		p = &pSolarSysState->PlanetDesc[idx < 0 ? 0 : idx];
+		p = idx == AUTOPLAY_IPGO_OUT ? NULL
+				: &pSolarSysState->PlanetDesc[idx < 0 ? 0 : idx];
 	}
-	dx = ap_body_pos (p).x - GLOBAL (ShipStamp.origin.x);
-	dy = ap_body_pos (p).y - GLOBAL (ShipStamp.origin.y);
+	if (!p)
+	{	/* "ipgo out": away from the middle (the planet / the sun) until
+		 * the view changes - out to the outer system or to hyperspace */
+		long ox = GLOBAL (ShipStamp.origin.x) - (SIS_SCREEN_WIDTH >> 1);
+		long oy = GLOBAL (ShipStamp.origin.y) - (SIS_SCREEN_HEIGHT >> 1);
+		long l = square_root (ox * ox + oy * oy);
+		if (!l)
+		{
+			ox = 0;
+			oy = -1;
+			l = 1;
+		}
+		dx = (SIZE) (ox * 400 / l);
+		dy = (SIZE) (oy * 400 / l);
+	}
+	else
+	{
+		dx = ap_body_pos (p).x - GLOBAL (ShipStamp.origin.x);
+		dy = ap_body_pos (p).y - GLOBAL (ShipStamp.origin.y);
+	}
 	{	/* another body near the straight path: aim beside it first */
 		PLANET_DESC *ob[MAX_MOONS + 1];
 		long rad[MAX_MOONS + 1];
@@ -348,7 +369,8 @@ autoplay_ip_steer (int idx, unsigned *keys, int *view)
 		GetCurrentVelocityComponents (&GLOBAL (velocity), &vx, &vy);
 		log_add (log_Info, "ship %d,%d tgt %d,%d v %d,%d want %d have %d",
 				GLOBAL (ShipStamp.origin.x), GLOBAL (ShipStamp.origin.y),
-				ap_body_pos (p).x, ap_body_pos (p).y, vx, vy, want, have);
+				p ? ap_body_pos (p).x : -1, p ? ap_body_pos (p).y : -1,
+				vx, vy, want, have);
 	}
 	*keys = 0;
 	if (d)

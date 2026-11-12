@@ -28,6 +28,8 @@ TimeCount autoplay_time (TimeCount real);	/* GetTimeCounter */
 int autoplay_sleep (TimeCount until);	/* SleepThreadUntil: 1 = done (virtual) */
 void autoplay_taskswitch (void);
 int autoplay_seed (DWORD *seed);	/* SeedRandomNumbers: 1 = use *seed */
+#define AUTOPLAY_VCLOCK0 1000000UL	/* vtime's start: fixed on both builds */
+#define AUTOPLAY_IPGO_OUT (-99)	/* ipgo out: autoplay_ip_steer target */
 
 /* music: PLRPlaying follows the virtual clock */
 void autoplay_music_loaded (void *ref, const char *path);

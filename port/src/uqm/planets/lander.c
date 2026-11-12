@@ -1586,6 +1586,7 @@ autoplay_land_steer (int scan, unsigned *keys, int *level)
 	HELEMENT h, hn;
 	long best = 0x7fffffffL;
 	SIZE bx = 0, by = 0;
+	unsigned bsn = 0, bmp = 0, bfl = 0, blife = 0;
 	COUNT want, have, d;
 	const long W = (long) MAP_WIDTH << MAG_SHIFT;
 	if (!planetSideDesc || !crew_left || planetSideDesc->InTransit)
@@ -1617,6 +1618,10 @@ autoplay_land_steer (int scan, unsigned *keys, int *level)
 				best = d2;
 				bx = (SIZE) dx;
 				by = (SIZE) dy;
+				bsn = e->scan_node;
+				bmp = e->mass_points;
+				bfl = e->state_flags;
+				blife = e->life_span;
 			}
 		}
 		UnlockElement (h);
@@ -1626,6 +1631,11 @@ autoplay_land_steer (int scan, unsigned *keys, int *level)
 	want = NORMALIZE_FACING (ANGLE_TO_FACING (ARCTAN (bx, by)));
 	have = GetFrameIndex (LanderFrame[0]);
 	d = NORMALIZE_FACING (want - have);
+	if (getenv ("AP_TRACE"))
+		log_add (log_Info, "lander %d,%d to %d,%d want %d have %d "
+				"(node %04x mass %u flags %04x life %u)",
+				curLanderLoc.x, curLanderLoc.y, bx, by, want, have,
+				bsn, bmp, bfl, blife);
 	if (d)
 		*keys |= (d < 8) ? (1u << KEY_RIGHT) : (1u << KEY_LEFT);
 	if (d <= 1 || d >= 15 || best > 64 * 64)

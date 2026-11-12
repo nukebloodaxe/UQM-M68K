@@ -10,8 +10,10 @@
  *   seed N          SeedRandomNumbers () gives N from now on (New Game and
  *                   Super Melee seed from it)
  *   vtime           virtual time from now on: GetTimeCounter (game thread)
- *                   only moves when the game sleeps (to the wake-up time) or
- *                   task-switches (+1); music "plays" by the virtual clock
+ *                   starts at AUTOPLAY_VCLOCK0 and only moves when the game
+ *                   sleeps (to the wake-up time) or busy-waits (+1 a
+ *                   million task switches); music "plays" by the virtual
+ *                   clock
  *   wait N          N frames, no control down
  *   press K... [N]  menu keys K down for N frames (default 1), then 1 up
  *   fly K... N      player 1's flight keys down for N frames (no release
@@ -35,7 +37,11 @@
  *   trace [0|1]     log every change of the running input function
  *   ipgo N [MAX]    steer the flagship in IP flight to body N of the
  *                   current view (outer: planet N, inner: moon N, -1 = the
- *                   planet) until the view changes or the flight stops
+ *                   planet, "out" = away from the middle: out of the
+ *                   inner system / into hyperspace) until the view
+ *                   changes or the flight stops
+ *   cyborg [0|1]    the game's Cyborg option: the AI flies the flagship
+ *                   side in adventure battles (normal speed)
  *   quit            exit the game (exit status 0); a failed 'until' exits 3
  * Menu keys: up down left right select cancel special pageup pagedown home
  * end zoomin zoomout delete backspace editcancel search next pause exit.
@@ -90,6 +96,9 @@ static int seed_set;
 static DWORD seed_val;
 
 static const char *cur_func = "-";
+static int ap_doinput;	/* this input frame comes from DoInput (else a modal
+			 * wait: AnyButtonPress loops, reports...) */
+static unsigned long ap_modal;	/* modal frames seen by the running command */
 static unsigned long cur_runs;	/* frames the current function has run */
 #ifndef __ATARI__
 unsigned long autoplay_game_thread;
@@ -128,6 +137,7 @@ autoplay_func (void *fn)
 	int i;
 	if (!autoplay_on)
 		return;
+	ap_doinput = 1;
 	for (i = 0; i < n_names; i++)
 		if (names[i].fn == fn)
 		{
@@ -464,6 +474,18 @@ next_command (void)
 			out ("## %s (frame %lu)\n", p, ap_frames);
 			out_flush ();
 		}
+		else if (!strcmp (w[0], "cyborg"))
+		{	/* the game's own Cyborg option (Game -> Settings): the
+			 * flagship's battles are fought by the AI, normal speed */
+			if (nw > 1 && !atoi (w[1]))
+				GLOBAL (glob_flags) &= ~CYBORG_ENABLED;
+			else
+				GLOBAL (glob_flags) = (GLOBAL (glob_flags)
+						& ~COMBAT_SPEED_MASK) | CYBORG_ENABLED
+						| (1 << COMBAT_SPEED_SHIFT);
+			out ("## cyborg %s (frame %lu)\n", (GLOBAL (glob_flags)
+					& CYBORG_ENABLED) ? "on" : "off", ap_frames);
+		}
 		else if (!strcmp (w[0], "seed") && nw > 1)
 		{
 			seed_set = 1;
@@ -479,8 +501,11 @@ next_command (void)
 			ap_trace = nw < 2 || atoi (w[1]);
 		else if (!strcmp (w[0], "vtime"))
 		{
+			/* a fixed start, the same on both builds: game code also uses
+			 * absolute times (Battle () seeds the RNG with the clock).
+			 * Ahead of any real start time (~20 min): no clock goes back */
 			if (!autoplay_vtime)
-				vclock = GetTimeCounter ();
+				vclock = AUTOPLAY_VCLOCK0;
 			autoplay_vtime = 1;
 			ap_frames = 0;	/* frames count from here on both builds */
 		}
@@ -542,6 +567,7 @@ next_command (void)
 			c_view = nw > 2 ? atoi (w[2]) : 1000;	/* pick-ups left */
 			c_left = nw > 3 ? atol (w[3]) : 20000;
 			c_level = -1;
+			ap_modal = 0;
 			c_menu = 0;
 			c_fly[0] = c_fly[1] = 0;
 			c_release = 0;
@@ -563,7 +589,7 @@ next_command (void)
 		{	/* steer to body N until the view changes (inner system
 			 * entered / left) or IP flight ends (orbit) */
 			c_type = C_IPGO;
-			c_arg = atoi (w[1]);
+			c_arg = !strcmp (w[1], "out") ? AUTOPLAY_IPGO_OUT : atoi (w[1]);
 			c_view = -1;
 			c_left = nw > 2 ? atol (w[2]) : 20000;
 			c_menu = 0;
@@ -710,10 +736,28 @@ autoplay_input (void)
 			c_fly[0] = k;
 			break;
 		}
+		if (c_type == C_LAND && !ap_doinput)
+		{	/* a modal wait inside the lander (a discovery report:
+			 * pages wait for a new button, the end for no input):
+			 * nothing down, select every other frame */
+			if (!ap_modal++)
+				out ("## land: modal wait at frame %lu\n", ap_frames);
+			c_fly[0] = 0;
+			c_menu = (ap_modal & 1) ? 0 : 1ul << KEY_MENU_SELECT;
+			break;
+		}
 		if (c_type == C_LAND)
 		{	/* scan types: MINERAL_SCAN 0, ENERGY_SCAN 1, BIOLOGICAL_SCAN 2 */
 			unsigned k = 0;
-			int lv = 0, r = autoplay_land_steer (c_arg, &k, &lv);
+			int lv = 0, r;
+			if (ap_modal)
+			{
+				out ("## land: modal wait over at frame %lu (%lu frames)\n",
+						ap_frames, ap_modal);
+				ap_modal = 0;
+				c_menu = 0;
+			}
+			r = autoplay_land_steer (c_arg, &k, &lv);
 			if (r == 1 && c_level >= 0 && lv != c_level)
 			{
 				out ("## land: hold %d at frame %lu\n", lv, ap_frames);
@@ -788,6 +832,7 @@ autoplay_input (void)
 			c_left = 0;
 			set_controls ();
 			ap_frames++;
+			ap_doinput = 0;
 			c_type = C_NONE;
 			return;
 		}
@@ -795,6 +840,7 @@ autoplay_input (void)
 	}
 	set_controls ();
 	ap_frames++;
+	ap_doinput = 0;
 	if (ap_every && !(ap_frames % ap_every))
 	{
 		char n[24];
@@ -922,6 +968,18 @@ autoplay_sleep (TimeCount until)
 	}
 #endif
 	vswitches = 0;
+#ifndef __ATARI__
+	/* AP_SLEEPLOG=F: every sleep from frame F on, with the virtual clock
+	 * and callers (oracle.sh SETARCH=1, addr2line): finds clock drift */
+	if (getenv ("AP_SLEEPLOG") && ap_frames >= (unsigned long) atol (getenv ("AP_SLEEPLOG")))
+	{
+		extern int backtrace (void **, int);
+		void *bt[6] = {0};
+		backtrace (bt, 6);
+		log_add (log_Info, "SLEEP f%lu v %u until %u from %p %p %p %p", ap_frames,
+				(unsigned) vclock, (unsigned) until, bt[2], bt[3], bt[4], bt[5]);
+	}
+#endif
 	if ((SDWORD) (until - vclock) > 0)	/* 32 bits on both builds */
 		vclock = until;
 	return 1;
