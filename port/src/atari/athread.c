@@ -11,6 +11,7 @@
 #include "libs/timelib.h"
 #include "libs/log.h"
 #include "atari.h"
+#include "uqm/autoplay.h"
 
 static ThreadLocal tl_main;
 static int pump_depth;
@@ -80,11 +81,16 @@ void FinishThread (Thread t) { (void) t; }
 void ProcessThreadLifecycles (void) { }
 void PrintThreadsStats (void) { }
 
-void TaskSwitch (void) { atari_pump (); }
+void TaskSwitch (void) { autoplay_taskswitch (); atari_pump (); }
 
 void
 SleepThreadUntil (TimeCount wakeTime)
 {
+	if (autoplay_sleep (wakeTime))
+	{	/* virtual time: no waiting */
+		atari_pump ();
+		return;
+	}
 	do
 	{
 		atari_pump ();

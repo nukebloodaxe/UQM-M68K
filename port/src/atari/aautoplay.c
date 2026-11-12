@@ -1,0 +1,31 @@
+/* aautoplay.c - the STE side of autoplay (uqm/autoplay.c): screenshots.
+ * "shot NAME" writes NAME.SHT (8.3: the first 8 characters): "UQMS",
+ * 16 palette words (the hardware shadow: the top of the screen's colours;
+ * raster bands are not saved), then the 240 displayed lines (38400 bytes,
+ * planar) read from the video base registers. tools/autoplay/shot2png.py
+ * makes a PNG. */
+#include <stdio.h>
+#include <string.h>
+#include "uqm/autoplay.h"
+#include "atari.h"
+
+void
+autoplay_platform_shot (const char *name)
+{
+	char fn[16];
+	FILE *f;
+	unsigned long base;
+	strncpy (fn, name, 8);
+	fn[8] = 0;
+	strcat (fn, ".SHT");
+	base = ((unsigned long) *(volatile unsigned char *) 0xffff8201 << 16)
+			| ((unsigned long) *(volatile unsigned char *) 0xffff8203 << 8)
+			| *(volatile unsigned char *) 0xffff820d;
+	f = fopen (fn, "wb");
+	if (!f)
+		return;
+	fwrite ("UQMS", 1, 4, f);
+	fwrite (hw_pal_shadow, 2, 16, f);
+	fwrite ((void *) base, 1, 38400, f);
+	fclose (f);
+}

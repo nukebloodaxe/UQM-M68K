@@ -4,6 +4,7 @@
  * RAM, music -> raw MOD bytes) so the game logic sees valid handles;
  * playback goes through asnd_* hooks that the DMA-sound kernel fills in.
  */
+#include "uqm/autoplay.h"
 #include <stdlib.h>
 #include <string.h>
 #include "libs/sndlib.h"
@@ -379,6 +380,7 @@ GetMusicFileData (const char *pathname, RESOURCE_DATA *resdata)
 	s->tune = asnd_tune_find (pathname);
 	*h = s;
 	resdata->ptr = h;
+	autoplay_music_loaded (h, pathname);
 }
 
 BOOLEAN
@@ -473,11 +475,12 @@ PLRPlaySong (MUSIC_REF m, BOOLEAN cont, BYTE prio)
 		return;
 	cur_music = *m;
 	asnd_music_play (NULL, (unsigned long) (*m)->tune, cont);
+	autoplay_music_play (m, cont);
 }
 /* (MUSIC_REF)~0 means "whatever is playing" in UQM */
 #define ANY_MUSIC(m) (!(m) || (m) == (MUSIC_REF) ~0)
-void PLRStop (MUSIC_REF m) { if (ANY_MUSIC (m) || (*m == cur_music)) { asnd_music_stop (); cur_music = NULL; } }
-BOOLEAN PLRPlaying (MUSIC_REF m) { return cur_music && (ANY_MUSIC (m) || *m == cur_music) && asnd_music_playing (); }
+void PLRStop (MUSIC_REF m) { if (ANY_MUSIC (m) || (*m == cur_music)) { asnd_music_stop (); cur_music = NULL; autoplay_music_stop (); } }
+BOOLEAN PLRPlaying (MUSIC_REF m) { return cur_music && (ANY_MUSIC (m) || *m == cur_music) && autoplay_music_playing (m, asnd_music_playing ()); }
 void PLRSeek (MUSIC_REF m, DWORD pos) { (void) m; (void) pos; }
 void PLRPause (MUSIC_REF m) { (void) m; asnd_music_pause (1); }
 void PLRResume (MUSIC_REF m) { (void) m; asnd_music_pause (0); }
