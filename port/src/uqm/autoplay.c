@@ -284,7 +284,13 @@ dump_elements (void)
 							&& GetFrameParentDrawable (
 							e->current.image.farray[z]) == d)
 						break;
-				out ("      zoom-array %d\n", z);
+				{
+					RECT r;
+					GetFrameRect (e->current.image.frame, &r);
+					out ("      zoom-array %d rect %d,%d %dx%d\n", z,
+							r.corner.x, r.corner.y, r.extent.width,
+							r.extent.height);
+				}
 			}
 		}
 		n++;
