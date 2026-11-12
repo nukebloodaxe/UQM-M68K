@@ -158,7 +158,7 @@ atari_heap_map (const char *where)
 	log_add (log_Info, "heap map at %s: %ld KB in use, %d callers"
 			" (ref atari_startup = %lx)", where, used >> 10, nt,
 			(long) atari_startup);
-	for (k = 0; k < 40; k++)
+	for (k = 0; k < 80; k++)
 	{
 		int best = -1;
 		for (i = 0; i < nt; i++)

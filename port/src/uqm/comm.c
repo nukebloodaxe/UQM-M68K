@@ -1316,6 +1316,17 @@ HailAlien (void)
 	CommData.ConversationPhrasesRes = 0;
 	CommData.ConversationPhrases = 0;
 	pCurInputState = 0;
+#ifdef __ATARI__
+	{	/* heap after each conversation (MEMMAP.TST: who holds it) -
+		 * the free heap shrank from one Hayes visit to the next */
+		extern void atari_heap_log (const char *);
+		extern void atari_heap_map (const char *);
+		extern int atari_flag_present (const char *);
+		atari_heap_log ("comm end");
+		if (atari_flag_present ("MEMMAP.TST"))
+			atari_heap_map ("comm end");
+	}
+#endif
 }
 
 void

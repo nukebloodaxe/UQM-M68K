@@ -70,6 +70,21 @@ FreeStringTable (STRING_TABLE strtab)
 	{
 		multiplier++;
 	}
+#ifdef __ATARI__
+	/* UQM 0.8.0 leak (found by LeakSanitizer on the oracle, stage 15):
+	 * AllocStringTable counts the name strings of a conversation table
+	 * (HAS_NAMEINDEX), this did not - and the name hash table itself
+	 * was never freed. ~2 KB a conversation. */
+	if (strtab->flags & HAS_NAMEINDEX)
+	{
+		multiplier++;
+	}
+	if (strtab->nameIndex)
+	{
+		StringHashTable_deleteHashTable (strtab->nameIndex);
+		strtab->nameIndex = NULL;
+	}
+#endif
 
 	for (i = 0; i < strtab->size * multiplier; i++)
 	{

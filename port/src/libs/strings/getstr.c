@@ -466,6 +466,14 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 		HFree (clipdata);
 	if (ts_data != NULL)
 		HFree (ts_data);
+#ifdef __ATARI__
+	/* UQM 0.8.0 leaks (LeakSanitizer, stage 15): the name pool and the
+	 * conversation file were never freed / closed on success (the PC
+	 * kept an 84 KB inflate state per conversation; the STE its stream
+	 * and buffer) */
+	HFree (namedata);
+	res_CloseResFile (fp);
+#endif
 
 	resdata->ptr = result;
 	return;
