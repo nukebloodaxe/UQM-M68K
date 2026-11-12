@@ -710,4 +710,13 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 stars_done:
 #endif
 	DisplayLinks = MakeLinks (NUM_STARS - 1, 0);
+#ifdef __ATARI__
+	/* stage 14: the list ends at star 0 until an element is appended.
+	 * UQM left star 0's succ as last frame's first element: a frame that
+	 * appends no element (s02_melee frame 15389, as on the PC) drew the
+	 * old chain - primitives freed since, one with a freed ship's frame
+	 * (bus error). The PC survives it by luck. */
+	SetPrimLinks (&DisplayArray[0], GetPredLink (GetPrimLinks (
+			&DisplayArray[0])), END_OF_LIST);
+#endif
 }
