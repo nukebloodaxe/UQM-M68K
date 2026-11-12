@@ -431,8 +431,8 @@ dump (const char *name)
 /* time per input function (real 200 Hz ticks between frames: under vtime
  * the sleeps cost nothing, so this is what a frame costs) -> UQM.LOG */
 #define MAX_TPROF 72
-static struct { const char *name; unsigned long frames, ticks, maxt; }
-		tprof[MAX_TPROF];
+static struct { const char *name; unsigned long frames, ticks, maxt,
+		slow, slowt; } tprof[MAX_TPROF];
 static int n_tprof;
 static unsigned long tprof_last;
 extern long hw_ticks (void);
@@ -462,6 +462,11 @@ tprof_frame (void)
 	tprof[i].ticks += d;
 	if (d > tprof[i].maxt)
 		tprof[i].maxt = d;
+	if (d >= 40)
+	{	/* 200 ms and more: loading, a transition */
+		tprof[i].slow++;
+		tprof[i].slowt += d;
+	}
 }
 
 static void
@@ -469,11 +474,15 @@ tprof_log (void)
 {
 	int i;
 	for (i = 0; i < n_tprof; i++)
-		log_add (log_Info, "tprof: %-24s %6lu frames %7lu ms = %5lu.%lu ms"
-				" a frame, longest %lu ms", tprof[i].name, tprof[i].frames,
-				tprof[i].ticks * 5, tprof[i].frames ? tprof[i].ticks * 5
-				/ tprof[i].frames : 0, tprof[i].frames ? tprof[i].ticks * 50
-				/ tprof[i].frames % 10 : 0, tprof[i].maxt * 5);
+	{
+		unsigned long n = tprof[i].frames - tprof[i].slow;
+		unsigned long t = tprof[i].ticks - tprof[i].slowt;
+		log_add (log_Info, "tprof: %-20s %6lu frames %7lu ms: %4lu.%lu ms"
+				" a frame; %lu long ones (200 ms+) %lu ms, longest %lu ms",
+				tprof[i].name, tprof[i].frames, tprof[i].ticks * 5,
+				n ? t * 5 / n : 0, n ? t * 50 / n % 10 : 0, tprof[i].slow,
+				tprof[i].slowt * 5, tprof[i].maxt * 5);
+	}
 }
 #endif
 

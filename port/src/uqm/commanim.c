@@ -518,7 +518,13 @@ ProcessCommAnimations (BOOLEAN FullRedraw, BOOLEAN paused)
 		{
 			BOOLEAN ColorChange = XFormColorMap_step ();
 
+#ifdef __ATARI__
+			/* (stage 17) with the raster bands on, the colours are the
+			 * hardware's: no 243 x 107 redraw (0.4 s) per colour step */
+			if (ColorChange && !atari_comm_recolour ())
+#else
 			if (ColorChange)
+#endif
 				FullRedraw = TRUE;
 
 			// Colormap animations are processed separately
@@ -556,12 +562,78 @@ ProcessCommAnimations (BOOLEAN FullRedraw, BOOLEAN paused)
 	}
 }
 
+#ifdef __ATARI__
+extern int atari_comm_recolour (void);
+/* rows of the alien window the last DrawAlienFrame drew into */
+COORD ste_anim_y0, ste_anim_y1;
+
+static void
+ste_anim_rows (FRAME f)
+{
+	RECT r;
+	GetFrameRect (f, &r);
+	if (r.corner.y < ste_anim_y0)
+		ste_anim_y0 = r.corner.y;
+	if (r.corner.y + (COORD) r.extent.height > ste_anim_y1)
+		ste_anim_y1 = r.corner.y + r.extent.height;
+}
+
+/* The alien as it stands (picture, static frames, every running
+ * animation's current frame) without touching the animations' state:
+ * comm.c draws it clipped to the old subtitle's rows to take the text
+ * away (the PC draws the whole window again for that). */
+void
+ste_DrawAlienBand (COORD yofs)
+{
+	int i;
+	STAMP s;
+
+	BatchGraphics ();
+	s.origin.x = -SAFE_X;
+	s.origin.y = yofs;
+	s.frame = CommData.AlienFrame;
+	DrawStamp (&s);
+	for (i = CommData.NumAnimations - 1; i >= 0; --i)
+	{
+		ANIMATION_DESC *ADPtr = &CommData.AlienAmbientArray[i];
+		if ((ADPtr->AnimFlags & ANIM_MASK)
+				|| (ADPtr->AnimFlags & COLORXFORM_ANIM))
+			continue;
+		s.frame = SetAbsFrameIndex (CommData.AlienFrame, ADPtr->StartIndex);
+		DrawStamp (&s);
+	}
+	for (i = TotalSequences - 1; i >= 0; --i)
+	{
+		SEQUENCE *pSeq = &Sequences[i];
+		ANIMATION_DESC *ADPtr = pSeq->ADPtr;
+		if ((ADPtr->AnimFlags & ANIM_DISABLED)
+				|| pSeq->AnimType != PICTURE_ANIM)
+			continue;
+		if (i >= (int) FirstAmbient && !(ADPtr->AnimFlags & ANIM_MASK))
+			continue;	/* a static frame: drawn above */
+		s.frame = SetAbsFrameIndex (CommData.AlienFrame,
+				ADPtr->StartIndex + pSeq->CurIndex);
+		DrawStamp (&s);
+	}
+	UnbatchGraphics ();
+}
+#endif
+
 BOOLEAN
 DrawAlienFrame (SEQUENCE *Sequences, COUNT Num, BOOLEAN fullRedraw)
 {
 	int i;
 	STAMP s;
 	BOOLEAN Change = FALSE;
+#ifdef __ATARI__
+	ste_anim_y0 = 32767;
+	ste_anim_y1 = -32767;
+	if (fullRedraw)
+	{
+		ste_anim_y0 = -32767;
+		ste_anim_y1 = 32767;
+	}
+#endif
 
 	BatchGraphics ();
 
@@ -611,6 +683,9 @@ DrawAlienFrame (SEQUENCE *Sequences, COUNT Num, BOOLEAN fullRedraw)
 			s.frame = SetAbsFrameIndex (CommData.AlienFrame,
 					ADPtr->StartIndex + pSeq->CurIndex);
 			DrawStamp (&s);
+#ifdef __ATARI__
+			ste_anim_rows (s.frame);
+#endif
 			pSeq->Change = FALSE;
 
 			Change = TRUE;

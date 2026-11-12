@@ -69,6 +69,10 @@ UninitOscilloscope (void)
 }
 
 // draws the oscilloscope
+#ifdef __ATARI__
+static BOOLEAN ste_scope_blank;	/* the blank scope is on the screen */
+#endif
+
 void
 DrawOscilloscope (void)
 {
@@ -117,7 +121,18 @@ DrawOscilloscope (void)
 	else
 	{	// no data -- draw blank scope background
 		s.frame = scope_frame;
+#ifdef __ATARI__
+		/* (stage 17) once: it was stamped 30 times a second (CPU blits
+		 * while the raster bands show: 196k cycles each) */
+		if (ste_scope_blank)
+			return;
+		ste_scope_blank = TRUE;
+#endif
 	}
+#ifdef __ATARI__
+	if (s.frame != scope_frame)
+		ste_scope_blank = FALSE;
+#endif
 
 	// draw the final scope image to screen
 	s.origin.x = 0;
@@ -179,6 +194,52 @@ DrawSlider (void)
 	offs = GetTrackPosition (sliderSpace);
 	if (offs != last_offs || sliderChanged)
 	{
+#ifdef __ATARI__
+		/* (stage 17) the button moved: only the columns it left and
+		 * the ones it now covers (the whole bar is a 240-pixel masked
+		 * CPU blit while the raster bands show: 280k cycles, eight
+		 * times a second with speech) */
+		RECT save, br, r;
+		COORD x0 = buttonStamp.origin.x, x1;
+		BOOLEAN part = !sliderChanged && last_offs >= 0;
+		sliderChanged = FALSE;
+		last_offs = offs;
+		buttonStamp.origin.x = sliderStamp.origin.x + offs;
+		x1 = buttonStamp.origin.x;
+		if (x1 < x0)
+		{
+			COORD t = x0; x0 = x1; x1 = t;
+		}
+		GetFrameRect (buttonStamp.frame, &br);
+		x0 += br.corner.x - 1;
+		x1 += br.corner.x + br.extent.width + 1;
+		GetContextClipRect (&save);
+		if (x0 < 0)
+			x0 = 0;
+		if (x1 > (COORD) save.extent.width)
+			x1 = save.extent.width;
+		BatchGraphics ();
+		if (part && x1 > x0)
+		{
+			r = save;
+			r.corner.x += x0;
+			r.extent.width = x1 - x0;
+			SetContextClipRect (&r);
+			sliderStamp.origin.x -= x0;
+			buttonStamp.origin.x -= x0;
+			DrawStamp (&sliderStamp);
+			DrawStamp (&buttonStamp);
+			sliderStamp.origin.x += x0;
+			buttonStamp.origin.x += x0;
+			SetContextClipRect (&save);
+		}
+		else
+		{
+			DrawStamp (&sliderStamp);
+			DrawStamp (&buttonStamp);
+		}
+		UnbatchGraphics ();
+#else
 		sliderChanged = FALSE;
 		last_offs = offs;
 		buttonStamp.origin.x = sliderStamp.origin.x + offs;
@@ -186,6 +247,7 @@ DrawSlider (void)
 		DrawStamp (&sliderStamp);
 		DrawStamp (&buttonStamp);
 		UnbatchGraphics ();
+#endif
 	}
 }
 

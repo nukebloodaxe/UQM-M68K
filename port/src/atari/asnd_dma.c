@@ -49,6 +49,8 @@ extern void asnd_saddsat (signed char *d, const signed char *fx, long n,
 		const short *tab);
 extern void asnd_spk_add (signed char *d, const signed char *s, long n,
 		long rep, const signed char *tab);
+extern void asnd_spk_fast (signed char *d, const signed char *s, long n,
+		long rep, const signed char *tab);
 extern void asnd_dma_on (void *start, void *end, int mode);
 extern void asnd_dma_off (void);
 extern int atari_test_flag (const char *name);
@@ -124,6 +126,7 @@ static volatile unsigned char sp_on, sp_eof, sp_pause;
 static volatile unsigned long sp_played;	/* speech bytes mixed (VBL) */
 static unsigned char sp_rep = 1;	/* DMA bytes a speech byte */
 static signed char sp_vol[256];
+static short sp_gain = 256, st_gain = 256;	/* speech / music, of 256 */
 static unsigned char sp_vol_set;
 static const struct spk_seg *sp_seg;
 static int sp_nseg, sp_iseg;
@@ -146,7 +149,7 @@ static void *poll_gap_at, *poll_gap_from, *poll_prev; /* asnd_poll while streami
 static void
 fill (signed char *d, long n)
 {
-	const signed char *ms = NULL;	/* music to mix from; NULL: silence */
+	int had_fx;	const signed char *ms = NULL;	/* music to mix from; NULL: silence */
 	struct voice *va = NULL, *vb = NULL, *vc = NULL, *v;
 	long off;
 	if (st_on && !st_pause)
@@ -201,6 +204,7 @@ fill (signed char *d, long n)
 					break;
 				}
 			}
+	had_fx = va != NULL;
 	for (off = 0; off < n; )
 	{
 		long seg = n - off;
@@ -298,7 +302,15 @@ fill (signed char *d, long n)
 			long run = VRING - r;
 			if (run > left)
 				run = left;
-			asnd_spk_add (dd, vring + r, run, rep, sp_vol);
+			/* (stage 17) music |m| <= 58 and speech |s| <= 96 at full
+			 * level (sndconv.py, mkspeech.py): where their sum fits a
+			 * byte and no effect was mixed in, plain adds */
+			if (!had_fx && rep <= 2 && (58L * (st_usevol ? st_gain : 256)
+					+ 96L * sp_gain) <= 126L * 256)
+				asnd_spk_fast (dd, vring + r, run, rep,
+						rep == 1 && sp_gain >= 256 ? NULL : sp_vol);
+			else
+				asnd_spk_add (dd, vring + r, run, rep, sp_vol);
 			r = (r + run) & (VRING - 1);
 			left -= run;
 			dd += run * rep;
@@ -1158,6 +1170,7 @@ asnd_spk_volume (int v)
 		v = 0;
 	for (i = 0; i < 256; i++)
 		sp_vol[i] = (signed char) (((signed char) i * v) >> 8);
+	sp_gain = v;
 	sp_vol_set = 1;
 }
 
@@ -1259,5 +1272,6 @@ asnd_music_volume (int v)
 		for (i = 0; i < 256; i++)
 			st_vol[i] = (signed char) (((signed char) i * v) >> 8);
 	cur = v;
+	st_gain = v;
 	st_usevol = 1;
 }

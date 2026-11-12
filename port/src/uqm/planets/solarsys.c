@@ -49,6 +49,9 @@
 #include "libs/log.h"
 #include "libs/misc.h"
 #include "uqm/autoplay.h"
+#ifdef __ATARI__
+#include "atari/atari.h"
+#endif
 
 
 //#define DEBUG_SOLARSYS
@@ -1355,6 +1358,11 @@ RestoreSystemView (void)
 	DrawStamp (&s);
 }
 
+#ifdef __ATARI__
+extern int atari_norender;
+static int ste_ip_late;		/* this frame: logic only */
+#endif
+
 // Normally called by DoIpFlight() to process a frame
 static void
 IP_frame (void)
@@ -1370,6 +1378,9 @@ IP_frame (void)
 	locChange = CheckShipLocation (&newRadius);
 	if (locChange)
 	{
+#ifdef __ATARI__
+		atari_arena_stop ();	/* the transitions draw on the screen */
+#endif
 		if (playerInInnerSystem ())
 		{	// Entering inner system
 			DrawSystemTransition (TRUE);
@@ -1385,11 +1396,43 @@ IP_frame (void)
 	}
 	else
 	{	// Just flying around, minding own business..
+#ifdef __ATARI__
+		/* (stage 17) The PC stamps the whole view (242 x 227) and the
+		 * ships over it every frame, on the screen: ~40 ms and a flicker
+		 * on the STE. Here: the battle's three buffers and VBL flips;
+		 * only what was drawn over the picture is put back. A frame that
+		 * is late is not drawn at all (the flight keeps its speed). */
+		if (ste_ip_late)
+		{
+			atari_norender = 1;
+			RedrawQueue (FALSE);
+			atari_norender = 0;
+		}
+		else
+		{
+			RECT r;
+			int k;
+			BatchGraphics ();
+			GetContextClipRect (&r);
+			k = atari_arena_bg (&r, 0);
+			if (k <= 0)
+				RestoreSystemView ();
+			if (k == 0)
+				atari_arena_bg_done (0);
+			atari_arena_hold = 1;
+			RedrawQueue (FALSE);
+			atari_arena_hold = 0;
+			DrawAutoPilotMessage (FALSE);
+			atari_arena_end ();
+			UnbatchGraphics ();
+		}
+#else
 		BatchGraphics ();
 		RestoreSystemView ();
 		RedrawQueue (FALSE);
 		DrawAutoPilotMessage (FALSE);
 		UnbatchGraphics ();
+#endif
 	}
 	
 }
@@ -1987,6 +2030,9 @@ ExploreSolarSys (void)
 	SetMenuSounds (MENU_SOUND_NONE, MENU_SOUND_NONE);
 	SolarSysState.InputFunc = DoIpFlight; AP_NAME (DoIpFlight);
 	DoInput (&SolarSysState, FALSE);
+#ifdef __ATARI__
+	atari_arena_stop ();
+#endif
 	UninitSolarSys ();
 	pSolarSysState = 0;
 }
@@ -2242,6 +2288,10 @@ DoIpFlight (SOLARSYS_STATE *pSS)
 	static TimeCount NextTime;
 	BOOLEAN cancel = PulsedInputState.menu[KEY_MENU_CANCEL];
 
+#ifdef __ATARI__
+	if (pSS->InOrbit || cancel || LastActivity == CHECK_LOAD)
+		atari_arena_stop ();
+#endif
 	if (pSS->InOrbit)
 	{	// CheckShipLocation() or InitSolarSys() sent us to orbital
 		EnterPlanetOrbit ();
@@ -2256,9 +2306,35 @@ DoIpFlight (SOLARSYS_STATE *pSS)
 	else
 	{
 		assert (pSS->InIpFlight);
+#ifdef __ATARI__
+		if (autoplay_vtime)
+		{	/* (the oracle's clock, sleep for sleep) */
+			ste_ip_late = 0;
+			IP_frame ();
+			SleepThreadUntil (NextTime);
+			NextTime = GetTimeCounter () + IP_FRAME_RATE;
+		}
+		else
+		{	/* a schedule (UQM's "a period after the last wait" loses
+			 * 2.5 ms a frame to the 200 Hz clock); when behind it, up to
+			 * two frames running are not drawn */
+			static int skipped;
+			TimeCount now = GetTimeCounter ();
+			if ((long) (now - NextTime) > 8 * IP_FRAME_RATE
+					|| (long) (NextTime - now) > 8 * IP_FRAME_RATE)
+				NextTime = now;		/* (re)start */
+			ste_ip_late = (long) (now - NextTime) > IP_FRAME_RATE / 2
+					&& skipped < 2;
+			skipped = ste_ip_late ? skipped + 1 : 0;
+			IP_frame ();
+			NextTime += IP_FRAME_RATE;
+			SleepThreadUntil (NextTime);
+		}
+#else
 		IP_frame ();
 		SleepThreadUntil (NextTime);
 		NextTime = GetTimeCounter () + IP_FRAME_RATE;
+#endif
 	}
 
 	return (!(GLOBAL (CurrentActivity)

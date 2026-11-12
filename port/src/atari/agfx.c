@@ -1471,6 +1471,7 @@ static struct
 	unsigned short tpens;	/* the subtitles' pens */
 	long ser;		/* moves when the pens change */
 	long cmver[2];		/* colormap versions the colours came from */
+	int col_ok;		/* col[][] made from rep[][] and those versions */
 	Color (*col)[16];	/* current colours (not faded) */
 	int fade;
 	long late0, splits0;
@@ -1574,34 +1575,41 @@ cb_pens (void)
 		}
 	}
 	cb.ser = cb_ser_next++;
+	cb.col_ok = 0;
 }
 
-/* the bands' colours from the current colormaps (versions remembered) */
+/* the bands' colours from the current colormaps (versions remembered).
+ * (stage 17) Nothing when no colormap moved, and only the colours the
+ * bands use are fetched (was all 512 at every alien draw: 250k cycles). */
 static int
 cb_colours (void)
 {
-	Color cols[2][256];
+	TFB_ColorMap *cm[2];
 	int k, b, p, changed = 0;
 	for (k = 0; k < 2; k++)
 	{
-		TFB_ColorMap *cm = TFB_GetColorMap (10 + k);
-		if (cm)
-		{
-			if (cm->version != cb.cmver[k])
-				changed = 1;
-			cb.cmver[k] = cm->version;
-			GetColorMapColors (cols[k], cm);
-			TFB_ReturnColorMap (cm);
-		}
-		else
-			memset (cols[k], 0, sizeof cols[k]);
+		cm[k] = TFB_GetColorMap (10 + k);
+		if ((cm[k] ? cm[k]->version : -2) != cb.cmver[k])
+			changed = 1;
+		cb.cmver[k] = cm[k] ? cm[k]->version : -2;
 	}
-	for (b = 0; b < cb.nb; b++)
-		for (p = 0; p < 16; p++)
-		{
-			unsigned short r = cb.rep[b][p];
-			cb.col[b][p] = r == 0xffff ? atari_pal[p] : cols[(r >> 8) & 1][r & 255];
-		}
+	if (changed || !cb.col_ok)
+	{
+		static const Color black;
+		for (b = 0; b < cb.nb; b++)
+			for (p = 0; p < 16; p++)
+			{
+				unsigned short r = cb.rep[b][p];
+				TFB_ColorMap *m = cm[(r >> 8) & 1];
+				cb.col[b][p] = r == 0xffff ? atari_pal[p]
+						: m ? GetNativePaletteColor (m->palette, r & 255)
+						: black;
+			}
+		cb.col_ok = 1;
+	}
+	for (k = 0; k < 2; k++)
+		if (cm[k])
+			TFB_ReturnColorMap (cm[k]);
 	return changed;
 }
 
@@ -1609,6 +1617,14 @@ static unsigned short
 fade_word (Color c, int fade)
 {
 	int r = c.r, g = c.g, b = c.b;
+	if (fade == 255)
+	{	/* (the usual case: no arithmetic) */
+		static unsigned char nib[256];
+		if (!nib[255])
+			for (r = 0; r < 256; r++)
+				nib[r] = ((r >> 5) | ((r >> 1) & 8));
+		return ((unsigned short) nib[c.r] << 8) | (nib[c.g] << 4) | nib[c.b];
+	}
 	if (fade < 255)
 	{
 		r = r * fade / 255;
@@ -2099,6 +2115,19 @@ cb_stamp (Canvas *src, int ys, TFB_ColorMap *cmap)
 	return cb_planar (src, ys, cmap);
 }
 
+
+/* commanim.c: a colormap step while the bands show is a change of the
+ * band colours only - nothing has to be drawn again. 0 = no bands (the
+ * caller redraws the alien as the PC does). */
+int
+atari_comm_recolour (void)
+{
+	if (!cb.draw || !cb.hw)
+		return 0;
+	if (cb_colours ())
+		cb_push ();
+	return 1;
+}
 
 /* ------------------------------------------------------------ blitter
  * Generic planar blit: copy src rect (sx,sy,w,h) to dst at (dx,dy).
@@ -3830,6 +3859,41 @@ atari_arena_end (void)
 	front = back;
 	mainc->pl = buf[front];
 	mark_rows = sync_rows;
+}
+
+/* The solar system view (stage 17): the arena over a picture. Starts an
+ * arena frame for the window r (screen coordinates) and puts the back
+ * buffer's window back to the picture:
+ *   1  done (only what was drawn over it last time is copied back)
+ *   0  the caller draws the whole picture now, then atari_arena_bg_done ()
+ *  -1  no arena (no memory for the buffers): draw as without
+ * RedrawQueue must not end the frame (atari_arena_hold): the caller does,
+ * with atari_arena_end (), after the last thing drawn into the window. */
+int atari_arena_hold;
+int
+atari_arena_bg (const RECT *r, long key)
+{
+	int x = r->corner.x, y = r->corner.y, w = r->extent.width,
+			h = r->extent.height;
+	atari_arena_begin ();
+	if (!arena_rec)
+		return -1;
+	arena_clear_pending = 0;
+	if (x < 0) { w += x; x = 0; }
+	if (y < 0) { h += y; y = 0; }
+	if (x + w > 320) w = 320 - x;
+	if (y + h > 240) h = 240 - y;
+	return arena_erase (x, y, w, h, 0x100 + key);
+}
+
+void
+atari_arena_bg_done (long key)
+{
+	if (!arena_rec)
+		return;
+	/* (the picture's own draw was recorded like any other) */
+	arena_lists_reset ();
+	arena_snapshot (0x100 + key);
 }
 
 /* leave double buffering (battle over): keep drawing on the front */

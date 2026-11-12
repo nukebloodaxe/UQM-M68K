@@ -1316,7 +1316,8 @@ RedrawQueue (BOOLEAN clear)
 			DrawBatch (DisplayArray, DisplayLinks, 0);//BATCH_BUILD_PAGE);
 			SetGraphicScale (0);
 #ifdef __ATARI__
-			atari_arena_end ();
+			if (!atari_arena_hold)
+				atari_arena_end ();
 #endif
 		}
 

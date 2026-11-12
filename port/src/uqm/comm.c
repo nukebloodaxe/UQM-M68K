@@ -115,6 +115,46 @@ static void CheckSubtitles (void);
 static void RedrawSubtitles (void);
 
 
+#ifdef __ATARI__
+/* (stage 17) The subtitle is a text cache frame the size of the alien
+ * window, stamped over it again after every animation step (a masked
+ * 243 x 107 blit: 43 ms). Here: only its rows (ste_sub_y0 .. y1, set
+ * when the text is drawn into the cache), and only when the animation
+ * drew into those rows (UpdateAnimations). */
+static COORD ste_sub_y0, ste_sub_y1;	/* y1 <= y0: no subtitle up */
+
+static BOOLEAN
+ste_band_clip (RECT *save)
+{
+	RECT r;
+	COORD y1 = ste_sub_y1;
+	GetContextClipRect (save);
+	if (y1 > (COORD) save->extent.height)
+		y1 = save->extent.height;
+	if (y1 <= ste_sub_y0)
+		return FALSE;
+	r = *save;
+	r.corner.y += ste_sub_y0;
+	r.extent.height = y1 - ste_sub_y0;
+	SetContextClipRect (&r);
+	return TRUE;
+}
+
+static void
+ste_sub_stamp (void)
+{
+	STAMP s;
+	RECT save;
+	if (!ste_band_clip (&save))
+		return;
+	s.origin.x = 0;
+	s.origin.y = -ste_sub_y0;
+	s.frame = TextCacheFrame;
+	DrawStamp (&s);
+	SetContextClipRect (&save);
+}
+#endif
+
 /* _count_lines - sees how many lines a given input string would take to
  * display given the line wrapping information
  */
@@ -172,7 +212,11 @@ add_text (int status, TEXT *pTextIn)
 			s.origin.x = 0;
 			s.origin.y = 0;
 			s.frame = TextCacheFrame;
+#ifdef __ATARI__
+			ste_sub_stamp ();
+#else
 			DrawStamp (&s);
+#endif
 			UnbatchGraphics ();
 			return last_baseline;
 		}
@@ -245,6 +289,14 @@ add_text (int status, TEXT *pTextIn)
 			pText->baseline.y = 0;
 	}
 
+#ifdef __ATARI__
+	if (status == 1)
+	{	/* the subtitle's rows: the first line's top ... */
+		ste_sub_y0 = pText->baseline.y - 2;
+		if (ste_sub_y0 < 0)
+			ste_sub_y0 = 0;
+	}
+#endif
 	do
 	{
 		pText->pStr = pStr;
@@ -288,7 +340,12 @@ add_text (int status, TEXT *pTextIn)
 		SetContext (OldContext);
 		s.origin.x = s.origin.y = 0;
 		s.frame = TextCacheFrame;
+#ifdef __ATARI__
+		ste_sub_y1 = pText->baseline.y + 6;	/* ... to under the last */
+		ste_sub_stamp ();
+#else
 		DrawStamp (&s);
+#endif
 		
 		last_baseline = pText->baseline.y;
 	}
@@ -532,9 +589,33 @@ UpdateAnimations (bool paused)
 	OldContext = SetContext (AnimContext);
 	BatchGraphics ();
 	// Advance and draw ambient, transit and talk animations
+#ifdef __ATARI__
+	{
+		extern COORD ste_anim_y0, ste_anim_y1;
+		extern void ste_DrawAlienBand (COORD yofs);
+		BOOLEAN full = clear_subtitles;
+		RECT save;
+		if (full && ste_band_clip (&save))
+		{	/* the old text goes: the alien again, in its rows only
+			 * (the PC draws the whole window again) */
+			ste_DrawAlienBand (-ste_sub_y0);
+			SetContextClipRect (&save);
+			full = FALSE;
+		}
+		if (clear_subtitles)
+			ste_sub_y0 = ste_sub_y1 = 0;
+		ste_anim_y0 = 32767;
+		ste_anim_y1 = -32767;
+		change = ProcessCommAnimations (full, paused);
+		if (clear_subtitles || (change && ste_anim_y1 > ste_sub_y0
+				&& ste_anim_y0 < ste_sub_y1))
+			RedrawSubtitles ();
+	}
+#else
 	change = ProcessCommAnimations (clear_subtitles, paused);
 	if (change || clear_subtitles)
 		RedrawSubtitles ();
+#endif
 	UnbatchGraphics ();
 	clear_subtitles = FALSE;
 	SetContext (OldContext);

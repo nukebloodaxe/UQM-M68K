@@ -33,6 +33,9 @@ void atari_prof_mark (void);
 void atari_arena_begin (void);
 void atari_arena_end (void);
 void atari_arena_stop (void);
+int atari_arena_bg (const RECT *r, long key);
+void atari_arena_bg_done (long key);
+extern int atari_arena_hold;
 /* stamps outside the arena are left out of the display list (process.c);
  * the window (in primitive coordinates) comes from the last arena
  * DrawBatch (frame.c) */

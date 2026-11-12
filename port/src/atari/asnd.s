@@ -22,7 +22,7 @@
 	section	.text,code
 	xdef	asnd_dmapos,asnd_copy,asnd_copyvol,asnd_zero,asnd_addsat
 	xdef	asnd_mix1,asnd_mix2,asnd_mixz1,asnd_mixz2
-	xdef	asnd_dma_on,asnd_dma_off,asnd_spk_add
+	xdef	asnd_dma_on,asnd_dma_off,asnd_spk_add,asnd_spk_fast
 
 SNDCTL	equ	$ffff8901
 SNDMODE	equ	$ffff8921
@@ -360,4 +360,69 @@ asnd_spk_add:
 	subq.l	#1,d0
 	bne.s	.l
 .x:	movem.l	(sp)+,d2-d4/a2
+	rts
+
+; asnd_spk_fast (d, s, n, rep, tab): the same without saturation, for when
+; the sum cannot leave a byte (music at its comm level + speech, no effect
+; sounding: asnd_dma.c decides). rep 1 or 2; tab = 0: full volume (rep 1
+; only). ~21 cycles a byte (mono, full volume) instead of ~80.
+asnd_spk_fast:
+	movem.l	d2-d3/a2,-(sp)
+	move.l	16(sp),a0
+	move.l	20(sp),a1
+	move.l	24(sp),d0
+	ble	.fx
+	move.l	32(sp),d3
+	move.l	d3,a2
+	moveq	#0,d2
+	moveq	#3,d1
+	and.w	d0,d1			; singles first
+	lsr.l	#2,d0			; then fours
+	moveq	#2,d3
+	cmp.l	28(sp),d3
+	beq.s	.st
+	move.l	a2,d3
+	bne.s	.mt
+	bra.s	.m1e
+.m1:	move.b	(a1)+,d2
+	add.b	d2,(a0)+
+.m1e:	dbf	d1,.m1
+	bra.s	.m4e
+.m4:
+	rept	4
+	move.b	(a1)+,d2
+	add.b	d2,(a0)+
+	endr
+.m4e:	dbf	d0,.m4
+	bra.s	.fx
+.mt:	bra.s	.t1e
+.t1:	move.b	(a1)+,d2
+	move.b	(a2,d2.w),d3
+	add.b	d3,(a0)+
+.t1e:	dbf	d1,.t1
+	bra.s	.t4e
+.t4:
+	rept	4
+	move.b	(a1)+,d2
+	move.b	(a2,d2.w),d3
+	add.b	d3,(a0)+
+	endr
+.t4e:	dbf	d0,.t4
+	bra.s	.fx
+.st:	bra.s	.s1e
+.s1:	move.b	(a1)+,d2
+	move.b	(a2,d2.w),d3
+	add.b	d3,(a0)+
+	add.b	d3,(a0)+
+.s1e:	dbf	d1,.s1
+	bra.s	.s4e
+.s4:
+	rept	4
+	move.b	(a1)+,d2
+	move.b	(a2,d2.w),d3
+	add.b	d3,(a0)+
+	add.b	d3,(a0)+
+	endr
+.s4e:	dbf	d0,.s4
+.fx:	movem.l	(sp)+,d2-d3/a2
 	rts
