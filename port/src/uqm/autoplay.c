@@ -56,6 +56,7 @@
 #include "save.h"
 #include "libs/log.h"
 #include "libs/mathlib.h"
+#include "libs/gfxlib.h"
 
 int autoplay_on;
 int autoplay_vtime;
@@ -81,6 +82,7 @@ static int c_release;		/* a release frame follows */
 static char c_func[48];
 
 static int ap_trace;
+extern int autoplay_isect;
 static int ap_full;	/* dumps list every element */
 static unsigned long ap_every;	/* periodic dumps */
 static void out (const char *fmt, ...);
@@ -432,6 +434,8 @@ next_command (void)
 		}
 		else if (!strcmp (w[0], "every") && nw > 1)
 			ap_every = strtoul (w[1], NULL, 0);
+		else if (!strcmp (w[0], "isect"))
+			autoplay_isect = nw < 2 || atoi (w[1]);
 		else if (!strcmp (w[0], "full"))
 			ap_full = nw < 2 || atoi (w[1]);
 		else if (!strcmp (w[0], "trace"))
@@ -760,6 +764,34 @@ autoplay_input (void)
 		sprintf (n, "f%lu", ap_frames);
 		dump (n);
 	}
+}
+
+int autoplay_isect;	/* log DrawablesIntersect calls ("isect 1") */
+
+void
+autoplay_isect_log (INTERSECT_CONTROL *c0, INTERSECT_CONTROL *c1,
+		TIME_VALUE max, TIME_VALUE r)
+{
+	INTERSECT_CONTROL *c[2];
+	int i;
+	c[0] = c0;
+	c[1] = c1;
+	out ("  isect f%lu max %d -> %d:", ap_frames, (int) max, (int) r);
+	for (i = 0; i < 2; i++)
+	{
+		FRAME f = c[i]->IntersectStamp.frame;
+		RECT rc;
+		if (f)
+			GetFrameRect (f, &rc);
+		else
+			rc.corner.x = rc.corner.y = rc.extent.width = rc.extent.height = 0;
+		out (" [%d,%d -> %d,%d fr %d %d,%d %dx%d]",
+				c[i]->IntersectStamp.origin.x, c[i]->IntersectStamp.origin.y,
+				c[i]->EndPoint.x, c[i]->EndPoint.y,
+				f ? GetFrameIndex (f) : -1, rc.corner.x, rc.corner.y,
+				rc.extent.width, rc.extent.height);
+	}
+	out ("\n");
 }
 
 TimeCount

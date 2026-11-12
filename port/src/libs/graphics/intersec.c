@@ -233,8 +233,24 @@ CheckFirstIntersection:
 	return ((TIME_VALUE)0);
 }
 
+static TIME_VALUE DrawablesIntersect_ (INTERSECT_CONTROL *pControl0,
+		INTERSECT_CONTROL *pControl1, TIME_VALUE max_time_val);
+extern int autoplay_isect;
+extern void autoplay_isect_log (INTERSECT_CONTROL *c0, INTERSECT_CONTROL *c1,
+		TIME_VALUE max, TIME_VALUE r);
+
 TIME_VALUE
 DrawablesIntersect (INTERSECT_CONTROL *pControl0,
+		INTERSECT_CONTROL *pControl1, TIME_VALUE max_time_val)
+{
+	TIME_VALUE r = DrawablesIntersect_ (pControl0, pControl1, max_time_val);
+	if (autoplay_isect)
+		autoplay_isect_log (pControl0, pControl1, max_time_val, r);
+	return r;
+}
+
+static TIME_VALUE
+DrawablesIntersect_ (INTERSECT_CONTROL *pControl0,
 		INTERSECT_CONTROL *pControl1, TIME_VALUE max_time_val)
 {
 	SIZE dy;
