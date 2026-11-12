@@ -33,6 +33,7 @@
 #include "planets/planets.h"
 		// for xxx_DISASTER
 #include "libs/graphics/gfx_common.h"
+#include "uqm/autoplay.h"
 
 
 enum
@@ -181,7 +182,7 @@ DoInstallModule (MENU_STATE *pMS)
 
 	if (GLOBAL (CurrentActivity) & CHECK_ABORT)
 	{
-		pMS->InputFunc = DoOutfit;
+		pMS->InputFunc = DoOutfit; AP_NAME (DoOutfit);
 		return (TRUE);
 	}
 
@@ -232,7 +233,7 @@ DoInstallModule (MENU_STATE *pMS)
 		new_slot_piece = old_slot_piece;
 		pMS->Initialized = TRUE;
 
-		pMS->InputFunc = DoInstallModule;
+		pMS->InputFunc = DoInstallModule; AP_NAME (DoInstallModule);
 
 
 		SetContext (SpaceContext);
@@ -383,7 +384,7 @@ DoInstallModule (MENU_STATE *pMS)
 			DrawMenuStateStrings (PM_FUEL, pMS->CurState = OUTFIT_MODULES);
 			SetFlashRect (SFR_MENU_3DO);
 
-			pMS->InputFunc = DoOutfit;
+			pMS->InputFunc = DoOutfit; AP_NAME (DoOutfit);
 			ClearSISRect (DRAW_SIS_DISPLAY);
 		}
 	}
@@ -609,7 +610,7 @@ DoOutfit (MENU_STATE *pMS)
 
 	if (!pMS->Initialized)
 	{
-		pMS->InputFunc = DoOutfit;
+		pMS->InputFunc = DoOutfit; AP_NAME (DoOutfit);
 		pMS->Initialized = TRUE;
 
 		SetNamingCallback (onNamingDone);

@@ -34,6 +34,7 @@
 #include "libs/log.h"
 
 #include <ctype.h>
+#include "uqm/autoplay.h"
 
 static BOOLEAN ShowSlidePresentation (STRING PresStr);
 
@@ -745,7 +746,7 @@ ShowSlidePresentation (STRING PresStr)
 	SetContextBackGroundColor (BLACK_COLOR);
 
 	SetMenuSounds (MENU_SOUND_NONE, MENU_SOUND_NONE);
-	pis.InputFunc = DoPresentation;
+	pis.InputFunc = DoPresentation; AP_NAME (DoPresentation);
 	pis.LastDrawKind = -1;
 	pis.TextVPos = 'B';
 	pis.MovieFrame = -1;
@@ -843,7 +844,7 @@ ShowLegacyVideo (LEGACY_VIDEO vid)
 	if (!ref)
 		return FALSE;
 
-	vis.InputFunc = DoVideoInput;
+	vis.InputFunc = DoVideoInput; AP_NAME (DoVideoInput);
 	vis.CurVideo = ref;
 	SetMenuSounds (MENU_SOUND_NONE, MENU_SOUND_NONE);
 	DoInput (&vis, TRUE);

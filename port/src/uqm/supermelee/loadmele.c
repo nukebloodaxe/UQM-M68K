@@ -33,6 +33,7 @@
 #include "options.h"
 #include "libs/log.h"
 #include "libs/memlib.h"
+#include "uqm/autoplay.h"
 
 
 #define LOAD_TEAM_NAME_TEXT_COLOR \
@@ -336,7 +337,7 @@ DoLoadTeam (MELEE_STATE *pMS)
 		DrawFileStrings (pMS);
 		SelectFileString (pMS, true);
 		pMS->Initialized = TRUE;
-		pMS->InputFunc = DoLoadTeam;
+		pMS->InputFunc = DoLoadTeam; AP_NAME (DoLoadTeam);
 		return TRUE;
 	}
 
@@ -350,7 +351,7 @@ DoLoadTeam (MELEE_STATE *pMS)
 					pMS->load.view[pMS->load.cur - pMS->load.top]);
 		}
 
-		pMS->InputFunc = DoMelee;
+		pMS->InputFunc = DoMelee; AP_NAME (DoMelee);
 		pMS->LastInputTime = GetTimeCounter ();
 		{
 			RECT r;

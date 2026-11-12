@@ -27,6 +27,7 @@
 		// for ClearSISRect(), DrawStatusMessage()
 #include "planets.h"
 #include "libs/graphics/drawable.h"
+#include "uqm/autoplay.h"
 		// for GetFrameBounds()
 
 
@@ -347,7 +348,7 @@ CargoMenu (void)
 
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
 
-	MenuState.InputFunc = DoDiscardCargo;
+	MenuState.InputFunc = DoDiscardCargo; AP_NAME (DoDiscardCargo);
 	DoInput (&MenuState, TRUE);
 
 	// erase the cargo display

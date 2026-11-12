@@ -43,6 +43,7 @@
 #include "libs/memlib.h"
 
 #include <stdlib.h>
+#include "uqm/autoplay.h"
 
 
 static POINT cursorLoc;
@@ -1221,7 +1222,7 @@ DoMoveCursor (MENU_STATE *pMS)
 		POINT universe;
 
 		pMS->Initialized = TRUE;
-		pMS->InputFunc = DoMoveCursor;
+		pMS->InputFunc = DoMoveCursor; AP_NAME (DoMoveCursor);
 
 		if (!inHQSpace ())
 			universe = CurStarDescPtr->star_pt;
@@ -1591,7 +1592,7 @@ StarMap (void)
 	if (cursorLoc.x == ~0 && cursorLoc.y == ~0)
 		cursorLoc = universe;
 
-	MenuState.InputFunc = DoMoveCursor;
+	MenuState.InputFunc = DoMoveCursor; AP_NAME (DoMoveCursor);
 	MenuState.Initialized = FALSE;
 
 	transition_pending = TRUE;

@@ -1,0 +1,38 @@
+/* autoplay.h - scripted play for logic tests (Atari STE port + Linux oracle)
+ *
+ * The same file is compiled into the STE build and into the oracle (UQM
+ * 0.8.0 on Linux with this commit): a script drives the virtual controls,
+ * time can be virtual (advanced only by the game's own sleeps), the random
+ * seed is fixed, music "playing" follows the virtual clock, and state dumps
+ * are written as text so the two builds can be compared line by line.
+ * See autoplay.c for the script language.
+ */
+#ifndef UQM_AUTOPLAY_H_
+#define UQM_AUTOPLAY_H_
+
+#include "libs/compiler.h"
+#include "libs/timelib.h"
+
+extern int autoplay_on;		/* a script is loaded and running */
+extern int autoplay_vtime;	/* virtual time on */
+
+void autoplay_input (void);		/* UpdateInputState: drives the controls */
+void autoplay_func (void *fn);		/* DoInput: the input function about to run */
+void autoplay_name (void *fn, const char *name);	/* names of input functions */
+#define AP_NAME(f) autoplay_name ((void *) (f), #f)
+void autoplay_mark (const char *name);	/* a named state outside DoInput */
+TimeCount autoplay_time (TimeCount real);	/* GetTimeCounter */
+int autoplay_sleep (TimeCount until);	/* SleepThreadUntil: 1 = done (virtual) */
+void autoplay_taskswitch (void);
+int autoplay_seed (DWORD *seed);	/* SeedRandomNumbers: 1 = use *seed */
+
+/* music: PLRPlaying follows the virtual clock */
+void autoplay_music_loaded (void *ref, const char *path);
+void autoplay_music_play (void *ref, int continuous);
+void autoplay_music_stop (void);
+int autoplay_music_playing (void *ref, int real);
+
+/* platform side: screenshot (may do nothing), exit */
+void autoplay_platform_shot (const char *name);
+
+#endif

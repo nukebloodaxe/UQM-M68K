@@ -35,6 +35,7 @@
 #include "libs/graphics/gfx_common.h"
 
 #include <ctype.h>
+#include "uqm/autoplay.h"
 
 extern FRAME PlayFrame;
 
@@ -609,7 +610,7 @@ SettingsMenu (void)
 	DrawMenuStateStrings (PM_SOUND_ON, MenuState.CurState);
 	FeedbackSetting (MenuState.CurState);
 
-	MenuState.InputFunc = DoSettings;
+	MenuState.InputFunc = DoSettings; AP_NAME (DoSettings);
 	DoInput (&MenuState, FALSE);
 
 	DrawStatusMessage (NULL);
@@ -1216,7 +1217,7 @@ PickGame (BOOLEAN saving, BOOLEAN fromMainMenu)
 
 	SetMenuSounds (MENU_SOUND_ARROWS | MENU_SOUND_PAGEUP | MENU_SOUND_PAGEDOWN,
 			0);
-	MenuState.InputFunc = DoPickGame;
+	MenuState.InputFunc = DoPickGame; AP_NAME (DoPickGame);
 
 	// Save/load retry loop
 	while (1)
@@ -1338,7 +1339,7 @@ GameOptions (void)
 	SetFlashRect (SFR_MENU_3DO);
 
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
-	MenuState.InputFunc = DoGameOptions;
+	MenuState.InputFunc = DoGameOptions; AP_NAME (DoGameOptions);
 	DoInput (&MenuState, TRUE);
 
 	SetFlashRect (NULL);

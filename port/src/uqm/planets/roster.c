@@ -30,6 +30,7 @@
 #include "libs/tasklib.h"
 
 #include <stdlib.h>
+#include "uqm/autoplay.h"
 
 // Ship icon positions in status display around the flagship
 static const POINT ship_pos[MAX_BUILT_SHIPS] =
@@ -415,7 +416,7 @@ RosterMenu (void)
 
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
 
-	MenuState.InputFunc = DoModifyRoster;
+	MenuState.InputFunc = DoModifyRoster; AP_NAME (DoModifyRoster);
 	DoInput (&MenuState, TRUE);
 
 	SetContext (StatusContext);

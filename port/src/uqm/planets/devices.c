@@ -38,6 +38,7 @@
 #include "planets.h"
 		// for SaveSolarSysLocation() and tests
 #include "libs/strlib.h"
+#include "uqm/autoplay.h"
 
 
 // If DEBUG_DEVICES is defined, the device list shown in the game will
@@ -669,7 +670,7 @@ DevicesMenu (void)
 	SetMenuSounds (MENU_SOUND_ARROWS | MENU_SOUND_PAGEUP | MENU_SOUND_PAGEDOWN,
 			MENU_SOUND_SELECT);
 
-	MenuState.InputFunc = DoManipulateDevices;
+	MenuState.InputFunc = DoManipulateDevices; AP_NAME (DoManipulateDevices);
 	DoInput (&MenuState, TRUE);
 
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);

@@ -1,0 +1,708 @@
+/* autoplay.c - scripted play for logic tests (Atari STE port + Linux oracle)
+ *
+ * Script: AUTOPLAY.TXT in the current folder on the STE, $UQM_AUTOPLAY on
+ * Linux. Output: DUMPS.TXT (STE) / $UQM_AUTOPLAY_OUT (Linux, default
+ * dumps.txt): log lines and state dumps, the same text on both builds when
+ * the game behaves the same.
+ *
+ * One command a line, '#' comments. A "frame" is one UpdateInputState call
+ * (once per DoInput iteration, once per battle frame...).
+ *   seed N          SeedRandomNumbers () gives N from now on (New Game and
+ *                   Super Melee seed from it)
+ *   vtime           virtual time from now on: GetTimeCounter (game thread)
+ *                   only moves when the game sleeps (to the wake-up time) or
+ *                   task-switches (+1); music "plays" by the virtual clock
+ *   wait N          N frames, no control down
+ *   press K... [N]  menu keys K down for N frames (default 1), then 1 up
+ *   fly K... N      player 1's flight keys down for N frames (no release
+ *                   frame): up down left right weapon special escape
+ *   fly2 K... N     the same for player 2
+ *   until F [MAX]   no keys until input function F runs (e.g. DoIpFlight,
+ *                   DoTalkSegue) - checked before each frame; fails after
+ *                   MAX frames (default 30000)
+ *   untilnot F [MAX] the same, until F is not the one running
+ *   dump NAME       state dump (activity, clock, SIS, queues, game state
+ *                   bits, random seed, display list hash)
+ *   shot NAME       screenshot (platform; may do nothing)
+ *   log TEXT        a line in the output
+ *   quit            exit the game (exit status 0); a failed 'until' exits 3
+ * Menu keys: up down left right select cancel special pageup pagedown home
+ * end zoomin zoomout delete backspace editcancel search next pause exit.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#ifndef __ATARI__
+#include <unistd.h>
+#endif
+#include "autoplay.h"
+#include "controls.h"
+#include "globdata.h"
+#include "races.h"
+#include "element.h"
+#include "setup.h"
+#include "save.h"
+#include "libs/log.h"
+#include "libs/mathlib.h"
+
+int autoplay_on;
+int autoplay_vtime;
+
+static int ap_inited;
+static FILE *ap_in, *ap_out;
+static unsigned long ap_frames;
+static TimeCount vclock;
+
+/* the running command */
+enum { C_NONE, C_KEYS, C_UNTIL, C_UNTILNOT };
+static int c_type;
+static long c_left;		/* frames left */
+static unsigned long c_menu;	/* menu keys down */
+static unsigned c_fly[2];	/* flight keys down per player */
+static int c_release;		/* a release frame follows */
+static char c_func[48];
+
+static int seed_set;
+static DWORD seed_val;
+
+static const char *cur_func = "-";
+static unsigned long cur_runs;	/* frames the current function has run */
+#ifndef __ATARI__
+unsigned long autoplay_game_thread;
+extern unsigned long SDL_ThreadID (void);
+#endif
+
+/* names of input functions, registered where they are assigned */
+#define MAX_NAMES 96
+static struct { void *fn; const char *name; } names[MAX_NAMES];
+static int n_names;
+
+static void ap_init (void);
+
+void
+autoplay_name (void *fn, const char *name)
+{
+	int i;
+	if (!ap_inited)
+		ap_init ();
+	if (!autoplay_on)
+		return;
+	for (i = 0; i < n_names; i++)
+		if (names[i].fn == fn)
+			return;
+	if (n_names < MAX_NAMES)
+	{
+		names[n_names].fn = fn;
+		names[n_names].name = name;
+		n_names++;
+	}
+}
+
+void
+autoplay_func (void *fn)
+{
+	int i;
+	if (!autoplay_on)
+		return;
+	for (i = 0; i < n_names; i++)
+		if (names[i].fn == fn)
+		{
+			if (cur_func != names[i].name)
+				cur_runs = 0;
+			cur_func = names[i].name;
+			cur_runs++;
+			return;
+		}
+	cur_func = "?";
+	cur_runs = 0;
+}
+
+void
+autoplay_mark (const char *name)
+{
+	if (autoplay_on)
+	{
+		if (cur_func != name)
+			cur_runs = 0;
+		cur_func = name;
+		cur_runs++;
+	}
+}
+
+static const char *menu_names[NUM_MENU_KEYS] = {
+	"pause", "exit", "abort", "debug", "fullscreen", "up", "down", "left",
+	"right", "select", "cancel", "special", "pageup", "pagedown", "home",
+	"end", "zoomin", "zoomout", "delete", "backspace", "editcancel",
+	"search", "next", "any"
+};
+static const char *fly_names[NUM_KEYS] = {
+	"up", "down", "left", "right", "weapon", "special", "escape"
+};
+
+static void
+out (const char *fmt, ...)
+{
+	va_list ap;
+	if (!ap_out)
+		return;
+	va_start (ap, fmt);
+	vfprintf (ap_out, fmt, ap);
+	va_end (ap);
+}
+
+static void
+out_flush (void)
+{
+	if (ap_out)
+		fflush (ap_out);
+}
+
+static DWORD
+peek_seed (void)
+{
+	DWORD s = TFB_SeedRandom (1);
+	TFB_SeedRandom (s);
+	return s;
+}
+
+static void
+dump_queue_ships (const char *tag, QUEUE *q)
+{
+	HLINK h, hn;
+	int n = 0;
+	out ("%s:", tag);
+	for (h = GetHeadLink (q); h; h = hn, n++)
+	{
+		SHIP_FRAGMENT *sf = (SHIP_FRAGMENT *) LockLink (q, h);
+		hn = _GetSuccLink (sf);
+		out (" %d/%d/%d", sf->race_id, sf->crew_level, sf->max_crew);
+		UnlockLink (q, h);
+	}
+	out (" (%d)\n", n);
+}
+
+static void
+dump_fleets (void)
+{
+	QUEUE *q = &GLOBAL (avail_race_q);
+	HLINK h, hn;
+	int n = 0;
+	for (h = GetHeadLink (q); h; h = hn, n++)
+	{
+		FLEET_INFO *f = (FLEET_INFO *) LockLink (q, h);
+		hn = _GetSuccLink (f);
+		out ("fleet %d: ally %d str %d/%d loc %d,%d known %d,%d dest %d,%d"
+				" days %d growth %d crew %d fn %d\n", n, f->allied_state,
+				f->actual_strength, f->known_strength, f->loc.x, f->loc.y,
+				f->known_loc.x, f->known_loc.y, f->dest_loc.x, f->dest_loc.y,
+				f->days_left, f->growth, f->crew_level, f->func_index);
+		UnlockLink (q, h);
+	}
+}
+
+static void
+dump_events (void)
+{
+	QUEUE *q = &GLOBAL (GameClock.event_q);
+	HLINK h, hn;
+	out ("events:");
+	for (h = GetHeadLink (q); h; h = hn)
+	{
+		EVENT *e = (EVENT *) LockLink (q, h);
+		hn = _GetSuccLink (e);
+		out (" %d.%d.%d:%d", e->year_index, e->month_index, e->day_index,
+				e->func_index);
+		UnlockLink (q, h);
+	}
+	out ("\n");
+}
+
+static void
+dump_elements (void)
+{
+	HELEMENT h, hn;
+	unsigned long hash = 5381;
+	int n = 0;
+	for (h = GetHeadElement (); h; h = hn)
+	{
+		ELEMENT *e;
+		LockElement (h, &e);
+		hn = GetSuccElement (e);
+		hash = hash * 33 + (unsigned short) e->current.location.x;
+		hash = hash * 33 + (unsigned short) e->current.location.y;
+		hash = hash * 33 + e->crew_level + (e->life_span << 8);
+		hash = hash * 33 + (e->state_flags & 0xffff);
+		hash &= 0xffffffffUL;
+		n++;
+		UnlockElement (h);
+	}
+	out ("elements: %d hash %08lx\n", n, hash);
+}
+
+static void
+dump (const char *name)
+{
+	int i;
+	out ("== dump %s\n", name);
+	out ("frame %lu func %s\n", ap_frames, cur_func);
+	out ("activity %04x next %04x last %04x\n",
+			(unsigned) GLOBAL (CurrentActivity) & 0xffff,
+			(unsigned) NextActivity & 0xffff,
+			(unsigned) LastActivity & 0xffff);
+	out ("seed %08lx\n", (unsigned long) peek_seed ());
+	out ("clock %d.%d.%d tick %d/%d\n", GLOBAL (GameClock.year_index),
+			GLOBAL (GameClock.month_index), GLOBAL (GameClock.day_index),
+			GLOBAL (GameClock.tick_count), GLOBAL (GameClock.day_in_ticks));
+	out ("sis log %ld,%ld ru %lu fuel %lu crew %u mass %u/%u landers %d\n",
+			(long) GLOBAL_SIS (log_x), (long) GLOBAL_SIS (log_y),
+			(unsigned long) GLOBAL_SIS (ResUnits),
+			(unsigned long) GLOBAL_SIS (FuelOnBoard),
+			(unsigned) GLOBAL_SIS (CrewEnlisted),
+			(unsigned) GLOBAL_SIS (TotalElementMass),
+			(unsigned) GLOBAL_SIS (TotalBioMass),
+			GLOBAL_SIS (NumLanders));
+	out ("elements amounts:");
+	for (i = 0; i < NUM_ELEMENT_CATEGORIES; i++)
+		out (" %u", (unsigned) GLOBAL_SIS (ElementAmounts[i]));
+	out ("\nmodules:");
+	for (i = 0; i < NUM_MODULE_SLOTS; i++)
+		out (" %d", GLOBAL_SIS (ModuleSlots[i]));
+	out (" drives:");
+	for (i = 0; i < NUM_DRIVE_SLOTS; i++)
+		out (" %d", GLOBAL_SIS (DriveSlots[i]));
+	out (" jets:");
+	for (i = 0; i < NUM_JET_SLOTS; i++)
+		out (" %d", GLOBAL_SIS (JetSlots[i]));
+	out ("\nip %d,%d facing %d planet %d orbit %d autopilot %d,%d\n",
+			GLOBAL (ip_location.x), GLOBAL (ip_location.y),
+			GLOBAL (ShipFacing), GLOBAL (ip_planet), GLOBAL (in_orbit),
+			GLOBAL (autopilot.x), GLOBAL (autopilot.y));
+	dump_queue_ships ("escorts", &GLOBAL (built_ship_q));
+	dump_queue_ships ("npc", &GLOBAL (npc_built_ship_q));
+	dump_fleets ();
+	dump_events ();
+	dump_elements ();
+	out ("state:");
+	for (i = 0; i < (int) sizeof (GLOBAL (GameState)); i++)
+	{
+		if (!(i & 31))
+			out ("\n ");
+		out ("%02x", GLOBAL (GameState[i]));
+	}
+	out ("\n== end\n");
+	out_flush ();
+}
+
+static void
+ap_quit (int status)
+{
+	out ("== quit %d at frame %lu\n", status, ap_frames);
+	out_flush ();
+	if (ap_out)
+		fclose (ap_out);
+	ap_out = NULL;
+#ifdef __ATARI__
+	exit (status);
+#else
+	_exit (status);	/* exit () from the game thread crashes SDL */
+#endif
+}
+
+static int
+find_key (const char **tab, int n, const char *w)
+{
+	int i;
+	for (i = 0; i < n; i++)
+		if (!strcmp (tab[i], w))
+			return i;
+	return -1;
+}
+
+/* read commands until one that takes frames (or the end) */
+static void
+next_command (void)
+{
+	char line[160];
+	c_type = C_NONE;
+	while (ap_in && fgets (line, sizeof line, ap_in))
+	{
+		char *w[12], *p = line, *e;
+		int nw = 0, i;
+		e = strchr (line, '\n');
+		if (e)
+			*e = 0;
+		e = strchr (line, '\r');
+		if (e)
+			*e = 0;
+		while (nw < 12)
+		{
+			while (*p == ' ' || *p == '\t')
+				p++;
+			if (!*p || *p == '#')
+				break;
+			w[nw++] = p;
+			if (nw == 1 && !strncmp (w[0], "log", 3)
+					&& (w[0][3] == ' ' || w[0][3] == '\t'))
+			{	/* the rest is text */
+				w[0][3] = 0;
+				p = w[0] + 4;
+				break;
+			}
+			while (*p && *p != ' ' && *p != '\t')
+				p++;
+			if (*p)
+				*p++ = 0;
+		}
+		if (!nw)
+			continue;
+		if (!strcmp (w[0], "log"))
+		{
+			while (*p == ' ')
+				p++;
+			out ("## %s (frame %lu)\n", p, ap_frames);
+			out_flush ();
+		}
+		else if (!strcmp (w[0], "seed") && nw > 1)
+		{
+			seed_set = 1;
+			seed_val = (DWORD) strtoul (w[1], NULL, 0);
+		}
+		else if (!strcmp (w[0], "vtime"))
+		{
+			if (!autoplay_vtime)
+				vclock = GetTimeCounter ();
+			autoplay_vtime = 1;
+		}
+		else if (!strcmp (w[0], "dump") && nw > 1)
+			dump (w[1]);
+		else if (!strcmp (w[0], "shot") && nw > 1)
+			autoplay_platform_shot (w[1]);
+		else if (!strcmp (w[0], "quit"))
+			ap_quit (0);
+		else if (!strcmp (w[0], "wait") && nw > 1)
+		{
+			c_type = C_KEYS;
+			c_left = atol (w[1]);
+			c_menu = 0;
+			c_fly[0] = c_fly[1] = 0;
+			c_release = 0;
+			return;
+		}
+		else if (!strcmp (w[0], "press") || !strcmp (w[0], "fly")
+				|| !strcmp (w[0], "fly2"))
+		{
+			int fly = w[0][0] == 'f';
+			int pl = (w[0][3] == '2');
+			c_menu = 0;
+			c_fly[0] = c_fly[1] = 0;
+			c_left = fly ? -1 : 1;
+			for (i = 1; i < nw; i++)
+			{
+				int k;
+				if (w[i][0] >= '0' && w[i][0] <= '9')
+				{
+					c_left = atol (w[i]);
+					continue;
+				}
+				k = fly ? find_key (fly_names, NUM_KEYS, w[i])
+						: find_key (menu_names, NUM_MENU_KEYS, w[i]);
+				if (k < 0)
+				{
+					out ("## bad key '%s'\n", w[i]);
+					continue;
+				}
+				if (fly)
+					c_fly[pl] |= 1u << k;
+				else
+					c_menu |= 1ul << k;
+			}
+			if (c_left < 0)
+				c_left = 1;
+			c_release = !fly;
+			c_type = C_KEYS;
+			return;
+		}
+		else if ((!strcmp (w[0], "until") || !strcmp (w[0], "untilnot"))
+				&& nw > 1)
+		{
+			c_type = w[0][5] ? C_UNTILNOT : C_UNTIL;
+			strncpy (c_func, w[1], sizeof c_func - 1);
+			c_func[sizeof c_func - 1] = 0;
+			c_left = nw > 2 ? atol (w[2]) : 30000;
+			c_menu = 0;
+			c_fly[0] = c_fly[1] = 0;
+			c_release = 0;
+			return;
+		}
+		else
+			out ("## unknown command '%s'\n", w[0]);
+	}
+	/* end of script: hand the controls back */
+	if (ap_in)
+	{
+		out ("== end of script at frame %lu\n", ap_frames);
+		out_flush ();
+		fclose (ap_in);
+		ap_in = NULL;
+	}
+}
+
+static void
+ap_init (void)
+{
+	const char *in, *o;
+	ap_inited = 1;
+#ifndef __ATARI__
+	autoplay_game_thread = SDL_ThreadID ();
+#endif
+#ifdef __ATARI__
+	in = "AUTOPLAY.TXT";
+	o = "DUMPS.TXT";
+#else
+	in = getenv ("UQM_AUTOPLAY");
+	o = getenv ("UQM_AUTOPLAY_OUT");
+	if (!o)
+		o = "dumps.txt";
+#endif
+	if (!in)
+		return;
+	ap_in = fopen (in, "r");
+	if (!ap_in)
+		return;
+	ap_out = fopen (o, "w");
+	autoplay_on = 1;
+	out ("== autoplay\n");
+	log_add (log_Info, "autoplay: script %s", in);
+	next_command ();
+}
+
+static void
+set_controls (void)
+{
+	int i, j, p;
+	for (i = 0; i < NUM_MENU_KEYS; i++)
+		ImmediateInputState.menu[i] = (c_menu >> i) & 1;
+	for (i = 0; i < NUM_TEMPLATES; i++)
+		for (j = 0; j < NUM_KEYS; j++)
+			ImmediateInputState.key[i][j] = 0;
+	for (p = 0; p < 2; p++)
+		for (j = 0; j < NUM_KEYS; j++)
+			if ((c_fly[p] >> j) & 1)
+				ImmediateInputState.key[PlayerControls[p]][j] = 1;
+}
+
+void
+autoplay_input (void)
+{
+	if (!ap_inited)
+		ap_init ();
+	if (!autoplay_on)
+		return;
+	if (!ap_in && c_type == C_NONE)
+		return;		/* script over: real controls */
+	for (;;)
+	{
+		if (c_type == C_NONE)
+		{
+			next_command ();
+			if (c_type == C_NONE)
+			{	/* the end: all up once */
+				c_menu = 0;
+				c_fly[0] = c_fly[1] = 0;
+				set_controls ();
+				return;
+			}
+		}
+		if (c_type == C_UNTIL || c_type == C_UNTILNOT)
+		{
+			/* reached once the function has run at least one frame (many
+			 * initialise on their first call and ignore the controls) */
+			int same = !strcmp (cur_func, c_func) && cur_runs >= 2;
+			if (same == (c_type == C_UNTIL))
+			{
+				out ("## %s %s at frame %lu\n", c_type == C_UNTIL
+						? "reached" : "left", c_func, ap_frames);
+				c_type = C_NONE;
+				continue;
+			}
+			if (c_left-- <= 0)
+			{
+				out ("== FAIL: %s %s not met (running: %s)\n",
+						c_type == C_UNTIL ? "until" : "untilnot", c_func,
+						cur_func);
+				dump ("fail");
+				ap_quit (3);
+			}
+			break;
+		}
+		/* C_KEYS */
+		if (c_left > 0)
+		{
+			c_left--;
+			break;
+		}
+		if (c_release)
+		{	/* one frame up after a press */
+			c_release = 0;
+			c_menu = 0;
+			c_fly[0] = c_fly[1] = 0;
+			c_left = 0;
+			set_controls ();
+			ap_frames++;
+			c_type = C_NONE;
+			return;
+		}
+		c_type = C_NONE;
+	}
+	set_controls ();
+	ap_frames++;
+}
+
+TimeCount
+autoplay_time (TimeCount real)
+{
+	if (!autoplay_vtime)
+		return real;
+#ifndef __ATARI__
+	{	/* only the game thread runs on virtual time */
+		extern unsigned long SDL_ThreadID (void);
+		extern unsigned long autoplay_game_thread;
+		if (SDL_ThreadID () != autoplay_game_thread)
+			return real;
+	}
+#endif
+	return vclock;
+}
+
+int
+autoplay_sleep (TimeCount until)
+{
+	if (!autoplay_vtime)
+		return 0;
+#ifndef __ATARI__
+	{
+		extern unsigned long SDL_ThreadID (void);
+		extern unsigned long autoplay_game_thread;
+		if (SDL_ThreadID () != autoplay_game_thread)
+			return 0;
+	}
+#endif
+	if ((long) (until - vclock) > 0)
+		vclock = until;
+	return 1;
+}
+
+void
+autoplay_taskswitch (void)
+{
+	if (!autoplay_vtime)
+		return;
+#ifndef __ATARI__
+	{
+		extern unsigned long SDL_ThreadID (void);
+		extern unsigned long autoplay_game_thread;
+		if (SDL_ThreadID () != autoplay_game_thread)
+			return;
+	}
+#endif
+	vclock++;
+}
+
+int
+autoplay_seed (DWORD *seed)
+{
+	if (!autoplay_on || !seed_set)
+		return 0;
+	*seed = seed_val;
+	return 1;
+}
+
+/* music by the virtual clock: lengths of tunes played once come from
+ * VLEN.TXT (path ms, made from the sound pack by tools/mkvlen.py); other
+ * tunes are taken to last 3 s */
+#define MAX_TUNES 64
+static struct { void *ref; long ms; } tunes[MAX_TUNES];
+static int n_tunes;
+static void *play_ref;
+static int play_cont;
+static TimeCount play_start, play_len;
+
+static long
+tune_ms (const char *path)
+{
+	FILE *f;
+	char line[160];
+	long ms = 3000;
+	f = fopen ("VLEN.TXT", "r");
+	if (!f)
+		return ms;
+	while (fgets (line, sizeof line, f))
+	{
+		char p[128];
+		long v;
+		if (sscanf (line, "%127s %ld", p, &v) == 2 && !strcmp (p, path))
+		{
+			ms = v;
+			break;
+		}
+	}
+	fclose (f);
+	return ms;
+}
+
+void
+autoplay_music_loaded (void *ref, const char *path)
+{
+	int i;
+	if (!autoplay_on || !ref)
+		return;
+	for (i = 0; i < n_tunes; i++)
+		if (tunes[i].ref == ref)
+			break;
+	if (i == n_tunes)
+	{
+		if (n_tunes == MAX_TUNES)
+			i = MAX_TUNES - 1;
+		else
+			n_tunes++;
+	}
+	tunes[i].ref = ref;
+	tunes[i].ms = tune_ms (path);
+}
+
+void
+autoplay_music_play (void *ref, int continuous)
+{
+	int i;
+	long ms = 3000;
+	if (!autoplay_on)
+		return;
+	for (i = 0; i < n_tunes; i++)
+		if (tunes[i].ref == ref)
+			ms = tunes[i].ms;
+	play_ref = ref;
+	play_cont = continuous;
+	play_start = GetTimeCounter ();
+	play_len = (TimeCount) (ms * ONE_SECOND / 1000);
+}
+
+void
+autoplay_music_stop (void)
+{
+	play_ref = NULL;
+}
+
+int
+autoplay_music_playing (void *ref, int real)
+{
+	if (!autoplay_vtime)
+		return real;
+	if (!play_ref)
+		return 0;
+	if (ref != (void *) ~0 && ref != play_ref)
+		return 0;
+	if (play_cont)
+		return 1;
+	return (long) (GetTimeCounter () - play_start) < (long) play_len;
+}

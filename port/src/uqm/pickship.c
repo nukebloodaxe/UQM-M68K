@@ -32,6 +32,7 @@
 #include "setup.h"
 #include "sounds.h"
 #include "libs/mathlib.h"
+#include "uqm/autoplay.h"
 
 
 #define NUM_PICK_SHIP_ROWS 2
@@ -59,7 +60,7 @@ DoPickBattleShip (MENU_STATE *pMS)
 	if (!pMS->Initialized)
 	{
 		pMS->Initialized = TRUE;
-		pMS->InputFunc = DoPickBattleShip;
+		pMS->InputFunc = DoPickBattleShip; AP_NAME (DoPickBattleShip);
 
 
 		goto ChangeSelection;
@@ -267,7 +268,7 @@ OldContext = SetContext (SpaceContext);
 	{
 		MENU_STATE MenuState;
 
-		MenuState.InputFunc = DoPickBattleShip;
+		MenuState.InputFunc = DoPickBattleShip; AP_NAME (DoPickBattleShip);
 		MenuState.Initialized = FALSE;
 		MenuState.first_item.x = NUM_PICK_SHIP_COLUMNS >> 1;
 		MenuState.first_item.y = 0;

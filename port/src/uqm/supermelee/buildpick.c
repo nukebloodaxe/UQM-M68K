@@ -23,6 +23,7 @@
 #include "../setup.h"
 #include "../sounds.h"
 #include "libs/gfxlib.h"
+#include "uqm/autoplay.h"
 
 static FRAME BuildPickFrame;
 
@@ -213,7 +214,7 @@ BuildPickShip (MELEE_STATE *pMS)
 
 	DrawPickFrame (pMS);
 
-	pMS->InputFunc = DoPickShip;
+	pMS->InputFunc = DoPickShip; AP_NAME (DoPickShip);
 	DoInput (pMS, FALSE);
 	
 	return pMS->buildPickConfirmed;

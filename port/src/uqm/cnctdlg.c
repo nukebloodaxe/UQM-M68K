@@ -28,6 +28,7 @@
 #include "nameref.h"
 #include "libs/graphics/widgets.h"
 #include "supermelee/netplay/netoptions.h"
+#include "uqm/autoplay.h"
 
 #define MCD_WIDTH 260
 #define MCD_HEIGHT 110
@@ -612,7 +613,7 @@ MeleeConnectDialog (int side)
 
 	state.Initialized = FALSE;
 	state.which_side = side;
-	state.InputFunc = DoMeleeConnectDialog;
+	state.InputFunc = DoMeleeConnectDialog; AP_NAME (DoMeleeConnectDialog);
 	state.confirmed = TRUE;
 
 	current_state = &state;

@@ -44,6 +44,7 @@
 #include "libs/mathlib.h"
 #include "libs/inplib.h"
 #include "libs/misc.h"
+#include "uqm/autoplay.h"
 
 
 static void DrawFadeText (const UNICODE *str1, const UNICODE *str2,
@@ -62,7 +63,7 @@ DoSelectAction (MENU_STATE *pMS)
 	if (!pMS->Initialized)
 	{
 		pMS->Initialized = TRUE;
-		pMS->InputFunc = DoSelectAction;
+		pMS->InputFunc = DoSelectAction; AP_NAME (DoSelectAction);
 	}
 	else if (PulsedInputState.menu[KEY_MENU_SELECT])
 	{
@@ -394,7 +395,7 @@ InitEncounter (void)
 	{
 		MENU_STATE MenuState;
 
-		MenuState.InputFunc = DoSelectAction;
+		MenuState.InputFunc = DoSelectAction; AP_NAME (DoSelectAction);
 		MenuState.Initialized = FALSE;
 
 		DrawMenuStateStrings (PM_CONVERSE, MenuState.CurState = HAIL);

@@ -38,6 +38,7 @@
 #include "resinst.h"
 #include "nameref.h"
 #include <math.h>
+#include "uqm/autoplay.h"
 
 
 static STRING SetupTab;
@@ -1324,7 +1325,7 @@ SetupMenu (void)
 {
 	SETUP_MENU_STATE s;
 
-	s.InputFunc = DoSetupMenu;
+	s.InputFunc = DoSetupMenu; AP_NAME (DoSetupMenu);
 	s.initialized = FALSE;
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
 	SetupTab = CaptureStringTable (LoadStringTable (SETUP_MENU_STRTAB));

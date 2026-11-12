@@ -43,6 +43,7 @@
 #include "uqmversion.h"
 #include "libs/graphics/gfx_common.h"
 #include "libs/inplib.h"
+#include "uqm/autoplay.h"
 
 
 enum
@@ -382,7 +383,7 @@ TryStartGame (void)
 	GLOBAL (CurrentActivity) = 0;
 
 	memset (&MenuState, 0, sizeof (MenuState));
-	MenuState.InputFunc = DoRestart;
+	MenuState.InputFunc = DoRestart; AP_NAME (DoRestart);
 
 	while (!RestartMenu (&MenuState))
 	{	// spin until a game is started or loaded

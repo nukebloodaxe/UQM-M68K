@@ -32,6 +32,7 @@
 #include "sounds.h"
 #include "libs/graphics/gfx_common.h"
 #include "libs/tasklib.h"
+#include "uqm/autoplay.h"
 
 
 static void CleanupAfterStarBase (void);
@@ -305,7 +306,7 @@ DoStarBase (MENU_STATE *pMS)
 	if (!pMS->Initialized)
 	{
 		LastActivity &= ~CHECK_LOAD;
-		pMS->InputFunc = DoStarBase;
+		pMS->InputFunc = DoStarBase; AP_NAME (DoStarBase);
 
 		SetFlashRect (NULL);
 
@@ -369,10 +370,10 @@ ExitStarBase:
 			switch (OldState = pMS->CurState)
 			{
 				case OUTFIT_STARSHIP:
-					pMS->InputFunc = DoOutfit;
+					pMS->InputFunc = DoOutfit; AP_NAME (DoOutfit);
 					break;
 				case SHIPYARD:
-					pMS->InputFunc = DoShipyard;
+					pMS->InputFunc = DoShipyard; AP_NAME (DoShipyard);
 					break;
 			}
 
@@ -381,7 +382,7 @@ ExitStarBase:
 
 			pMS->Initialized = FALSE;
 			pMS->CurState = OldState;
-			pMS->InputFunc = DoStarBase;
+			pMS->InputFunc = DoStarBase; AP_NAME (DoStarBase);
 		}
 	}
 	else
@@ -504,7 +505,7 @@ VisitStarBase (void)
 	}
 
 	memset (&MenuState, 0, sizeof (MenuState));
-	MenuState.InputFunc = DoStarBase;
+	MenuState.InputFunc = DoStarBase; AP_NAME (DoStarBase);
 	
 	OldContext = SetContext (ScreenContext);
 	DoInput (&MenuState, TRUE);

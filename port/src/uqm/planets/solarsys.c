@@ -48,6 +48,7 @@
 #include "libs/mathlib.h"
 #include "libs/log.h"
 #include "libs/misc.h"
+#include "uqm/autoplay.h"
 
 
 //#define DEBUG_SOLARSYS
@@ -1804,7 +1805,7 @@ ExploreSolarSys (void)
 
 	InitSolarSys ();
 	SetMenuSounds (MENU_SOUND_NONE, MENU_SOUND_NONE);
-	SolarSysState.InputFunc = DoIpFlight;
+	SolarSysState.InputFunc = DoIpFlight; AP_NAME (DoIpFlight);
 	DoInput (&SolarSysState, FALSE);
 	UninitSolarSys ();
 	pSolarSysState = 0;
@@ -2049,7 +2050,7 @@ SolarSysMenu (void)
 	SetFlashRect (SFR_MENU_3DO);
 
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
-	MenuState.InputFunc = DoSolarSysMenu;
+	MenuState.InputFunc = DoSolarSysMenu; AP_NAME (DoSolarSysMenu);
 	DoInput (&MenuState, TRUE);
 
 	DrawMenuStateStrings (PM_STARMAP, -NAVIGATION);

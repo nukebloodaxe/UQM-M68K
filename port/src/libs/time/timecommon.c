@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include "libs/timelib.h"
 #include "timecommon.h"
+#include "uqm/autoplay.h"
 
 void
 InitTimeSystem (void)
@@ -36,6 +37,6 @@ UnInitTimeSystem (void)
 TimeCount
 GetTimeCounter (void)
 {
-	return NativeGetTimeCounter ();
+	return autoplay_time (NativeGetTimeCounter ());
 }
 

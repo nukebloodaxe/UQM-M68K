@@ -47,6 +47,7 @@
 #include "libs/graphics/gfx_common.h"
 #include "libs/log.h"
 #include "libs/mathlib.h"
+#include "uqm/autoplay.h"
 
 
 BYTE battle_counter[NUM_SIDES];
@@ -786,7 +787,7 @@ Battle (BattleFrameCallback *callback)
 			nth_frame = MAKE_WORD (1, 2);	/* experiment: draw every 2nd */
 		}
 #endif
-		bs.InputFunc = DoBattle;
+		bs.InputFunc = DoBattle; AP_NAME (DoBattle);
 		bs.frame_cb = callback;
 		bs.first_time = inHQSpace ();
 

@@ -37,6 +37,7 @@
 #include "sounds.h"
 #include "libs/graphics/gfx_common.h"
 #include "libs/inplib.h"
+#include "uqm/autoplay.h"
 
 
 #ifdef USE_3DO_HANGAR
@@ -1189,7 +1190,7 @@ DMS_NavigateShipSlots (MENU_STATE *pMS, BOOLEAN special, BOOLEAN select,
 	else if (cancel)
 	{
 		// Leave escort ship editor.
-		pMS->InputFunc = DoShipyard;
+		pMS->InputFunc = DoShipyard; AP_NAME (DoShipyard);
 		pMS->CurState = SHIPYARD_CREW;
 		DrawMenuStateStrings (PM_CREW, pMS->CurState);
 		DMS_SetMode (pMS, DMS_Mode_exit);
@@ -1208,13 +1209,13 @@ DoModifyShips (MENU_STATE *pMS)
 {
 	if (GLOBAL (CurrentActivity) & CHECK_ABORT)
 	{
-		pMS->InputFunc = DoShipyard;
+		pMS->InputFunc = DoShipyard; AP_NAME (DoShipyard);
 		return TRUE;
 	}
 
 	if (!pMS->Initialized)
 	{
-		pMS->InputFunc = DoModifyShips;
+		pMS->InputFunc = DoModifyShips; AP_NAME (DoModifyShips);
 		pMS->Initialized = TRUE;
 		pMS->CurState = MAKE_BYTE (0, 0xF);
 		pMS->delta_item = 0;
@@ -1396,7 +1397,7 @@ DoShipyard (MENU_STATE *pMS)
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
 	if (!pMS->Initialized)
 	{
-		pMS->InputFunc = DoShipyard;
+		pMS->InputFunc = DoShipyard; AP_NAME (DoShipyard);
 
 		{
 			STAMP s;

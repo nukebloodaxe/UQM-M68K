@@ -17,6 +17,7 @@
  */
 
 #include "controls.h"
+#include "autoplay.h"
 #include "battlecontrols.h"
 #include "init.h"
 #include "intel.h"
@@ -241,12 +242,13 @@ UpdateInputState (void)
 	if (ExitRequested)
 		ConfirmExit ();
 
+	autoplay_input ();
 #ifdef __ATARI__
 	{	/* nothing from the IKBD and every control up for two frames:
 		 * this frame's states would come out exactly the same */
 		extern int atari_input_quiet (void);
 		static int quiet_frames;
-		if (atari_input_quiet ())
+		if (!autoplay_on && atari_input_quiet ())
 		{
 			if (quiet_frames >= 2)
 				goto checks;
@@ -405,6 +407,7 @@ DoInput (void *pInputState, BOOLEAN resetInput)
 		Async_process ();
 		TaskSwitch ();
 
+		autoplay_func ((void *) ((INPUT_STATE_DESC*)pInputState)->InputFunc);
 		UpdateInputState ();
 
 #if DEMO_MODE || CREATE_JOURNAL

@@ -41,6 +41,7 @@
 #include "options.h"
 #include "libs/graphics/gfx_common.h"
 #include "libs/mathlib.h"
+#include "uqm/autoplay.h"
 
 
 #define XOFFS ((RADAR_SCAN_WIDTH + (UNIT_SCREEN_WIDTH << 2)) >> 1)
@@ -1696,7 +1697,7 @@ UnbatchGraphics ();
 
 
 	memset (&MenuState, 0, sizeof (MenuState));
-	MenuState.InputFunc = DoHyperspaceMenu;
+	MenuState.InputFunc = DoHyperspaceMenu; AP_NAME (DoHyperspaceMenu);
 	MenuState.Initialized = TRUE;
 	MenuState.CurState = STARMAP;
 

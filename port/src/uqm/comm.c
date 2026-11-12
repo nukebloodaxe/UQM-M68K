@@ -45,6 +45,7 @@
 #include "libs/log.h"
 
 #include <ctype.h>
+#include "uqm/autoplay.h"
 
 #define MAX_RESPONSES 8
 #define BACKGROUND_VOL (usingSpeech ? (NORMAL_VOLUME / 2) : NORMAL_VOLUME)
@@ -688,7 +689,7 @@ TalkSegue (COUNT wait_track)
 
 	// Run the talking controls
 	SetMenuSounds (MENU_SOUND_NONE, MENU_SOUND_NONE);
-	talkingState.InputFunc = DoTalkSegue;
+	talkingState.InputFunc = DoTalkSegue; AP_NAME (DoTalkSegue);
 	talkingState.waitTrack = wait_track;
 	DoInput (&talkingState, FALSE);
 
@@ -807,7 +808,7 @@ DoConvSummary (SUMMARY_STATE *pSS)
 		pSS->PrintNext = TRUE;
 		pSS->NextSub = GetFirstTrackSubtitle ();
 		pSS->LeftOver = NULL;
-		pSS->InputFunc = DoConvSummary;
+		pSS->InputFunc = DoConvSummary; AP_NAME (DoConvSummary);
 		pSS->Initialized = TRUE;
 		DoInput (pSS, FALSE);
 	}
@@ -1109,7 +1110,7 @@ DoCommunication (ENCOUNTER_STATE *pES)
 
 		memset (&replayState, 0, sizeof replayState);
 		replayState.TimeOut = FadeMusic (0, ONE_SECOND * 3) + ONE_SECOND / 60;
-		replayState.InputFunc = DoLastReplay;
+		replayState.InputFunc = DoLastReplay; AP_NAME (DoLastReplay);
 		DoInput (&replayState, FALSE);
 	}
 	else
@@ -1187,7 +1188,7 @@ HailAlien (void)
 
 	TalkingFinished = FALSE;
 
-	ES.InputFunc = DoCommunication;
+	ES.InputFunc = DoCommunication; AP_NAME (DoCommunication);
 	PlayerFont = LoadFont (PLAYER_FONT);
 
 	CommData.AlienFrame = CaptureDrawable (

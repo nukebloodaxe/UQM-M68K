@@ -30,6 +30,7 @@
 
 #include <ctype.h>
 #include <stdlib.h>
+#include "uqm/autoplay.h"
 
 
 #define CONFIRM_WIN_WIDTH 80
@@ -234,7 +235,7 @@ DoPopupWindow (const char *msg)
 	SetMenuSounds (MENU_SOUND_NONE, MENU_SOUND_NONE);
 	oldCallback = SetInputCallback (NULL);
 
-	state.InputFunc = DoPopup;
+	state.InputFunc = DoPopup; AP_NAME (DoPopup);
 	DoInput (&state, TRUE);
 
 	SetInputCallback (oldCallback);

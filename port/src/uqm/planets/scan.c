@@ -43,6 +43,7 @@
 #include "libs/graphics/drawable.h"
 #include "libs/inplib.h"
 #include "libs/mathlib.h"
+#include "uqm/autoplay.h"
 
 extern FRAME SpaceJunkFrame;
 
@@ -807,7 +808,7 @@ PickPlanetSide (void)
 	SetMenuSounds (MENU_SOUND_NONE, MENU_SOUND_SELECT);
 
 	PickState.success = false;
-	MenuState.InputFunc = DoPickPlanetSide;
+	MenuState.InputFunc = DoPickPlanetSide; AP_NAME (DoPickPlanetSide);
 #ifdef __ATARI__
 	{	/* the planet stands still while the site is picked: a rotation
 		 * frame is ~70 ms on the STE (the cursor moved at ~8 Hz); the
@@ -1260,7 +1261,7 @@ ScanSystem (void)
 
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
 
-	MenuState.InputFunc = DoScan;
+	MenuState.InputFunc = DoScan; AP_NAME (DoScan);
 	DoInput (&MenuState, FALSE);
 
 	SetFlashRect (NULL);

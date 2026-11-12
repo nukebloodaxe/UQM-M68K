@@ -40,6 +40,7 @@
 #include "libs/async.h"
 #include "libs/log.h"
 #include "libs/mathlib.h"
+#include "uqm/autoplay.h"
 
 
 #define NUM_PICKMELEE_ROWS 2
@@ -729,7 +730,7 @@ GetMeleeStarShips (COUNT playerMask, HSTARSHIP *ships)
 	ok = true;
 
 	now = GetTimeCounter ();
-	gmstate.InputFunc = DoGetMelee;
+	gmstate.InputFunc = DoGetMelee; AP_NAME (DoGetMelee);
 	gmstate.Initialized = FALSE;
 	for (i = 0; i < NUM_PLAYERS; ++i)
 	{

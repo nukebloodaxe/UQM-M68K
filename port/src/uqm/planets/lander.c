@@ -34,6 +34,7 @@
 #include "libs/graphics/gfx_common.h"
 #include "libs/mathlib.h"
 #include "libs/log.h"
+#include "uqm/autoplay.h"
 
 
 //define SPIN_ON_LAUNCH to let the planet spin while
@@ -1991,7 +1992,7 @@ PlanetSide (POINT planetLoc)
 	PSD.InTransit = FALSE;
 
 	landerInputState.Initialized = FALSE;
-	landerInputState.InputFunc = DoPlanetSide;
+	landerInputState.InputFunc = DoPlanetSide; AP_NAME (DoPlanetSide);
 	SetMenuSounds (MENU_SOUND_NONE, MENU_SOUND_NONE);
 	DoInput (&landerInputState, FALSE);
 

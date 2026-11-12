@@ -31,6 +31,7 @@
 #include "setup.h"
 #include "libs/graphics/drawable.h"
 #include <math.h>
+#include "uqm/autoplay.h"
 
 // Rates in pixel lines per second
 #define CREDITS_BASE_RATE   9
@@ -858,7 +859,7 @@ Credits (BOOLEAN WithOuttakes)
 
 		// nothing to do now but wait until credits
 		//  are done or canceled by user
-		cis.InputFunc = DoCreditsInput;
+		cis.InputFunc = DoCreditsInput; AP_NAME (DoCreditsInput);
 		cis.AllowCancel = !WithOuttakes;
 		cis.CloseWhenDone = !WithOuttakes;
 		cis.AllowSpeedChange = TRUE;

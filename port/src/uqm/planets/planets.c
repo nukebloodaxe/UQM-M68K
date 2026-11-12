@@ -33,6 +33,7 @@
 #include "../nameref.h"
 #include "options.h"
 #include "libs/graphics/gfx_common.h"
+#include "uqm/autoplay.h"
 
 
 // PlanetOrbitMenu() items
@@ -535,7 +536,7 @@ PlanetOrbitMenu (void)
 	}
 #endif
 
-	MenuState.InputFunc = DoPlanetOrbit;
+	MenuState.InputFunc = DoPlanetOrbit; AP_NAME (DoPlanetOrbit);
 	DoInput (&MenuState, TRUE);
 
 	SetInputCallback (oldCallback);

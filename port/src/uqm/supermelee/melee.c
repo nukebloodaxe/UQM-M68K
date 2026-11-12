@@ -64,6 +64,7 @@
 
 #include <assert.h>
 #include <string.h>
+#include "uqm/autoplay.h"
 
 
 static void StartMelee (MELEE_STATE *pMS);
@@ -1097,7 +1098,7 @@ BuildPickShipPopup (MELEE_STATE *pMS)
 	}
 
 	UpdateCurrentShip (pMS);
-	pMS->InputFunc = DoEdit;
+	pMS->InputFunc = DoEdit; AP_NAME (DoEdit);
 }
 
 static BOOLEAN
@@ -1116,7 +1117,7 @@ DoEdit (MELEE_STATE *pMS)
 	{
 		UpdateCurrentShip (pMS);
 		pMS->Initialized = TRUE;
-		pMS->InputFunc = DoEdit;
+		pMS->InputFunc = DoEdit; AP_NAME (DoEdit);
 		return TRUE;
 	}
 
@@ -1133,7 +1134,7 @@ DoEdit (MELEE_STATE *pMS)
 		Deselect (EDIT_MELEE);
 		pMS->currentShip = MELEE_NONE;
 		pMS->MeleeOption = START_MELEE;
-		pMS->InputFunc = DoMelee;
+		pMS->InputFunc = DoMelee; AP_NAME (DoMelee);
 		pMS->LastInputTime = GetTimeCounter ();
 	}
 	else if (pMS->row < NUM_MELEE_ROWS
@@ -1321,7 +1322,7 @@ DoConfirmSettings (MELEE_STATE *pMS)
 	if (PulsedInputState.menu[KEY_MENU_CANCEL])
 	{
 		// The connection is explicitely cancelled, locally.
-		pMS->InputFunc = DoMelee;
+		pMS->InputFunc = DoMelee; AP_NAME (DoMelee);
 #ifdef NETPLAY
 		cancelConfirmations ();
 		DrawMeleeStatusMessage (GAME_STRING (NETMELEE_STRING_BASE + 4));
@@ -1335,7 +1336,7 @@ DoConfirmSettings (MELEE_STATE *pMS)
 			PulsedInputState.menu[KEY_MENU_DOWN])
 	{
 		// The player moves the cursor; cancel the confirmation.
-		pMS->InputFunc = DoMelee;
+		pMS->InputFunc = DoMelee; AP_NAME (DoMelee);
 #ifdef NETPLAY
 		cancelConfirmations ();
 		DrawMeleeStatusMessage ("");
@@ -1345,7 +1346,7 @@ DoConfirmSettings (MELEE_STATE *pMS)
 	}
 
 #ifndef NETPLAY
-	pMS->InputFunc = DoMelee;
+	pMS->InputFunc = DoMelee; AP_NAME (DoMelee);
 	SeedRandomNumbers ();
 	pMS->meleeStarted = TRUE;
 	StartMelee (pMS);
@@ -1364,7 +1365,7 @@ DoConfirmSettings (MELEE_STATE *pMS)
 		// Connection aborted
 		cancelConfirmations ();
 		flushPacketQueues ();
-		pMS->InputFunc = DoMelee;
+		pMS->InputFunc = DoMelee; AP_NAME (DoMelee);
 		return TRUE;
 	}
 	else if (numDone != NUM_SIDES)
@@ -1419,7 +1420,7 @@ DoConfirmSettings (MELEE_STATE *pMS)
 			return FALSE;
 	}
 	
-	pMS->InputFunc = DoMelee;
+	pMS->InputFunc = DoMelee; AP_NAME (DoMelee);
 	
 	StartMelee (pMS);
 	if (GLOBAL (CurrentActivity) & CHECK_ABORT)
@@ -1632,7 +1633,7 @@ StartMeleeButtonPressed (MELEE_STATE *pMS)
 	}
 #endif
 	
-	pMS->InputFunc = DoConfirmSettings;
+	pMS->InputFunc = DoConfirmSettings; AP_NAME (DoConfirmSettings);
 }
 
 #ifdef NETPLAY
@@ -1664,7 +1665,7 @@ DoConnectingDialog (MELEE_STATE *pMS)
 
 		pMS->Initialized = TRUE;
 		conn = openPlayerNetworkConnection (which_side, pMS);
-		pMS->InputFunc = DoConnectingDialog;
+		pMS->InputFunc = DoConnectingDialog; AP_NAME (DoConnectingDialog);
 
 		/* Draw the dialog box here */
 		oldfont = SetContextFont (StarConFont);
@@ -1714,7 +1715,7 @@ DoConnectingDialog (MELEE_STATE *pMS)
 			UpdateMeleeStatusMessage (which_side);
 		}
 		RedrawMeleeFrame ();
-		pMS->InputFunc = DoMelee;
+		pMS->InputFunc = DoMelee; AP_NAME (DoMelee);
 		pMS->LastInputTime = GetTimeCounter ();
 
 		flushPacketQueues ();
@@ -1736,7 +1737,7 @@ DoConnectingDialog (MELEE_STATE *pMS)
 			RedrawMeleeFrame ();
 
 			UpdateMeleeStatusMessage (which_side);
-			pMS->InputFunc = DoMelee;
+			pMS->InputFunc = DoMelee; AP_NAME (DoMelee);
 			pMS->LastInputTime = GetTimeCounter ();
 			Deselect (pMS->MeleeOption);
 			pMS->MeleeOption = START_MELEE;
@@ -1868,7 +1869,7 @@ MeleeOptionSelect (MELEE_STATE *pMS)
 			if (confirmed)
 			{
 				pMS->Initialized = FALSE;
-				pMS->InputFunc = DoConnectingDialog;
+				pMS->InputFunc = DoConnectingDialog; AP_NAME (DoConnectingDialog);
 			}
 			break;
 		}
@@ -2097,7 +2098,7 @@ Melee (void)
 		pMeleeState = &MenuState;
 		memset (pMeleeState, 0, sizeof (*pMeleeState));
 
-		MenuState.InputFunc = DoMelee;
+		MenuState.InputFunc = DoMelee; AP_NAME (DoMelee);
 		MenuState.Initialized = FALSE;
 
 		MenuState.meleeSetup = MeleeSetup_new ();
@@ -2211,7 +2212,7 @@ confirmationCancelled (MELEE_STATE *pMS, COUNT side)
 				// "Top player changed something -- need to reconfirm."
 
 	if (pMS->InputFunc == DoConfirmSettings)
-		pMS->InputFunc = DoMelee;
+		pMS->InputFunc = DoMelee; AP_NAME (DoMelee);
 }
 
 static void

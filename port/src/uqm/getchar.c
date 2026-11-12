@@ -26,6 +26,7 @@
 #include "settings.h"
 #include "resinst.h"
 #include "nameref.h"
+#include "uqm/autoplay.h"
 
 
 // TODO: This may be better done with UniChar at the cost of a tiny bit
@@ -141,7 +142,7 @@ DoTextEntry (TEXTENTRY_STATE *pTES)
 	{	// init basic vars
 		int lwlen;
 
-		pTES->InputFunc = DoTextEntry;
+		pTES->InputFunc = DoTextEntry; AP_NAME (DoTextEntry);
 		pTES->Success = FALSE;
 		pTES->Initialized = TRUE;
 		pTES->JoystickMode = FALSE;

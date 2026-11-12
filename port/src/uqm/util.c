@@ -18,6 +18,7 @@
 
 #include "controls.h"
 #include "util.h"
+#include "autoplay.h"
 #include "setup.h"
 #include "units.h"
 #include "settings.h"
@@ -105,7 +106,8 @@ SeedRandomNumbers (void)
 {
 	DWORD cur_time;
 
-	cur_time = GetTimeCounter ();
+	if (!autoplay_seed (&cur_time))
+		cur_time = GetTimeCounter ();
 	TFB_SeedRandom (cur_time);
 
 	return (cur_time);
