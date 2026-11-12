@@ -30,6 +30,7 @@
  *   talk [N]        at every response menu pick the first response (N
  *                   at most, default 60) until the conversation is over
  *   log TEXT        a line in the output
+ *   every N         a dump every N frames (named fFRAME; 0 = off)
  *   trace [0|1]     log every change of the running input function
  *   ipgo N [MAX]    steer the flagship in IP flight to body N of the
  *                   current view (outer: planet N, inner: moon N, -1 = the
@@ -79,6 +80,7 @@ static int c_release;		/* a release frame follows */
 static char c_func[48];
 
 static int ap_trace;
+static unsigned long ap_every;	/* periodic dumps */
 static void out (const char *fmt, ...);
 static int seed_set;
 static DWORD seed_val;
@@ -392,6 +394,8 @@ next_command (void)
 			seed_set = 1;
 			seed_val = (DWORD) strtoul (w[1], NULL, 0);
 		}
+		else if (!strcmp (w[0], "every") && nw > 1)
+			ap_every = strtoul (w[1], NULL, 0);
 		else if (!strcmp (w[0], "trace"))
 			ap_trace = nw < 2 || atoi (w[1]);
 		else if (!strcmp (w[0], "vtime"))
@@ -712,6 +716,12 @@ autoplay_input (void)
 	}
 	set_controls ();
 	ap_frames++;
+	if (ap_every && !(ap_frames % ap_every))
+	{
+		char n[24];
+		sprintf (n, "f%lu", ap_frames);
+		dump (n);
+	}
 }
 
 TimeCount
