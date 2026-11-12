@@ -20,6 +20,7 @@
 #ifdef __ATARI__
 #include "atari/atari.h"
 #endif
+#include "autoplay.h"
 
 #include "races.h"
 #include "collide.h"
@@ -1308,6 +1309,8 @@ RedrawQueue (BOOLEAN clear)
 				SetGraphicScale (scale);
 			}
 
+			if (autoplay_on)
+				autoplay_displist ();
 			DrawBatch (DisplayArray, DisplayLinks, 0);//BATCH_BUILD_PAGE);
 			SetGraphicScale (0);
 #ifdef __ATARI__

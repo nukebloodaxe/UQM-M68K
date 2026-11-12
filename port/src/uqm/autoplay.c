@@ -827,6 +827,38 @@ autoplay_isect_log (INTERSECT_CONTROL *c0, INTERSECT_CONTROL *c1,
 	out ("\n");
 }
 
+/* the battle display list just before it is drawn: a primitive that is on
+ * the free list must not be in it (logged, 20 times at most) */
+void
+autoplay_displist (void)
+{
+	static unsigned char isfree[MAX_DISPLAY_PRIMS];
+	static int nlog;
+	extern PRIM_LINKS DisplayLinks;
+	COUNT i, prev = END_OF_LIST, k = 0;
+	if (nlog >= 20)
+		return;
+	memset (isfree, 0, sizeof isfree);
+	for (i = DisplayFreeList; i != END_OF_LIST && k < MAX_DISPLAY_PRIMS;
+			i = GetSuccLink (GetPrimLinks (&DisplayArray[i])), k++)
+		isfree[i] = 1;
+	k = 0;
+	for (i = GetPredLink (DisplayLinks); i != END_OF_LIST
+			&& k < MAX_DISPLAY_PRIMS;
+			prev = i, i = GetSuccLink (GetPrimLinks (&DisplayArray[i])), k++)
+		if (isfree[i])
+		{
+			out ("## displist: free prim %d (type %d) linked after prim %d"
+					" (type %d) at frame %lu\n", i,
+					GetPrimType (&DisplayArray[i]), prev,
+					prev == END_OF_LIST ? -1
+					: GetPrimType (&DisplayArray[prev]), ap_frames);
+			out_flush ();
+			nlog++;
+			break;
+		}
+}
+
 TimeCount
 autoplay_time (TimeCount real)
 {

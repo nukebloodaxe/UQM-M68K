@@ -21,7 +21,8 @@ void autoplay_input (void);		/* UpdateInputState: drives the controls */
 void autoplay_func (void *fn);		/* DoInput: the input function about to run */
 void autoplay_name (void *fn, const char *name);	/* names of input functions */
 #define AP_NAME(f) autoplay_name ((void *) (f), #f)
-void autoplay_mark (const char *name);	/* a named state outside DoInput */
+void autoplay_mark (const char *name);
+void autoplay_displist (void);	/* RedrawQueue, before DrawBatch */	/* a named state outside DoInput */
 TimeCount autoplay_time (TimeCount real);	/* GetTimeCounter */
 int autoplay_sleep (TimeCount until);	/* SleepThreadUntil: 1 = done (virtual) */
 void autoplay_taskswitch (void);
