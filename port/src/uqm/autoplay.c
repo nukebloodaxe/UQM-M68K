@@ -30,18 +30,23 @@
  *                   bio until N pick-ups (minerals), the hold is full or none
  *                   is left
  *   talk [N] [K]    at every response menu pick response K (default 0 =
- *                   the first; "last" = the last one, usually goodbye) N
- *                   times at most (default 60) until the conversation is
- *                   over
+ *                   the first; "last" = the last one, usually goodbye; or
+ *                   a list K1,K2,... in order, its last entry repeating)
+ *                   N times at most (default 60) until the conversation
+ *                   is over
  *   log TEXT        a line in the output
  *   every N         a dump every N frames (named fFRAME; 0 = off)
  *   full [0|1]      dumps list every display element too
  *   trace [0|1]     log every change of the running input function
  *   ipgo N [MAX]    steer the flagship in IP flight to body N of the
  *                   current view (outer: planet N, inner: moon N, -1 = the
- *                   planet, "out" = away from the middle: out of the
+ *                   planet, "ship" = the first ship group in view, "out" =
+ *                   away from the middle: out of the
  *                   inner system / into hyperspace) until the view
  *                   changes or the flight stops
+ *   hsgo X Y [MAX]  hyperspace: fly to universe X Y (plandata.c units:
+ *                   the starmap's coordinates x 10) until hyperspace is
+ *                   left (a system entered, an encounter...)
  *   fight [MAX]     battle: player 1's ship kites the enemy ship (faces
  *                   it and fires, runs when it is close) until DoBattle
  *                   is left (ship picker, battle over) - MAX frames
@@ -81,12 +86,15 @@ static long vswitches;	/* TaskSwitch calls since the last sleep */
 
 /* the running command */
 enum { C_NONE, C_KEYS, C_UNTIL, C_UNTILNOT, C_IPGO, C_TALK, C_LAND,
-		C_FIGHT };
+		C_FIGHT, C_HSGO };
 extern int autoplay_land_steer (int scan, unsigned *keys, int *level);
 static int c_level;
 extern int autoplay_ip_steer (int idx, unsigned *keys, int *view);
 static int c_arg, c_view;
 static int talk_pick;	/* talk: response to pick (-1: the last) */
+#define MAX_PICKS 32
+static int picks[MAX_PICKS], n_picks, i_pick;	/* talk K1,K2,... */
+static int hs_tx, hs_ty;	/* hsgo: universe target */
 static int c_type;
 static long c_left;		/* frames left */
 static unsigned long c_menu;	/* menu keys down */
@@ -583,6 +591,18 @@ next_command (void)
 			c_release = 0;
 			return;
 		}
+		else if (!strcmp (w[0], "hsgo") && nw > 2)
+		{	/* hyperspace: fly to universe X Y (the starmap's numbers
+			 * x 10, as in plandata.c) until hyperspace is left */
+			c_type = C_HSGO;
+			hs_tx = atoi (w[1]);
+			hs_ty = atoi (w[2]);
+			c_left = nw > 3 ? atol (w[3]) : 40000;
+			c_menu = 0;
+			c_fly[0] = c_fly[1] = 0;
+			c_release = 0;
+			return;
+		}
 		else if (!strcmp (w[0], "fight"))
 		{	/* player 1 (the flagship's side) flies by fight_steer while
 			 * DoBattle runs, MAX frames */
@@ -599,8 +619,22 @@ next_command (void)
 			 * until the conversation is over */
 			c_type = C_TALK;
 			c_arg = nw > 1 ? atoi (w[1]) : 60;
-			talk_pick = nw > 2 ? (!strcmp (w[2], "last") ? -1
-					: atoi (w[2])) : 0;
+			n_picks = 0;
+			if (nw > 2)
+			{	/* K or K1,K2,... (the last one repeats) */
+				char *q = w[2];
+				while (*q && n_picks < MAX_PICKS)
+				{
+					picks[n_picks++] = !strncmp (q, "last", 4) ? -1
+							: atoi (q);
+					while (*q && *q != ',')
+						q++;
+					if (*q == ',')
+						q++;
+				}
+			}
+			i_pick = 0;
+			talk_pick = n_picks ? picks[0] : 0;
 			c_view = 0;	/* frames outside the comm functions */
 			c_left = 0;	/* 1: the release frame is next */
 			c_menu = 0;
@@ -612,7 +646,9 @@ next_command (void)
 		{	/* steer to body N until the view changes (inner system
 			 * entered / left) or IP flight ends (orbit) */
 			c_type = C_IPGO;
-			c_arg = !strcmp (w[1], "out") ? AUTOPLAY_IPGO_OUT : atoi (w[1]);
+			c_arg = !strcmp (w[1], "out") ? AUTOPLAY_IPGO_OUT
+					: !strcmp (w[1], "ship") ? AUTOPLAY_IPGO_SHIP
+					: atoi (w[1]);
 			c_view = -1;
 			c_left = nw > 2 ? atol (w[2]) : 20000;
 			c_menu = 0;
@@ -753,6 +789,58 @@ fight_steer (void)
 	return k;
 }
 
+/* "hsgo": the flagship in hyperspace towards universe (hs_tx, hs_ty):
+ * steer the velocity (inertial flight), thrust when the nose is right */
+
+static unsigned
+hs_steer (void)
+{
+	HELEMENT h, hn;
+	ELEMENT *me = NULL;
+	STARSHIP *sp;
+	long dx, dy;
+	SIZE vx, vy, ex, ey, m, inc;
+	COUNT a, want, d;
+	unsigned k = 0;
+	for (h = GetHeadElement (); h; h = hn)
+	{
+		ELEMENT *e;
+		LockElement (h, &e);
+		hn = GetSuccElement (e);
+		if ((e->state_flags & PLAYER_SHIP) && e->playerNr == 0)
+			me = e;
+		UnlockElement (h);
+	}
+	if (!me)
+		return 0;
+	GetElementStarShip (me, &sp);
+	if (!sp || !sp->RaceDescPtr)
+		return 0;
+	dx = (long) UNIVERSE_TO_LOGX (hs_tx) - GLOBAL_SIS (log_x);
+	dy = (long) UNIVERSE_TO_LOGY (hs_ty) - GLOBAL_SIS (log_y);
+	while (dx > 16000 || dx < -16000 || dy > 16000 || dy < -16000)
+	{
+		dx /= 2;
+		dy /= 2;
+	}
+	a = ARCTAN ((SIZE) dx, (SIZE) dy);
+	m = WORLD_TO_VELOCITY (sp->RaceDescPtr->characteristics.max_thrust);
+	inc = WORLD_TO_VELOCITY (
+			sp->RaceDescPtr->characteristics.thrust_increment);
+	GetCurrentVelocityComponents (&me->velocity, &vx, &vy);
+	ex = COSINE (a, m) - vx;
+	ey = SINE (a, m) - vy;
+	if ((long) ex * ex + (long) ey * ey > (long) inc * inc)
+		a = ARCTAN (ex, ey);
+	want = NORMALIZE_FACING (ANGLE_TO_FACING (a));
+	d = NORMALIZE_FACING (want - sp->ShipFacing);
+	if (d)
+		k |= (d < 8) ? (1u << KEY_RIGHT) : (1u << KEY_LEFT);
+	if (d <= 1 || d >= 15)
+		k |= 1u << KEY_UP;
+	return k;
+}
+
 void
 autoplay_input (void)
 {
@@ -868,6 +956,31 @@ autoplay_input (void)
 			c_fly[0] = k;
 			break;
 		}
+		if (c_type == C_HSGO)
+		{
+			if (strcmp (cur_func, "DoBattle")
+					|| LOBYTE (GLOBAL (CurrentActivity)) != IN_HYPERSPACE
+					|| (GLOBAL (CurrentActivity) & (START_ENCOUNTER
+					| START_INTERPLANETARY)))
+			{
+				out ("## hsgo %d %d done at frame %lu (%s, activity %04x, "
+						"at %d,%d)\n", hs_tx, hs_ty, ap_frames, cur_func,
+						(unsigned) GLOBAL (CurrentActivity),
+						(int) LOGX_TO_UNIVERSE (GLOBAL_SIS (log_x)),
+						(int) LOGY_TO_UNIVERSE (GLOBAL_SIS (log_y)));
+				c_type = C_NONE;
+				c_fly[0] = 0;
+				continue;
+			}
+			if (c_left-- <= 0)
+			{
+				out ("== FAIL: hsgo\n");
+				dump ("fail");
+				ap_quit (3);
+			}
+			c_fly[0] = hs_steer ();
+			break;
+		}
 		if (c_type == C_FIGHT)
 		{
 			if (strcmp (cur_func, "DoBattle"))
@@ -931,6 +1044,9 @@ autoplay_input (void)
 					dump ("fail");
 					ap_quit (3);
 				}
+				if (n_picks)
+					talk_pick = picks[i_pick < n_picks ? i_pick++
+							: n_picks - 1];
 				c_left = 2 + 2 * (talk_pick < 0 ? 1 : talk_pick);
 				if (c_left == 2)
 				{

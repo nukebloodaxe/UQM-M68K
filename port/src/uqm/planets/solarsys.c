@@ -242,7 +242,7 @@ autoplay_ip_steer (int idx, unsigned *keys, int *view)
 	if (playerInInnerSystem ())
 	{
 		*view = 2;
-		if (idx == AUTOPLAY_IPGO_OUT)
+		if (idx == AUTOPLAY_IPGO_OUT || idx == AUTOPLAY_IPGO_SHIP)
 			p = NULL;
 		else if (idx < 0)
 			p = pSolarSysState->pBaseDesc->pPrevDesc;
@@ -252,10 +252,24 @@ autoplay_ip_steer (int idx, unsigned *keys, int *view)
 	else
 	{
 		*view = 1;
-		p = idx == AUTOPLAY_IPGO_OUT ? NULL
+		p = (idx == AUTOPLAY_IPGO_OUT || idx == AUTOPLAY_IPGO_SHIP) ? NULL
 				: &pSolarSysState->PlanetDesc[idx < 0 ? 0 : idx];
 	}
-	if (!p)
+	if (idx == AUTOPLAY_IPGO_SHIP)
+	{	/* "ipgo ship": to the first ship group in view (an encounter
+		 * starts when they meet) */
+		extern int autoplay_ip_group_pos (POINT *out);
+		POINT g;
+		if (!autoplay_ip_group_pos (&g))
+		{	/* none here (yet): drift, the command's MAX ends it */
+			*keys = 0;
+			return 1;
+		}
+		dx = g.x - GLOBAL (ShipStamp.origin.x);
+		dy = g.y - GLOBAL (ShipStamp.origin.y);
+		p = NULL;
+	}
+	else if (!p)
 	{	/* "ipgo out": away from the middle (the planet / the sun) until
 		 * the view changes - out to the outer system or to hyperspace */
 		long ox = GLOBAL (ShipStamp.origin.x) - (SIS_SCREEN_WIDTH >> 1);

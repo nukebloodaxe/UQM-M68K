@@ -27,6 +27,8 @@
 #include "encount.h"
 		// for EncounterGroup, EncounterRace
 #include "libs/mathlib.h"
+#include "libs/log.h"
+#include <stdlib.h>
 
 
 void
@@ -775,3 +777,32 @@ DoMissions (void)
 	}
 }
 
+
+/* autoplay "ipgo ship": the display position of the first ship group in
+ * the flagship's current view (outer system or this inner system) */
+int
+autoplay_ip_group_pos (POINT *out)
+{
+	HIPGROUP hGroup, hNextGroup;
+	BYTE here = getFlagshipLocation ();
+	for (hGroup = GetHeadLink (&GLOBAL (ip_group_q)); hGroup;
+			hGroup = hNextGroup)
+	{
+		IP_GROUP *GroupPtr = LockIpGroup (&GLOBAL (ip_group_q), hGroup);
+		hNextGroup = _GetSuccLink (GroupPtr);
+		if (getenv ("AP_TRACE"))
+			log_add (log_Info, "ipgroup race %d in_system %d sys_loc %d "
+					"here %d loc %d,%d task %d", GroupPtr->race_id,
+					GroupPtr->in_system, GroupPtr->sys_loc, here,
+					GroupPtr->loc.x, GroupPtr->loc.y, GroupPtr->task);
+		if (GroupPtr->in_system && GroupPtr->sys_loc == here)
+		{
+			*out = locationToDisplay (GroupPtr->loc,
+					zoomRadiusForLocation (here));
+			UnlockIpGroup (&GLOBAL (ip_group_q), hGroup);
+			return 1;
+		}
+		UnlockIpGroup (&GLOBAL (ip_group_q), hGroup);
+	}
+	return 0;
+}

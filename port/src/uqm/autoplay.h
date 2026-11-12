@@ -30,6 +30,7 @@ void autoplay_taskswitch (void);
 int autoplay_seed (DWORD *seed);	/* SeedRandomNumbers: 1 = use *seed */
 #define AUTOPLAY_VCLOCK0 1000000UL	/* vtime's start: fixed on both builds */
 #define AUTOPLAY_IPGO_OUT (-99)	/* ipgo out: autoplay_ip_steer target */
+#define AUTOPLAY_IPGO_SHIP (-98)	/* ipgo ship: the first group in view */
 
 /* music: PLRPlaying follows the virtual clock */
 void autoplay_music_loaded (void *ref, const char *path);
