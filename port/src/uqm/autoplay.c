@@ -427,9 +427,62 @@ dump (const char *name)
 	out_flush ();
 }
 
+#ifdef __ATARI__
+/* time per input function (real 200 Hz ticks between frames: under vtime
+ * the sleeps cost nothing, so this is what a frame costs) -> UQM.LOG */
+#define MAX_TPROF 72
+static struct { const char *name; unsigned long frames, ticks, maxt; }
+		tprof[MAX_TPROF];
+static int n_tprof;
+static unsigned long tprof_last;
+extern long hw_ticks (void);
+
+static void
+tprof_frame (void)
+{
+	unsigned long now = (unsigned long) hw_ticks (), d;
+	int i;
+	if (!tprof_last)
+	{
+		tprof_last = now;
+		return;
+	}
+	d = now - tprof_last;
+	tprof_last = now;
+	for (i = 0; i < n_tprof; i++)
+		if (tprof[i].name == cur_func)
+			break;
+	if (i == n_tprof)
+	{
+		if (n_tprof == MAX_TPROF)
+			return;
+		tprof[n_tprof++].name = cur_func;
+	}
+	tprof[i].frames++;
+	tprof[i].ticks += d;
+	if (d > tprof[i].maxt)
+		tprof[i].maxt = d;
+}
+
+static void
+tprof_log (void)
+{
+	int i;
+	for (i = 0; i < n_tprof; i++)
+		log_add (log_Info, "tprof: %-24s %6lu frames %7lu ms = %5lu.%lu ms"
+				" a frame, longest %lu ms", tprof[i].name, tprof[i].frames,
+				tprof[i].ticks * 5, tprof[i].frames ? tprof[i].ticks * 5
+				/ tprof[i].frames : 0, tprof[i].frames ? tprof[i].ticks * 50
+				/ tprof[i].frames % 10 : 0, tprof[i].maxt * 5);
+}
+#endif
+
 static void
 ap_quit (int status)
 {
+#ifdef __ATARI__
+	tprof_log ();
+#endif
 	out ("== quit %d at frame %lu\n", status, ap_frames);
 	out_flush ();
 	if (ap_out)
@@ -859,6 +912,9 @@ autoplay_input (void)
 		ap_init ();
 	if (!autoplay_on)
 		return;
+#ifdef __ATARI__
+	tprof_frame ();
+#endif
 	if (!ap_in && c_type == C_NONE)
 		return;		/* script over: real controls */
 	for (;;)

@@ -281,11 +281,9 @@ timer_c:
 	addq.l	#1,$4ba.w
 	bclr	#5,ISRB.w
 	rte
-.tct:	tst.l	hw_cb_active
-	beq.s	.tct2
-	move.w	#$2500,sr		; (bands: Timer B may interrupt TOS's)
-.tct2:	move.l	old_tc,-(sp)
-	rts
+.tct:	move.w	#$2500,sr		; Timer B (border, bands) may interrupt
+	move.l	old_tc,-(sp)		; TOS's handler: its 50 Hz part runs
+	rts				; ~1100 cycles, twice that under a blit
 
 ; ---------------------------------------------------------------- Timer B
 ; Bottom border: Timer B fires at the end of displayed line 199's DE; we

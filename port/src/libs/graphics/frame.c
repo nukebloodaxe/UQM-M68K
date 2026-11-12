@@ -796,10 +796,128 @@ atari_done:
 	}
 }
 
+#ifdef __ATARI__
+/* Draw memo (stage 17): a panel that is drawn again every frame with the
+ * same calls (hyperspace's radar: a clear, ~10 grid rectangles, ~10
+ * blips - 190k cycles a frame) is captured between atari_memo_begin and
+ * atari_memo_end instead of drawn; _end draws the list only when it
+ * differs from the last one drawn or something else has drawn over the
+ * panel since (agfx.c watches its rectangle). ClearDrawable, DrawPoint,
+ * DrawFilledRectangle and DrawStamp in one screen context with its
+ * default draw mode; more than MEMO_MAX calls: drawn directly from there
+ * on (no skip that time). */
+struct memo_ent { short type, x, y, w, h; Color c; FRAME f; };
+#define MEMO_MAX 48
+static struct memo_ent memo_last[MEMO_MAX], memo_cur[MEMO_MAX];
+static int memo_n_last = -1, memo_n, memo_on, memo_ovf;
+extern int atari_memo_valid;
+extern void atari_memo_watch (const RECT *r);
+long atari_memo_skips, atari_memo_draws;
+
+static void
+memo_play (void)
+{
+	int i, on = memo_on;
+	POINT origin;
+	DrawMode mode = _get_context_draw_mode ();
+	memo_on = 0;
+	if (GraphicsSystemActive () && GetContextValidRect (NULL, &origin))
+	for (i = 0; i < memo_n; i++)
+	{
+		struct memo_ent *e = &memo_cur[i];
+		if (e->type == 0)
+		{
+			POINT p;
+			p.x = e->x; p.y = e->y;
+			TFB_Prim_Point (&p, e->c, mode, origin);
+		}
+		else if (e->type == 1)
+		{
+			RECT r;
+			r.corner.x = e->x; r.corner.y = e->y;
+			r.extent.width = e->w; r.extent.height = e->h;
+			TFB_Prim_FillRect (&r, e->c, mode, origin);
+		}
+		else if (e->type == 2)
+		{
+			STAMP st;
+			st.origin.x = e->x; st.origin.y = e->y;
+			st.frame = e->f;
+			TFB_Prim_Stamp (&st, mode, origin);
+		}
+		else
+			ClearDrawable ();
+	}
+	memo_on = on;
+}
+
+/* 1 = captured (the caller returns) */
+static int
+memo_add (int type, int x, int y, int w, int h, Color c, FRAME f)
+{
+	struct memo_ent *e;
+	if (memo_ovf || memo_n == MEMO_MAX)
+	{	/* full: what is in the list first, then direct from here */
+		if (!memo_ovf)
+		{
+			memo_play ();
+			memo_n = 0;
+		}
+		memo_ovf = 1;
+		return 0;
+	}
+	e = &memo_cur[memo_n++];
+	e->type = type;
+	e->x = x; e->y = y; e->w = w; e->h = h;
+	e->c = c;
+	e->f = f;
+	return 1;
+}
+
+void
+atari_memo_begin (void)
+{
+	memo_on = 1;
+	memo_n = 0;
+	memo_ovf = 0;
+}
+
+/* r: the panel's rectangle on the screen. 1 = nothing had to be drawn */
+int
+atari_memo_end (const RECT *r)
+{
+	if (!memo_on)
+		return 0;
+	memo_on = 0;
+	if (memo_ovf)
+	{
+		memo_n_last = -1;
+		return 0;
+	}
+	if (atari_memo_valid && memo_n == memo_n_last
+			&& !memcmp (memo_cur, memo_last, memo_n * sizeof memo_cur[0]))
+	{
+		atari_memo_skips++;
+		return 1;
+	}
+	memo_play ();
+	memcpy (memo_last, memo_cur, memo_n * sizeof memo_cur[0]);
+	memo_n_last = memo_n;
+	atari_memo_watch (r);
+	atari_memo_draws++;
+	return 0;
+}
+_Static_assert (sizeof (struct memo_ent) == 18, "memo_ent has no padding");
+#endif
+
 void
 ClearDrawable (void)
 {
 	RECT ValidRect;
+#ifdef __ATARI__
+	if (memo_on && memo_add (3, 0, 0, 0, 0, _get_context_bg_color (), NULL))
+		return;
+#endif
 
 	if (GraphicsSystemActive () && GetContextValidRect (&ValidRect, NULL))
 	{
@@ -811,6 +929,11 @@ void
 DrawPoint (POINT *lpPoint)
 {
 	POINT origin;
+#ifdef __ATARI__
+	if (memo_on && memo_add (0, lpPoint->x, lpPoint->y, 0, 0,
+			_get_context_fg_color (), NULL))
+		return;
+#endif
 
 	if (GraphicsSystemActive () && GetContextValidRect (NULL, &origin))
 	{
@@ -837,6 +960,12 @@ void
 DrawFilledRectangle (RECT *lpRect)
 {
 	POINT origin;
+#ifdef __ATARI__
+	if (memo_on && memo_add (1, lpRect->corner.x, lpRect->corner.y,
+			lpRect->extent.width, lpRect->extent.height,
+			_get_context_fg_color (), NULL))
+		return;
+#endif
 
 	if (GraphicsSystemActive () && GetContextValidRect (NULL, &origin))
 	{
@@ -863,6 +992,11 @@ void
 DrawStamp (STAMP *stmp)
 {
 	POINT origin;
+#ifdef __ATARI__
+	if (memo_on && memo_add (2, stmp->origin.x, stmp->origin.y, 0, 0,
+			_get_context_bg_color (), stmp->frame))
+		return;
+#endif
 
 	if (GraphicsSystemActive () && GetContextValidRect (NULL, &origin))
 	{

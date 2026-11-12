@@ -921,6 +921,64 @@ QPEN	macro
 .q14:	QPEN	14
 .q15:	QPEN	15
 
+; void acopy_rects(const short *list, long n, uint16 *dst, const uint16 *src)
+; Copies the group-aligned rectangles {g0, ng, y, h} from one 160 byte per
+; line buffer to another (the arena's pristine copy -> a back buffer).
+	section	.text,code
+	xdef	acopy_rects,acopy_list
+acopy_rects:
+	movem.l	d2-d5/a2-a4,-(sp)
+	move.l	32(sp),a0
+	move.l	36(sp),d5
+	move.l	40(sp),a2
+	move.l	44(sp),a4
+	subq.w	#1,d5
+	bmi.s	.cout
+.cl:	move.w	(a0)+,d0		; g0
+	move.w	(a0)+,d1		; groups
+	move.w	(a0)+,d2		; y
+	move.w	(a0)+,d3		; rows
+	mulu	#160,d2
+	lsl.w	#3,d0
+	add.w	d0,d2
+	lea	(a2,d2.l),a3		; dst
+	lea	(a4,d2.l),a1		; src
+	subq.w	#1,d3
+	bmi.s	.cn
+	move.w	d1,d0
+	lsl.w	#3,d0
+	move.w	#160,d4
+	sub.w	d0,d4			; to the next row
+	subq.w	#1,d1
+	bmi.s	.cn
+.cr:	move.w	d1,d0
+.cg:	move.l	(a1)+,(a3)+
+	move.l	(a1)+,(a3)+
+	dbra	d0,.cg
+	add.w	d4,a1
+	add.w	d4,a3
+	dbra	d3,.cr
+.cn:	dbra	d5,.cl
+.cout:	movem.l	(sp)+,d2-d5/a2-a4
+	rts
+
+; void acopy_list(void **list, long n, long delta)
+; the 16-pixel groups at the listed addresses <- the same at +delta
+acopy_list:
+	move.l	a2,-(sp)
+	move.l	8(sp),a0
+	move.l	12(sp),d0
+	move.l	16(sp),d1
+	subq.w	#1,d0
+	bmi.s	.aout
+.al:	move.l	(a0)+,a2
+	lea	(a2,d1.l),a1
+	move.l	(a1)+,(a2)+
+	move.l	(a1),(a2)
+	dbf	d0,.al
+.aout:	move.l	(sp)+,a2
+	rts
+
 ; void aerase_list(void **list, long n, long p01, long p23)
 ; fill the 16-pixel groups at the listed addresses with the patterns
 	section	.text,code

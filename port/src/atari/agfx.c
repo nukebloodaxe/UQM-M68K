@@ -218,12 +218,48 @@ extern long astamp (const struct Canvas *p, long x, long y);
 extern void aerase_rects (const void *list, long n, unsigned short *base,
 		long hw);
 
+/* The arena's window (stage 17). The battle's is (0,0)-(256,240): black,
+ * group-aligned, erased by fills. Any other one (hyperspace and the solar
+ * system view: the SIS window, 242 wide from x = 7; the latter over a
+ * picture) is erased by copying from "prist", a copy of the window's
+ * 16-pixel groups as they are with nothing drawn - so the frame's border
+ * pixels that share the edge groups, and a background picture, come back
+ * too. prist is taken from a buffer right after a full clear / background
+ * draw and dropped when anything outside the arena phase draws there. */
+static short aw_x0, aw_y0, aw_x1 = SPACE_W, aw_y1 = 240;
+static short aw_ax0, aw_ax1 = SPACE_W;	/* its 16-pixel group box */
+static void *prist_mem;
+static unsigned short *prist;	/* row y at prist + y * 80 (window rows only) */
+static int prist_ok;
+static long prist_key = -1;
+extern void acopy_rects (const void *list, long n, unsigned short *dst,
+		const unsigned short *src);
+extern void acopy_list (void **list, long n, long delta);
+long atari_stat_prist;
+
+/* draw memo (tfb_prim.c): its panel's rectangle, valid until anything
+ * outside the arena phase draws there */
+int atari_memo_valid;
+static short memo_x0, memo_y0, memo_x1, memo_y1;
+void
+atari_memo_watch (const RECT *r)
+{
+	memo_x0 = r->corner.x;
+	memo_y0 = r->corner.y;
+	memo_x1 = r->corner.x + r->extent.width;
+	memo_y1 = r->corner.y + r->extent.height;
+	atari_memo_valid = mark_rows != NULL && !arena_rec;
+}
+
+static long arena_n0, arena_f0, arena_p0, arena_inval;
+static short inv_x, inv_y, inv_w, inv_h;
 static void
 set_full_clear (void)
 {
 	int i;
 	for (i = 0; i < NBUF; i++)
 		full_clear[i] = 1;
+	prist_ok = 0;
 }
 
 static inline unsigned long
@@ -243,8 +279,15 @@ mark (int x, int y, int w, int h)
 	r = mark_rows + y;
 	if (!arena_rec)
 	{
-		if (x < SPACE_W)
+		if (atari_memo_valid && x < memo_x1 && x + w > memo_x0
+				&& y < memo_y1 && y + h > memo_y0)
+			atari_memo_valid = 0;
+		if (x < aw_ax1 && x + w > aw_ax0 && y < aw_y1 && y + h > aw_y0)
+		{
 			set_full_clear ();
+			arena_inval++;
+			inv_x = x; inv_y = y; inv_w = w; inv_h = h;
+		}
 		if (y < sync_lo) sync_lo = y;
 		if (y + h > sync_hi) sync_hi = y + h;
 	}
@@ -3333,6 +3376,129 @@ atari_text_char (TFB_Char *fc, TFB_Image *backing, int x, int y, DrawMode mode)
 			h, wpl, gx & 15, t->wpl * 8L, txt.pen);
 }
 
+/* Arena phase: put the back buffer's window (x, y, w, h) back to its
+ * background "key" (a pen: cleared to it; 0x100 + n: a picture the caller
+ * draws). 1 = done from the buffer's own records; 0 = the caller must
+ * paint the whole window now, then call arena_snapshot (key). */
+static void
+arena_lists_reset (void)
+{
+	star_n[back] = 0;
+	drect_n[back] = 0;
+	pt_ovf = 0;
+	if (dirty_hi[back] > dirty_lo[back])
+		memset (dirty[back] + dirty_lo[back], 0,
+				(dirty_hi[back] - dirty_lo[back]) * sizeof dirty[0][0]);
+	dirty_lo[back] = 240;
+	dirty_hi[back] = 0;
+}
+
+static int
+arena_erase (int x, int y, int w, int h, long key)
+{
+	Canvas *t = mainc;
+	if (x != aw_x0 || y != aw_y0 || x + w != aw_x1 || y + h != aw_y1)
+	{	/* another window: every buffer starts again */
+		aw_x0 = x; aw_y0 = y; aw_x1 = x + w; aw_y1 = y + h;
+		aw_ax0 = x & ~15;
+		aw_ax1 = (x + w + 15) & ~15;
+		set_full_clear ();
+		if (prist_mem)
+			free (prist_mem);
+		prist_mem = NULL;
+		prist = NULL;
+	}
+	if (x == 0 && y == 0 && h == 240 && w == SPACE_W && key < 16)
+	{	/* the battle's: fills */
+		long p01, p23;
+		int col = key;
+		if (full_clear[back])
+			goto full;
+		p01 = ((col & 1) ? 0xffff0000L : 0) | ((col & 2) ? 0xffffL : 0);
+		p23 = ((col & 4) ? 0xffff0000L : 0) | ((col & 8) ? 0xffffL : 0);
+		aerase_list (star_list[back], star_n[back], p01, p23);
+		star_n[back] = 0;
+		{
+			struct drect *d = drects[back];
+			int k;
+			int hw = atari_blitter && (col == 0 || col == 15);
+			if (col == 0 && !atari_noastamp)
+				aerase_rects (d, drect_n[back], t->pl, atari_blitter);
+			else
+			for (k = drect_n[back]; --k >= 0; d++)
+				if (hw && d->ng * d->h >= 8)
+					blt_fill (t->pl + d->y * 80 + d->g0 * 4, d->ng, d->h,
+							160L, col);
+				else
+					afill (t->pl + d->y * 80 + d->g0 * 4, d->h, d->ng, 160L,
+							0xffffL, 0xffffL, col);
+			drect_n[back] = 0;
+		}
+		if (pt_ovf)
+		{	/* the star list overflowed: rows were marked anywhere */
+			pt_ovf = 0;
+			dirty_lo[back] = 0;
+			dirty_hi[back] = 240;
+		}
+		if (dirty_hi[back] > dirty_lo[back])
+			aerase (t->pl + dirty_lo[back] * 80, dirty[back] + dirty_lo[back],
+					dirty_hi[back] - dirty_lo[back], p01, p23);
+		dirty_lo[back] = 240;
+		dirty_hi[back] = 0;
+		return 1;
+	}
+	/* a window with a border or a picture: from the pristine copy */
+	if (!prist)
+	{
+		prist_mem = malloc (160L * h + 16);
+		if (prist_mem)
+			prist = (unsigned short *) prist_mem - (long) y * 80;
+		prist_ok = 0;
+	}
+	if (!prist || !prist_ok || prist_key != key)
+		goto full;
+	if (full_clear[back] || pt_ovf || dirty_hi[back] > dirty_lo[back])
+	{	/* the whole window */
+		struct drect d;
+		d.g0 = aw_ax0 >> 4;
+		d.ng = (aw_ax1 - aw_ax0) >> 4;
+		d.y = y;
+		d.h = h;
+		acopy_rects (&d, 1, t->pl, prist);
+		atari_stat_prist++;
+	}
+	else
+	{
+		acopy_list (star_list[back], star_n[back],
+				(long) prist - (long) t->pl);
+		acopy_rects (drects[back], drect_n[back], t->pl, prist);
+	}
+	full_clear[back] = 0;
+	arena_lists_reset ();
+	return 1;
+full:
+	atari_stat_full++;
+	full_clear[back] = 0;
+	arena_lists_reset ();
+	return 0;
+}
+
+/* the back buffer's window has just been painted with its background */
+static void
+arena_snapshot (long key)
+{
+	struct drect d;
+	if (!prist)
+		return;
+	d.g0 = aw_ax0 >> 4;
+	d.ng = (aw_ax1 - aw_ax0) >> 4;
+	d.y = aw_y0;
+	d.h = aw_y1 - aw_y0;
+	acopy_rects (&d, 1, prist, mainc->pl);
+	prist_ok = 1;
+	prist_key = key;
+}
+
 /* A filled rectangle on the screen, called by TFB_Prim_FillRect before it
  * builds a draw command: what TFB_DrawScreen_Rect -> TFB_DrawCanvas_Rect
  * -> blit would do, in 16-bit arithmetic and one function (the status
@@ -3417,50 +3583,8 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 	if (t == mainc && arena_clear_pending)
 	{	/* the arena's ClearDrawable: erase what this buffer last showed */
 		arena_clear_pending = 0;
-		if (!full_clear[back] && x == 0 && y == 0 && h == 240 && w == SPACE_W)
-		{
-			long p01, p23;
-			int col = pen (color);
-			p01 = ((col & 1) ? 0xffff0000L : 0) | ((col & 2) ? 0xffffL : 0);
-			p23 = ((col & 4) ? 0xffff0000L : 0) | ((col & 8) ? 0xffffL : 0);
-			aerase_list (star_list[back], star_n[back], p01, p23);
-			star_n[back] = 0;
-			{
-				struct drect *d = drects[back];
-				int k;
-				int hw = atari_blitter && (col == 0 || col == 15);
-				if (col == 0 && !atari_noastamp)
-					aerase_rects (d, drect_n[back], t->pl, atari_blitter);
-				else
-				for (k = drect_n[back]; --k >= 0; d++)
-					if (hw && d->ng * d->h >= 8)
-						blt_fill (t->pl + d->y * 80 + d->g0 * 4, d->ng, d->h,
-								160L, col);
-					else
-						afill (t->pl + d->y * 80 + d->g0 * 4, d->h, d->ng, 160L,
-								0xffffL, 0xffffL, col);
-				drect_n[back] = 0;
-			}
-			if (pt_ovf)
-			{	/* the star list overflowed: rows were marked anywhere */
-				pt_ovf = 0;
-				dirty_lo[back] = 0;
-				dirty_hi[back] = 240;
-			}
-			if (dirty_hi[back] > dirty_lo[back])
-				aerase (t->pl + dirty_lo[back] * 80, dirty[back] + dirty_lo[back],
-						dirty_hi[back] - dirty_lo[back], p01, p23);
-			dirty_lo[back] = 240;
-			dirty_hi[back] = 0;
+		if (arena_erase (x, y, w, h, pen (color)))
 			return;
-		}
-		atari_stat_full++;
-		full_clear[back] = 0;
-		star_n[back] = 0;
-		drect_n[back] = 0;
-		memset (dirty[back], 0, sizeof dirty[back]);
-		dirty_lo[back] = 240;
-		dirty_hi[back] = 0;
 		/* the full clear itself must not be recorded */
 		{
 			unsigned long *mr = mark_rows;
@@ -3468,6 +3592,7 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 			blit (t, x, y, NULL, 0, 0, w, h, 1, pen (color), NULL, 0);
 			mark_rows = mr;
 		}
+		arena_snapshot (pen (color));
 		return;
 	}
 	blit (t, x, y, NULL, 0, 0, w, h, 1, pen (color), NULL, 0);
@@ -3620,6 +3745,10 @@ atari_arena_begin (void)
 		}
 		set_full_clear ();
 		dbuf_on = 1;
+		atari_memo_valid = 0;
+		arena_n0 = atari_flip_n;
+		arena_f0 = atari_stat_full;
+		arena_p0 = atari_stat_prist;
 		hw_lean = !atari_test_flag ("NOLEAN.TST");
 	}
 	/* hand the front's recent non-arena draws to the other buffers */
@@ -3716,6 +3845,22 @@ atari_arena_stop (void)
 	dbuf_on = 0;
 	hw_lean = 0;
 	mark_rows = NULL;
+	atari_memo_valid = 0;
+	log_add (log_Info, "arena: %ld frames, %ld full, %ld from the copy, "
+			"invalidated %ld (last %d,%d %dx%d), window %d,%d-%d,%d%s",
+			atari_flip_n - arena_n0, atari_stat_full - arena_f0,
+			atari_stat_prist - arena_p0, arena_inval, inv_x, inv_y, inv_w,
+			inv_h, aw_x0, aw_y0, aw_x1, aw_y1, prist ? "" : " (no copy)");
+	arena_inval = 0;
+	if (prist_mem)
+		free (prist_mem);
+	prist_mem = NULL;
+	prist = NULL;
+	prist_ok = 0;
+	/* (the next arena's first clear sets its window) */
+	aw_x0 = aw_y0 = aw_ax0 = 0;
+	aw_x1 = aw_ax1 = SPACE_W;
+	aw_y1 = 240;
 }
 
 /* Fast star plotting for DrawBatch in the arena phase (see frame.c).
@@ -3780,8 +3925,10 @@ atari_point (int x, int y, Color c, DrawMode mode, const RECT *clip)
 	{
 		if (!arena_rec)
 		{
-			if (x < SPACE_W)
+			if (x < aw_ax1 && x >= aw_ax0 && y < aw_y1 && y >= aw_y0)
 				set_full_clear ();
+			if (x < memo_x1 && x >= memo_x0 && y < memo_y1 && y >= memo_y0)
+				atari_memo_valid = 0;
 			if (y < sync_lo) sync_lo = y;
 			if (y + 1 > sync_hi) sync_hi = y + 1;
 		}

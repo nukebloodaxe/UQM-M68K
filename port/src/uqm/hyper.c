@@ -1098,6 +1098,11 @@ AddEncounterElement (ENCOUNTER *EncounterPtr, POINT *puniverse)
 
 #define GRID_OFFSET 200
 
+#ifdef __ATARI__
+extern void atari_memo_begin (void);
+extern int atari_memo_end (const RECT *r);
+#endif
+
 static void
 DrawHyperGrid (COORD ux, COORD uy, COORD ox, COORD oy)
 {
@@ -1368,6 +1373,11 @@ SeedUniverse (void)
 
 	SetContext (RadarContext);
 	BatchGraphics ();
+#ifdef __ATARI__
+	/* the radar is the same picture for many frames: captured, drawn only
+	 * when it changes (tfb_prim.c "draw memo") */
+	atari_memo_begin ();
+#endif
 	
 	ox = (COORD)((long)universe.x * RADAR_WIDTH / RADAR_SCAN_WIDTH)
 			- (RADAR_WIDTH >> 1);
@@ -1604,6 +1614,13 @@ SeedUniverse (void)
 		r.corner.y = 0;
 		DrawPoint (&r.corner);
 	}
+#ifdef __ATARI__
+	{
+		RECT mr;
+		GetContextClipRect (&mr);
+		atari_memo_end (&mr);
+	}
+#endif
 
 	UnbatchGraphics ();
 
@@ -1612,12 +1629,32 @@ SeedUniverse (void)
 	if (!(LOWORD (TFB_Random ()) & 7))
 		AddAmbientElement ();
 
+#ifdef __ATARI__
+	{	/* the coordinates in the title bar cost ~140k cycles a draw (a
+		 * third of a frame) and change every other frame at speed: drawn
+		 * 4 times a second, and once more when the ship has stopped */
+		static POINT shown;
+		static BYTE lag;
+		if (universe.x != GLOBAL (ShipStamp.origin.x)
+				|| universe.y != GLOBAL (ShipStamp.origin.y))
+			GLOBAL (ShipStamp.origin) = universe;
+		if (lag < 255)
+			lag++;
+		if ((universe.x != shown.x || universe.y != shown.y) && lag >= 6)
+		{
+			lag = 0;
+			shown = universe;
+			DrawHyperCoords (universe);
+		}
+	}
+#else
 	if (universe.x != GLOBAL (ShipStamp.origin.x)
 			|| universe.y != GLOBAL (ShipStamp.origin.y))
 	{
 		GLOBAL (ShipStamp.origin) = universe;
 		DrawHyperCoords (universe);
 	}
+#endif
 }
 
 static BOOLEAN

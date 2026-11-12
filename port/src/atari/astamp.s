@@ -62,6 +62,7 @@ P_ORG	equ	10
 P_FRAME	equ	14
 F_HOT	equ	4
 F_IMAGE	equ	12
+F_BND	equ	8
 I_CMAP	equ	16
 I_HS	equ	24
 C_KIND	equ	0
@@ -90,7 +91,30 @@ abatch:
 	move.l	P_FRAME(a1),d1
 	beq	.bret
 	move.l	d1,a2
-	move.l	F_IMAGE(a2),d1
+	; outside the window: next (hyperspace: ~70 of 90 star stamps)
+	lea	ast_win,a0
+	move.w	P_ORG(a1),d0
+	add.w	AB_OX(sp),d0
+	sub.w	F_HOT(a2),d0		; left
+	cmp.w	4(a0),d0
+	bge.s	.bcull
+	add.w	F_BND(a2),d0		; right
+	cmp.w	(a0),d0
+	ble.s	.bcull
+	move.w	P_ORG+2(a1),d0
+	add.w	AB_OY(sp),d0
+	sub.w	F_HOT+2(a2),d0		; top
+	cmp.w	6(a0),d0
+	bge.s	.bcull
+	add.w	F_BND+2(a2),d0		; bottom
+	cmp.w	2(a0),d0
+	bgt.s	.bvis
+.bcull:	move.w	(a1),d0			; the next one (succ link)
+	move.w	d0,AB_IDX(sp)
+	cmp.w	#$ffff,d0
+	bne	.bloop
+	bra	.bret
+.bvis:	move.l	F_IMAGE(a2),d1
 	beq	.bret
 	move.l	d1,a3
 	move.l	(a3),a0			; NormalImg

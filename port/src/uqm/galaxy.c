@@ -27,6 +27,7 @@
 #include "libs/compiler.h"
 #include "libs/gfxlib.h"
 #include "libs/graphics/gfx_common.h"
+#include "libs/graphics/drawable.h"
 #include "libs/mathlib.h"
 #include "libs/log.h"
 #ifdef __ATARI__
@@ -530,9 +531,18 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 				COUNT base_index;
 
 				base_index = GetFrameIndex (pprim->Object.Stamp.frame) - 26;
+#ifdef __ATARI__
+				/* the next frame of its 32, without SetAbsFrameIndex's
+				 * divide (frames of a drawable are consecutive) */
+				if ((base_index & 31) != 31)
+					pprim->Object.Stamp.frame++;
+				else
+					pprim->Object.Stamp.frame -= 31;
+#else
 				pprim->Object.Stamp.frame =
 						SetAbsFrameIndex (pprim->Object.Stamp.frame,
 						((base_index & ~31) + ((base_index + 1) & 31)) + 26);
+#endif
 			}
 
 			dx <<= 3;

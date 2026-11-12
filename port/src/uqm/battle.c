@@ -269,6 +269,7 @@ int atari_realtime;	/* setup menu "Battle Speed" (config.atari_realtime) */
 int atari_norender;	/* read by RedrawQueue */
 static int atari_logiconly;
 static TimeCount rt_sched;
+static int rt_now;	/* this frame is paced in real time */
 static long rt_drawn;	/* frames actually drawn */
 unsigned long atari_bench_seed = 0x5eed1234;
 #endif
@@ -544,7 +545,11 @@ DoBattle (BATTLE_STATE *bs)
 #ifdef __ATARI__
 	/* real-time mode: logic keeps a fixed 24 Hz schedule; the drawing is
 	 * skipped (at most 2 frames running) while behind it */
-	if (atari_realtime)
+	/* (stage 17) hyperspace always runs like that: travel at the game's
+	 * speed matters more than every frame of it. Not under autoplay's
+	 * virtual clock (nothing is ever behind there). */
+	rt_now = atari_realtime || (inHQSpace () && !autoplay_vtime);
+	if (rt_now)
 	{
 		static int skipped;
 		TimeCount now = GetTimeCounter ();
@@ -585,7 +590,7 @@ DoBattle (BATTLE_STATE *bs)
 #ifdef __ATARI__
 	else if (atari_bench)
 		TaskSwitch ();	/* benchmark: no frame pacing, raw throughput */
-	else if (atari_realtime)
+	else if (rt_now)
 	{
 		rt_sched += BATTLE_FRAME_RATE;
 		SleepThreadUntil (rt_sched);
