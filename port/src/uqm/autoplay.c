@@ -859,6 +859,35 @@ autoplay_displist (void)
 		}
 }
 
+/* FreeElement: is the element's primitive in the display list being built
+ * (RedrawQueue; the list is empty outside it)? Then DrawBatch would walk
+ * from it into the free list. */
+void
+autoplay_freeprim (void *element, void *caller)
+{
+	ELEMENT *e = element;
+	extern PRIM_LINKS DisplayLinks;
+	static int nlog;
+	COUNT i, k = 0;
+	if (nlog >= 40)
+		return;
+	for (i = GetPredLink (DisplayLinks); i != END_OF_LIST
+			&& k < MAX_DISPLAY_PRIMS;
+			i = GetSuccLink (GetPrimLinks (&DisplayArray[i])), k++)
+		if (i == e->PrimIndex)
+		{
+			out ("## freed while linked: prim %d (type %d) pl %d fl %04x"
+					" mass %d life %d crew %d at %d,%d, frame %lu, caller %p\n",
+					i, GetPrimType (&DisplayArray[i]), e->playerNr,
+					(unsigned) (e->state_flags & 0xffff), e->mass_points,
+					e->life_span, e->crew_level, e->current.location.x,
+					e->current.location.y, ap_frames, caller);
+			out_flush ();
+			nlog++;
+			break;
+		}
+}
+
 TimeCount
 autoplay_time (TimeCount real)
 {

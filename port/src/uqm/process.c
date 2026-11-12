@@ -194,6 +194,8 @@ FreeElement (HELEMENT hElement)
 		ELEMENT *ElementPtr;
 
 		LockElement (hElement, &ElementPtr);
+		if (autoplay_on)
+			autoplay_freeprim (ElementPtr, __builtin_return_address (0));
 		FreeDisplayPrim (ElementPtr->PrimIndex);
 		UnlockElement (hElement);
 
