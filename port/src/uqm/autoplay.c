@@ -50,6 +50,8 @@
  *   fight [MAX]     battle: player 1's ship kites the enemy ship (faces
  *                   it and fires, runs when it is close) until DoBattle
  *                   is left (ship picker, battle over) - MAX frames
+ *   sleeplog [0|1]  every sleep (frame, virtual clock, wake time) in the
+ *                   output: where the builds' clocks part
  *   cyborg [0|1]    the game's Cyborg option: the AI flies the flagship
  *                   side in adventure battles (normal speed)
  *   quit            exit the game (exit status 0); a failed 'until' exits 3
@@ -103,6 +105,7 @@ static int c_release;		/* a release frame follows */
 static char c_func[48];
 
 static int ap_trace;
+static int ap_sleeplog;	/* "sleeplog 1": every sleep in the output */
 extern int autoplay_isect;
 static int ap_full;	/* dumps list every element */
 static unsigned long ap_every;	/* periodic dumps */
@@ -383,6 +386,7 @@ dump (const char *name)
 	out ("clock %d.%d.%d tick %d/%d\n", GLOBAL (GameClock.year_index),
 			GLOBAL (GameClock.month_index), GLOBAL (GameClock.day_index),
 			GLOBAL (GameClock.tick_count), GLOBAL (GameClock.day_in_ticks));
+	out ("vclock %lu\n", (unsigned long) vclock);	/* Battle () seeds with it */
 	out ("sis log %ld,%ld ru %lu fuel %lu crew %u mass %u/%u landers %d\n",
 			(long) GLOBAL_SIS (log_x), (long) GLOBAL_SIS (log_y),
 			(unsigned long) GLOBAL_SIS (ResUnits),
@@ -492,6 +496,8 @@ next_command (void)
 			out ("## %s (frame %lu)\n", p, ap_frames);
 			out_flush ();
 		}
+		else if (!strcmp (w[0], "sleeplog"))
+			ap_sleeplog = nw > 1 ? atoi (w[1]) : 1;
 		else if (!strcmp (w[0], "cyborg"))
 		{	/* the game's own Cyborg option (Game -> Settings): the
 			 * flagship's battles are fought by the AI, normal speed */
@@ -1218,6 +1224,9 @@ autoplay_sleep (TimeCount until)
 	}
 #endif
 	vswitches = 0;
+	if (ap_sleeplog)
+		out ("  sleep f%lu v%lu until %lu\n", ap_frames, (unsigned long) vclock,
+				(unsigned long) until);
 #ifndef __ATARI__
 	/* AP_SLEEPLOG=F: every sleep from frame F on, with the virtual clock
 	 * and callers (oracle.sh SETARCH=1, addr2line): finds clock drift */
