@@ -170,7 +170,7 @@ hw_flip:
 	and.l	#$00ffffff,d1
 	sub.l	hw_shown,d1
 	cmp.l	#236*160,d1
-	bhs.s	.defer
+	bhs	.defer
 	move.l	d0,flip_armed
 	move.b	d0,VBASEL.w
 	lsr.l	#8,d0
@@ -197,10 +197,27 @@ hw_flip:
 	and.l	#$00ffffff,d1
 	cmp.l	flip_armed,d1
 	beq.s	.defer			; reloaded with the new base, whole
+	move.l	d1,-(sp)
 	sub.l	hw_shown,d1
-	sub.l	d0,d1
-	cmp.l	#2*160,d1
-	bls.s	.defer			; as it was / the display moving on
+	sub.l	d0,d1			; how far it moved since the first read
+	; As it was, or the display moving on: fine. A read while the counter
+	; counts can be 256 or 65536 off (its three bytes are read one after
+	; the other, a carry in between), so: within 1024 of 0, -65536 or
+	; +65536. A mix of two bases is none of these (the screens are 46 KB
+	; apart and 256-aligned: it differs in the middle byte).
+	add.l	#1024,d1
+	cmp.l	#2048,d1
+	bls.s	.same
+	add.l	#65536,d1
+	cmp.l	#2048,d1
+	bls.s	.same
+	sub.l	#131072,d1
+	cmp.l	#2048,d1
+	bls.s	.same
+	movep.l	0(a0),d1		; ... and it must stand still
+	and.l	#$00ffffff,d1
+	cmp.l	(sp),d1
+	bne.s	.same
 	move.l	flip_armed,d0
 	move.b	d0,$ffff8209.w
 	lsr.l	#8,d0
@@ -208,6 +225,7 @@ hw_flip:
 	lsr.l	#8,d0
 	move.b	d0,$ffff8205.w
 	addq.l	#1,hw_flip_torn
+.same:	addq.l	#4,sp
 .defer:	move.l	(sp)+,a0
 	move.w	(sp)+,sr
 	rts
