@@ -25,6 +25,16 @@
 #include "libs/log.h"
 #include <string.h>
 #include <stdlib.h>
+#ifdef __ATARI__
+#include "atari/amath.h"
+extern int atari_cm_ste_same (NativePalette *, NativePalette *);
+extern Color *atari_native_colors_w (NativePalette *);
+extern const Color *atari_native_colors (NativePalette *);
+extern void acm_copy (Color *dst, const Color *src);
+extern int atari_cm_ste_off;
+/* (CBLOG.TST: logged at a conversation's end by agfx.c) */
+long atari_xf_steps, atari_xf_listed, atari_xf_act, atari_xf_chg, atari_xf_same;
+#endif
 
 
 typedef struct xform_control
@@ -35,6 +45,16 @@ typedef struct xform_control
 	DWORD StartTime;
 	DWORD EndTime;
 	Color OldCMap[NUMBER_OF_PLUTVALS];
+#ifdef __ATARI__
+	/* (stage 19) the colours this transform moves at all (old != end),
+	 * listed at its start: a step blends only those and copies the rest.
+	 * Valid while the colormap is still the one this transform made last
+	 * (LastMap at LastVer); nact < 0: no list, all 256. */
+	UBYTE *act;
+	short nact;
+	TFB_ColorMap *LastMap;
+	int LastVer;
+#endif
 } XFORM_CONTROL;
 
 #define MAX_XFORMS 16
@@ -171,6 +191,12 @@ clone_colormap (TFB_ColorMap *from, int index)
 			map->version = from->version;
 	}
 	map->version++;
+#ifdef __ATARI__
+	{
+		extern long atari_cm_ste_next;
+		map->ste_serial = ++atari_cm_ste_next;
+	}
+#endif
 	
 	return map;
 }
@@ -275,6 +301,14 @@ GetColorMapColors (Color *colors, TFB_ColorMap *map)
 	if (!map)
 		return;
 
+#ifdef __ATARI__
+	{	/* (256 calls: one copy) */
+		memcpy (colors, atari_native_colors (map->palette),
+				NUMBER_OF_PLUTVALS * sizeof (Color));
+		(void) i;
+		return;
+	}
+#endif
 	for (i = 0; i < NUMBER_OF_PLUTVALS; ++i)
 		colors[i] = GetNativePaletteColor (map->palette, i);
 }
@@ -338,6 +372,11 @@ SetColorMap (COLORMAPPTR map)
 			atari_native_plut (newmap->palette, colors);
 			colors += PLUT_BYTE_SIZE;
 			i = 0;
+			/* the same colours as the STE shows them (the end of a
+			 * transform whose last step was already there)? */
+			if (oldmap && atari_cm_ste_same (oldmap->palette,
+					newmap->palette))
+				newmap->ste_serial = oldmap->ste_serial;
 		}
 		if (0)
 #endif
@@ -541,6 +580,96 @@ XFormColorMap_step (void)
 			frac = (int)(control->Ticks - TicksLeft) * XFORM_SCALE
 					/ control->Ticks;
 
+#ifdef __ATARI__
+			/* (stage 19) the same blend with mulu.w, straight into the
+			 * new map's colours: c1 + (c2 - c1) * frac / 65536 truncates
+			 * toward zero, so it is c1 +- (|c2 - c1| * frac >> 16); a
+			 * channel that does not change needs nothing. Was 768
+			 * __mulsi3 + 256 calls a step: 165k cycles a comm frame
+			 * while a transform runs (Hayes' lights at low power). */
+			if (frac >= 0 && frac < XFORM_SCALE)
+			{
+				Color *o = atari_native_colors_w (newmap->palette);
+				const Color *cur = atari_native_colors (curmap->palette);
+				unsigned short f = (unsigned short) frac;
+				int n = 0, j, cnt = NUMBER_OF_PLUTVALS;
+				BOOLEAN listed;
+				if (control->nact == -2)
+				{	/* the first blend of this transform: the colours it
+					 * moves (most transforms here end before one) */
+					const Color *oc = oldClr;
+					const UBYTE *nc = newClr;
+					if (!control->act)
+						control->act = HMalloc (NUMBER_OF_PLUTVALS);
+					control->nact = -1;
+					if (control->act)
+					{
+						for (i = 0; i < NUMBER_OF_PLUTVALS; ++i, ++oc,
+								nc += PLUTVAL_BYTE_SIZE)
+							if (oc->r != nc[PLUTVAL_RED]
+									|| oc->g != nc[PLUTVAL_GREEN]
+									|| oc->b != nc[PLUTVAL_BLUE])
+								control->act[n++] = i;
+						control->nact = n;
+					}
+					n = 0;
+				}
+				listed = control->nact >= 0 && control->act
+						&& control->LastMap == curmap
+						&& control->LastVer == curmap->version;
+				if (listed)
+				{	/* the others are as they were */
+					acm_copy (o, cur);
+					cnt = control->nact;
+				}
+				for (j = 0; j < cnt; ++j)
+				{
+					short d;
+					const Color *oc;
+					const UBYTE *nc;
+					Color *oo;
+					i = listed ? control->act[j] : j;
+					oc = oldClr + i;
+					nc = newClr + i * PLUTVAL_BYTE_SIZE;
+					oo = o + i;
+#define STE_BLEND(ch, nv) \
+					d = (short) (nv) - (short) oc->ch; \
+					if (d == 0) \
+						oo->ch = oc->ch; \
+					else if (d > 0) \
+						oo->ch = oc->ch + (BYTE) (atari_mulu16 (d, f) >> 16); \
+					else \
+						oo->ch = oc->ch - (BYTE) (atari_mulu16 (-d, f) >> 16);
+					STE_BLEND (r, nc[PLUTVAL_RED])
+					STE_BLEND (g, nc[PLUTVAL_GREEN])
+					STE_BLEND (b, nc[PLUTVAL_BLUE])
+#undef STE_BLEND
+					oo->a = 0xff;
+					if (listed && ((oo->r ^ cur[i].r) & 0xf0
+							|| (oo->g ^ cur[i].g) & 0xf0
+							|| (oo->b ^ cur[i].b) & 0xf0))
+						n++;
+				}
+				/* the same on the STE as the map before? */
+				if (!listed)
+					n = !atari_cm_ste_same (curmap->palette, newmap->palette);
+				if (n == 0 && !atari_cm_ste_off)
+					newmap->ste_serial = curmap->ste_serial;
+				control->LastMap = newmap;
+				control->LastVer = newmap->version;
+				atari_xf_steps++;
+				if (listed)
+				{
+					atari_xf_listed++;
+					atari_xf_act += cnt;
+				}
+				if (n > 0)
+					atari_xf_chg += n;
+				else if (n == 0)
+					atari_xf_same++;
+			}
+			else
+#endif
 			for (i = 0; i < NUMBER_OF_PLUTVALS; ++i, ++oldClr,
 					newClr += PLUTVAL_BYTE_SIZE)
 			{
@@ -646,6 +775,11 @@ XFormPLUT (COLORMAPPTR ColorMapPtr, SIZE TimeInterval)
 		return (0);
 	}
 	GetColorMapColors (control->OldCMap, map);
+#ifdef __ATARI__
+	control->nact = -2;	/* (listed at the first blend) */
+	control->LastMap = map;
+	control->LastVer = map->version;
+#endif
 	UnlockMutex (maplock);
 
 	control->CMapIndex = index;

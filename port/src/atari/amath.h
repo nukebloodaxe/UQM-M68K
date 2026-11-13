@@ -22,4 +22,13 @@ atari_umod16 (unsigned long n, unsigned short d)
 	return (unsigned short) (n >> 16);
 }
 
+/* a * b, both unsigned 16 bit (mulu.w: ~40-70 cycles; __mulsi3 ~300) */
+static inline unsigned long
+atari_mulu16 (unsigned short a, unsigned short b)
+{
+	unsigned long r = a;
+	__asm__ ("mulu.w %1,%0" : "+d" (r) : "dmi" (b) : "cc");
+	return r;
+}
+
 #endif

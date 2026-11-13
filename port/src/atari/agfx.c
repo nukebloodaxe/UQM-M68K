@@ -141,6 +141,9 @@ typedef struct Canvas
 	long bc_ser;		/* IDX: the cache holds a comm-band conversion
 				 * (comm bands' serial, 0 none) ... */
 	short bc_y;		/* ... for the image's top at this screen y */
+	short bc_xo;		/* (stage 19) ... with this many transparent
+				 * pixels left of it: the image's screen x & 15,
+				 * so the blit needs no shift */
 	short pre_ix;		/* pre: its place in pre_reg (atari_pre_squeeze) */
 	short sp_state;		/* IDX: 0 not looked at, 1 sparse list, 2 no */
 	short sp_x, sp_y;	/* the screen place the list is for */
@@ -1053,6 +1056,8 @@ atari_probe_end (short *iv, char *n)
 		onret; \
 	}
 
+#define PROBING(t) (atari_probe && (Canvas *) (t) == mainc)
+
 static void
 get_clip (Canvas *c, int *x0, int *y0, int *x1, int *y1)
 {
@@ -1073,7 +1078,10 @@ get_clip (Canvas *c, int *x0, int *y0, int *x1, int *y1)
 	}
 }
 
-/* pens of a colormap, cached per (index, version, palette) */
+/* pens of a colormap, cached per (index, version, palette); (stage 19)
+ * the "version" is the map's ste_serial: pens come from the top 4 bits of
+ * each gun, so a transform step the STE cannot show keeps them (and every
+ * image cache made with them: cache_cmap) */
 static struct { long ver, palver, pserial; unsigned char pens[256]; }
 		cmp_cache[256];
 static long pserial_next = 1;
@@ -1082,7 +1090,7 @@ static const unsigned char *
 cmap_pens (TFB_ColorMap *cmap)
 {
 	int i, k = cmap->index & 255;
-	if (cmp_cache[k].ver != cmap->version
+	if (cmp_cache[k].ver != cmap->ste_serial
 			|| cmp_cache[k].palver != atari_pal_version)
 	{
 		Color cols[256];
@@ -1100,7 +1108,7 @@ cmap_pens (TFB_ColorMap *cmap)
 		/* the serial only moves when the pens really changed */
 		if (changed || !cmp_cache[k].pserial)
 			cmp_cache[k].pserial = pserial_next++;
-		cmp_cache[k].ver = cmap->version;
+		cmp_cache[k].ver = cmap->ste_serial;
 		cmp_cache[k].palver = atari_pal_version;
 	}
 	return cmp_cache[k].pens;
@@ -1160,7 +1168,7 @@ static Canvas *
 planar_of (Canvas *c, TFB_ColorMap *cmap)
 {
 	Canvas *p;
-	long cmv = cmap ? cmap->version : -1;
+	long cmv = cmap ? cmap->ste_serial : -1;
 	int x, y;
 
 	if (c->kind == CV_PLANAR)
@@ -1180,6 +1188,13 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 			c->cache_cmap = cmv;
 			return p;
 		}
+	}
+	if (p && p->w != c->w)
+	{	/* a comm-band version made wider for its screen alignment */
+		free_canvas (p);
+		p = c->cache = NULL;
+		c->bc_ser = 0;
+		c->bc_xo = 0;
 	}
 	if (!p)
 	{
@@ -1530,7 +1545,11 @@ static struct
 	unsigned short tpens;	/* the subtitles' pens */
 	long ser;		/* moves when the pens change */
 	long cmver[2];		/* colormap versions the colours came from */
+	long cmser[2];		/* ... and their ste_serials (the words) */
+
 	int col_ok;		/* col[][] made from rep[][] and those versions */
+	int col_stale;		/* (stage 19) ... the words w[][] are; col[][]
+				 * itself waits for cb_col_make */
 	int hwsame;		/* the last cb_colours changed no STE colour */
 	Color (*col)[16];	/* current colours (not faded) */
 	unsigned short (*w)[16];	/* ... as STE palette words */
@@ -1639,24 +1658,39 @@ cb_pens (void)
 	cb.col_ok = 0;
 }
 
+extern int atari_cm_ste_off;
+
 /* the bands' colours from the current colormaps (versions remembered).
  * (stage 17) Nothing when no colormap moved, and only the colours the
  * bands use are fetched (was all 512 at every alien draw: 250k cycles). */
 const Color *atari_native_colors (NativePalette *p);
 static unsigned char ste_nib[256];	/* a gun's STE nibble */
+extern void acb_words (const Color *c, unsigned short *out,
+		const unsigned char *nib);
+extern long acb_bands (const unsigned short *rep, unsigned short *w,
+		const unsigned short *wt, const unsigned short *defw, long n);
 static int
 cb_colours (void)
 {
 	TFB_ColorMap *cm[2];
 	int k, b, p, changed = 0;
+	int ste_changed = 0;
 	for (k = 0; k < 2; k++)
 	{
 		cm[k] = TFB_GetColorMap (10 + k);
 		if ((cm[k] ? cm[k]->version : -2) != cb.cmver[k])
 			changed = 1;
 		cb.cmver[k] = cm[k] ? cm[k]->version : -2;
+		/* (stage 19) ... and as the STE shows them: only then are the
+		 * words below made again (it was 84k cycles for every step of a
+		 * transform; most steps stay inside one STE level) */
+		if ((cm[k] ? cm[k]->ste_serial : -2) != cb.cmser[k])
+			ste_changed = 1;
+		cb.cmser[k] = cm[k] ? cm[k]->ste_serial : -2;
 	}
-	if (changed || !cb.col_ok)
+	if (changed)
+		cb.col_stale = 1;	/* (the 8-bit colours did move: fades) */
+	if (ste_changed || !cb.col_ok)
 	{	/* (stage 18) cb.hwsame: no colour moved by a whole STE step (a
 		 * colormap transform's small steps - Hayes' lights - mostly do
 		 * not): the hardware table is already right */
@@ -1672,48 +1706,27 @@ cb_colours (void)
 			for (p = 0; p < 256; p++)
 				ste_nib[p] = ((p >> 5) | ((p >> 1) & 8));
 		for (k = 0; k < 2; k++)
-			if (wtver[k] != cb.cmver[k] || !cb.col_ok)
+			if (wtver[k] != cb.cmser[k] || !cb.col_ok)
 			{	/* once per map step: 256 words, not 16 per band */
-				const Color *c = pc[k];
-				unsigned short *o = wt + (k << 8);
-				wtver[k] = cb.cmver[k];
-				if (!c)
-					memset (o, 0, 512);
+				wtver[k] = cb.cmser[k];
+				if (!pc[k])
+					memset (wt + (k << 8), 0, 512);
 				else
-					for (p = 256; p--; c++)
-						*o++ = ((unsigned short) ste_nib[c->r] << 8)
-								| (ste_nib[c->g] << 4) | ste_nib[c->b];
+					acb_words (pc[k], wt + (k << 8), ste_nib);
 			}
 		for (p = 0; p < 16; p++)
 			defw[p] = ((unsigned short) ste_nib[atari_pal[p].r] << 8)
 					| (ste_nib[atari_pal[p].g] << 4) | ste_nib[atari_pal[p].b];
-		for (b = 0; b < cb.nb; b++)
-		{
-			register const unsigned short *rp = cb.rep[b];
-			register Color *o = cb.col[b];
-			register unsigned short *wo = cb.w[b];
-			for (p = 0; p < 16; p++, o++, wo++)
-			{
-				register unsigned short r = *rp++, w;
-				if (r == 0xffff)
-				{
-					*o = atari_pal[p];
-					w = defw[p];
-				}
-				else
-				{
-					const Color *m = pc[(r >> 8) & 1];
-					*o = m ? m[r & 255] : black;
-					w = wt[r & 511];
-				}
-				if (w != *wo)
-				{
-					*wo = w;
-					moved = 1;
-				}
-			}
-		}
+		/* (stage 19) only the STE words here, in assembler (amisc.s);
+		 * the colours themselves (cb.col: fades, cb_nearest, the CBLOG
+		 * check) are made when one of those asks (cb_col_make). It was
+		 * 164k cycles for every step of a colormap transform. */
+		if (acb_bands (cb.rep[0], cb.w[0], wt, defw, (long) cb.nb * 16))
+			moved = 1;
+		(void) b;
+		(void) black;
 		cb.col_ok = 1;
+		cb.col_stale = 1;
 		cb.hwsame = !moved;
 	}
 	else
@@ -1722,6 +1735,43 @@ cb_colours (void)
 		if (cm[k])
 			TFB_ReturnColorMap (cm[k]);
 	return changed;
+}
+
+/* the band colours behind the kept words (see cb_colours) */
+static void
+cb_col_make (void)
+{
+	static const Color black;
+	TFB_ColorMap *cm[2];
+	const Color *pc[2];
+	int k, b, p;
+	if (!cb.col_stale || !cb.col || !cb.rep)
+		return;
+	for (k = 0; k < 2; k++)
+	{
+		cm[k] = TFB_GetColorMap (10 + k);
+		pc[k] = cm[k] ? atari_native_colors (cm[k]->palette) : NULL;
+	}
+	for (b = 0; b < cb.nb; b++)
+	{
+		const unsigned short *rp = cb.rep[b];
+		Color *o = cb.col[b];
+		for (p = 0; p < 16; p++, o++)
+		{
+			unsigned short r = *rp++;
+			if (r == 0xffff)
+				*o = atari_pal[p];
+			else
+			{
+				const Color *m = pc[(r >> 8) & 1];
+				*o = m ? m[r & 255] : black;
+			}
+		}
+	}
+	for (k = 0; k < 2; k++)
+		if (cm[k])
+			TFB_ReturnColorMap (cm[k]);
+	cb.col_stale = 0;
 }
 
 static unsigned short
@@ -1822,15 +1872,28 @@ hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
 		else
 			for (p = 0; p < 16; p++)
 				wb[p] = fade_word (col[b][p], fade);
-		if (prev && !memcmp (w, prev->col, 32))
-			continue;
+		if (prev)
+		{	/* (16 words as 8 longs: memcmp / memcpy calls were 30k
+			 * cycles a push) */
+			const unsigned long *a = (const unsigned long *) w;
+			const unsigned long *q = (const unsigned long *) prev->col;
+			if (a[0] == q[0] && a[1] == q[1] && a[2] == q[2] && a[3] == q[3]
+					&& a[4] == q[4] && a[5] == q[5] && a[6] == q[6]
+					&& a[7] == q[7])
+				continue;
+		}
 		e->line = line[b];
 		if (e->line >= 196 && e->line <= 202)	/* (the border's lines) */
 			e->line = e->line < 200 ? 195 : 203;
 		if (prev && e->line <= prev->line)
 			continue;
-		e->off = (long) e->line * 160;
-		memcpy (e->col, w, 32);
+		e->off = MUL16 (e->line, 160);
+		{
+			const unsigned long *a = (const unsigned long *) w;
+			unsigned long *q = (unsigned long *) e->col;
+			q[0] = a[0]; q[1] = a[1]; q[2] = a[2]; q[3] = a[3];
+			q[4] = a[4]; q[5] = a[5]; q[6] = a[6]; q[7] = a[7];
+		}
 		prev = e++;
 		cnt++;
 	}
@@ -1907,6 +1970,8 @@ cb_push (void)
 		return;
 	for (b = 0; b < cb.nb; b++)
 		line[b] = cb.wy + b * cb.H;
+	if (cb.fade != 255 || cb_logflag || !cb.col_ok)
+		cb_col_make ();
 	hwb_push (1, cb.nb, line, cb.col, cb.fade, cb.wy + cb.ih,
 			cb.col_ok ? cb.w : NULL);
 }
@@ -2065,6 +2130,16 @@ atari_comm_end (void)
 		if (cb_logflag)
 			log_add (log_Info, "comm bands: kept words checked %ld, %ld bad",
 					hwb_wchk, hwb_wbad);
+		{
+			extern long atari_xf_steps, atari_xf_listed, atari_xf_act,
+					atari_xf_chg, atari_xf_same;
+			log_add (log_Info, "comm bands: colormap transform steps %ld"
+					" (%ld listed, %ld colours in all), STE-same %ld,"
+					" colours moved %ld", atari_xf_steps, atari_xf_listed,
+					atari_xf_act, atari_xf_same, atari_xf_chg);
+			atari_xf_steps = atari_xf_listed = atari_xf_act = atari_xf_chg
+					= atari_xf_same = 0;
+		}
 		if (hwb_clash)
 			log_add (log_Warning, "comm bands: %ld tables written while on"
 					" display", hwb_clash);
@@ -2098,6 +2173,7 @@ cb_nearest (int b, Color c)
 	int p, best = 0;
 	long bd = 0x7fffffffL;
 	unsigned short taken = cb.resv[b] | cb.tpens;
+	cb_col_make ();
 	for (p = 0; p < 16; p++)
 	{
 		long dr, dg, db, d;
@@ -2122,10 +2198,12 @@ cb_nearest (int b, Color c)
 	return best;
 }
 
+int cb_noalign;	/* NOCBALIGN.TST: stage 18's unaligned, always masked ones */
+
 /* an alien frame's planar version, each row through its band's pens;
  * the image's top is at screen line ys */
 static Canvas *
-cb_planar (Canvas *c, int ys, TFB_ColorMap *cmap)
+cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 {
 	static const unsigned long pen4[16] = {
 		0, 0x01000000UL, 0x10000UL, 0x01010000UL,
@@ -2136,20 +2214,39 @@ cb_planar (Canvas *c, int ys, TFB_ColorMap *cmap)
 	unsigned char *mtab;
 	Canvas *p = c->cache;
 	int y, b, lastb = -1, cmi = cmap->index & 1;
-	int full = c->w >> 4, rem = c->w & 15;
+	/* (stage 19) the planar version starts xo pixels in, so that it lies
+	 * on the screen's 16-pixel groups where the frame is drawn: the CPU
+	 * blit (the BLiTTER is off while the bands show) then moves whole
+	 * longs instead of shifting every plane word (ablit_mask, sh = 0) */
+	int xo = cb_noalign ? 0 : (xs & 15), pw = c->w + xo;
+	int full = pw >> 4, rem = pw & 15;
 	unsigned short keep = 0xffff << (16 - rem);
 	Color cols[256];
-	int have_cols = 0;
-	if (p && c->bc_ser == cb.ser && c->bc_y == ys)
+	int have_cols = 0, opaque;
+	unsigned char *rowb = NULL;
+	if (p && c->bc_ser == cb.ser && c->bc_y == ys && c->bc_xo == xo)
 		return p;
+	if (p && p->w != pw)
+	{
+		free_canvas (p);
+		p = c->cache = NULL;
+		c->bc_ser = 0;
+	}
 	if (!p)
-		p = c->cache = new_planar (c->w, c->h, 1);
+		p = c->cache = new_planar (pw, c->h, 1);
 	if (!p || !p->pl || !p->mask)
 		return NULL;
-	ptab = malloc (256 * 4 + 1024);
+	ptab = malloc (256 * 4 + 1024 + (xo ? pw + 16 : 0));
 	if (!ptab)
 		return NULL;
 	mtab = (unsigned char *) (ptab + 256);
+	if (xo)
+	{
+		rowb = mtab + 1024;
+		memset (rowb, c->trans >= 0 ? c->trans : 0, xo);
+	}
+	opaque = c->trans < 0 || c->trans > 255
+			|| !memchr (c->idx, c->trans, MUL16 (c->w, c->h));
 	if (p->pre)
 		drop_pre (p);
 	atari_stat_rebuild++;
@@ -2161,6 +2258,11 @@ cb_planar (Canvas *c, int ys, TFB_ColorMap *cmap)
 		const unsigned char *s = c->idx + MUL16 (y, c->w);
 		unsigned short *d = p->pl + MUL16 (y, p->wpl) * 4;
 		unsigned short *m = p->mask + MUL16 (y, p->wpl);
+		if (xo)
+		{
+			memcpy (rowb + xo, s, c->w);
+			s = rowb;
+		}
 		b = (ys + y - cb.wy) / cb.H;
 		if (ys + y < cb.wy)
 			b = 0;
@@ -2223,20 +2325,23 @@ cb_planar (Canvas *c, int ys, TFB_ColorMap *cmap)
 		}
 	}
 	if (atari_c2plog && MUL16 (c->w, c->h) >= 8000)
-		log_add (log_Info, "c2p banded %dx%d at %d (t %ld)", c->w, c->h, ys,
-				*(volatile long *) 0x4baL);
+		log_add (log_Info, "c2p banded %dx%d at %d,%d (t %ld)", c->w, c->h,
+				xs, ys, *(volatile long *) 0x4baL);
 	free (ptab);
-	p->mask_full = 0;
+	/* no transparent pixel: the blit needs no mask (its edge masks keep
+	 * it off the xo pixels left of the image - they are never asked for) */
+	p->mask_full = opaque && !cb_noalign;
 	c->cache_pal = -1;	/* (planar_of: not a plain conversion) */
 	c->ok_serial = 0;
 	c->bc_ser = cb.ser;
 	c->bc_y = ys;
+	c->bc_xo = xo;
 	return p;
 }
 
 /* atari_stamp: an alien frame? -> its banded planar version (else NULL) */
 static Canvas *
-cb_stamp (Canvas *src, int ys, TFB_ColorMap *cmap)
+cb_stamp (Canvas *src, int xs, int ys, TFB_ColorMap *cmap)
 {
 	if (!cb.draw || !cmap || cmap->index < 10 || cmap->index >= 10 + cb.ncm
 			|| src->kind != CV_IDX)
@@ -2260,7 +2365,7 @@ cb_stamp (Canvas *src, int ys, TFB_ColorMap *cmap)
 	}
 	if (!cb.hw && src->w >= 200 && src->h >= 100)
 		cb_hw_on ();	/* the background: bands from the next frame */
-	return cb_planar (src, ys, cmap);
+	return cb_planar (src, xs, ys, cmap);
 }
 
 
@@ -2648,6 +2753,59 @@ blit_core (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w,
 }
 
 extern int atari_selftest_full (void);
+
+/* (stage 19) ablit_mask's shift-free path (source and destination groups
+ * line up) against a plain C loop: masked and opaque, 1..7 groups, every
+ * edge mask. Returns the number of bad cases. */
+static int
+ablit0_selftest (int n)
+{
+	/* (malloc'd, not BSS: the heap is tight at the intro) */
+	unsigned short *sp = malloc ((6 * 8 * 5 + 2 * 8 * 10 * 4) * 2);
+	unsigned short *sm = sp + 6 * 8 * 4, *da = sm + 6 * 8, *db = da + 8 * 10 * 4;
+	unsigned short r = 23456;
+	int i, bad = 0;
+	if (!sp)
+		return -1;
+#define RND() (r ^= r << 7, r ^= r >> 9, r ^= r << 8, (int) (r & 0x7fff))
+	for (i = 0; i < n; i++)
+	{
+		int ng = 1 + i % 7, h = 1 + RND () % 6, g0 = RND () % (10 - ng + 1);
+		int op = (i / 7) & 1, k, y, g, pl;
+		unsigned short lm = 0xffff >> (RND () & 15);
+		unsigned short rm = 0xffff << (RND () & 15);
+		if ((i & 3) == 0)
+			lm = rm = 0xffff;
+		for (k = 0; k < 6 * 8; k++)
+		{
+			int q = RND ();
+			sm[k] = (q & 3) == 0 ? 0 : (q & 3) == 1 ? 0xffff : RND () | RND ();
+			for (pl = 0; pl < 4; pl++)
+				sp[k * 4 + pl] = (RND () ^ (r << 1)) & (op ? 0xffff : sm[k]);
+		}
+		for (k = 0; k < 8 * 10 * 4; k++)
+			da[k] = db[k] = RND () ^ (r << 1);
+		for (y = 0; y < h; y++)
+			for (g = 0; g < ng; g++)
+			{
+				unsigned short m = op ? 0xffff : sm[y * 8 + g];
+				if (g == 0) m &= lm;
+				if (g == ng - 1) m &= rm;
+				for (pl = 0; pl < 4; pl++)
+				{
+					unsigned short *d = &da[((y + 1) * 10 + g0 + g) * 4 + pl];
+					*d = (*d & ~m) | (sp[(y * 8 + g) * 4 + pl] & m);
+				}
+			}
+		ablit_mask (db + (10 + g0) * 4, sp, op ? NULL : sm, h, ng, 0, 80, 64,
+				16, lm, rm);
+		if (memcmp (da, db, 8 * 10 * 4 * 2))
+			bad++;
+	}
+#undef RND
+	free (sp);
+	return bad;
+}
 
 /* Blitter self-test: random masked blits, hardware vs the CPU routine.
  * Returns the number of mismatching cases (0 = good). */
@@ -3206,7 +3364,7 @@ sparse_stamp (Canvas *c, TFB_ColorMap *cmap, int x, int y, int x0, int y0,
 		c->sp_state = 2;	/* small: never */
 		return 0;
 	}
-	if (!c->sp_state && (!c->cache || c->cache_cmap == cmap->version
+	if (!c->sp_state && (!c->cache || c->cache_cmap == cmap->ste_serial
 			|| c->cache_cmapidx != cmap->index))
 		return 0;	/* not (yet) a colour cycle */
 	if (x < x0 || y < y0 || x + c->w > x1 || y + c->h > y1)
@@ -3303,11 +3461,11 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 	if (y + h > y1) h = y1 - y;
 	if (w > 0 && h > 0)
 	{	/* only now (visible) make sure the planar version is current */
-		Canvas *bsrc = cb.draw ? cb_stamp (src, y - sy, cmap) : NULL;
+		Canvas *bsrc = cb.draw ? cb_stamp (src, x - sx, y - sy, cmap) : NULL;
 		pic_palette (src, y - sy);
 		if (!bsrc && cmap && src->kind == CV_IDX && src->sp_state != 2
 				&& (src->sp_state == 1 || (src->cache
-				&& src->cache_cmap != cmap->version))
+				&& src->cache_cmap != cmap->ste_serial))
 				&& src->trans >= 0 && !src->spal && mainc->wpl == 20
 				&& !mainc->mask && sparse_stamp (src, cmap, x - sx, y - sy,
 				x, y, x + w, y + h))
@@ -3317,6 +3475,8 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 			pal_push ();
 			goto out;
 		}
+		if (bsrc)
+			sx += src->bc_xo;	/* (the banded version's left margin) */
 		src = bsrc ? bsrc : planar_of (src, cmap);
 		if (src)
 			blit (mainc, x, y, src, sx, sy, w, h, 0, 0, NULL, 0);
@@ -3417,7 +3577,7 @@ atari_stamp_fast_c (TFB_Image *img, int x, int y, const RECT *clip)
 	{
 		p = src->cache;
 		if (!p || src->cache_pal != atari_pal_version
-				|| src->cache_cmap != (cmap ? cmap->version : -1)
+				|| src->cache_cmap != (cmap ? cmap->ste_serial : -1)
 				|| (cmap && src->cache_cmapidx != cmap->index))
 			p = planar_of (src, cmap);
 		if (!p)
@@ -3484,7 +3644,7 @@ stamp_canvas (TFB_Image *img)
 		}
 		p = src->cache;
 		if (!p || src->cache_pal != atari_pal_version
-				|| src->cache_cmap != (cmap ? cmap->version : -1)
+				|| src->cache_cmap != (cmap ? cmap->ste_serial : -1)
 				|| (cmap && src->cache_cmapidx != cmap->index))
 			p = planar_of (src, cmap);
 		if (!p)
@@ -3736,21 +3896,31 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
  * each glyph then only needs its mask and atext. Glyphs clipped on the
  * left or right, gradient backings and other draw modes take the usual
  * route through TFB_DrawCanvas_FontChar. */
-static struct { int pen, x0, y0, x1, y1, bw, bh; } txt;
+static struct { int pen, x0, y0, x1, y1, bw, bh; Canvas *t; } txt;
 int atari_notext;	/* test hook NOTEXT.TST */
+int atari_notextoff;	/* NOTEXTOFF.TST: off-screen text glyph by glyph
+			 * through TFB_DrawCanvas_FontChar (stage 18) */
+int atari_text_trace;	/* font.c: the string is a trace pass (see
+			 * atari_text_char_trace) */
 
+/* (stage 19) target NULL = the main screen; else an off-screen planar
+ * frame without a mask (the comm subtitle cache: a page's text went
+ * glyph by glyph through the general path, ~10k cycles each, five times
+ * over for the trace - up to a second without a frame at a page start) */
 int
-atari_text_begin (TFB_Image *backing, DrawMode mode, int y)
+atari_text_begin_on (TFB_Canvas target, TFB_Image *backing, DrawMode mode,
+		int y)
 {
-	Canvas *t = mainc, *bk;
+	Canvas *t = target ? (Canvas *) target : mainc, *bk;
 	if (atari_notext || mode.kind != DRAW_REPLACE || !t || t->kind != CV_PLANAR
-			|| t->mask || !backing)
+			|| t->mask || !backing || (t != mainc && atari_notextoff))
 		return 0;
 	bk = planar_of (backing->NormalImg, NULL);
 	if (!bk || bk->solid < 0)
 		return 0;
 	txt.pen = bk->solid;
-	if (spal_on)
+	txt.t = t;
+	if (spal_on && t == mainc)
 	{	/* over a picture with its own colours: the nearest of those (the
 		 * slides' subtitles fade from blue to white) */
 		Color c = get_any (backing->NormalImg, 0, 0);
@@ -3792,10 +3962,85 @@ atari_text_begin (TFB_Image *backing, DrawMode mode, int y)
 	return 1;
 }
 
+int
+atari_text_begin (TFB_Image *backing, DrawMode mode, int y)
+{
+	return atari_text_begin_on (NULL, backing, mode, y);
+}
+
+/* A trace pass (font_DrawTracedText: the string in the trace colour one
+ * pixel left, right, up and down, then the text itself over it): the
+ * four copies of a glyph as one mask of (w + 2) x (h + 2), one atext.
+ * The same pixels as four passes: they are all one pen. */
+void
+atari_text_char_trace (TFB_Char *fc, TFB_Image *backing, int x, int y,
+		DrawMode mode)
+{
+	Canvas *t = txt.t;
+	int w = fc->extent.width, h = fc->extent.height, wpl, wd, hd, sy = 0;
+	int gx = x - fc->HotSpot.x - 1, gy = y - fc->HotSpot.y - 1, j, g;
+	const unsigned short *m;
+	unsigned short dm[192];
+	if (w > txt.bw)
+		w = txt.bw;
+	if (h > txt.bh)
+		h = txt.bh;
+	if (w <= 0 || h <= 0)
+		return;
+	wpl = (w + 15) >> 4;
+	wd = (w + 2 + 15) >> 4;
+	hd = h + 2;
+	if (gx < txt.x0 || gx + w + 2 > txt.x1 || MUL16 (wd, hd) > 192
+			|| PROBING (t))
+	{	/* clipped sideways (or a menu probe): the four copies, each by
+		 * the general path */
+		TFB_DrawCanvas_FontChar (fc, backing, x - 1, y, mode, t);
+		TFB_DrawCanvas_FontChar (fc, backing, x + 1, y, mode, t);
+		TFB_DrawCanvas_FontChar (fc, backing, x, y - 1, mode, t);
+		TFB_DrawCanvas_FontChar (fc, backing, x, y + 1, mode, t);
+		return;
+	}
+	if (gy >= txt.y1 || gy + hd <= txt.y0)
+		return;
+	{
+		const struct gmask *e = &gcache[((unsigned long) fc >> 2) & (GCACHE - 1)];
+		m = (e->fc == fc && e->data == fc->data && e->w == w && e->h == h)
+				? e->m : glyph_mask (fc, w, h, wpl);
+	}
+	if (!m)
+		return;
+	memset (dm, 0, MUL16 (wd, hd) * 2);
+	for (j = 0; j < h; j++, m += wpl)
+	{
+		unsigned short *up = dm + MUL16 (j, wd), *mid = up + wd, *dn = mid + wd;
+		unsigned short c1 = 0, c2 = 0;
+		for (g = 0; g < wd; g++)
+		{
+			unsigned short v = g < wpl ? m[g] : 0;
+			unsigned short s1 = (v >> 1) | c1, s2 = (v >> 2) | c2;
+			c1 = v << 15;
+			c2 = v << 14;
+			up[g] |= s1;		/* the copy one row up */
+			dn[g] |= s1;		/* one row down */
+			mid[g] |= v | s2;	/* one pixel left, one right */
+		}
+	}
+	KD (t);
+	if (gy < txt.y0) { sy = txt.y0 - gy; hd -= sy; gy = txt.y0; }
+	if (gy + hd > txt.y1) hd = txt.y1 - gy;
+	if (hd <= 0)
+		return;
+	if (t == mainc && mark_rows)
+		mark (gx, gy, w + 2, hd);
+	t->solid = -1;
+	atext (t->pl + (MUL16 (gy, t->wpl) + (gx >> 4)) * 4, dm + MUL16 (sy, wd),
+			hd, wd, gx & 15, t->wpl * 8L, txt.pen);
+}
+
 void
 atari_text_char (TFB_Char *fc, TFB_Image *backing, int x, int y, DrawMode mode)
 {
-	Canvas *t = mainc;
+	Canvas *t = txt.t;
 	int w = fc->extent.width, h = fc->extent.height, wpl, sy = 0;
 	int gx = x - fc->HotSpot.x, gy = y - fc->HotSpot.y;
 	const unsigned short *m;
@@ -3825,7 +4070,8 @@ atari_text_char (TFB_Char *fc, TFB_Image *backing, int x, int y, DrawMode mode)
 	if (gy + h > txt.y1) h = txt.y1 - gy;
 	if (h <= 0)
 		return;
-	if (mark_rows)
+	KD (t);
+	if (t == mainc && mark_rows)
 		mark (gx, gy, w, h);
 	t->solid = -1;
 	atext (t->pl + (MUL16 (gy, t->wpl) + (gx >> 4)) * 4, m + MUL16 (sy, wpl),
@@ -5488,6 +5734,11 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		if (bad || square_root (0xffffffffUL) != square_root_c (0xffffffffUL))
 			log_add (log_Warning, "square_root self-test FAILED (%lu)", bad);
 	}
+	{
+		int bad = ablit0_selftest (atari_selftest_full () ? 280 : 56);
+		if (bad)
+			log_add (log_Warning, "aligned blit self-test FAILED (%d)", bad);
+	}
 	st_t3 = *(volatile long *) 0x4baL;
 	{	/* STE BLiTTER: XBIOS Blitmode(-1) bit 1 = present */
 		long bm = xbios_blitmode (-1);
@@ -5545,6 +5796,17 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		cb_logflag = atari_flag_present ("CBLOG.TST");
 		cb_bltflag = atari_flag_present ("CBBLT.TST");
 		atari_nosparse = atari_flag_present ("NOSPARSE.TST");
+		cb_noalign = atari_flag_present ("NOCBALIGN.TST");
+		atari_notextoff = atari_flag_present ("NOTEXTOFF.TST");
+		atari_cm_ste_off = atari_flag_present ("NOCMSTE.TST");
+		{
+			extern int ste_no_narrow;
+			ste_no_narrow = atari_flag_present ("NOSUBNAR.TST");
+		}
+		{
+			extern int atari_notrace;
+			atari_notrace = atari_flag_present ("NOTRACE.TST");
+		}
 		atari_noaddfast = atari_flag_present ("NOADDF.TST");
 		{
 			extern int atari_noscope;
@@ -5587,6 +5849,24 @@ void FreeNativePalette (NativePalette *p) { free (p); }
 void SetNativePaletteColor (NativePalette *p, int i, Color c) { p->colors[i] = c; }
 Color GetNativePaletteColor (NativePalette *p, int i) { return p->colors[i]; }
 const Color *atari_native_colors (NativePalette *p) { return p->colors; }
+Color *atari_native_colors_w (NativePalette *p) { return p->colors; }
+
+/* (stage 19) cmap.c: do two palettes look the same on the STE (the top
+ * four bits of every gun)? Then the new colormap keeps the old one's
+ * ste_serial and nothing that depends on STE colours is made again. */
+long atari_cm_ste_next;
+int atari_cm_ste_off;	/* NOCMSTE.TST: every version is a new serial */
+extern long acm_same (const Color *a, const Color *b);
+int
+atari_cm_ste_same (NativePalette *a, NativePalette *b)
+{
+	_Static_assert (sizeof (Color) == 4 && offsetof (Color, r) == 0
+			&& offsetof (Color, g) == 1 && offsetof (Color, b) == 2,
+			"Color layout (acm_same)");
+	if (atari_cm_ste_off)
+		return 0;
+	return (int) acm_same (a->colors, b->colors);
+}
 
 
 /* ------------------------------------------------------------ indexed

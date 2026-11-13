@@ -170,9 +170,22 @@ track_pos (void)
 		if (!asnd_spk_active ())
 			return tracks_len + 1;	/* all played */
 		{	/* samples -> ms without 64 bits: the same floor */
+			/* (stage 19) kept while the count stands: it moves at a
+			 * VBL, this is asked ~4 times a frame (three divides) */
+			static unsigned long l_pl = ~0UL, l_rt;
+			static long l_base, l_pos;
 			unsigned long pl = asnd_spk_played (), rt = asnd_spk_rate ();
-			pos = units (spk_base + (long) (pl / rt * 1000
-					+ pl % rt * 1000 / rt));
+			if (pl == l_pl && rt == l_rt && spk_base == l_base)
+				pos = l_pos;
+			else
+			{
+				pos = units (spk_base + (long) (pl / rt * 1000
+						+ pl % rt * 1000 / rt));
+				l_pl = pl;
+				l_rt = rt;
+				l_base = spk_base;
+				l_pos = pos;
+			}
 		}
 		return pos > tracks_len ? tracks_len : pos;
 	}

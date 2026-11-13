@@ -54,6 +54,12 @@ typedef struct tfb_colormap
 	struct tfb_colormap *next;
 			// for spares linking
 	NativePalette *palette;
+#ifdef __ATARI__
+	long ste_serial;
+			// (stage 19) moves only when a colour's top 4 bits of a gun
+			// change - what the STE can show. A transform's small steps
+			// keep it: pens, band colours, hardware tables stay.
+#endif
 } TFB_ColorMap;
 
 extern int GetFadeAmount (void);

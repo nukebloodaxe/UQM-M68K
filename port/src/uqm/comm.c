@@ -122,36 +122,88 @@ static void RedrawSubtitles (void);
  * when the text is drawn into the cache), and only when the animation
  * drew into those rows (UpdateAnimations). */
 static COORD ste_sub_y0, ste_sub_y1;	/* y1 <= y0: no subtitle up */
+/* (stage 19) The cache frame has a margin of STE_TC_XO pixels on its left
+ * (the text is drawn that far in: the cache context's origin, which is
+ * the frame's hot spot, so a stamp of it lands that far left again): its
+ * 16-pixel groups then lie on the screen's,
+ * and the stamp - a CPU blit while the raster bands show - needs no
+ * shift (it was ~310k cycles a subtitle stamp, shifting every word). */
+#define STE_TC_XO (SIS_ORG_X & 15)
+int ste_no_narrow;	/* NOSUBNAR.TST: the subtitle's whole rows again */
+
+/* (stage 19) set while the text is only put back over what an animation
+ * step drew (UpdateAnimations): the box of the frames it drew - the stamp
+ * is clipped to it as well (it was the subtitle's whole rows, ~130k
+ * cycles, for a blink of a few pixels) */
+static BOOLEAN ste_nar;
+static COORD ste_nar_x0, ste_nar_x1, ste_nar_y0, ste_nar_y1;
+static COORD ste_clip_x0, ste_clip_y0;	/* the last ste_band_clip's corner */
 
 static BOOLEAN
 ste_band_clip (RECT *save)
 {
 	RECT r;
-	COORD y1 = ste_sub_y1;
+	COORD x0 = 0, x1, y0 = ste_sub_y0, y1 = ste_sub_y1;
 	GetContextClipRect (save);
+	x1 = save->extent.width;
 	if (y1 > (COORD) save->extent.height)
 		y1 = save->extent.height;
-	if (y1 <= ste_sub_y0)
+	if (ste_nar)
+	{
+		if (ste_nar_x0 > x0) x0 = ste_nar_x0;
+		if (ste_nar_x1 < x1) x1 = ste_nar_x1;
+		if (ste_nar_y0 > y0) y0 = ste_nar_y0;
+		if (ste_nar_y1 < y1) y1 = ste_nar_y1;
+	}
+	if (y1 <= y0 || x1 <= x0)
 		return FALSE;
 	r = *save;
-	r.corner.y += ste_sub_y0;
-	r.extent.height = y1 - ste_sub_y0;
+	r.corner.x += x0;
+	r.corner.y += y0;
+	r.extent.width = x1 - x0;
+	r.extent.height = y1 - y0;
+	ste_clip_x0 = x0;
+	ste_clip_y0 = y0;
 	SetContextClipRect (&r);
 	return TRUE;
 }
 
 static void
-ste_sub_stamp (void)
+ste_sub_stamp_1 (void)
 {
 	STAMP s;
 	RECT save;
 	if (!ste_band_clip (&save))
 		return;
-	s.origin.x = 0;
-	s.origin.y = -ste_sub_y0;
+	s.origin.x = -ste_clip_x0;	/* (the frame's hot spot = the cache
+				 * context's origin puts it STE_TC_XO to the left) */
+	s.origin.y = -ste_clip_y0;
 	s.frame = TextCacheFrame;
 	DrawStamp (&s);
 	SetContextClipRect (&save);
+}
+
+static void
+ste_sub_stamp (void)
+{
+	extern RECT ste_anim_rect[];
+	extern int ste_anim_nrect;
+	int i;
+	if (!ste_nar || ste_anim_nrect <= 0)
+	{
+		ste_sub_stamp_1 ();
+		return;
+	}
+	/* over each frame the animation step drew */
+	for (i = 0; i < ste_anim_nrect; i++)
+	{
+		const RECT *r = &ste_anim_rect[i];
+		ste_nar_x0 = r->corner.x;
+		ste_nar_x1 = r->corner.x + r->extent.width;
+		ste_nar_y0 = r->corner.y;
+		ste_nar_y1 = r->corner.y + r->extent.height;
+		ste_sub_stamp_1 ();
+	}
 }
 #endif
 
@@ -223,6 +275,9 @@ add_text (int status, TEXT *pTextIn)
 		else
 		{
 			// draw to subtitle cache; prepare first
+#ifdef __ATARI__
+			ste_nar = FALSE;	/* new text: all of its rows */
+#endif
 			OldContext = SetContext (TextCacheContext);
 			ClearDrawable ();
 
@@ -591,10 +646,11 @@ UpdateAnimations (bool paused)
 	// Advance and draw ambient, transit and talk animations
 #ifdef __ATARI__
 	{
-		extern COORD ste_anim_y0, ste_anim_y1;
+		extern COORD ste_anim_y0, ste_anim_y1, ste_anim_x0, ste_anim_x1;
 		extern void ste_DrawAlienBand (COORD yofs);
 		BOOLEAN full = clear_subtitles;
 		RECT save;
+		ste_nar = FALSE;
 		if (full && ste_band_clip (&save))
 		{	/* the old text goes: the alien again, in its rows only
 			 * (the PC draws the whole window again) */
@@ -606,10 +662,27 @@ UpdateAnimations (bool paused)
 			ste_sub_y0 = ste_sub_y1 = 0;
 		ste_anim_y0 = 32767;
 		ste_anim_y1 = -32767;
+		ste_anim_x0 = 32767;
+		ste_anim_x1 = -32767;
+		{
+			extern int ste_anim_nrect;
+			ste_anim_nrect = 0;
+		}
 		change = ProcessCommAnimations (full, paused);
 		if (clear_subtitles || (change && ste_anim_y1 > ste_sub_y0
 				&& ste_anim_y0 < ste_sub_y1))
+		{
+			if (!clear_subtitles && !ste_no_narrow)
+			{	/* only an animation step went over the text */
+				ste_nar = TRUE;
+				ste_nar_x0 = ste_anim_x0;
+				ste_nar_x1 = ste_anim_x1;
+				ste_nar_y0 = ste_anim_y0;
+				ste_nar_y1 = ste_anim_y1;
+			}
 			RedrawSubtitles ();
+			ste_nar = FALSE;
+		}
 	}
 #else
 	change = ProcessCommAnimations (clear_subtitles, paused);
@@ -1294,11 +1367,20 @@ HailAlien (void)
 
 	// init subtitle cache context
 	TextCacheContext = CreateContext ("TextCacheContext");
+#ifdef __ATARI__
+	TextCacheFrame = CaptureDrawable (
+			CreateDrawable (WANT_PIXMAP, SIS_SCREEN_WIDTH + STE_TC_XO,
+			SIS_SCREEN_HEIGHT - SLIDER_Y - SLIDER_HEIGHT + 2, 1));
+	SetContext (TextCacheContext);
+	SetContextFGFrame (TextCacheFrame);
+	SetContextOrigin (MAKE_POINT (STE_TC_XO, 0));
+#else
 	TextCacheFrame = CaptureDrawable (
 			CreateDrawable (WANT_PIXMAP, SIS_SCREEN_WIDTH,
 			SIS_SCREEN_HEIGHT - SLIDER_Y - SLIDER_HEIGHT + 2, 1));
 	SetContext (TextCacheContext);
 	SetContextFGFrame (TextCacheFrame);
+#endif
 	TextBack = BUILD_COLOR (MAKE_RGB15 (0x00, 0x00, 0x10), 0x00);
 			// Color key for the background.
 	SetContextBackGroundColor (TextBack);

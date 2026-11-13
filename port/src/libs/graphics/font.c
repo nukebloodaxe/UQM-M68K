@@ -24,6 +24,12 @@ extern void atari_sync_scissor (void);
 extern int atari_probe;
 extern void atari_probe_note (unsigned long v, int y0, int y1);
 extern int atari_text_begin (TFB_Image *backing, DrawMode mode, int y);
+extern int atari_text_begin_on (TFB_Canvas target, TFB_Image *backing,
+		DrawMode mode, int y);
+extern void atari_text_char_trace (TFB_Char *fc, TFB_Image *backing, int x,
+		int y, DrawMode mode);
+extern int atari_text_trace;
+int atari_notrace;	/* NOTRACE.TST: traced text in five passes (the PC) */
 extern void atari_text_char (TFB_Char *fc, TFB_Image *backing, int x, int y,
 		DrawMode mode);
 /* plain ASCII without the UTF-8 decoder's call */
@@ -142,6 +148,19 @@ font_DrawTracedText (TEXT *pText, Color text, Color trace)
 {
 	// Preserve current foreground color for full correctness
 	Color oldfg = SetContextForeGroundColor (trace);
+#ifdef __ATARI__
+	if (!atari_notrace)
+	{	/* (stage 19) the four trace passes as one: each glyph's four
+		 * copies in a single mask (_text_blt, atari_text_char_trace) */
+		atari_text_trace = 1;
+		font_DrawText (pText);
+		atari_text_trace = 0;
+		SetContextForeGroundColor (text);
+		font_DrawText (pText);
+		SetContextForeGroundColor (oldfg);
+		return;
+	}
+#endif
 	pText->baseline.x--;
 	font_DrawText (pText);
 	pText->baseline.x += 2;
@@ -336,6 +355,15 @@ _text_blt (RECT *pClipRect, TEXT *TextPtr, POINT ctxOrigin)
 		if (atari_fast == 2)
 			return;
 	}
+	else if (_CurFramePtr->image)
+	{	/* (stage 19) an off-screen planar frame: the same way */
+		atari_fast = atari_text_begin_on (_CurFramePtr->image->NormalImg,
+				backing, mode, origin.y + ctxOrigin.y);
+		if (atari_fast == 2)
+			return;
+		if (atari_fast)
+			_CurFramePtr->image->dirty = TRUE;
+	}
 #endif
 	next_ch = ATARI_NEXTCH (pStr);
 	if (next_ch == '\0')
@@ -378,10 +406,30 @@ _text_blt (RECT *pClipRect, TEXT *TextPtr, POINT ctxOrigin)
 						n = pClipRect->extent.height - d;
 					if (d < 0)
 						n += d;
-					if (n > 0)
+					if (n > 0 && atari_text_trace)
+						atari_text_char_trace (fontChar, backing,
+								origin.x + ctxOrigin.x, origin.y + ctxOrigin.y,
+								mode);
+					else if (n > 0)
 						atari_text_char (fontChar, backing,
 								origin.x + ctxOrigin.x, origin.y + ctxOrigin.y,
 								mode);
+				}
+			}
+			else if (atari_text_trace)
+			{	/* a trace pass without the fast path: the four copies */
+				if (BoxIntersect (&r, pClipRect, &r))
+				{
+					POINT o = origin;
+					o.x--;
+					TFB_Prim_FontChar (o, fontChar, backing, mode, ctxOrigin);
+					o.x += 2;
+					TFB_Prim_FontChar (o, fontChar, backing, mode, ctxOrigin);
+					o.x--;
+					o.y--;
+					TFB_Prim_FontChar (o, fontChar, backing, mode, ctxOrigin);
+					o.y += 2;
+					TFB_Prim_FontChar (o, fontChar, backing, mode, ctxOrigin);
 				}
 			}
 			else

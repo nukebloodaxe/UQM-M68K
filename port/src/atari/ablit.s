@@ -41,6 +41,8 @@ ablit_mask:
 	move.l	A_M(sp),a4
 	move.l	A_SH(sp),d7		; shift left count 0..15
 	move.w	d0,rows
+	tst.w	d7
+	beq	.aligned		; (stage 19) no shift: whole longs
 
 .row:	move.l	a2,a0
 	move.l	a3,a1
@@ -105,6 +107,116 @@ ablit_mask:
 	bpl	.row
 .out:	movem.l	(sp)+,d2-d7/a2-a6
 	rts
+
+; ---- (stage 19) source and destination groups line up (sh = 0): the comm
+; screens' alien frames (cached at their screen alignment) and any other
+; aligned CPU blit. A group is two longs; d = (d & ~m) | (s & m).
+.aligned:
+	move.w	rows,d2			; rows - 1
+	move.l	A_NG(sp),d6
+	subq.w	#1,d6			; groups - 1
+	move.w	A_LM+2(sp),a6		; (edge masks; a6 is sign-extended:
+	move.w	A_RM+2(sp),d7		;  only its low word is used)
+	move.l	A_DST(sp),d3
+	move.l	A_SST(sp),a5
+	move.l	a4,d0
+	beq	.aop
+
+	; -- masked
+.amrow:	move.l	a2,a0
+	move.l	a3,a1
+	move.l	a4,-(sp)
+	move.w	d6,d5			; group counter
+	move.w	a6,d4			; first group: left mask
+	tst.w	d5
+	bne.s	.amg
+	and.w	d7,d4
+.amg:	and.w	(a4)+,d4
+	beq.s	.amskip
+	cmp.w	#-1,d4
+	beq.s	.amfull
+	move.w	d4,d0
+	swap	d4
+	move.w	d0,d4			; d4 = m:m
+	move.l	d4,d1
+	not.l	d1
+	rept	2
+	move.l	(a1)+,d0
+	and.l	d4,d0
+	move.l	(a0),d3
+	and.l	d1,d3
+	or.l	d0,d3
+	move.l	d3,(a0)+
+	endr
+	bra.s	.amnext
+.amfull:
+	move.l	(a1)+,(a0)+
+	move.l	(a1)+,(a0)+
+	bra.s	.amnext
+.amskip:
+	addq.l	#8,a0
+	addq.l	#8,a1
+.amnext:
+	moveq	#-1,d4
+	subq.w	#1,d5
+	bmi.s	.amrd
+	bne.s	.amg
+	move.w	d7,d4			; last group: right mask
+	bra.s	.amg
+.amrd:	move.l	(sp)+,a4
+	add.l	A_DST(sp),a2
+	add.l	A_SST(sp),a3
+	add.l	A_MST(sp),a4
+	dbra	d2,.amrow
+	bra	.out
+
+	; -- opaque: edge groups through their masks, the middle by long moves
+.aop:	move.w	a6,d4
+	move.w	d4,d0
+	swap	d4
+	move.w	d0,d4			; d4 = lm:lm
+	move.w	d7,d5
+	swap	d5
+	move.w	d7,d5			; d5 = rm:rm
+	tst.w	d6
+	bne.s	.aoprow
+	and.l	d5,d4			; one group: both edges
+.aoprow:
+	move.l	a2,a0
+	move.l	a3,a1
+	move.l	d4,d1			; first group
+	not.l	d1
+	rept	2
+	move.l	(a1)+,d0
+	and.l	d4,d0
+	move.l	(a0),d7
+	and.l	d1,d7
+	or.l	d0,d7
+	move.l	d7,(a0)+
+	endr
+	move.w	d6,d7
+	beq.s	.aoprd
+	subq.w	#2,d7			; middle groups - 1
+	bmi.s	.aoplast
+.aopmid:
+	move.l	(a1)+,(a0)+
+	move.l	(a1)+,(a0)+
+	dbra	d7,.aopmid
+.aoplast:
+	move.l	d5,d1
+	not.l	d1
+	rept	2
+	move.l	(a1)+,d0
+	and.l	d5,d0
+	move.l	(a0),d7
+	and.l	d1,d7
+	or.l	d0,d7
+	move.l	d7,(a0)+
+	endr
+.aoprd:	add.l	d3,a2
+	add.l	a5,a3
+	dbra	d2,.aoprow
+	bra	.out
 
 	section	.bss,bss
 rows:	ds.w	1

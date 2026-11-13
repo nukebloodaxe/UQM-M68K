@@ -565,17 +565,32 @@ ProcessCommAnimations (BOOLEAN FullRedraw, BOOLEAN paused)
 #ifdef __ATARI__
 extern int atari_comm_recolour (void);
 /* rows of the alien window the last DrawAlienFrame drew into */
+#define STE_ANIM_RECTS 6
 COORD ste_anim_y0, ste_anim_y1;
+COORD ste_anim_x0, ste_anim_x1;		/* (stage 19) ... and columns */
+/* ... and the frames' own boxes while they are few (Hayes' lights are far
+ * apart: their one box was most of the window); -1: too many, or all */
+RECT ste_anim_rect[STE_ANIM_RECTS];
+int ste_anim_nrect;
 
 static void
 ste_anim_rows (FRAME f)
 {
 	RECT r;
 	GetFrameRect (f, &r);
+	r.corner.x -= SAFE_X;	/* (the stamps' origin.x) */
 	if (r.corner.y < ste_anim_y0)
 		ste_anim_y0 = r.corner.y;
 	if (r.corner.y + (COORD) r.extent.height > ste_anim_y1)
 		ste_anim_y1 = r.corner.y + r.extent.height;
+	if (r.corner.x < ste_anim_x0)
+		ste_anim_x0 = r.corner.x;
+	if (r.corner.x + (COORD) r.extent.width > ste_anim_x1)
+		ste_anim_x1 = r.corner.x + r.extent.width;
+	if (ste_anim_nrect >= 0 && ste_anim_nrect < STE_ANIM_RECTS)
+		ste_anim_rect[ste_anim_nrect++] = r;
+	else
+		ste_anim_nrect = -1;
 }
 
 /* The alien as it stands (picture, static frames, every running
@@ -626,12 +641,14 @@ DrawAlienFrame (SEQUENCE *Sequences, COUNT Num, BOOLEAN fullRedraw)
 	STAMP s;
 	BOOLEAN Change = FALSE;
 #ifdef __ATARI__
-	ste_anim_y0 = 32767;
-	ste_anim_y1 = -32767;
+	ste_anim_y0 = ste_anim_x0 = 32767;
+	ste_anim_y1 = ste_anim_x1 = -32767;
+	ste_anim_nrect = 0;
 	if (fullRedraw)
 	{
-		ste_anim_y0 = -32767;
-		ste_anim_y1 = 32767;
+		ste_anim_y0 = ste_anim_x0 = -32767;
+		ste_anim_y1 = ste_anim_x1 = 32767;
+		ste_anim_nrect = -1;
 	}
 #endif
 

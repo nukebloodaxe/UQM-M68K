@@ -223,3 +223,114 @@ sc_out:	movem.l	(sp)+,d2-d7/a2-a4
 	even
 sr_tab:	dc.l	sr_0,sr_1,sr_2,sr_3,sr_4,sr_5,sr_6,sr_7
 	dc.l	sr_8,sr_9,sr_10,sr_11,sr_12,sr_13,sr_14,sr_15
+
+; ---------------------------------------------------------------------
+; (stage 19) colormaps as the STE shows them
+;
+; long acm_same (const Color *a, const Color *b)
+; a, b: 256 colours of 4 bytes r, g, b, a. 1 when no colour differs in the
+; top 4 bits of r, g or b (the STE's 12 bits), else 0 (at the first).
+; void acm_copy (Color *dst, const Color *src): 256 colours.
+	xdef	acm_same
+	xdef	acm_copy
+	section	.text,code
+acm_same:
+	move.l	4(sp),a0
+	move.l	8(sp),a1
+	movem.l	d2-d3,-(sp)
+	move.l	#$f0f0f000,d2
+	move.w	#255,d1
+.dl:	cmpm.l	(a0)+,(a1)+
+	dbne	d1,.dl
+	beq.s	.same			; count ran out on an equal pair
+	move.l	-4(a0),d0
+	move.l	-4(a1),d3
+	eor.l	d3,d0
+	and.l	d2,d0
+	bne.s	.diff
+	dbra	d1,.dl
+.same:	moveq	#1,d0
+	movem.l	(sp)+,d2-d3
+	rts
+.diff:	moveq	#0,d0
+	movem.l	(sp)+,d2-d3
+	rts
+
+acm_copy:
+	move.l	4(sp),a1
+	move.l	8(sp),a0
+	moveq	#63,d0
+.cl:	move.l	(a0)+,(a1)+
+	move.l	(a0)+,(a1)+
+	move.l	(a0)+,(a1)+
+	move.l	(a0)+,(a1)+
+	dbra	d0,.cl
+	rts
+
+; void acb_words (const Color *c, unsigned short *out,
+;		const unsigned char *nib)
+; 256 colours -> STE palette words nib[r] << 8 | nib[g] << 4 | nib[b]
+; (nib: a gun's STE nibble, agfx.c ste_nib).
+	xdef	acb_words
+acb_words:
+	move.l	4(sp),a0
+	move.l	8(sp),a1
+	movem.l	d2/a2,-(sp)
+	move.l	20(sp),a2
+	move.w	#255,d1
+	moveq	#0,d0
+.wl:	moveq	#0,d2
+	move.b	(a0)+,d0
+	move.b	(a2,d0.w),d2
+	lsl.w	#4,d2
+	move.b	(a0)+,d0
+	or.b	(a2,d0.w),d2
+	lsl.w	#4,d2
+	move.b	(a0)+,d0
+	or.b	(a2,d0.w),d2
+	addq.l	#1,a0
+	move.w	d2,(a1)+
+	dbra	d1,.wl
+	movem.l	(sp)+,d2/a2
+	rts
+
+; long acb_bands (const unsigned short *rep, unsigned short *w,
+;		const unsigned short *wt, const unsigned short *defw, long n)
+; The comm bands' palette words (agfx.c cb_colours): n slots (bands * 16,
+; pen = slot & 15); rep = $ffff: the default palette's word defw[pen],
+; else wt[rep & 511]. Returns 1 when a word changed.
+	xdef	acb_bands
+acb_bands:
+	movem.l	d2-d5/a2-a3,-(sp)
+	move.l	28(sp),a0
+	move.l	32(sp),a1
+	move.l	36(sp),a2
+	move.l	40(sp),a3
+	move.l	44(sp),d1
+	subq.w	#1,d1
+	bmi.s	.bout0
+	moveq	#-1,d3			; $ffff
+	move.w	#511,d4
+	moveq	#0,d5			; changed
+	moveq	#0,d2			; pen * 2
+.bl:	move.w	(a0)+,d0
+	cmp.w	d3,d0
+	beq.s	.bdef
+	and.w	d4,d0
+	add.w	d0,d0
+	move.w	(a2,d0.w),d0
+.bc:	cmp.w	(a1)+,d0
+	beq.s	.bn
+	move.w	d0,-2(a1)
+	moveq	#1,d5
+.bn:	addq.w	#2,d2
+	and.w	#30,d2
+	dbra	d1,.bl
+	move.l	d5,d0
+	movem.l	(sp)+,d2-d5/a2-a3
+	rts
+.bdef:	move.w	(a3,d2.w),d0
+	bra.s	.bc
+.bout0:	moveq	#0,d0
+	movem.l	(sp)+,d2-d5/a2-a3
+	rts
