@@ -21,6 +21,7 @@
 	xdef	hw_init,hw_exit,hw_set_screen,hw_border,hw_ticks,hw_flip,hw_flip_addr,hw_shown
 	xdef	hw_flip_count,hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
 	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state,kbd_latch,joy_latch
+	xdef	hw_vbl_lmax,hw_vbl_lwhen,hw_vbl_lcnt
 	xdef	hw_tb_ltgt,hw_tb_larm,hw_tb_lvbl,hw_tb_slack,hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last,hw_tb_smax,hw_tb_wrong,hw_tb_wlast,hw_tb_wtgt
 	xdef	hw_cb_pend,hw_cb_late,hw_cb_splits,hw_cb_active,hw_cb_lhist,hw_cb_ld
 
@@ -185,6 +186,33 @@ hw_border:
 vbl:
 	movem.l	d0-d7/a0-a1,-(sp)
 	addq.l	#1,hw_vbl_count
+	; (stage 18) how late is this VBL? On time the video counter stands
+	; at the base of the screen about to show (the one on display or the
+	; armed one); bytes past it = lines already shown. Max and count of
+	; VBLs 8+ lines late (hw_vbl_lmax, hw_vbl_lcnt, UQM.LOG at exit).
+	lea	$ffff8203.w,a0
+	movep.l	0(a0),d1
+	and.l	#$00ffffff,d1
+	move.l	d1,d2
+	move.l	border_target,d0
+	sub.l	#199*160,d0
+	sub.l	d0,d1			; past the shown screen's base
+	move.l	flip_armed,d0
+	beq.s	.lt1
+	sub.l	d0,d2			; past the armed one's
+	cmp.l	d1,d2
+	bhs.s	.lt1
+	move.l	d2,d1
+.lt1:	cmp.l	#290*160,d1		; in neither: not ours (TOS start-up)
+	bhs.s	.lt3
+	cmp.l	hw_vbl_lmax,d1
+	bls.s	.lt2
+	move.l	d1,hw_vbl_lmax
+	move.l	hw_vbl_count,hw_vbl_lwhen
+.lt2:	cmp.l	#160*8,d1
+	blo.s	.lt3
+	addq.l	#1,hw_vbl_lcnt
+.lt3:
 	; screen flip, two VBLs: the base registers are copied into the video
 	; counter before this handler runs, so a write here shows from the
 	; NEXT frame on; Timer B's border target follows one VBL later.
@@ -556,6 +584,9 @@ hw_tb_larm:	ds.l	1
 hw_tb_lvbl:	ds.l	1
 hw_tb_smax:	ds.l	1		; largest slack seen (bytes)
 hw_tb_wrong:	ds.l	1		; target in a screen not on display
+hw_vbl_lmax:	ds.l	1		; latest VBL: bytes of display already shown
+hw_vbl_lwhen:	ds.l	1		; (at that VBL)
+hw_vbl_lcnt:	ds.l	1		; VBLs 8+ lines late
 hw_tb_wlast:	ds.l	1
 hw_tb_wtgt:	ds.l	1
 hw_pal_shadow:	ds.w	16
