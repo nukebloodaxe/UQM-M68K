@@ -2426,8 +2426,11 @@ int atari_blitter;		/* 1 = present and used */
  * VISBLT.TST: stage 19's way. */
 static int vis_blt;
 extern void * volatile hw_shown;
-#define ON_DISPLAY(p) (!vis_blt && (unsigned long) ((const char *) (p) \
-		- (const char *) hw_shown) < 160UL * 240)
+/* (while the arena runs - battle, lander, Sol, hyperspace - only small
+ * panel draws reach the screen on display: they keep the BLiTTER, the
+ * melee lost 0.3 fps by the CPU) */
+#define ON_DISPLAY(p) (!vis_blt && !dbuf_on && (unsigned long) \
+		((const char *) (p) - (const char *) hw_shown) < 160UL * 240)
 long atari_stat_blits;
 
 static inline void
