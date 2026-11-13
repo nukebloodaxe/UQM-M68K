@@ -2122,6 +2122,13 @@ atari_comm_suspend (int on)
 void
 atari_comm_end (void)
 {
+	extern long atari_ovl_n;
+	extern void atari_overlay_drop (void);
+	if (atari_ovl_n)
+		log_add (log_Info, "comm: %ld stamps composed with the subtitle",
+				atari_ovl_n);
+	atari_ovl_n = 0;
+	atari_overlay_drop ();
 	if (cb.loaded)
 	{
 		extern volatile short hw_cb_lhist[72], hw_cb_ld;
@@ -3441,6 +3448,114 @@ sparse_stamp (Canvas *c, TFB_ColorMap *cmap, int x, int y, int x0, int y0,
 	return 1;
 }
 
+/* (stage 20) The comm subtitle as an overlay. An animation step draws the
+ * alien's frames onto the screen on display and comm.c puts the subtitle
+ * back over them afterwards: where the beam passed between the two, the
+ * frame showed without its text (the Ur-Quan probe's eyes ate the
+ * subtitle, flashing, in real time on Steem). The PC draws both into a
+ * back buffer. Here, while comm.c's animation step runs with a subtitle
+ * up (atari_overlay_use), a stamp onto the screen that meets the
+ * subtitle cache's box is made in a scratch copy of its 16-pixel groups -
+ * the screen's pixels, the frame, the text over it - and copied back in
+ * one pass. comm.c names the cache by calling atari_overlay_capture
+ * around its stamp of it (position as drawn). NOSUBCMP.TST: off. */
+#define OVL_H 112
+static TFB_Image *ovl_img;
+static int ovl_x, ovl_y, ovl_cap, ovl_on, ovl_off = -1;
+static Canvas *ovl_s;
+long atari_ovl_n;	/* stamps composed (logged at comm end) */
+
+void
+atari_overlay_capture (int on)
+{
+	ovl_cap = on;
+}
+
+void
+atari_overlay_use (int on)
+{
+	if (ovl_off < 0)
+		ovl_off = atari_flag_present ("NOSUBCMP.TST");
+	ovl_on = on && ovl_img && !ovl_off;
+}
+
+void
+atari_overlay_drop (void)
+{
+	ovl_img = NULL;
+	ovl_on = ovl_cap = 0;
+	if (ovl_s)
+	{
+		free_canvas (ovl_s);
+		ovl_s = NULL;
+	}
+}
+
+static int
+ovl_compose (int x, int y, Canvas *src, int sx, int sy, int w, int h)
+{
+	Canvas *ov = ovl_img->NormalImg, *op;
+	int ix0, iy0, ix1, iy1, g0, ng, r;
+	if (mainc->wpl != 20 || mainc->mask || h > OVL_H || !ov)
+		return 0;
+	ix0 = x > ovl_x ? x : ovl_x;
+	iy0 = y > ovl_y ? y : ovl_y;
+	ix1 = x + w < ovl_x + ov->w ? x + w : ovl_x + ov->w;
+	iy1 = y + h < ovl_y + ov->h ? y + h : ovl_y + ov->h;
+	if (ix1 <= ix0 || iy1 <= iy0)
+		return 0;	/* not under the subtitle: a plain blit */
+	op = planar_of (ov, NULL);
+	if (!op || !op->mask || op->mask_full)
+		return 0;
+	if (!ovl_s && (atari_heap_free (NULL) < 96L * 1024
+			|| !(ovl_s = new_planar (320, OVL_H, 0)) || !ovl_s->pl))
+	{
+		if (ovl_s)
+			free_canvas (ovl_s);
+		ovl_s = NULL;
+		ovl_off = 1;	/* (no memory: as before) */
+		return 0;
+	}
+	g0 = x >> 4;
+	ng = ((x + w - 1) >> 4) - g0 + 1;
+	for (r = 0; r < h; r++)
+	{	/* the screen's groups ... */
+		const unsigned long *a = (const unsigned long *) (mainc->pl
+				+ (MUL16 (y + r, 20) + g0) * 4);
+		unsigned long *b = (unsigned long *) (ovl_s->pl
+				+ (MUL16 (r, 20) + g0) * 4);
+		int n = ng;
+		while (n--)
+		{
+			*b++ = *a++;
+			*b++ = *a++;
+		}
+	}
+	/* ... the frame, the text over it ... */
+	blit_core (ovl_s, x, 0, src, sx, sy, w, h, 0, 0, NULL, 0);
+	blit_core (ovl_s, ix0, iy0 - y, op, ix0 - ovl_x, iy0 - ovl_y,
+			ix1 - ix0, iy1 - iy0, 0, 0, NULL, 0);
+	/* ... back in one pass: each group's four planes together */
+	KD (mainc);
+	if (mark_rows)
+		mark (g0 << 4, y, ng << 4, h);
+	for (r = 0; r < h; r++)
+	{
+		const unsigned long *a = (const unsigned long *) (ovl_s->pl
+				+ (MUL16 (r, 20) + g0) * 4);
+		unsigned long *b = (unsigned long *) (mainc->pl
+				+ (MUL16 (y + r, 20) + g0) * 4);
+		int n = ng;
+		while (n--)
+		{
+			*b++ = *a++;
+			*b++ = *a++;
+		}
+	}
+	atari_ovl_n++;
+	return 1;
+}
+
 /* Stamp straight onto the main screen (TFB_Prim_Stamp, unscaled):
  * clipped to the current context, no draw command. */
 void
@@ -3457,6 +3572,13 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 	src = img->NormalImg;
 	x -= img->NormalHs.x;
 	y -= img->NormalHs.y;
+	if (ovl_cap)
+	{	/* (comm.c: this is the subtitle cache, see ovl_compose) */
+		ovl_cap = 0;
+		ovl_img = img;
+		ovl_x = x;
+		ovl_y = y;
+	}
 	w = src->w;
 	h = src->h;
 	if (clip && clip->extent.width)
@@ -3493,7 +3615,8 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 		if (bsrc)
 			sx += src->bc_xo;	/* (the banded version's left margin) */
 		src = bsrc ? bsrc : planar_of (src, cmap);
-		if (src)
+		if (src && !(ovl_on && img != ovl_img
+				&& ovl_compose (x, y, src, sx, sy, w, h)))
 			blit (mainc, x, y, src, sx, sy, w, h, 0, 0, NULL, 0);
 		pal_push ();
 	}

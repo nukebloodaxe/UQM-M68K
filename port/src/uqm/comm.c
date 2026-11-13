@@ -130,6 +130,7 @@ static COORD ste_sub_y0, ste_sub_y1;	/* y1 <= y0: no subtitle up */
  * shift (it was ~310k cycles a subtitle stamp, shifting every word). */
 #define STE_TC_XO (SIS_ORG_X & 15)
 int ste_no_narrow;	/* NOSUBNAR.TST: the subtitle's whole rows again */
+extern void atari_overlay_capture (int on), atari_overlay_use (int on);
 
 /* (stage 19) set while the text is only put back over what an animation
  * step drew (UpdateAnimations): the box of the frames it drew - the stamp
@@ -179,7 +180,9 @@ ste_sub_stamp_1 (void)
 				 * context's origin puts it STE_TC_XO to the left) */
 	s.origin.y = -ste_clip_y0;
 	s.frame = TextCacheFrame;
+	atari_overlay_capture (1);	/* (stage 20: the overlay's place) */
 	DrawStamp (&s);
+	atari_overlay_capture (0);
 	SetContextClipRect (&save);
 }
 
@@ -668,7 +671,12 @@ UpdateAnimations (bool paused)
 			extern int ste_anim_nrect;
 			ste_anim_nrect = 0;
 		}
+		/* (stage 20) frames drawn over the subtitle are composed with
+		 * it off screen (agfx.c ovl_compose): no frame without its text
+		 * on display */
+		atari_overlay_use (ste_sub_y1 > ste_sub_y0);
 		change = ProcessCommAnimations (full, paused);
+		atari_overlay_use (0);
 		if (clear_subtitles || (change && ste_anim_y1 > ste_sub_y0
 				&& ste_anim_y0 < ste_sub_y1))
 		{
