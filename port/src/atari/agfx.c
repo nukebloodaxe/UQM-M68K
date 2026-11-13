@@ -1755,6 +1755,7 @@ static unsigned short *hwb_buf[3];	/* (malloc'd while bands show: the
 					 * heap is tight at the intro) */
 static int hwb_owner;		/* 0 none, 1 comm, 2 picture */
 static long hwb_wbad, hwb_wchk;	/* CBLOG.TST: kept words v colours */
+static long hwb_clash;	/* a table written while on display */
 #define HWB_BYTES (2 + HWB_MAX * sizeof (CbEnt))
 
 /* while bands show, blits go through the CPU: the BLiTTER holds the bus
@@ -1780,12 +1781,19 @@ hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
 	if (!ste_nib[255])
 		for (k = 0; k < 256; k++)
 			ste_nib[k] = ((k >> 5) | ((k >> 1) & 8));
-	{
-		void *act = hw_cb_active, *pend = hw_cb_pend;
+	{	/* (stage 18) pending first: the VBL moves it to active between
+		 * the two reads - read the other way round, a table that had
+		 * just gone live looked free and was written over while the
+		 * raster code walked it (s03: one frame with Timer B at line 21
+		 * taken for the border, "with a target in another screen") */
+		void *pend = hw_cb_pend, *act;
+		act = hw_cb_active;
 		for (k = 0; k < 3; k++)
 			if ((void *) hwb_buf[k] != act && (void *) hwb_buf[k] != pend)
 				break;
 		t = hwb_buf[k < 3 ? k : 0];
+		if ((void *) t == hw_cb_active)
+			hwb_clash++;	/* (must stay 0) */
 	}
 	e = (CbEnt *) (t + 1);
 	for (b = 0; b < n && cnt < HWB_MAX - 1; b++)
@@ -2056,6 +2064,9 @@ atari_comm_end (void)
 		if (cb_logflag)
 			log_add (log_Info, "comm bands: kept words checked %ld, %ld bad",
 					hwb_wchk, hwb_wbad);
+		if (hwb_clash)
+			log_add (log_Warning, "comm bands: %ld tables written while on"
+					" display", hwb_clash);
 		for (i = 0; i < 72 && n < 280; i++)
 			if (hw_cb_lhist[i])
 				n += sprintf (b + n, " %d:%d", i, hw_cb_lhist[i]);
