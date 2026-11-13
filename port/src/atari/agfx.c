@@ -1529,7 +1529,9 @@ static struct
 	long ser;		/* moves when the pens change */
 	long cmver[2];		/* colormap versions the colours came from */
 	int col_ok;		/* col[][] made from rep[][] and those versions */
+	int hwsame;		/* the last cb_colours changed no STE colour */
 	Color (*col)[16];	/* current colours (not faded) */
+	unsigned short (*w)[16];	/* ... as STE palette words */
 	int fade;
 	long late0, splits0;
 } cb;
@@ -1638,6 +1640,8 @@ cb_pens (void)
 /* the bands' colours from the current colormaps (versions remembered).
  * (stage 17) Nothing when no colormap moved, and only the colours the
  * bands use are fetched (was all 512 at every alien draw: 250k cycles). */
+const Color *atari_native_colors (NativePalette *p);
+static unsigned char ste_nib[256];	/* a gun's STE nibble */
 static int
 cb_colours (void)
 {
@@ -1651,19 +1655,67 @@ cb_colours (void)
 		cb.cmver[k] = cm[k] ? cm[k]->version : -2;
 	}
 	if (changed || !cb.col_ok)
-	{
+	{	/* (stage 18) cb.hwsame: no colour moved by a whole STE step (a
+		 * colormap transform's small steps - Hayes' lights - mostly do
+		 * not): the hardware table is already right */
 		static const Color black;
-		for (b = 0; b < cb.nb; b++)
-			for (p = 0; p < 16; p++)
-			{
-				unsigned short r = cb.rep[b][p];
-				TFB_ColorMap *m = cm[(r >> 8) & 1];
-				cb.col[b][p] = r == 0xffff ? atari_pal[p]
-						: m ? GetNativePaletteColor (m->palette, r & 255)
-						: black;
+		static unsigned short wt[512];	/* STE word of map k colour i */
+		static long wtver[2] = { -3, -3 };
+		const Color *pc[2];
+		unsigned short defw[16];
+		int moved = !cb.col_ok;
+		pc[0] = cm[0] ? atari_native_colors (cm[0]->palette) : NULL;
+		pc[1] = cm[1] ? atari_native_colors (cm[1]->palette) : NULL;
+		if (!ste_nib[255])
+			for (p = 0; p < 256; p++)
+				ste_nib[p] = ((p >> 5) | ((p >> 1) & 8));
+		for (k = 0; k < 2; k++)
+			if (wtver[k] != cb.cmver[k] || !cb.col_ok)
+			{	/* once per map step: 256 words, not 16 per band */
+				const Color *c = pc[k];
+				unsigned short *o = wt + (k << 8);
+				wtver[k] = cb.cmver[k];
+				if (!c)
+					memset (o, 0, 512);
+				else
+					for (p = 256; p--; c++)
+						*o++ = ((unsigned short) ste_nib[c->r] << 8)
+								| (ste_nib[c->g] << 4) | ste_nib[c->b];
 			}
+		for (p = 0; p < 16; p++)
+			defw[p] = ((unsigned short) ste_nib[atari_pal[p].r] << 8)
+					| (ste_nib[atari_pal[p].g] << 4) | ste_nib[atari_pal[p].b];
+		for (b = 0; b < cb.nb; b++)
+		{
+			register const unsigned short *rp = cb.rep[b];
+			register Color *o = cb.col[b];
+			register unsigned short *wo = cb.w[b];
+			for (p = 0; p < 16; p++, o++, wo++)
+			{
+				register unsigned short r = *rp++, w;
+				if (r == 0xffff)
+				{
+					*o = atari_pal[p];
+					w = defw[p];
+				}
+				else
+				{
+					const Color *m = pc[(r >> 8) & 1];
+					*o = m ? m[r & 255] : black;
+					w = wt[r & 511];
+				}
+				if (w != *wo)
+				{
+					*wo = w;
+					moved = 1;
+				}
+			}
+		}
 		cb.col_ok = 1;
+		cb.hwsame = !moved;
 	}
+	else
+		cb.hwsame = 1;
 	for (k = 0; k < 2; k++)
 		if (cm[k])
 			TFB_ReturnColorMap (cm[k]);
@@ -1675,13 +1727,8 @@ fade_word (Color c, int fade)
 {
 	int r = c.r, g = c.g, b = c.b;
 	if (fade == 255)
-	{	/* (the usual case: no arithmetic) */
-		static unsigned char nib[256];
-		if (!nib[255])
-			for (r = 0; r < 256; r++)
-				nib[r] = ((r >> 5) | ((r >> 1) & 8));
-		return ((unsigned short) nib[c.r] << 8) | (nib[c.g] << 4) | nib[c.b];
-	}
+		return ((unsigned short) ste_nib[c.r] << 8) | (ste_nib[c.g] << 4)
+				| ste_nib[c.b];
 	if (fade < 255)
 	{
 		r = r * fade / 255;
@@ -1706,6 +1753,7 @@ fade_word (Color c, int fade)
 static unsigned short *hwb_buf[3];	/* (malloc'd while bands show: the
 					 * heap is tight at the intro) */
 static int hwb_owner;		/* 0 none, 1 comm, 2 picture */
+static long hwb_wbad, hwb_wchk;	/* CBLOG.TST: kept words v colours */
 #define HWB_BYTES (2 + HWB_MAX * sizeof (CbEnt))
 
 /* while bands show, blits go through the CPU: the BLiTTER holds the bus
@@ -1720,7 +1768,7 @@ static short hwb_bmin_keep;
  * lines 196-202 (the bottom border's Timer B). */
 static void
 hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
-		int restore)
+		int restore, unsigned short (*words)[16])
 {
 	unsigned short *t = NULL;
 	CbEnt *e, *prev = NULL;
@@ -1728,6 +1776,9 @@ hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
 	for (k = 0; k < 3; k++)
 		if (!hwb_buf[k] && !(hwb_buf[k] = malloc (HWB_BYTES)))
 			return;		/* (no bands: the plain palette) */
+	if (!ste_nib[255])
+		for (k = 0; k < 256; k++)
+			ste_nib[k] = ((k >> 5) | ((k >> 1) & 8));
 	{
 		void *act = hw_cb_active, *pend = hw_cb_pend;
 		for (k = 0; k < 3; k++)
@@ -1738,10 +1789,30 @@ hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
 	e = (CbEnt *) (t + 1);
 	for (b = 0; b < n && cnt < HWB_MAX - 1; b++)
 	{
-		unsigned short w[16];
-		for (p = 0; p < 16; p++)
-			w[p] = fade_word (col[b][p], fade);
-		if (prev && !memcmp (w, prev->col, sizeof w))
+		unsigned short wb[16], *w = wb;
+		if (fade == 255 && words)
+		{
+			w = words[b];	/* (the comm bands keep them) */
+			if (cb_logflag)
+			{	/* CBLOG.TST: they must be the colours' words */
+				for (p = 0; p < 16; p++)
+					if (w[p] != fade_word (col[b][p], 255))
+						hwb_wbad++;
+				hwb_wchk += 16;
+			}
+		}
+		else if (fade == 255)
+		{
+			const Color *c = col[b];
+			unsigned short *o = wb;
+			for (p = 16; p--; c++)
+				*o++ = ((unsigned short) ste_nib[c->r] << 8)
+						| (ste_nib[c->g] << 4) | ste_nib[c->b];
+		}
+		else
+			for (p = 0; p < 16; p++)
+				wb[p] = fade_word (col[b][p], fade);
+		if (prev && !memcmp (w, prev->col, 32))
 			continue;
 		e->line = line[b];
 		if (e->line >= 196 && e->line <= 202)	/* (the border's lines) */
@@ -1749,7 +1820,7 @@ hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
 		if (prev && e->line <= prev->line)
 			continue;
 		e->off = (long) e->line * 160;
-		memcpy (e->col, w, sizeof w);
+		memcpy (e->col, w, 32);
 		prev = e++;
 		cnt++;
 	}
@@ -1826,7 +1897,8 @@ cb_push (void)
 		return;
 	for (b = 0; b < cb.nb; b++)
 		line[b] = cb.wy + b * cb.H;
-	hwb_push (1, cb.nb, line, cb.col, cb.fade, cb.wy + cb.ih);
+	hwb_push (1, cb.nb, line, cb.col, cb.fade, cb.wy + cb.ih,
+			cb.col_ok ? cb.w : NULL);
 }
 
 /* a banded screen picture: band 0 is the shadow (the top), the others
@@ -1836,7 +1908,7 @@ pb_push (int fade)
 {
 	if (spal_nb < 2)
 		return;
-	hwb_push (2, spal_nb - 1, spal_line + 1, spal_bcol + 1, fade, -1);
+	hwb_push (2, spal_nb - 1, spal_line + 1, spal_bcol + 1, fade, -1, NULL);
 }
 
 static void
@@ -1933,7 +2005,8 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 	cb.pm = malloc ((long) cb.nb * 256 * cb.ncm);
 	cb.rep = malloc ((long) cb.nb * sizeof *cb.rep);
 	cb.col = malloc ((long) cb.nb * sizeof *cb.col);
-	if (!cb.pm || !cb.rep || !cb.col)
+	cb.w = calloc (cb.nb, sizeof *cb.w);
+	if (!cb.pm || !cb.rep || !cb.col || !cb.w)
 		goto bad;
 	cb.wx = wx;
 	cb.wy = wy;
@@ -1979,6 +2052,9 @@ atari_comm_end (void)
 		extern volatile short hw_cb_lhist[72], hw_cb_ld;
 		char b[300];
 		int i, n = 0;
+		if (cb_logflag)
+			log_add (log_Info, "comm bands: kept words checked %ld, %ld bad",
+					hwb_wchk, hwb_wbad);
 		for (i = 0; i < 72 && n < 280; i++)
 			if (hw_cb_lhist[i])
 				n += sprintf (b + n, " %d:%d", i, hw_cb_lhist[i]);
@@ -1993,6 +2069,8 @@ atari_comm_end (void)
 	free (cb.pm);
 	free (cb.rep);
 	free (cb.col);
+	free (cb.w);
+	cb.w = NULL;
 	cb.fit = NULL;
 	cb.pm = NULL;
 	cb.rep = NULL;
@@ -2152,7 +2230,7 @@ cb_stamp (Canvas *src, int ys, TFB_ColorMap *cmap)
 		return NULL;
 	if (ys + src->h <= cb.wy || ys >= cb.wy + cb.ih)
 		return NULL;
-	if (cb_colours () && cb.hw)
+	if (cb_colours () && cb.hw && (!cb.hwsame || cb.fade != 255))
 		cb_push ();	/* a colormap step: new band colours only */
 	if (src->w >= 200 && src->h >= 100 && cb_logflag)
 	{
@@ -2181,7 +2259,7 @@ atari_comm_recolour (void)
 {
 	if (!cb.draw || !cb.hw)
 		return 0;
-	if (cb_colours ())
+	if (cb_colours () && (!cb.hwsame || cb.fade != 255))
 		cb_push ();
 	return 1;
 }
@@ -5482,6 +5560,7 @@ NativePalette *AllocNativePalette (void) { return calloc (1, sizeof (NativePalet
 void FreeNativePalette (NativePalette *p) { free (p); }
 void SetNativePaletteColor (NativePalette *p, int i, Color c) { p->colors[i] = c; }
 Color GetNativePaletteColor (NativePalette *p, int i) { return p->colors[i]; }
+const Color *atari_native_colors (NativePalette *p) { return p->colors; }
 
 
 /* ------------------------------------------------------------ indexed

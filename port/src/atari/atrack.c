@@ -71,7 +71,13 @@ static long spk_base;		/* ms: the track position of the last seek */
 static long
 units (long ms)
 {	/* ms -> game time units (ONE_SECOND = 840: 21 / 25) */
+	/* (stage 18) 840 / 1000 = 21 / 25 exactly, in 32 bits (to ~28 hours):
+	 * the 64-bit divide was ~16000 cycles, several a frame in a talk */
+#if ONE_SECOND == 840
+	return ms * 21 / 25;
+#else
 	return (long) (((long long) ms * ONE_SECOND) / 1000);
+#endif
 }
 
 static long chunk_end (const TChunk *c) { return units (c->start + c->len); }
@@ -163,8 +169,11 @@ track_pos (void)
 	{
 		if (!asnd_spk_active ())
 			return tracks_len + 1;	/* all played */
-		pos = units (spk_base + (long) (((long long) asnd_spk_played ()
-				* 1000) / asnd_spk_rate ()));
+		{	/* samples -> ms without 64 bits: the same floor */
+			unsigned long pl = asnd_spk_played (), rt = asnd_spk_rate ();
+			pos = units (spk_base + (long) (pl / rt * 1000
+					+ pl % rt * 1000 / rt));
+		}
 		return pos > tracks_len ? tracks_len : pos;
 	}
 #endif
