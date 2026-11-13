@@ -49,6 +49,7 @@ static int fx_gain = 256, mus_gain = 256;	/* /256 */
 static float lvl_mus = -1.0f, lvl_sfx = -1.0f, lvl_spk = -1.0f;
 extern void asnd_spk_volume (int v);
 #include "uqm/setup.h"	/* usingSpeech */
+#include "amath.h"
 
 static void
 fx_scale (signed char *d, unsigned long n, int g)
@@ -561,12 +562,85 @@ void snd_StopSpeech (void) { }
 
 void asnd_music_stop_if (TFB_SoundSample *s) { if (s == cur_music) PLRStop (NULL); }
 
-/* oscilloscope in comm: no data */
+/* (stage 18) oscilloscope in comm: the speech kernel's next samples,
+ * scaled as stream.c's GraphForegroundStream does (the same AGC, in the
+ * 8-bit samples' terms: s = byte << 8). Without speech: no data (the PC
+ * would show the music's wave). */
+extern int asnd_spk_scope (signed char *out, int n, int step);
+extern unsigned long asnd_spk_rate (void);
 BOOLEAN GraphForegroundStream (uint8 *data, sint32 width, sint32 height,
 		bool wantSpeech)
 {
-	(void) data; (void) width; (void) height; (void) wantSpeech;
-	return FALSE;
+#define DEF_PAGE_MAX    28000
+#define AGC_PAGE_COUNT  16
+#define AGC_FRAME_COUNT 8
+#define VAD_MIN_ENERGY  100
+	static int page_sum = DEF_PAGE_MAX * AGC_PAGE_COUNT;
+	static int pages[AGC_PAGE_COUNT] =
+	{
+		DEF_PAGE_MAX, DEF_PAGE_MAX, DEF_PAGE_MAX, DEF_PAGE_MAX,
+		DEF_PAGE_MAX, DEF_PAGE_MAX, DEF_PAGE_MAX, DEF_PAGE_MAX,
+		DEF_PAGE_MAX, DEF_PAGE_MAX, DEF_PAGE_MAX, DEF_PAGE_MAX,
+		DEF_PAGE_MAX, DEF_PAGE_MAX, DEF_PAGE_MAX, DEF_PAGE_MAX,
+	};
+	static int page_head, frame_sum, frames, avg_amp = DEF_PAGE_MAX;
+	static unsigned char tab[256];
+	static int tab_scale, tab_h;
+	static unsigned short sq[129];
+	signed char buf[128];
+	int step, scale, max_a = 0, i, half = height >> 1;
+	long energy = 0;
+	if (!wantSpeech || width <= 0 || width > (sint32) sizeof buf)
+		return FALSE;
+	step = (int) (asnd_spk_rate () / 11025);
+	if (step < 1)
+		step = 1;
+	if (!asnd_spk_scope (buf, width, step))
+		return FALSE;
+	scale = avg_amp / ((height >> 1) >> 1);
+	if (scale < 1)
+		scale = 1;
+	if (scale != tab_scale || height != tab_h)
+	{	/* a byte's row for this scale: the AGC moves it every 8 speech
+		 * updates at most (was a divide a sample) */
+		int b;
+		for (b = -128; b < 128; b++)
+		{
+			int v = atari_divs16 ((long) b << 8, scale) + half;
+			tab[b & 255] = v < 0 ? 0 : v > height - 1 ? height - 1 : v;
+		}
+		tab_scale = scale;
+		tab_h = height;
+	}
+	if (!sq[1])
+		for (i = 0; i < 128; i++)
+			sq[i] = i * i;
+	for (i = 0; i < width; i++)
+	{
+		int b = buf[i], t = b < 0 ? -b : b;
+		energy += sq[t];	/* = s * s / 0x10000 */
+		if (t > max_a)
+			max_a = t;
+		data[i] = tab[b & 255];
+	}
+	max_a <<= 8;
+	energy /= width;
+	if (energy > VAD_MIN_ENERGY)
+	{
+		frame_sum += max_a;
+		if (++frames == AGC_FRAME_COUNT)
+		{
+			frame_sum /= AGC_FRAME_COUNT;
+			page_sum -= pages[page_head];
+			page_sum += frame_sum;
+			pages[page_head] = frame_sum;
+			page_head = (page_head + 1) % AGC_PAGE_COUNT;
+			frame_sum = 0;
+			frames = 0;
+			avg_amp = page_sum / AGC_PAGE_COUNT;
+		}
+	}
+	return TRUE;
 }
 
 /* test (VOLCHK.TST, battle start): effects volume 50 % and back to 100 %

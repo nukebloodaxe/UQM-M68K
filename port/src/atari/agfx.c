@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
+#include "amath.h"
 #include "libs/graphics/gfx_common.h"
 #include "libs/graphics/tfb_draw.h"
 #include "libs/graphics/drawcmd.h"
@@ -3918,8 +3919,11 @@ arena_erase (int x, int y, int w, int h, long key)
 		for (k = star_n[back]; --k >= 0; sl++)
 		{
 			long o = (char *) *sl - (char *) t->pl;
-			int g = (int) (o % 160) >> 3;
-			if (o >= lo && o < hi && g >= g0 && g < g1)
+			int g;
+			if (o < lo || o >= hi)
+				continue;
+			g = atari_umod16 (o, 160) >> 3;	/* (0 <= o < 38400) */
+			if (g >= g0 && g < g1)
 			{
 				unsigned long *q = (unsigned long *) *sl;
 				const unsigned long *p = (const unsigned long *)
@@ -5524,6 +5528,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		cb_bltflag = atari_flag_present ("CBBLT.TST");
 		atari_nosparse = atari_flag_present ("NOSPARSE.TST");
 		atari_noaddfast = atari_flag_present ("NOADDF.TST");
+		{
+			extern int atari_noscope;
+			atari_noscope = atari_flag_present ("NOSCOPE.TST");
+		}
 	}
 	if (atari_test_flag ("ASTCHK.TST"))
 		log_add (log_Info, "astamp self-test: %d bad", astamp_selftest (240));
@@ -6037,4 +6045,164 @@ atari_canvas_solid (TFB_Canvas canvas)
 		for (x = 0; x < c->w; x++)
 			n += opaque_any (c, x, y) != 0;
 	return n;
+}
+
+/* ------------------------------------------------------------ comm scope
+ * (stage 18) The oscilloscope while speech plays, ~30 updates a second:
+ * the PC draws the scope's picture and ~60 lines into an offscreen frame
+ * and stamps it (here ~200k cycles a stamp while the comm bands show).
+ * Instead the blank scope as it is on the screen is kept (planar, its
+ * 16-pixel groups), and an update puts it back and sets the trace's
+ * pixels in the pen the screen shows at the picture's middle (the colour
+ * oscill.c takes for the lines). If the screen there is not what the
+ * last update left, it was drawn again: what is there now is the blank. */
+int atari_noscope;	/* NOSCOPE.TST: the PC's way (offscreen + stamp) */
+static struct
+{
+	short x, y, w, h, g0, ng, pen, ok;
+	short lo, hi;		/* the rows (from y) the trace on screen covers */
+	unsigned short *bg, *last;
+} scp;
+
+/* rows lo..hi-1 of the scope rectangle: screen <- buf or buf <- screen */
+static void
+scope_rows (unsigned short *buf, int lo, int hi, int toscr)
+{
+	int j, n = scp.ng * 4;
+	unsigned short *q = mainc->pl + MUL16 (scp.y + lo, 80) + scp.g0 * 4;
+	buf += MUL16 (lo, n);
+	for (j = lo; j < hi; j++, q += 80, buf += n)
+		if (toscr)
+			memcpy (q, buf, n * 2);
+		else
+			memcpy (buf, q, n * 2);
+}
+
+static int
+scope_pen_at (int x, int y)
+{
+	const unsigned short *q = mainc->pl + MUL16 (y, 80) + ((x >> 4) << 2);
+	unsigned short b = 0x8000 >> (x & 15);
+	return ((q[0] & b) ? 1 : 0) | ((q[1] & b) ? 2 : 0) | ((q[2] & b) ? 4 : 0)
+			| ((q[3] & b) ? 8 : 0);
+}
+
+/* the blank scope (w x h at x,y on the screen) has just been drawn */
+void
+atari_scope_capture (int x, int y, int w, int h)
+{
+	long n;
+	if (!mainc || mainc->kind != CV_PLANAR || mainc->wpl != 20 || x < 0
+			|| y < 0 || w <= 2 || h <= 2 || h > 128
+			|| x + w > mainc->w || y + h > mainc->h)
+	{
+		scp.ok = 0;
+		return;
+	}
+	if (scp.x != x || scp.y != y || scp.w != w || scp.h != h || !scp.bg)
+	{
+		free (scp.bg);
+		scp.x = x; scp.y = y; scp.w = w; scp.h = h;
+		scp.g0 = x >> 4;
+		scp.ng = ((x + w + 15) >> 4) - scp.g0;
+		n = MUL16 (scp.ng * 4, h);
+		scp.bg = malloc (n * 4);	/* bg, then last */
+		scp.last = scp.bg ? scp.bg + n : NULL;
+		if (!scp.bg)
+		{
+			scp.ok = 0;
+			return;
+		}
+	}
+	scope_rows (scp.bg, 0, h, 0);
+	scp.lo = scp.hi = 0;
+	scp.pen = scope_pen_at (x + w / 2, y + h / 2);
+	scp.ok = 1;
+}
+
+/* one update: the trace data[0..n-1] (0..h-3), lines from column i + 1 to
+ * i + 2 as oscill.c draws them (each a run down one column, then the
+ * next). 0 = no blank kept for this place: the caller draws it and calls
+ * atari_scope_capture. Only the rows the old and the new trace cover are
+ * touched (a speech wave: ~half the scope; a pause: one row). */
+int
+atari_scope_fast (const unsigned char *data, int n, int x, int y, int w,
+		int h)
+{
+	int i, lo, hi, nw;
+	unsigned short *rowp[128];
+	if (atari_noscope || !scp.ok || scp.x != x || scp.y != y || scp.w != w
+			|| scp.h != h || mainc->kind != CV_PLANAR || mainc->wpl != 20)
+		return 0;
+	nw = scp.ng * 4;
+	if (scp.hi > scp.lo)
+	{	/* the screen drawn again under us (the old trace is not there)?
+		 * then what is there is the blank */
+		const unsigned short *a = scp.last + MUL16 (scp.lo, nw);
+		const unsigned short *q = mainc->pl + MUL16 (y + scp.lo, 80)
+				+ scp.g0 * 4;
+		int j, same = 1;
+		for (j = scp.lo; j < scp.hi && same; j++, q += 80, a += nw)
+			if (memcmp (q, a, nw * 2))
+				same = 0;
+		if (!same)
+		{
+			scope_rows (scp.bg, 0, h, 0);
+			scp.pen = scope_pen_at (x + w / 2, y + h / 2);
+		}
+		else
+			scope_rows (scp.bg, scp.lo, scp.hi, 1);	/* old trace off */
+	}
+	lo = h;
+	hi = 0;
+	for (i = 0; i < n && i + 2 < w; i++)
+	{
+		int v = data[i] + 1;
+		if (v < lo) lo = v;
+		if (v + 1 > hi) hi = v + 1;
+	}
+	if (hi > h)
+		hi = h;
+	if (lo >= hi)
+	{
+		scp.lo = scp.hi = 0;
+		return 1;
+	}
+	{
+		unsigned short *q = mainc->pl + MUL16 (y, 80);
+		for (i = lo; i < hi; i++)
+			rowp[i] = q + MUL16 (i, 80);
+	}
+	{	/* column c (x + c + 1): one run - half the line from it, the
+		 * rest of the line into it (both end at its row): amisc.s */
+		extern void ascope (unsigned short **rowp, const unsigned char *ext,
+				long ncols, long bit, long off, long pen);
+		unsigned char ext[132];
+		int ns = n - 1, col = x + 1;
+		if (ns > w - 2)
+			ns = w - 2;	/* lines 0..ns-1: columns 0..ns */
+		if (ns > 0)
+		{
+			for (i = 0; i <= ns; i++)
+				ext[i + 1] = data[i] + 1;
+			ext[0] = ext[1];
+			ext[ns + 2] = ext[ns + 1];
+			ascope (rowp, ext, ns + 1, 0x8000 >> (col & 15),
+					(long) ((col >> 4) << 3), scp.pen);
+		}
+	}
+	scope_rows (scp.last, lo, hi, 0);
+	scp.lo = lo;
+	scp.hi = hi;
+	mainc->solid = -1;
+	if (mark_rows)
+		mark (x, y + lo, w, hi - lo);
+	return 1;
+}
+
+/* the comm screen goes: the next one keeps its own */
+void
+atari_scope_forget (void)
+{
+	scp.ok = 0;
 }

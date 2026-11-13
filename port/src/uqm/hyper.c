@@ -44,6 +44,18 @@
 #include "uqm/autoplay.h"
 
 
+#ifdef __ATARI__
+#include "../atari/amath.h"
+/* (stage 18) universe -> radar, x * 56 / 756, y * 53 / 600: for any
+ * COORD (and 9999 - COORD) the quotient is < 3700, so divs.w is exact */
+#define RAD_X(v) ((COORD) atari_divs16 ((long) (v) * RADAR_WIDTH, \
+		RADAR_SCAN_WIDTH))
+#define RAD_Y(v) ((COORD) atari_divs16 ((long) (v) * RADAR_HEIGHT, \
+		RADAR_SCAN_HEIGHT))
+#else
+#define RAD_X(v) ((COORD)((long)(v) * RADAR_WIDTH / RADAR_SCAN_WIDTH))
+#define RAD_Y(v) ((COORD)((long)(v) * RADAR_HEIGHT / RADAR_SCAN_HEIGHT))
+#endif
 #define XOFFS ((RADAR_SCAN_WIDTH + (UNIT_SCREEN_WIDTH << 2)) >> 1)
 #define YOFFS ((RADAR_SCAN_HEIGHT + (UNIT_SCREEN_HEIGHT << 2)) >> 1)
 
@@ -1131,25 +1143,22 @@ DrawHyperGrid (COORD ux, COORD uy, COORD ox, COORD oy)
 	if (ey > MAX_Y_UNIVERSE + 1)
 		ey = MAX_Y_UNIVERSE + 1;
 
-	r.corner.y = (COORD) ((long)(MAX_Y_UNIVERSE - ey)
-			* RADAR_HEIGHT / RADAR_SCAN_HEIGHT) - oy;
+	r.corner.y = RAD_Y (MAX_Y_UNIVERSE - ey) - oy;
 	r.extent.width = 1;
-	r.extent.height = ((COORD) ((long)(MAX_Y_UNIVERSE - sy)
-			* RADAR_HEIGHT / RADAR_SCAN_HEIGHT) - oy) - r.corner.y + 1;
+	r.extent.height = (RAD_Y (MAX_Y_UNIVERSE - sy) - oy) - r.corner.y + 1;
 	for (ux = sx; ux <= ex; ux += GRID_OFFSET)
 	{
-		r.corner.x = (COORD) ((long)ux * RADAR_WIDTH / RADAR_SCAN_WIDTH) - ox;
+		r.corner.x = RAD_X (ux) - ox;
 		DrawFilledRectangle (&r);
 	}
 
-	r.corner.x = (COORD) ((long)sx * RADAR_WIDTH / RADAR_SCAN_WIDTH) - ox;
-	r.extent.width = ((COORD) ((long)ex * RADAR_WIDTH / RADAR_SCAN_WIDTH)
+	r.corner.x = RAD_X (sx) - ox;
+	r.extent.width = (RAD_X (ex)
 			- ox) - r.corner.x + 1;
 	r.extent.height = 1;
 	for (uy = sy; uy <= ey; uy += GRID_OFFSET)
 	{
-		r.corner.y = (COORD)((long)(MAX_Y_UNIVERSE - uy)
-				* RADAR_HEIGHT / RADAR_SCAN_HEIGHT) - oy;
+		r.corner.y = RAD_Y (MAX_Y_UNIVERSE - uy) - oy;
 		DrawFilledRectangle (&r);
 	}
 }
@@ -1318,7 +1327,7 @@ ProcessEncounter (ENCOUNTER *EncounterPtr, POINT *puniverse,
 
 	UnlockElement (EncounterPtr->hElement);
 		
-	stamp->origin.x = (COORD)((long)ex * RADAR_WIDTH / RADAR_SCAN_WIDTH) - ox;
+	stamp->origin.x = RAD_X (ex) - ox;
 	stamp->origin.y = (COORD)((long)(MAX_Y_UNIVERSE - ey) * RADAR_HEIGHT
 			/ RADAR_SCAN_HEIGHT) - oy;
 	DrawStamp (stamp);
@@ -1379,15 +1388,12 @@ SeedUniverse (void)
 	atari_memo_begin ();
 #endif
 	
-	ox = (COORD)((long)universe.x * RADAR_WIDTH / RADAR_SCAN_WIDTH)
+	ox = RAD_X (universe.x)
 			- (RADAR_WIDTH >> 1);
-	oy = (COORD)((long)(MAX_Y_UNIVERSE - universe.y)
-			* RADAR_HEIGHT / RADAR_SCAN_HEIGHT) - (RADAR_HEIGHT >> 1);
+	oy = RAD_Y (MAX_Y_UNIVERSE - universe.y) - (RADAR_HEIGHT >> 1);
 
-	ex = (COORD)((long)GLOBAL (ShipStamp.origin.x)
-			* RADAR_WIDTH / RADAR_SCAN_WIDTH) - (RADAR_WIDTH >> 1);
-	ey = (COORD)((long)(MAX_Y_UNIVERSE - GLOBAL (ShipStamp.origin.y))
-			* RADAR_HEIGHT / RADAR_SCAN_HEIGHT) - (RADAR_HEIGHT >> 1);
+	ex = RAD_X (GLOBAL (ShipStamp.origin.x)) - (RADAR_WIDTH >> 1);
+	ey = RAD_Y (MAX_Y_UNIVERSE - GLOBAL (ShipStamp.origin.y)) - (RADAR_HEIGHT >> 1);
 
 	arilouSpaceCounter = GET_GAME_STATE (ARILOU_SPACE_COUNTER);
 	arilouSpaceSide = GET_GAME_STATE (ARILOU_SPACE_SIDE);
@@ -1409,10 +1415,8 @@ SeedUniverse (void)
 						ex == ARILOU_HOME_X && ey == ARILOU_HOME_Y)
 					star_type = SUPER_GIANT_STAR;
 
-				s.origin.x = (COORD)((long)ex * RADAR_WIDTH
-						/ RADAR_SCAN_WIDTH) - ox;
-				s.origin.y = (COORD)((long)(MAX_Y_UNIVERSE - ey)
-						* RADAR_HEIGHT / RADAR_SCAN_HEIGHT) - oy;
+				s.origin.x = RAD_X (ex) - ox;
+				s.origin.y = RAD_Y (MAX_Y_UNIVERSE - ey) - oy;
 				s.frame = SetRelFrameIndex (blip_frame,
 						star_type + 2);
 				DrawStamp (&s);
@@ -1478,10 +1482,9 @@ SeedUniverse (void)
 
 			ex = SD[i].star_pt.x;
 			ey = SD[i].star_pt.y;
-			s.origin.x = (COORD)((long)ex * RADAR_WIDTH / RADAR_SCAN_WIDTH)
+			s.origin.x = RAD_X (ex)
 					- ox;
-			s.origin.y = (COORD)((long)(MAX_Y_UNIVERSE - ey)
-					* RADAR_HEIGHT / RADAR_SCAN_HEIGHT) - oy;
+			s.origin.y = RAD_Y (MAX_Y_UNIVERSE - ey) - oy;
 			s.frame = SetAbsFrameIndex (stars_in_space, 95);
 			DrawStamp (&s);
 

@@ -33,10 +33,20 @@ static Color scopeColor;
 static EXTENT scopeSize;
 BOOLEAN oscillDisabled = FALSE;
 
+#ifdef __ATARI__
+static BOOLEAN ste_scope_blank;	/* the blank scope is on the screen */
+static BOOLEAN ste_scope_traced;	/* ... with a trace on it (stage 18) */
+#endif
+
 void
 InitOscilloscope (FRAME scopeBg)
 {
 	scope_frame = scopeBg;
+#ifdef __ATARI__
+	/* a new comm screen: its blank scope is drawn (and kept) again */
+	ste_scope_blank = FALSE;
+	ste_scope_traced = FALSE;
+#endif
 	if (!scope_init)
 	{
 		EXTENT size = GetFrameBounds (scope_frame);
@@ -69,9 +79,6 @@ UninitOscilloscope (void)
 }
 
 // draws the oscilloscope
-#ifdef __ATARI__
-static BOOLEAN ste_scope_blank;	/* the blank scope is on the screen */
-#endif
 
 void
 DrawOscilloscope (void)
@@ -90,6 +97,37 @@ DrawOscilloscope (void)
 	{
 		int i;
 		CONTEXT oldContext;
+#ifdef __ATARI__
+		/* (stage 18) straight onto the screen over the kept blank */
+		{
+			extern int atari_scope_fast (const unsigned char *data, int n,
+					int x, int y, int w, int h);
+			extern void atari_scope_capture (int x, int y, int w, int h);
+			extern int atari_noscope;
+			RECT vr;
+			POINT org;
+			EXTENT fs = GetFrameBounds (scope_frame);
+			if (!atari_noscope && GetContextValidRect (&vr, &org))
+			{
+				if (!ste_scope_blank)
+				{	/* the blank first, then keep it */
+					s.origin.x = 0;
+					s.origin.y = 0;
+					s.frame = scope_frame;
+					DrawStamp (&s);
+					FlushGraphics ();
+					ste_scope_blank = TRUE;
+					atari_scope_capture (org.x, org.y, fs.width, fs.height);
+				}
+				if (atari_scope_fast (scope_data, scopeSize.width, org.x,
+						org.y, fs.width, fs.height))
+				{
+					ste_scope_traced = TRUE;
+					return;
+				}
+			}
+		}
+#endif
 
 		oldContext = SetContext (OffScreenContext);
 		SetContextFGFrame (scopeWork);
@@ -124,9 +162,10 @@ DrawOscilloscope (void)
 #ifdef __ATARI__
 		/* (stage 17) once: it was stamped 30 times a second (CPU blits
 		 * while the raster bands show: 196k cycles each) */
-		if (ste_scope_blank)
+		if (ste_scope_blank && !ste_scope_traced)
 			return;
 		ste_scope_blank = TRUE;
+		ste_scope_traced = FALSE;
 #endif
 	}
 #ifdef __ATARI__

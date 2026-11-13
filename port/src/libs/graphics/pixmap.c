@@ -17,6 +17,9 @@
  */
 
 #include "gfxintrn.h"
+#ifdef __ATARI__
+#include "../../atari/amath.h"
+#endif
 #include "libs/log.h"
 
 DRAWABLE
@@ -114,7 +117,15 @@ SetRelFrameIndex (FRAME FramePtr, SIZE FrameOffs)
 				;
 		}
 
+#ifdef __ATARI__
+		{	/* (stage 18) divu, not __modsi3: the sum is 0..65534 */
+			long sum = (long)(SWORD)FramePtr->Index + FrameOffs;
+			FrameOffs = sum >= 0 ? (SIZE) atari_umod16 (sum, num_frames)
+					: (SIZE) (sum % num_frames);
+		}
+#else
 		FrameOffs = ((SWORD)FramePtr->Index + FrameOffs) % num_frames;
+#endif
 		FramePtr = &DrawablePtr->Frame[FrameOffs];
 	}
 

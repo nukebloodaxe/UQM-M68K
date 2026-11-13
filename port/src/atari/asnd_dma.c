@@ -1157,6 +1157,27 @@ asnd_spk_play (const struct spk_seg *s, int n, int first, unsigned long skip)
 
 void asnd_spk_pause (int on) { sp_pause = on; }
 unsigned long asnd_spk_played (void) { return sp_played; }
+
+/* (stage 18) the comm oscilloscope: n speech samples, every step'th, from
+ * the next ones the VBL will mix (a frame or two from being heard). 0 =
+ * no speech playing or not that much read ahead. */
+int
+asnd_spk_scope (signed char *out, int n, int step)
+{
+	unsigned short r, avail;
+	if (!sp_on || sp_pause || !vring || n <= 0)
+		return 0;
+	r = sp_r;
+	avail = (unsigned short) (sp_w - r) & (VRING - 1);
+	if ((long) n * step > avail)
+		return 0;
+	while (n--)
+	{
+		*out++ = vring[r];
+		r = (r + step) & (VRING - 1);
+	}
+	return 1;
+}
 int asnd_spk_active (void) { return sp_on; }
 
 /* v: 0..256 */
