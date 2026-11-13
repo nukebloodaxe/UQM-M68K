@@ -27,6 +27,14 @@ atari_shutdown (void)
 				"in another screen (last: counter %lx target %lx), largest "
 				"slack %ld bytes", hw_tb_ok, hw_tb_late, hw_tb_wrong,
 				hw_tb_wlast, hw_tb_wtgt, hw_tb_smax);
+		{	/* (stage 20) where the switch itself landed */
+			extern volatile short hw_tb_pmin, hw_tb_pmax;
+			extern volatile long hw_tb_pslow, hw_tb_bhalt;
+			log_add (log_Info, "border: switch %d-%d bytes past the sync "
+					"point, %ld late by 24+ bytes; %ld with a blit halted "
+					"around it", hw_tb_pmin, hw_tb_pmax, hw_tb_pslow,
+					hw_tb_bhalt);
+		}
 		{
 			extern volatile long hw_vbl_lmax, hw_vbl_lwhen, hw_vbl_lcnt;
 			log_add (log_Info, "vbl: latest %ld bytes into the display (%ld"

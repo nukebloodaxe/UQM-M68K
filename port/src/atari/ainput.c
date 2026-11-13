@@ -47,12 +47,19 @@ enum {
 
 /* down now, or pressed (and maybe released) since the last poll */
 extern volatile unsigned char kbd_latch[128], joy_latch[2];
-#define K(sc) ((kbd_state[sc] | kbd_latch[sc]) != 0)
-#define JU(j) ((joy_state[j] | joy_latch[j]) & 1)
-#define JD(j) ((joy_state[j] | joy_latch[j]) & 2)
-#define JL(j) ((joy_state[j] | joy_latch[j]) & 4)
-#define JR(j) ((joy_state[j] | joy_latch[j]) & 8)
-#define JF(j) ((joy_state[j] | joy_latch[j]) & 0x80)
+/* Keys and stick bits held when the controls were reset (FlushInput)
+ * count as up until they are released, as on the PC (SDL's controls stay
+ * at 0 until the next key-down event): the Return that picked "Quit"
+ * must not answer the confirmation at once. */
+static unsigned char kign[128], jign[2];
+static int nign;
+#define K(sc) ((kbd_state[sc] | kbd_latch[sc]) != 0 && !kign[sc])
+#define JS(j) ((joy_state[j] | joy_latch[j]) & ~jign[j])
+#define JU(j) (JS (j) & 1)
+#define JD(j) (JS (j) & 2)
+#define JL(j) (JS (j) & 4)
+#define JR(j) (JS (j) & 8)
+#define JF(j) (JS (j) & 0x80)
 
 static void
 set_ctl (volatile int *t, int down)
@@ -211,6 +218,25 @@ TFB_ProcessEvents (void)
 	if (hw_input_seq == seen)
 		return;
 	seen = hw_input_seq;
+	if (nign)
+	{	/* a key held at the reset counts again once it was let go (or
+		 * pressed again: a new make code sets its latch) */
+		int n = 0;
+		for (i = 0; i < 128; i++)
+			if (kign[i])
+			{
+				if (!kbd_state[i] || kbd_latch[i])
+					kign[i] = 0;
+				else
+					n++;
+			}
+		for (i = 0; i < 2; i++)
+		{
+			jign[i] &= joy_state[i];
+			n += jign[i] != 0;
+		}
+		nign = n;
+	}
 	if (menu_vec)
 		for (i = 0; i < num_menu; i++)
 			set_ctl (&menu_vec[i], menu_down (i));
@@ -305,6 +331,22 @@ TFB_ResetControls (void)
 	extern volatile long hw_input_seq;
 	int i;
 	hw_input_seq++;
+	{	/* what is held now stays up until released (see K) */
+		int n = 0;
+		for (i = 0; i < 128; i++)
+		{
+			kign[i] = kbd_state[i] != 0;
+			n += kign[i];
+			kbd_latch[i] = 0;
+		}
+		for (i = 0; i < 2; i++)
+		{
+			jign[i] = joy_state[i];
+			n += jign[i] != 0;
+			joy_latch[i] = 0;
+		}
+		nign = n;
+	}
 	if (menu_vec)
 		for (i = 0; i < num_menu; i++)
 			menu_vec[i] = 0;

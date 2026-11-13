@@ -34,10 +34,45 @@
 // It still doesn't look right though (it is too bright)
 #define USE_ADDITIVE_SCAN_BLIT
 
+#ifdef __ATARI__
+extern int atari_flag_present (const char *name);
+int ste_no_scaninc;	/* NOSCANIN.TST: the whole map at every scan step */
+#endif
 static int rotFrameIndex;
 static int rotDirection;
 static bool throbShield;
 static int rotPointIndex;
+
+#ifdef __ATARI__
+/* (stage 20) PLANLOG.TST: 200 Hz ticks spent drawing the sphere and the
+ * scan map, logged every 200 calls */
+static int ste_dlog = -1;
+static long ste_dt[2], ste_dn[2];
+static long
+ste_dlog_t (void)
+{
+	if (ste_dlog < 0)
+	{
+		ste_dlog = atari_flag_present ("PLANLOG.TST");
+		ste_no_scaninc = atari_flag_present ("NOSCANIN.TST");
+	}
+	return ste_dlog ? *(volatile long *) 0x4baL : 0;
+}
+static void
+ste_dlog_add (int k, long t0)
+{
+	static const char *const what[2] = { "sphere", "scan map" };
+	if (!ste_dlog)
+		return;
+	ste_dt[k] += *(volatile long *) 0x4baL - t0;
+	if (++ste_dn[k] == 200)
+	{
+		log_add (log_Info, "planet: %s %ld ms for 200 draws", what[k],
+				ste_dt[k] * 5);
+		ste_dt[k] = ste_dn[k] = 0;
+	}
+}
+#endif
 
 // Draw the planet sphere and any extra graphic (like a shield) if present
 void
@@ -45,6 +80,9 @@ DrawPlanetSphere (int x, int y)
 {
 	STAMP s;
 	PLANET_ORBIT *Orbit = &pSolarSysState->Orbit;
+#ifdef __ATARI__
+	long ste_t0 = ste_dlog_t ();
+#endif
 
 	s.origin.x = x;
 	s.origin.y = y;
@@ -63,6 +101,9 @@ DrawPlanetSphere (int x, int y)
 	}
 	s.frame = Orbit->SphereFrame;
 	DrawStamp (&s);
+	UnbatchGraphics ();
+	ste_dlog_add (0, ste_t0);
+	return;
 #else
 	s.frame = Orbit->SphereFrame;
 	DrawStamp (&s);
@@ -406,6 +447,15 @@ DrawPlanet (int tintY, Color tintColor)
 	STAMP s;
 	PLANET_ORBIT *Orbit = &pSolarSysState->Orbit;
 
+#ifdef __ATARI__
+	/* (stage 20) the tinted rows the last call left on the screen: a
+	 * scan step that follows it draws only its new rows (the PC draws
+	 * the whole map and the tint again at every step; here that was a
+	 * 210 x 67 stamp or two per step, on the screen on display) */
+	static int ste_last_tint = -1;
+	static FRAME ste_last_topo;
+	long ste_t0 = ste_dlog_t ();
+#endif
 	s.origin.x = 0;
 	s.origin.y = 0;
 	
@@ -414,6 +464,10 @@ DrawPlanet (int tintY, Color tintColor)
 	{	// no tint -- just draw the surface
 		s.frame = pSolarSysState->TopoFrame;
 		DrawStamp (&s);
+#ifdef __ATARI__
+		ste_last_tint = -1;
+		ste_last_topo = s.frame;
+#endif
 	}
 	else
 	{	// apply different scan type tints
@@ -424,11 +478,57 @@ DrawPlanet (int tintY, Color tintColor)
 		{
 			renderTintFrame (tintColor);
 			Orbit->TintColor = tintColor;
+#ifdef __ATARI__
+			ste_last_tint = -2;	/* (another tint: all again) */
+#endif
 		}
+#ifdef __ATARI__
+		if (ste_last_tint >= -1 && tintY > ste_last_tint
+				&& ste_last_topo == pSolarSysState->TopoFrame
+				&& !ste_no_scaninc)
+		{	/* the next step of the same scan: its new rows only */
+			RECT oldClipRect, clipRect;
+			int y0 = ste_last_tint + 1;
+			GetContextClipRect (&oldClipRect);
+			clipRect = oldClipRect;
+			clipRect.corner.y += y0;
+			clipRect.extent.height = tintY + 1 - y0;
+			SetContextClipRect (&clipRect);
+			s.origin.y = -y0;
+			s.frame = tintFrame;
+			DrawStamp (&s);
+			SetContextClipRect (&oldClipRect);
+			ste_last_tint = tintY;
+			UnbatchGraphics ();
+			ste_dlog_add (1, ste_t0);
+			return;
+		}
+		ste_last_tint = tintY;
+		ste_last_topo = pSolarSysState->TopoFrame;
+#endif
 		
 		if (tintY < height - 1)
 		{	// untinted piece showing, draw regular topo
 			s.frame = pSolarSysState->TopoFrame;
+#ifdef __ATARI__
+			/* (stage 20) only below the tinted rows: drawing the whole map
+			 * and then the tint over it showed the map flickering between
+			 * the two at every scan step (the PC draws off screen) */
+			if (tintY >= 0)
+			{
+				RECT oldClipRect, clipRect;
+				GetContextClipRect (&oldClipRect);
+				clipRect = oldClipRect;
+				clipRect.corner.y += tintY + 1;
+				clipRect.extent.height -= tintY + 1;
+				SetContextClipRect (&clipRect);
+				s.origin.y = -(tintY + 1);
+				DrawStamp (&s);
+				s.origin.y = 0;
+				SetContextClipRect (&oldClipRect);
+			}
+			else
+#endif
 			DrawStamp (&s);
 		}
 
@@ -448,5 +548,8 @@ DrawPlanet (int tintY, Color tintColor)
 		}
 	}
 	UnbatchGraphics ();
+#ifdef __ATARI__
+	ste_dlog_add (1, ste_t0);
+#endif
 }
 

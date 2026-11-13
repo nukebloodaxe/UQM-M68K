@@ -25,6 +25,8 @@
 	xdef	hw_vbl_smax,hw_vbl_swhen,hw_vbl_hmax,hw_vbl_hwhen
 	xdef	hw_flip_torn,hw_flip_nofix
 	xdef	hw_tb_ltgt,hw_tb_larm,hw_tb_lvbl,hw_tb_slack,hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last,hw_tb_smax,hw_tb_wrong,hw_tb_wlast,hw_tb_wtgt
+	xdef	hw_tb_pmin,hw_tb_pmax,hw_tb_pslow,hw_tb_bhalt,hw_bh_off
+	xref	atari_blitter
 	xdef	hw_cb_pend,hw_cb_late,hw_cb_splits,hw_cb_active,hw_cb_lhist,hw_cb_ld
 
 PAL	equ	$ffff8240
@@ -399,9 +401,24 @@ timer_b:
 	bne	cb_split
 timer_b_border:
 	move.w	#$2700,sr
-	movem.l	d0-d3/a0,-(sp)
+	movem.l	d0-d3/a0-a1,-(sp)
 	clr.b	cb_tob
 	clr.b	TBCR.w
+	; (stage 20) A BLiTTER in shared mode takes the bus 64 accesses at a
+	; time even here at IPL 7: a burst between the sync and the two SYNC
+	; writes made the switch late (no border, or lines below shifted by a
+	; plane word). Atari's manual: an ISR may halt it by clearing BUSY and
+	; must set it again before it returns.
+	sub.l	a1,a1
+	tst.b	hw_bh_off		; (NOBHALT.TST: stage 19's way)
+	bne.s	.nobl
+	tst.l	atari_blitter
+	beq.s	.nobl
+	lea	$ffff8a3c.w,a1
+	bclr	#7,(a1)			; BUSY: halt a running blit
+	bne.s	.nobl			; (it was running: a1 stays set)
+	sub.l	a1,a1
+.nobl:
 	lea	$ffff8203.w,a0
 	move.l	border_target,d2	; first word of line 199
 	add.l	#SYNC_OFS,d2		; sync point inside line 199
@@ -434,7 +451,20 @@ timer_b_border:
 	clr.b	SYNC.w			; 60 Hz across the bottom check (~cycle 502)
 	dcb.w	HOLD_NOPS,$4e71
 	move.b	#2,SYNC.w		; 50 Hz before line 200's display starts
-	addq.l	#1,hw_tb_ok
+	movep.w	0(a0),d0		; (stage 20) how far past the sync point
+	sub.w	d2,d0			; the switch landed: a constant unless
+	cmp.w	hw_tb_pmin,d0		; something took the bus in between
+	bhs.s	.pm1
+	move.w	d0,hw_tb_pmin
+.pm1:	cmp.w	hw_tb_pmax,d0
+	bls.s	.pm2
+	move.w	d0,hw_tb_pmax
+.pm2:	move.w	hw_tb_pmin,d1
+	add.w	#24,d1
+	cmp.w	d1,d0
+	bls.s	.pm3
+	addq.l	#1,hw_tb_pslow
+.pm3:	addq.l	#1,hw_tb_ok
 	bra.s	.late
 .wrong:	addq.l	#1,hw_tb_wrong		; no switch: one frame without
 	move.l	d0,hw_tb_wlast		; the bottom border, not a wrong one
@@ -455,7 +485,11 @@ timer_b_border:
 	moveq	#1,d0
 .arb:	move.b	d0,TBDR.w
 	move.b	#8,TBCR.w
-.nob:	movem.l	(sp)+,d0-d3/a0
+.nob:	move.l	a1,d0
+	beq.s	.nob2
+	bset	#7,(a1)			; the halted blit goes on
+	addq.l	#1,hw_tb_bhalt
+.nob2:	movem.l	(sp)+,d0-d3/a0-a1
 	bclr	#0,ISRA.w
 	rte
 
@@ -632,6 +666,8 @@ acia:
 	rte
 
 	section	.data,data
+hw_tb_pmin:	dc.w	$7fff		; (stage 20) switch: bytes past the sync point, least
+	even
 hw_border_line:	dc.w	196		; Timer B 3 lines early: slack for IRQ latency
 	section	.bss,bss
 	even
@@ -652,6 +688,10 @@ hw_tb_larm:	ds.l	1
 hw_tb_lvbl:	ds.l	1
 hw_tb_smax:	ds.l	1		; largest slack seen (bytes)
 hw_tb_wrong:	ds.l	1		; target in a screen not on display
+hw_tb_pmax:	ds.w	1		; (stage 20) switch: bytes past the sync point, most
+hw_tb_pslow:	ds.l	1		; switches 24+ bytes later than the least
+hw_tb_bhalt:	ds.l	1		; borders with a blit halted around them
+hw_bh_off:	ds.w	1		; NOBHALT.TST
 hw_vbl_lmax:	ds.l	1		; latest VBL: bytes of display already shown
 hw_vbl_lwhen:	ds.l	1		; (at that VBL)
 hw_vbl_lcnt:	ds.l	1		; VBLs 8+ lines late

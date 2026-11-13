@@ -593,12 +593,33 @@ asnd_init (void)
 	(void) i;
 }
 
+static struct tune *
+pack_search (int k, unsigned long h, int fx)
+{
+	long lo = 0, hi = pack[k].n - 1;
+	while (lo <= hi)
+	{
+		long mid = (lo + hi) >> 1;
+		struct tune *t = pack[k].t + mid;
+		if (t->hash == h)
+			return (t->loop == FXENT) != !!fx ? NULL : t;
+		if (t->hash < h)
+			lo = mid + 1;
+		else
+			hi = mid - 1;
+	}
+	return NULL;
+}
+
 /* the entry of a content path in a pack, or NULL; fx: effects only, else
- * tunes only */
+ * tunes only. (stage 20) Packs made by tools/mkmusic.py from stage 9 to
+ * 19 carry UQM.PAK's djb2 hash instead of FNV-1a (mkmusic imported
+ * mkpack's hash after it changed): such a pack is found by that hash
+ * too, so a pack already built need not be built again. */
 static struct tune *
 pack_find (const char *path, int fx, int *pk)
 {
-	unsigned long h = 2166136261UL;
+	unsigned long h = 2166136261UL, hd = 5381;
 	int k;
 	if (*path == '/')
 		path++;
@@ -610,25 +631,17 @@ pack_find (const char *path, int fx, int *pk)
 		h ^= c;	/* h *= 16777619 (2^24 + 0x193) without __mulsi3 */
 		h = (h << 24) + (unsigned long) (unsigned short) h * 0x193U
 				+ ((unsigned long) (unsigned short) (h >> 16) * 0x193U << 16);
+		hd = ((hd << 5) + hd) ^ c;	/* h * 33 ^ c */
 	}
 	for (k = 0; k < NPACK; k++)
 	{
-		long lo = 0, hi = pack[k].n - 1;
-		while (lo <= hi)
+		struct tune *t = pack_search (k, h, fx);
+		if (!t)
+			t = pack_search (k, hd, fx);
+		if (t)
 		{
-			long mid = (lo + hi) >> 1;
-			struct tune *t = pack[k].t + mid;
-			if (t->hash == h)
-			{
-				if ((t->loop == FXENT) != !!fx)
-					break;
-				*pk = k;
-				return t;
-			}
-			if (t->hash < h)
-				lo = mid + 1;
-			else
-				hi = mid - 1;
+			*pk = k;
+			return t;
 		}
 	}
 	return NULL;

@@ -2409,6 +2409,18 @@ extern void ablit_mask (unsigned short *d, const unsigned short *s,
 #define BL(o) (*(volatile unsigned long *) (BLT + (o)))
 #define BB(o) (*(volatile unsigned char *) (BLT + (o)))
 int atari_blitter;		/* 1 = present and used */
+/* (stage 20) Blits whose destination is the screen on display go through
+ * the CPU. The BLiTTER does a masked stamp as two passes per plane and a
+ * copy one plane after the other, each across the whole rectangle: where
+ * the beam passes while it works it shows planes half written - the
+ * orbit's sphere flickered and the scan map (at the screen's bottom)
+ * showed garbage. A CPU blit writes the four planes of a group together.
+ * Back buffers (battle, lander, Sol, hyperspace) keep the BLiTTER.
+ * VISBLT.TST: stage 19's way. */
+static int vis_blt;
+extern void * volatile hw_shown;
+#define ON_DISPLAY(p) (!vis_blt && (unsigned long) ((const char *) (p) \
+		- (const char *) hw_shown) < 160UL * 240)
 long atari_stat_blits;
 
 static inline void
@@ -2643,7 +2655,8 @@ blit_core (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w,
 	{	/* a sprite's shape in one pen (StampFill): was filled as its
 		 * whole bounding rectangle by the fast path below */
 		if (atari_blitter && atari_fillmask_blt
-				&& (((dx + w - 1) >> 4) - (dx >> 4) + 1) * h >= 3)
+				&& (((dx + w - 1) >> 4) - (dx >> 4) + 1) * h >= 3
+				&& !ON_DISPLAY (dst->pl))
 			blt_fillmask (dst, dx, dy, src, sx, sy, w, h, col);
 		else
 			fill_mask_cpu (dst, dx, dy, src, sx, sy, w, h, col);
@@ -2658,7 +2671,8 @@ blit_core (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w,
 		return;
 	}
 	if (mode == 0 && src && !dst->mask && atari_blitter
-			&& (((dx + w - 1) >> 4) - (dx >> 4) + 1) * h >= 3)
+			&& (((dx + w - 1) >> 4) - (dx >> 4) + 1) * h >= 3
+			&& !ON_DISPLAY (dst->pl))
 	{	/* hardware (tiny ones are cheaper on the CPU) */
 		blt_masked (dst, dx, dy, src, sx, sy, w, h);
 		return;
@@ -3604,7 +3618,7 @@ atari_stamp_fast_c (TFB_Image *img, int x, int y, const RECT *clip)
 				*r++ |= m;
 		}
 		mainc->solid = -1;
-		if (atari_blitter && MUL16 (ng, h) >= 3)
+		if (atari_blitter && MUL16 (ng, h) >= 3 && !ON_DISPLAY (mainc->pl))
 			blt_masked (mainc, x, y, p, sx, sy, w, h);
 		else
 		{
@@ -5822,8 +5836,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		atari_cm_ste_off = atari_flag_present ("NOCMSTE.TST");
 		atari_fliptst = atari_flag_present ("FLIPTST.TST");
 		{
-			extern volatile char hw_flip_nofix;
+			extern volatile char hw_flip_nofix, hw_bh_off;
 			hw_flip_nofix = atari_flag_present ("NOFLIPFX.TST");
+			hw_bh_off = atari_flag_present ("NOBHALT.TST");
+			vis_blt = atari_flag_present ("VISBLT.TST");
 		}
 		{
 			extern int ste_no_narrow;

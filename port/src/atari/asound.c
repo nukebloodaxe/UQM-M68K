@@ -420,7 +420,31 @@ LoadMusicInstance (RESOURCE res)
 }
 
 SOUND_REF LoadSoundFile (const char *p) { (void) p; return NULL; }
-MUSIC_REF LoadMusicFile (const char *p) { (void) p; return NULL; }
+/* the slideshows' MUSIC opcode (intro.c: the intro, the endings) loads by
+ * content path; the PC's LoadMusicFile tells autoplay nothing either */
+MUSIC_REF
+LoadMusicFile (const char *p)
+{
+	TFB_SoundSample **h;
+	TFB_SoundSample *s;
+	long tune = p ? asnd_tune_find (p) : 0;
+	if (!tune)
+	{
+		log_add (log_Info, "sound: no tune %s in the sound pack", p ? p : "?");
+		return NULL;
+	}
+	h = HMalloc (sizeof *h);
+	s = calloc (1, sizeof *s);
+	if (!h || !s)
+	{
+		HFree (h);
+		free (s);
+		return NULL;
+	}
+	s->tune = tune;
+	*h = s;
+	return (MUSIC_REF) h;
+}
 BOOLEAN DestroySound (SOUND_REF r) { return _ReleaseSoundBankData (r); }
 BOOLEAN DestroyMusic (MUSIC_REF r) { return _ReleaseMusicData (r); }
 
