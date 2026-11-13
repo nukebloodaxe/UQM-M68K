@@ -27,6 +27,15 @@ atari_shutdown (void)
 				"in another screen (last: counter %lx target %lx), largest "
 				"slack %ld bytes", hw_tb_ok, hw_tb_late, hw_tb_wrong,
 				hw_tb_wlast, hw_tb_wtgt, hw_tb_smax);
+		if (hw_tb_late)
+		{	/* (stage 18) the last late one: counter v target, a flip
+			 * armed then, at which VBL */
+			extern volatile long hw_tb_last, hw_tb_ltgt, hw_tb_larm,
+					hw_tb_lvbl;
+			log_add (log_Info, "border: last late at VBL %ld: counter %lx"
+					" target %lx, flip armed %lx", hw_tb_lvbl, hw_tb_last,
+					hw_tb_ltgt, hw_tb_larm);
+		}
 	}
 	{ extern void asnd_exit (void); asnd_exit (); }
 	hw_border (0);

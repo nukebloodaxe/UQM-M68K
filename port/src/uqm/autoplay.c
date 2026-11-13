@@ -1162,6 +1162,21 @@ autoplay_input (void)
 	set_controls ();
 	ap_frames++;
 	ap_doinput = 0;
+#ifdef __ATARI__
+	{	/* (stage 18) a frame without the bottom border: where (UQM.LOG
+		 * only - the dumps stay the oracle's) */
+		extern volatile long hw_tb_late, hw_tb_wrong, hw_vbl_count;
+		static long late0, wrong0;
+		if (hw_tb_late != late0 || hw_tb_wrong != wrong0)
+		{
+			log_add (log_Info, "border: %s at frame %lu (%s, VBL %ld)",
+					hw_tb_late != late0 ? "late" : "wrong target", ap_frames,
+					cur_func, hw_vbl_count);
+			late0 = hw_tb_late;
+			wrong0 = hw_tb_wrong;
+		}
+	}
+#endif
 	if (ap_every && !(ap_frames % ap_every))
 	{
 		char n[24];
