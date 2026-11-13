@@ -33,6 +33,16 @@ atari_shutdown (void)
 					" lines, at VBL %ld), %ld VBLs 8+ lines late",
 					hw_vbl_lmax, hw_vbl_lmax / 160, hw_vbl_lwhen, hw_vbl_lcnt);
 		}
+		{	/* (stage 19) what the VBL handler itself took at most */
+			extern volatile long hw_vbl_smax, hw_vbl_swhen, hw_vbl_hmax,
+					hw_vbl_hwhen;
+			extern volatile long hw_flip_torn;
+			log_add (log_Info, "vbl: longest sound fill %ld ms (at VBL %ld),"
+					" longest hook %ld ms (at VBL %ld)", hw_vbl_smax * 5,
+					hw_vbl_swhen, hw_vbl_hmax * 5, hw_vbl_hwhen);
+			log_add (log_Info, "flip: %ld base writes split by a frame's end"
+					" (counter set right)", hw_flip_torn);
+		}
 		if (hw_tb_late)
 		{	/* (stage 18) the last late one: counter v target, a flip
 			 * armed then, at which VBL */

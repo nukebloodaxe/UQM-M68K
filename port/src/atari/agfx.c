@@ -2198,7 +2198,8 @@ cb_nearest (int b, Color c)
 	return best;
 }
 
-int cb_noalign;	/* NOCBALIGN.TST: stage 18's unaligned, always masked ones */
+int atari_fliptst;
+int cb_noalign;	/* NOCBALN.TST: stage 18's unaligned, always masked ones */
 
 /* an alien frame's planar version, each row through its band's pens;
  * the image's top is at screen line ys */
@@ -3898,7 +3899,7 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
  * route through TFB_DrawCanvas_FontChar. */
 static struct { int pen, x0, y0, x1, y1, bw, bh; Canvas *t; } txt;
 int atari_notext;	/* test hook NOTEXT.TST */
-int atari_notextoff;	/* NOTEXTOFF.TST: off-screen text glyph by glyph
+int atari_notextoff;	/* NOTXTOFF.TST: off-screen text glyph by glyph
 			 * through TFB_DrawCanvas_FontChar (stage 18) */
 int atari_text_trace;	/* font.c: the string is a trace pass (see
 			 * atari_text_char_trace) */
@@ -4569,6 +4570,26 @@ atari_arena_end (void)
 		atari_flip_waits++;
 		while (hw_flip_addr)	/* one pending flip at a time */
 			;
+	}
+	if (atari_fliptst)
+	{	/* FLIPTST.TST: every flip at the frame's very end, swept over
+		 * the moment the counter's reload stops (hw.s hw_flip: the
+		 * split base write; "flip: N base writes split" in UQM.LOG,
+		 * and the border lines must still say 0 late) */
+		static unsigned spin = 40;
+		volatile unsigned char *v = (volatile unsigned char *) 0xffff8205L;
+		long t0 = *(volatile long *) 0x4baL;
+		unsigned i;
+#define VCNT() (((long) v[0] << 16) | ((long) v[2] << 8) | v[4])
+		while (VCNT () == (long) hw_shown && *(volatile long *) 0x4baL - t0 < 8)
+			;
+		while (VCNT () != (long) hw_shown && *(volatile long *) 0x4baL - t0 < 8)
+			;
+#undef VCNT
+		for (i = spin; i--; )
+			__asm__ volatile ("nop");
+		if (++spin > 140)
+			spin = 40;
 	}
 	hw_flip (buf[back]);
 	front = back;
@@ -5796,9 +5817,14 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		cb_logflag = atari_flag_present ("CBLOG.TST");
 		cb_bltflag = atari_flag_present ("CBBLT.TST");
 		atari_nosparse = atari_flag_present ("NOSPARSE.TST");
-		cb_noalign = atari_flag_present ("NOCBALIGN.TST");
-		atari_notextoff = atari_flag_present ("NOTEXTOFF.TST");
+		cb_noalign = atari_flag_present ("NOCBALN.TST");
+		atari_notextoff = atari_flag_present ("NOTXTOFF.TST");
 		atari_cm_ste_off = atari_flag_present ("NOCMSTE.TST");
+		atari_fliptst = atari_flag_present ("FLIPTST.TST");
+		{
+			extern volatile char hw_flip_nofix;
+			hw_flip_nofix = atari_flag_present ("NOFLIPFX.TST");
+		}
 		{
 			extern int ste_no_narrow;
 			ste_no_narrow = atari_flag_present ("NOSUBNAR.TST");

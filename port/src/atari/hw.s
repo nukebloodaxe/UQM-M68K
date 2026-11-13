@@ -22,6 +22,8 @@
 	xdef	hw_flip_count,hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
 	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state,kbd_latch,joy_latch
 	xdef	hw_vbl_lmax,hw_vbl_lwhen,hw_vbl_lcnt
+	xdef	hw_vbl_smax,hw_vbl_swhen,hw_vbl_hmax,hw_vbl_hwhen
+	xdef	hw_flip_torn,hw_flip_nofix
 	xdef	hw_tb_ltgt,hw_tb_larm,hw_tb_lvbl,hw_tb_slack,hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last,hw_tb_smax,hw_tb_wrong,hw_tb_wlast,hw_tb_wtgt
 	xdef	hw_cb_pend,hw_cb_late,hw_cb_splits,hw_cb_active,hw_cb_lhist,hw_cb_ld
 
@@ -153,7 +155,10 @@ hw_set_screen:
 hw_flip:
 	move.l	4(sp),d0
 	move.w	sr,-(sp)
-	move.w	#$2500,sr		; no VBL meanwhile; Timer B still on time
+	move.w	#$2700,sr		; (stage 19: nothing in between - the two
+					; counter reads below must be ~100 cycles
+					; apart; Timer B waits at most ~250 cycles,
+					; its handlers allow for 1300+)
 	move.l	d0,hw_flip_addr
 	; while the video counter is well inside the displayed lines, the
 	; next base latch (at the frame's end) is far away: write the base
@@ -172,6 +177,37 @@ hw_flip:
 	move.b	d0,VBASEM.w
 	lsr.l	#8,d0
 	move.b	d0,VBASEH.w
+	; (stage 19) The rare frame without the bottom border, found: on
+	; the STE the video counter is reloaded from the base registers all
+	; through the frame's last three lines (310-312), so a base written
+	; there goes into the counter byte by byte - and the counter reads
+	; "at the shown screen's start", so the test above lets it through.
+	; When the frame ends between two of the bytes the counter keeps a
+	; mix (s02, VBL 24239: 38e800 from 387a00 -> 39e800): one frame
+	; shown from 176 lines into the old screen and, the VBL handler
+	; not finding the counter in either screen, the next frame's border
+	; armed for the wrong one. Seen from here: the counter is not the
+	; new base and not where it was (give or take two lines of display).
+	; The counter is writable on the STE: it gets the new base whole,
+	; and the VBL handler (pending or about to be) finds the flip done.
+	tst.b	hw_flip_nofix		; (NOFLIPFX.TST: as before stage 19)
+	bne.s	.defer
+	move.l	d1,d0			; where the counter was, past hw_shown
+	movep.l	0(a0),d1
+	and.l	#$00ffffff,d1
+	cmp.l	flip_armed,d1
+	beq.s	.defer			; reloaded with the new base, whole
+	sub.l	hw_shown,d1
+	sub.l	d0,d1
+	cmp.l	#2*160,d1
+	bls.s	.defer			; as it was / the display moving on
+	move.l	flip_armed,d0
+	move.b	d0,$ffff8209.w
+	lsr.l	#8,d0
+	move.b	d0,$ffff8207.w
+	lsr.l	#8,d0
+	move.b	d0,$ffff8205.w
+	addq.l	#1,hw_flip_torn
 .defer:	move.l	(sp)+,a0
 	move.w	(sp)+,sr
 	rts
@@ -284,14 +320,28 @@ vbl:
 .nb:
 	tst.b	asnd_on			; DMA sound: keep its ring filled
 	beq.s	.nsnd
+	move.l	$4ba.w,-(sp)		; (stage 19: its time in 200 Hz ticks)
 	movem.l	a2-a3,-(sp)		; (asnd_vbl is C: d0-d1/a0-a1 scratch;
 	jsr	asnd_vbl		;  its asm helpers keep the rest)
 	movem.l	(sp)+,a2-a3
+	move.l	$4ba.w,d0
+	sub.l	(sp)+,d0
+	cmp.l	hw_vbl_smax,d0
+	bls.s	.nsnd
+	move.l	d0,hw_vbl_smax
+	move.l	hw_vbl_count,hw_vbl_swhen
 .nsnd:
 	move.l	hw_vbl_hook,d0
 	beq.s	.nh
 	move.l	d0,a0
+	move.l	$4ba.w,-(sp)
 	jsr	(a0)
+	move.l	$4ba.w,d0
+	sub.l	(sp)+,d0
+	cmp.l	hw_vbl_hmax,d0
+	bls.s	.nh
+	move.l	d0,hw_vbl_hmax
+	move.l	hw_vbl_count,hw_vbl_hwhen
 .nh:
 	movem.l	(sp)+,d0-d7/a0-a1
 	tst.b	hw_lean
@@ -587,6 +637,12 @@ hw_tb_wrong:	ds.l	1		; target in a screen not on display
 hw_vbl_lmax:	ds.l	1		; latest VBL: bytes of display already shown
 hw_vbl_lwhen:	ds.l	1		; (at that VBL)
 hw_vbl_lcnt:	ds.l	1		; VBLs 8+ lines late
+hw_flip_nofix:	ds.w	1
+hw_flip_torn:	ds.l	1		; flips whose base write the frame's end split
+hw_vbl_smax:	ds.l	1		; longest asnd_vbl in a VBL, 200 Hz ticks
+hw_vbl_swhen:	ds.l	1
+hw_vbl_hmax:	ds.l	1		; longest VBL hook
+hw_vbl_hwhen:	ds.l	1
 hw_tb_wlast:	ds.l	1
 hw_tb_wtgt:	ds.l	1
 hw_pal_shadow:	ds.w	16
