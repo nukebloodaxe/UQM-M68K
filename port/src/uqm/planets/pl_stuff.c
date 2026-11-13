@@ -183,6 +183,26 @@ PrepareNextRotationFrame (void)
 
 // This takes care of zooming the planet sphere into place
 // when entering orbit
+#ifdef __ATARI__
+/* (stage 19) exp (-2.0 * i / 28) for the fly-in's 28 steps: exp () in
+ * software doubles was ~310k cycles a frame (1.1 s of the 3.2 s zoom). */
+#define STE_ZFRAMES 28
+typedef char ste_zoom_frames_check[
+		ZOOM_TIME / (ONE_SECOND / ZOOM_RATE) == STE_ZFRAMES ? 1 : -1];
+static const double ste_zoom_exp[STE_ZFRAMES] = {
+	1.0, 0.9310627797040227, 0.8668778997501816,
+	0.8071177470053893, 0.751477293075286, 0.6996725373751304,
+	0.6514390575310556, 0.6065306597126334, 0.5647181220077593,
+	0.5257880244257798, 0.4895416595569531, 0.4557940183280172,
+	0.42437284567695, 0.3951177613268873, 0.36787944117144233,
+	0.34251885509304564, 0.31890655732397044, 0.2969220257278962,
+	0.2764530466295643, 0.257395142052568, 0.2396510364417758,
+	0.22313016014842982, 0.20774818714360085, 0.19342660460039254,
+	0.1800923121479524, 0.16767724875179707, 0.15611804531597107,
+	0.1453557012338466,
+};
+#endif
+
 void
 ZoomInPlanetSphere (void)
 {
@@ -211,6 +231,35 @@ ZoomInPlanetSphere (void)
 		GetFrameRect (Orbit->SphereFrame, &frameRect);
 	repairRect = frameRect;
 
+#ifdef __ATARI__
+	{
+	TimeCount ste_t0 = GetTimeCounter ();
+	for (i = 0; i <= frameCount; ++i)
+	{
+		POINT pt;
+
+		if (i > 0 && i < frameCount)
+		{	/* (stage 19) behind the clock (a frame is ~70 ms of work,
+			 * the PC shows one every 1/24 s): on to the frame that is
+			 * due, the fly-in then takes the PC's 1.2 s. With the
+			 * autoplay's virtual clock every frame is due in turn. */
+			int due = (int) ((GetTimeCounter () - ste_t0)
+					/ (ONE_SECOND / ZOOM_RATE));
+			if (due > frameCount)
+				due = frameCount;
+			if (due > i)
+				i = due;
+		}
+		NextTime = GetTimeCounter () + (ONE_SECOND / ZOOM_RATE);
+		{
+			double scale = i < frameCount ? 1.134 - ste_zoom_exp[i] : 1.0;
+			pt.x = SIS_SCREEN_WIDTH / 2 + (int) (dx * (1.0 - scale)
+					* (SIS_SCREEN_WIDTH * 6 / 10) + 0.5);
+			pt.y = PLANET_ORG_Y + (int) (dy * (1.0 - scale)
+					* (SCAN_SCREEN_HEIGHT * 6 / 10) + 0.5);
+		}
+#else
+	{
 	for (i = 0; i <= frameCount; ++i)
 	{
 		double scale;
@@ -230,6 +279,7 @@ ZoomInPlanetSphere (void)
 				* (SIS_SCREEN_WIDTH * 6 / 10) + 0.5);
 		pt.y = PLANET_ORG_Y + (int) (dy * (1.0 - scale)
 				* (SCAN_SCREEN_HEIGHT * 6 / 10) + 0.5);
+#endif
 
 		SetContext (PlanetContext);
 
@@ -259,6 +309,7 @@ ZoomInPlanetSphere (void)
 		PrepareNextRotationFrame ();
 
 		SleepThreadUntil (NextTime);
+	}
 	}
 }
 

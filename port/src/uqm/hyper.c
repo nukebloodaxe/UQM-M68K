@@ -1374,6 +1374,11 @@ SeedUniverse (void)
 	STAR_DESC *SDPtr;
 	HELEMENT hHyperSpaceElement;
 	ELEMENT *HyperSpaceElementPtr;
+#ifdef __ATARI__
+#define STE_VIS_MAX 48
+	STAR_DESC *ste_vis[STE_VIS_MAX];
+	int ste_nvis = 0;
+#endif
 
 	universe.x = LOGX_TO_UNIVERSE (GLOBAL_SIS (log_x));
 	universe.y = LOGY_TO_UNIVERSE (GLOBAL_SIS (log_y));
@@ -1408,6 +1413,13 @@ SeedUniverse (void)
 			{
 				BYTE star_type;
 
+#ifdef __ATARI__
+				/* (stage 19) kept for the elements' loop below: the
+				 * same search again was ~13k cycles a frame */
+				if (ste_nvis < STE_VIS_MAX)
+					ste_vis[ste_nvis] = SDPtr;
+				ste_nvis++;
+#endif
 				ex = SDPtr->star_pt.x;
 				ey = SDPtr->star_pt.y;
 				star_type = STAR_TYPE (SDPtr->Type);
@@ -1529,8 +1541,17 @@ SeedUniverse (void)
 	}
 
 	{
+#ifdef __ATARI__
+		int ste_i = 0;
+#endif
 		SDPtr = 0;
+#ifdef __ATARI__
+		while (ste_nvis <= STE_VIS_MAX
+				? (SDPtr = ste_i < ste_nvis ? ste_vis[ste_i++] : NULL) != NULL
+				: (SDPtr = FindStar (SDPtr, &universe, XOFFS, YOFFS)) != NULL)
+#else
 		while ((SDPtr = FindStar (SDPtr, &universe, XOFFS, YOFFS)))
+#endif
 		{
 			BYTE star_type;
 

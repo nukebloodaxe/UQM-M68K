@@ -640,8 +640,10 @@ typedef struct
 	short width, h, d, ad, delta_y, col;	/* 16 .. 26 */
 	ap_dda L0, L1;		/* 28, 38 */
 	short direct;		/* 48 */
+	short d2x, w2, w2p2;	/* 50, 52, 54: 2 * d, 2 * width, 2 * width + 2
+				 * (dt_rows fills them in) */
 } DtFault;
-_Static_assert (sizeof (DtFault) == 50, "DtFault layout (aplan.s)");
+_Static_assert (sizeof (DtFault) == 56, "DtFault layout (aplan.s)");
 void dt_rows (DtFault *f);
 #endif
 

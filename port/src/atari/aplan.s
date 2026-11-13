@@ -527,6 +527,97 @@ dt_rows:
 	move.w	18(a6),d7
 	move.w	26(a6),d6
 	move.w	28(a6),d5
+; (stage 19) The usual row - its bounds stay inside the byte range, so
+; nothing is flushed or done point by point - with the two lines' state in
+; registers and the two segments as four updates: with a = L0's column,
+; b = L1's (a <= b <= a + width) and W = width,
+;   b <= W:  diff[a] += 2d, diff[b] -= 2d,     diff[0] -= d, diff[W] += d
+;   b >  W:  diff[a] += 2d, diff[b - W] -= 2d, diff[0] += d, diff[W] -= d
+; which is +d on [a, b) and -d on the rest, wrapping (the sums of what
+; the row code below adds to the same array). ~380 cycles a row, was
+; ~1100: 30000 rows a planet. Any other row goes through the code below
+; (.row), state written back and read again around it.
+; d5 L0.x, d6 L1.x, d3 L0.error, d4 L1.error, d2 delta_y, a4 L0.delta_x,
+; a5 L1.delta_x.
+	move.w	20(a6),d0
+	add.w	d0,d0
+	move.w	d0,50(a6)		; 2d
+	move.w	16(a6),d0
+	add.w	d0,d0
+	move.w	d0,52(a6)		; 2W
+	addq.w	#2,d0
+	move.w	d0,54(a6)		; 2W + 2: a diff row
+	move.w	34(a6),a4
+	move.w	44(a6),a5
+.fin:	move.w	24(a6),d2
+	move.w	36(a6),d3
+	move.w	46(a6),d4
+	move.w	38(a6),d6
+.frow:	move.w	22(a6),d0		; ad
+	move.w	(a2),d1
+	add.w	d0,d1
+	cmp.w	#127,d1
+	bgt	.fslow
+	neg.w	d0
+	add.w	(a3),d0
+	cmp.w	#-128,d0
+	blt	.fslow
+	move.w	d1,(a2)+		; hi += ad
+	move.w	d0,(a3)+		; lo -= ad
+	move.w	50(a6),d0		; 2d
+	move.w	d5,d1
+	add.w	d1,d1
+	add.w	d0,0(a1,d1.w)		; diff[a] += 2d
+	move.w	d6,d1
+	sub.w	16(a6),d1
+	bgt.s	.fwrap
+	move.w	d6,d1			; b <= W
+	add.w	d1,d1
+	sub.w	d0,0(a1,d1.w)
+	move.w	20(a6),d0
+	sub.w	d0,(a1)
+	move.w	52(a6),d1
+	add.w	d0,0(a1,d1.w)
+	bra.s	.fnext
+.fwrap:	add.w	d1,d1			; b > W: at b - W
+	sub.w	d0,0(a1,d1.w)
+	move.w	20(a6),d0
+	add.w	d0,(a1)
+	move.w	52(a6),d1
+	sub.w	d0,0(a1,d1.w)
+.fnext:	adda.w	16(a6),a0		; the next row
+	adda.w	54(a6),a1
+	cmp.w	a4,d2			; L0's step
+	blt.s	.f0b
+	add.w	a4,d3
+	bmi.s	.f0d
+	add.w	32(a6),d5
+	sub.w	d2,d3
+	bra.s	.f0d
+.f0b:	move.w	32(a6),d1
+.f0c:	add.w	d1,d5
+	add.w	d2,d3
+	bmi.s	.f0c
+	sub.w	a4,d3
+.f0d:	cmp.w	a5,d2			; L1's
+	blt.s	.f1b
+	add.w	a5,d4
+	bmi.s	.f1d
+	add.w	42(a6),d6
+	sub.w	d2,d4
+	bra.s	.f1d
+.f1b:	move.w	42(a6),d1
+.f1c:	add.w	d1,d6
+	add.w	d2,d4
+	bmi.s	.f1c
+	sub.w	a5,d4
+.f1d:	subq.w	#1,d7
+	bne	.frow
+	bra	.fdone
+.fslow:	move.w	d3,36(a6)		; this row by the code below
+	move.w	d4,46(a6)
+	move.w	d6,38(a6)
+	move.w	d5,d6			; (its column = L0's)
 .row:	clr.w	48(a6)
 	move.w	22(a6),d0		; ad
 	move.w	(a2),d1
@@ -616,8 +707,8 @@ dt_rows:
 	move.w	44(a6),d1
 	sub.w	d1,46(a6)
 .l1d:	subq.w	#1,d7
-	bne	.row
-	move.w	d6,26(a6)
+	bne	.fin			; (the next row: the fast way again)
+.fdone:	move.w	d5,26(a6)
 	move.w	d5,28(a6)
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
