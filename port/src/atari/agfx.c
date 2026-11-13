@@ -943,7 +943,8 @@ free_canvas (Canvas *c)
 	free (c->used);
 	free_canvas (c->cache);
 	free (c->bands);
-	free (c->sparse);
+	if (c->sparse)
+		free (c->sparse);
 	free (c);
 }
 
@@ -3200,10 +3201,14 @@ sparse_stamp (Canvas *c, TFB_ColorMap *cmap, int x, int y, int x0, int y0,
 	int n;
 	if (c->sp_state == 2 || atari_nosparse)
 		return 0;
-	if (!c->sp_state && (MUL16 (c->w, c->h) < SPARSE_MIN || !c->cache
-			|| c->cache_cmap == cmap->version
+	if (!c->sp_state && MUL16 (c->w, c->h) < SPARSE_MIN)
+	{
+		c->sp_state = 2;	/* small: never */
+		return 0;
+	}
+	if (!c->sp_state && (!c->cache || c->cache_cmap == cmap->version
 			|| c->cache_cmapidx != cmap->index))
-		return 0;	/* small, or not (yet) a colour cycle */
+		return 0;	/* not (yet) a colour cycle */
 	if (x < x0 || y < y0 || x + c->w > x1 || y + c->h > y1)
 		return 0;	/* clipped: the blit */
 	if (!c->sp_state || c->sp_x != x || c->sp_y != y)
@@ -3300,10 +3305,12 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 	{	/* only now (visible) make sure the planar version is current */
 		Canvas *bsrc = cb.draw ? cb_stamp (src, y - sy, cmap) : NULL;
 		pic_palette (src, y - sy);
-		if (!bsrc && cmap && src->kind == CV_IDX && src->trans >= 0
-				&& !src->spal && mainc->wpl == 20 && !mainc->mask
-				&& sparse_stamp (src, cmap, x - sx, y - sy, x, y, x + w,
-				y + h))
+		if (!bsrc && cmap && src->kind == CV_IDX && src->sp_state != 2
+				&& (src->sp_state == 1 || (src->cache
+				&& src->cache_cmap != cmap->version))
+				&& src->trans >= 0 && !src->spal && mainc->wpl == 20
+				&& !mainc->mask && sparse_stamp (src, cmap, x - sx, y - sy,
+				x, y, x + w, y + h))
 		{
 			if (mark_rows)
 				mark (x, y, w, h);
