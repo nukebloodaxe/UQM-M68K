@@ -5903,6 +5903,8 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	st_t3 = *(volatile long *) 0x4baL;
 	{	/* STE BLiTTER: XBIOS Blitmode(-1) bit 1 = present */
 		long bm = xbios_blitmode (-1);
+		extern volatile char hw_blt_hw;
+		hw_blt_hw = (bm & 2) != 0;	/* (hw.s halts it at the border) */
 		if ((bm & 2) && !atari_test_flag ("NOBLIT.TST"))
 		{
 			int bad = blt_selftest (atari_selftest_full () ? 160 : 48);

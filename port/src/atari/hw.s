@@ -25,8 +25,7 @@
 	xdef	hw_vbl_smax,hw_vbl_swhen,hw_vbl_hmax,hw_vbl_hwhen
 	xdef	hw_flip_torn,hw_flip_nofix
 	xdef	hw_tb_ltgt,hw_tb_larm,hw_tb_lvbl,hw_tb_slack,hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last,hw_tb_smax,hw_tb_wrong,hw_tb_wlast,hw_tb_wtgt
-	xdef	hw_tb_pmin,hw_tb_pmax,hw_tb_pslow,hw_tb_bhalt,hw_bh_off
-	xref	atari_blitter
+	xdef	hw_tb_pmin,hw_tb_pmax,hw_tb_pslow,hw_tb_bhalt,hw_bh_off,hw_blt_hw
 	xdef	hw_cb_pend,hw_cb_late,hw_cb_splits,hw_cb_active,hw_cb_lhist,hw_cb_ld
 
 PAL	equ	$ffff8240
@@ -412,8 +411,8 @@ timer_b_border:
 	sub.l	a1,a1
 	tst.b	hw_bh_off		; (NOBHALT.TST: stage 19's way)
 	bne.s	.nobl
-	tst.l	atari_blitter
-	beq.s	.nobl
+	tst.b	hw_blt_hw		; (the chip exists: whatever the software
+	beq.s	.nobl			; uses it for - astamp has its own test)
 	lea	$ffff8a3c.w,a1
 	bclr	#7,(a1)			; BUSY: halt a running blit
 	bne.s	.nobl			; (it was running: a1 stays set)
@@ -692,6 +691,7 @@ hw_tb_pmax:	ds.w	1		; (stage 20) switch: bytes past the sync point, most
 hw_tb_pslow:	ds.l	1		; switches 24+ bytes later than the least
 hw_tb_bhalt:	ds.l	1		; borders with a blit halted around them
 hw_bh_off:	ds.w	1		; NOBHALT.TST
+hw_blt_hw:	ds.w	1		; a BLiTTER is fitted (XBIOS Blitmode)
 hw_vbl_lmax:	ds.l	1		; latest VBL: bytes of display already shown
 hw_vbl_lwhen:	ds.l	1		; (at that VBL)
 hw_vbl_lcnt:	ds.l	1		; VBLs 8+ lines late

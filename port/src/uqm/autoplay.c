@@ -1175,6 +1175,19 @@ autoplay_input (void)
 			late0 = hw_tb_late;
 			wrong0 = hw_tb_wrong;
 		}
+		{	/* (stage 20) a switch that landed late (see hw.s) */
+			extern volatile long hw_tb_pslow, hw_tb_bhalt;
+			extern volatile short hw_tb_pmax;
+			static long slow0;
+			if (hw_tb_pslow != slow0)
+			{
+				log_add (log_Info, "border: switch late at frame %lu (%s, "
+						"VBL %ld; most %d bytes past the sync point, %ld"
+						" blits halted so far)", ap_frames, cur_func,
+						hw_vbl_count, hw_tb_pmax, hw_tb_bhalt);
+				slow0 = hw_tb_pslow;
+			}
+		}
 	}
 #endif
 	if (ap_every && !(ap_frames % ap_every))
