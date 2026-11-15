@@ -795,8 +795,10 @@ pal_get (const Canvas *c, int i)
 	return (unsigned) i < (unsigned) c->ncolors ? c->pal[i] : z;
 }
 
+/* (stage 21) zero = 0: the caller writes every index (the AIMG decoder:
+ * calloc's clearing was ~0.16 s of a conversation's 286 frames) */
 static Canvas *
-new_idx (int w, int h)
+new_idx_z (int w, int h, int zero)
 {
 	Canvas *c = calloc (1, sizeof *c);
 	if (!c)
@@ -804,7 +806,7 @@ new_idx (int w, int h)
 	c->kind = CV_IDX;
 	c->w = w;
 	c->h = h;
-	c->idx = calloc (MUL16 (w, h), 1);
+	c->idx = zero ? calloc (MUL16 (w, h), 1) : malloc (MUL16 (w, h));
 	if (!c->idx && w && h)
 	{	/* (stage 17: s08 copied a ship's frame into NULL here) */
 		log_add (log_Warning, "out of memory: image %dx%d", w, h);
@@ -815,6 +817,12 @@ new_idx (int w, int h)
 	c->ncolors = 256;
 	c->trans = -1;
 	return c;
+}
+
+static Canvas *
+new_idx (int w, int h)
+{
+	return new_idx_z (w, h, 1);
 }
 
 /* Pre-shifted small sprites (stars, ion trails, small shots): for each
@@ -1575,17 +1583,66 @@ cb_scan (void)
 {
 	int y, x, b, changed = 0;
 	unsigned short m[CB_MAXB];
+	unsigned short gm[20];
 	memset (m, 0, sizeof m);
+	/* (stage 21) a 16-pixel group at a time: the pens present among the
+	 * group's pixels outside the window, found by plane logic (each round
+	 * takes every pixel with the first one's pen); was pen_at per pixel,
+	 * ~400 cycles each (0.42 s at every conversation's start) */
+	for (x = 0; x < 20; x++)
+	{
+		unsigned short w = 0xffff;
+		int g0 = x << 4, g1 = g0 + 16, a = cb.wx, z = cb.wx + cb.ww;
+		if (a < g1 && z > g0)
+		{	/* columns a..z-1 are the window */
+			int lo = a > g0 ? a - g0 : 0, hi = z < g1 ? z - g0 : 16;
+			w &= ~((unsigned short) (0xffffu >> lo)
+					& (unsigned short) (0xffffu << (16 - hi)));
+		}
+		gm[x] = w;
+	}
 	for (y = cb.wy; y < cb.wy + cb.ih && y < 240; y++)
 	{
 		const unsigned short *pl = mainc->pl + MUL16 (y, 80);
+		unsigned short acc = 0;
 		b = (y - cb.wy) / cb.H;
-		for (x = 0; x < 320; x++)
+		for (x = 0; x < 20; x++, pl += 4)
 		{
-			if (x == cb.wx)
-				x = cb.wx + cb.ww;
-			m[b] |= 1 << pen_at (pl, x);
+			register unsigned short rem = gm[x];
+			register unsigned short p0 = pl[0], p1 = pl[1], p2 = pl[2],
+					p3 = pl[3];
+			while (rem)
+			{
+				register unsigned short bit = rem & -rem, s = rem;
+				register int k = 0;
+				if (p0 & bit) k = 1, s &= p0; else s &= ~p0;
+				if (p1 & bit) k |= 2, s &= p1; else s &= ~p1;
+				if (p2 & bit) k |= 4, s &= p2; else s &= ~p2;
+				if (p3 & bit) k |= 8, s &= p3; else s &= ~p3;
+				acc |= 1 << k;
+				rem &= ~s;
+			}
 		}
+		m[b] |= acc;
+	}
+	if (cb_logflag)
+	{	/* the old per-pixel way, compared */
+		unsigned short o[CB_MAXB];
+		memset (o, 0, sizeof o);
+		for (y = cb.wy; y < cb.wy + cb.ih && y < 240; y++)
+		{
+			const unsigned short *pl = mainc->pl + MUL16 (y, 80);
+			b = (y - cb.wy) / cb.H;
+			for (x = 0; x < 320; x++)
+			{
+				if (x == cb.wx)
+					x = cb.wx + cb.ww;
+				if (x < 320)
+					o[b] |= 1 << pen_at (pl, x);
+			}
+		}
+		log_add (log_Info, "comm bands: scan check %s",
+				memcmp (o, m, sizeof o) ? "DIFFERS" : "same");
 	}
 	for (b = 0; b < cb.nb; b++)
 		if (m[b] != cb.resv[b])
@@ -2208,6 +2265,8 @@ cb_nearest (int b, Color c)
 int atari_fliptst;
 int cb_noalign;	/* NOCBALN.TST: stage 18's unaligned, always masked ones */
 
+extern void amark (const unsigned char *s, long n, unsigned char *used);
+
 /* an alien frame's planar version, each row through its band's pens;
  * the image's top is at screen line ys */
 static Canvas *
@@ -2230,7 +2289,7 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 	int full = pw >> 4, rem = pw & 15;
 	unsigned short keep = 0xffff << (16 - rem);
 	Color cols[256];
-	int have_cols = 0, opaque;
+	int have_cols = 0, opaque, nidx;
 	unsigned char *rowb = NULL;
 	if (p && c->bc_ser == cb.ser && c->bc_y == ys && c->bc_xo == xo)
 		return p;
@@ -2261,6 +2320,9 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 	p->solid = -1;
 	for (y = 0; y < 256; y++)
 		mtab[y * 4] = y != c->trans;
+	/* (the frames index the colormap: indices past the image's own
+	 * palette do occur - the window's edge columns) */
+	nidx = 256;
 	for (y = 0; y < c->h; y++)
 	{
 		const unsigned char *s = c->idx + MUL16 (y, c->w);
@@ -2286,16 +2348,21 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 			if (b == cb.nb - 1 || r1 > c->h)
 				r1 = c->h;
 			memset (used, 0, sizeof used);
-			for (i = r0; i < r1; i++)
+			/* (stage 21) the band's rows are contiguous: one pass in
+			 * assembler (was ~66 cycles a pixel through two indices) */
+			if (r1 > r0)
+				amark (c->idx + MUL16 (r0, c->w),
+						MUL16 (r1 - r0, c->w), used);
+			/* (the margin and the last group's padding: index 0 when the
+			 * frame has no transparent one - those pixels can show) */
+			used[c->trans >= 0 && c->trans < 256 ? c->trans : 0] = 1;
+			for (i = 0; i < nidx; i++)
 			{
-				const unsigned char *r = c->idx + MUL16 (i, c->w);
-				int k;
-				for (k = 0; k < c->w; k++)
-					used[r[k]] = 1;
-			}
-			for (i = 0; i < 256; i++)
-			{
-				int pn = pm[i];
+				int pn;
+				if (!used[i])
+					continue;	/* (stage 21) not in these rows: its
+							 * entry is never read */
+				pn = pm[i];
 				if (pn == 0xff)
 				{
 					if (used[i] && i != c->trans)
@@ -5693,7 +5760,12 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 	}
 	w = (f[4] << 8) | f[5];
 	h = (f[6] << 8) | f[7];
-	c = new_idx (w, h);
+	if (size < 12 + ((f[10] << 8) | f[11]) * 3L + MUL16 (w, h))
+	{
+		log_add (log_Warning, "%s: AIMG cut short", fileName);
+		return NULL;
+	}
+	c = new_idx_z (w, h, 0);
 	if (!c)
 		return NULL;
 	c->trans = (short) ((f[8] << 8) | f[9]);

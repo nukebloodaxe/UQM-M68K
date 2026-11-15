@@ -334,3 +334,41 @@ acb_bands:
 .bout0:	moveq	#0,d0
 	movem.l	(sp)+,d2-d5/a2-a3
 	rts
+
+; (stage 21) void amark (const unsigned char *s, long n, unsigned char *used)
+;
+; used[s[i]] = 1 for i < n (n < 512K): the palette indices present in a
+; run of rows (agfx.c cb_planar: which indices a comm band's rows use).
+; 8 at a time, ~22 cycles a byte (the C loop was ~65).
+
+	xdef	amark
+	section	.text,code
+amark:
+	move.l	d2,-(sp)
+	move.l	8(sp),a0
+	move.l	12(sp),d1
+	move.l	16(sp),a1
+	moveq	#0,d0
+	moveq	#1,d2
+	move.w	d1,-(sp)
+	lsr.l	#3,d1
+	beq.s	am_rest
+	subq.w	#1,d1
+am_8:
+	rept	8
+	move.b	(a0)+,d0
+	move.b	d2,(a1,d0.w)
+	endr
+	dbra	d1,am_8
+am_rest:
+	move.w	(sp)+,d1
+	and.w	#7,d1
+	beq.s	am_out
+	subq.w	#1,d1
+am_1:
+	move.b	(a0)+,d0
+	move.b	d2,(a1,d0.w)
+	dbra	d1,am_1
+am_out:
+	move.l	(sp)+,d2
+	rts

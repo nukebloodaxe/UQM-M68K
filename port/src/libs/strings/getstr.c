@@ -112,6 +112,45 @@ ensureBufSize (char **buf, size_t *curSize, size_t minSize, size_t increment)
 	return TRUE;
 }
 
+#ifdef __ATARI__
+/* (stage 21) a conversation's phrase and time-stamp files are read whole
+ * and taken a line at a time from memory, with fgets' semantics (through
+ * '\n', at most size - 1 characters, the buffer left alone at the end):
+ * ~0.5 s of uio_fgets / uio_ftell at every conversation's start. The old
+ * way with STROLD.TST (as the string tables). */
+typedef struct { char *b; long n, pos; } CvMem;
+
+static void
+cv_load (CvMem *m, uio_Stream *f, long len)
+{
+	m->pos = 0;
+	m->n = 0;
+	m->b = len > 0 ? HMalloc (len) : NULL;
+	if (m->b)
+		m->n = (long) uio_fread (m->b, 1, len, f);
+}
+
+static char *
+cv_gets (char *buf, int size, CvMem *m)
+{
+	const char *p, *nl;
+	long k;
+	if (m->pos >= m->n || size < 2)
+		return NULL;
+	p = m->b + m->pos;
+	k = m->n - m->pos;
+	if (k > size - 1)
+		k = size - 1;
+	nl = memchr (p, '\n', k);
+	if (nl)
+		k = nl - p + 1;
+	memcpy (buf, p, k);
+	buf[k] = '\0';
+	m->pos += k;
+	return buf;
+}
+#endif
+
 void
 _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 {
@@ -158,6 +197,10 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 
 	uio_Stream *fp = NULL;
 	uio_Stream *timestamp_fp = NULL;
+#ifdef __ATARI__
+	CvMem cvm = { NULL, 0, 0 }, cvt = { NULL, 0, 0 };
+	int cv_on = 0;
+#endif
 	StringHashTable_HashTable *nameHashTable = NULL;
 			// Hash table of string names (such as "GLAD_WHEN_YOU_COME_BACK")
 			// to a STRING.
@@ -246,6 +289,24 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 	}
 	
 	opos = uio_ftell (fp);
+#ifdef __ATARI__
+	{
+		extern int atari_flag_present (const char *);
+		static int old_way = -1;
+		if (old_way < 0)
+			old_way = atari_flag_present ("STROLD.TST");
+		cv_on = !old_way;
+	}
+	if (cv_on)
+	{
+		cv_load (&cvm, fp, (long) dataLen);
+		if (timestamp_fp)
+			cv_load (&cvt, timestamp_fp, (long) LengthResFile (timestamp_fp));
+	}
+#	define CV_GETS(b, n, f, m) (cv_on ? cv_gets (b, n, m) : uio_fgets (b, n, f))
+#else
+#	define CV_GETS(b, n, f, m) uio_fgets (b, n, f)
+#endif
 	stringI = -1;
 	NameOffs = 0;
 	StringOffs = 0;
@@ -255,7 +316,7 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 	{
 		int l;
 
-		if (uio_fgets (CurrentLine, sizeof (CurrentLine), fp) == NULL)
+		if (CV_GETS (CurrentLine, sizeof (CurrentLine), fp, &cvm) == NULL)
 		{
 			// EOF or read error.
 			break;
@@ -309,7 +370,8 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 					char TimeStampLine[1024];
 					char *tsptr;
 					BOOLEAN ts_ok = FALSE;
-					uio_fgets (TimeStampLine, sizeof (TimeStampLine), timestamp_fp);
+					CV_GETS (TimeStampLine, sizeof (TimeStampLine), timestamp_fp,
+							&cvt);
 					if (TimeStampLine[0] == '#')
 					{
 						// Line is of the following form:
@@ -385,9 +447,18 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 			strcpy (s, CurrentLine);
 		}
 
+#ifdef __ATARI__
+		if (cv_on)
+		{
+			if (cvm.pos >= (long) dataLen)
+				break;
+		}
+		else
+#endif
 		if ((int)uio_ftell (fp) - (int)opos >= (int)dataLen)
 			break;
 	}
+#undef CV_GETS
 	if (stringI >= 0)
 	{
 		while (slen[stringI] > 1 && (strdata[StringOffs - 2] == '\n'
@@ -401,6 +472,31 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 
 	if (timestamp_fp)
 		uio_fclose (timestamp_fp);
+#ifdef __ATARI__
+	HFree (cvm.b);
+	HFree (cvt.b);
+	cvm.b = cvt.b = NULL;
+	{	/* STRHASH.TST: a hash of the phrases parsed (as the tables) */
+		extern int atari_flag_present (const char *);
+		static int on = -1;
+		if (on < 0)
+			on = atari_flag_present ("STRHASH.TST");
+		if (on)
+		{
+			unsigned long h = 5381;
+			int k;
+			DWORD o;
+			for (k = 0; k <= stringI; k++)
+				h = h * 33 ^ slen[k] ^ (clen[k] << 16);
+			for (o = 0; o < StringOffs; o++)
+				h = h * 33 ^ (unsigned char) strdata[o];
+			for (o = 0; o < TSOffs; o++)
+				h = h * 33 ^ (unsigned char) ts_data[o];
+			log_add (log_Info, "conv %d strings %lu bytes hash %08lx",
+					stringI + 1, (unsigned long) StringOffs, h);
+		}
+	}
+#endif
 
 	result = NULL;
 	num_data_sets = (ClipOffs ? 1 : 0) + (TSOffs ? 1 : 0) + 1;
@@ -487,6 +583,10 @@ err:
 		HFree (clipdata);
 	if (strdata != NULL)
 		HFree (strdata);
+#ifdef __ATARI__
+	HFree (cvm.b);
+	HFree (cvt.b);
+#endif
 	res_CloseResFile (fp);
 	resdata->ptr = NULL;
 }
