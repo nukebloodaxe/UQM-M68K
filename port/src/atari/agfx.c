@@ -316,6 +316,9 @@ group_mask (int x, int w)
 	return (0xffffffffUL >> g0) & ~(0xffffffffUL >> (g1 + 1));
 }
 
+static unsigned long out_rows[240];	/* (stage 22) see mark */
+static short out_lo = 240, out_hi;
+static signed char arena_out_off;	/* NOARENAOUT.TST: stage 21's */
 static void
 mark (int x, int y, int w, int h)
 {
@@ -340,6 +343,23 @@ mark (int x, int y, int w, int h)
 	}
 	else
 	{
+		if ((x >= aw_ax1 || x + w <= aw_ax0 || y >= aw_y1 || y + h <= aw_y0)
+				&& !arena_out_off)
+		{	/* (stage 22) drawn during an arena frame but outside its
+			 * window (the lander's cargo ticks, FillLanderHold, from the
+			 * collision check): not the arena's to erase - after the flip
+			 * it goes to the other buffers like any draw on the screen
+			 * (it was in one buffer of three) */
+			if (atari_memo_valid && x < memo_x1 && x + w > memo_x0
+					&& y < memo_y1 && y + h > memo_y0)
+				memo_touch (x, y, w, h);
+			if (y < out_lo) out_lo = y;
+			if (y + h > out_hi) out_hi = y + h;
+			r = out_rows + y;
+			while (h--)
+				*r++ |= m;
+			return;
+		}
 		if (drect_n[back] < RECT_MAX)
 		{
 			struct drect *d = &drects[back][drect_n[back]++];
@@ -2681,6 +2701,10 @@ blt_fill (unsigned short *d, int ng, int h, long dstride, int ones)
 
 int atari_fillmask_blt = 1;	/* 0: StampFill on the CPU (self-test) */
 
+#ifndef BLT_CORE_MIN
+#define BLT_CORE_MIN 3
+#endif
+static int blt_core_min = 3;	/* (set at start-up after the self-test) */
 static void blit_core (Canvas *dst, int dx, int dy, Canvas *src, int sx,
 		int sy, int w, int h, int mode, int col, unsigned short *xmask,
 		int xwpl);
@@ -2748,9 +2772,12 @@ blit_core (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w,
 		return;
 	}
 	if (mode == 0 && src && !dst->mask && atari_blitter
-			&& (((dx + w - 1) >> 4) - (dx >> 4) + 1) * h >= 3
+			&& (((dx + w - 1) >> 4) - (dx >> 4) + 1) * h >= blt_core_min
 			&& !ON_DISPLAY (dst->pl))
-	{	/* hardware (tiny ones are cheaper on the CPU) */
+	{	/* hardware (tiny ones are cheaper on the CPU). Stage 22,
+		 * BLTTIME.TST (500 masked blits, 5 ms ticks, BLiTTER / CPU):
+		 * 9x4 43/47, 9x9 50/72, 12x16 69/119, 40x8 72/96 - the BLiTTER
+		 * wins from 9x4 up; blt_core_min stays 3 (BLT_CORE_MIN) */
 		blt_masked (dst, dx, dy, src, sx, sy, w, h);
 		return;
 	}
@@ -4804,6 +4831,7 @@ atari_arena_begin (void)
 		arena_f0 = atari_stat_full;
 		arena_p0 = atari_stat_prist;
 		hw_lean = !atari_test_flag ("NOLEAN.TST");
+		arena_out_off = atari_test_flag ("NOARENAOUT.TST");
 	}
 	/* hand the front's recent non-arena draws to the other buffers */
 	if (sync_hi > sync_lo)
@@ -4904,6 +4932,17 @@ atari_arena_end (void)
 	front = back;
 	mainc->pl = buf[front];
 	mark_rows = sync_rows;
+	if (out_hi > out_lo)
+	{	/* (stage 22) out-of-window draws: as if drawn on the front now */
+		int y;
+		for (y = out_lo; y < out_hi; y++)
+			sync_rows[y] |= out_rows[y];
+		memset (out_rows + out_lo, 0, (out_hi - out_lo) * 4L);
+		if (out_lo < sync_lo) sync_lo = out_lo;
+		if (out_hi > sync_hi) sync_hi = out_hi;
+		out_lo = 240;
+		out_hi = 0;
+	}
 }
 
 /* The solar system view (stage 17): the arena over a picture. Starts an
@@ -6140,9 +6179,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			if (atari_test_flag ("BLTTIME.TST"))
 			{	/* blitter vs CPU timing for sprite sizes (200 Hz ticks) */
 				Canvas *a = new_planar (320, 64, 0), *sp = new_planar (64, 48, 1);
-				static const short sz[][2] = { {8,9}, {16,16}, {24,9}, {32,32}, {48,40} };
+				static const short sz[][2] = { {8,9}, {16,16}, {24,9}, {32,32}, {48,40},
+						{9,4}, {9,9}, {12,16}, {16,24}, {24,16}, {40,8}, {9,32} };
 				int k, n;
-				for (k = 0; k < 5; k++)
+				for (k = 0; k < 12; k++)
 				{
 					long t0, t1, t2;
 					t0 = *(volatile long *) 0x4baL;
@@ -6159,6 +6199,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 				}
 			}
 			atari_blitter = bad == 0;
+			blt_core_min = BLT_CORE_MIN;
 			log_add (log_Info, "blitter: %s (self-test %d bad)",
 					atari_blitter ? "on" : "OFF", bad);
 		}

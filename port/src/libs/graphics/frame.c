@@ -816,17 +816,84 @@ long atari_memo_skips, atari_memo_draws, atari_memo_parts;
 
 /* (dx, dy): subtracted from every position (a replay clipped to a part
  * of the panel: the clip's corner is the drawing origin) */
+/* an entry's box in the context (empty: w = 0) */
+static void
+memo_box (const struct memo_ent *e, RECT *b)
+{
+	b->corner.x = e->x;
+	b->corner.y = e->y;
+	b->extent.width = 1;
+	b->extent.height = 1;
+	if (e->type == 1)
+	{
+		b->extent.width = e->w;
+		b->extent.height = e->h;
+	}
+	else if (e->type == 2)
+	{
+		RECT fr;
+		if (!e->f)
+		{
+			b->extent.width = 0;
+			return;
+		}
+		GetFrameRect (e->f, &fr);
+		b->corner.x += fr.corner.x;
+		b->corner.y += fr.corner.y;
+		b->extent = fr.extent;
+	}
+}
+
+/* (stage 22) the current list's boxes, made once for a frame's replays */
+static RECT memo_bx[MEMO_MAX];
+static int memo_bx_ok;
+
+static int memo_noskip = -1;	/* NOMEMOSKIP.TST: stage 21's replay */
 static void
 memo_play_at (int dx, int dy)
 {
 	int i, on = memo_on;
 	POINT origin;
+	RECT cr;
 	DrawMode mode = _get_context_draw_mode ();
 	memo_on = 0;
+	if (memo_noskip < 0)
+	{
+		extern int atari_test_flag (const char *name);
+		memo_noskip = atari_test_flag ("NOMEMOSKIP.TST");
+	}
+	GetContextClipRect (&cr);
 	if (GraphicsSystemActive () && GetContextValidRect (NULL, &origin))
 	for (i = 0; i < memo_n; i++)
 	{
 		struct memo_ent *e = &memo_cur[i];
+		if (!memo_noskip && e->type != 3 && cr.extent.width)
+		{	/* (stage 22) an entry wholly outside the clip draws nothing:
+			 * skip it. A replay clipped to the lander cursor's small box
+			 * went through every stamp of the scan map (~10k cycles each,
+			 * ~270k a replay, most lander frames). The clip is in the
+			 * context's coordinates, (0, 0) at its corner. */
+			int x0, y0, w, h;
+			if (memo_bx_ok)
+			{
+				x0 = memo_bx[i].corner.x - dx;
+				y0 = memo_bx[i].corner.y - dy;
+				w = memo_bx[i].extent.width;
+				h = memo_bx[i].extent.height;
+			}
+			else
+			{
+				RECT b;
+				memo_box (e, &b);
+				x0 = b.corner.x - dx;
+				y0 = b.corner.y - dy;
+				w = b.extent.width;
+				h = b.extent.height;
+			}
+			if (!w || x0 >= cr.extent.width || y0 >= cr.extent.height
+					|| x0 + w <= 0 || y0 + h <= 0)
+				continue;
+		}
 		if (e->type == 0)
 		{
 			POINT p;
@@ -882,6 +949,112 @@ memo_add (int type, int x, int y, int w, int h, Color c, FRAME f)
 	return 1;
 }
 
+/* (stage 22) The list has its old length but some entries moved (the
+ * lander's scan map: creatures crawl a pixel at a time - every such frame
+ * drew the whole map and every blip again, ~220k cycles): when the list
+ * starts with something that covers the whole panel (a clear, or a stamp
+ * or rectangle over all of it), each changed entry's old and new boxes
+ * (and the dirty box) are replayed clipped, the rest is as it was.
+ * 0 = not done (the caller draws all). NOMEMOBOX.TST: always all. */
+#define MEMO_BOXES 12
+static int memo_box_off = -1;
+long atari_memo_moves;
+static int
+memo_boxes (const RECT *r)
+{
+	RECT box[MEMO_BOXES * 2 + 1], save, b;
+	int nb = 0, i;
+	if (memo_box_off < 0)
+	{
+		extern int atari_test_flag (const char *name);
+		memo_box_off = atari_test_flag ("NOMEMOBOX.TST");
+	}
+	if (memo_box_off || memo_n < 1 || memo_noskip)
+		return 0;
+	GetContextClipRect (&save);
+	if (!save.extent.width || !save.extent.height)
+		return 0;
+	if (memo_cur[0].type != 3)
+	{	/* the first entry must cover the panel */
+		if (memcmp (&memo_cur[0], &memo_last[0], sizeof memo_cur[0]))
+			return 0;
+		memo_box (&memo_cur[0], &b);
+		if (memo_cur[0].type == 0 || b.corner.x > 0 || b.corner.y > 0
+				|| b.corner.x + b.extent.width < save.extent.width
+				|| b.corner.y + b.extent.height < save.extent.height)
+			return 0;
+	}
+	for (i = 1; i < memo_n; i++)
+	{
+		if (!memcmp (&memo_cur[i], &memo_last[i], sizeof memo_cur[0]))
+			continue;
+		if (memo_cur[i].type == 3 || memo_last[i].type == 3
+				|| nb >= MEMO_BOXES * 2)
+			return 0;
+		memo_box (&memo_last[i], &box[nb]);
+		memo_box (&memo_cur[i], &b);
+		if (box[nb].extent.width && b.extent.width
+				&& b.corner.x <= box[nb].corner.x + box[nb].extent.width
+				&& box[nb].corner.x <= b.corner.x + b.extent.width
+				&& b.corner.y <= box[nb].corner.y + box[nb].extent.height
+				&& box[nb].corner.y <= b.corner.y + b.extent.height)
+		{	/* touching (a blip moved a pixel): one box round both */
+			RECT *u = &box[nb];
+			int x1 = u->corner.x + u->extent.width,
+					y1 = u->corner.y + u->extent.height;
+			if (b.corner.x + b.extent.width > x1)
+				x1 = b.corner.x + b.extent.width;
+			if (b.corner.y + b.extent.height > y1)
+				y1 = b.corner.y + b.extent.height;
+			if (b.corner.x < u->corner.x) u->corner.x = b.corner.x;
+			if (b.corner.y < u->corner.y) u->corner.y = b.corner.y;
+			u->extent.width = x1 - u->corner.x;
+			u->extent.height = y1 - u->corner.y;
+			nb++;
+			continue;
+		}
+		if (box[nb].extent.width)
+			nb++;
+		if (b.extent.width)
+			box[nb++] = b;
+	}
+	{	/* what else drew over the panel (screen -> context) */
+		extern int atari_memo_dirty (RECT *r);
+		if (atari_memo_dirty (&b))
+		{
+			b.corner.x -= save.corner.x;
+			b.corner.y -= save.corner.y;
+			box[nb++] = b;
+		}
+	}
+	for (i = 0; i < memo_n; i++)
+		memo_box (&memo_cur[i], &memo_bx[i]);
+	memo_bx_ok = 1;
+	for (i = 0; i < nb; i++)
+	{
+		RECT c = box[i];
+		if (c.corner.x < 0) { c.extent.width += c.corner.x; c.corner.x = 0; }
+		if (c.corner.y < 0) { c.extent.height += c.corner.y; c.corner.y = 0; }
+		if (c.corner.x + c.extent.width > save.extent.width)
+			c.extent.width = save.extent.width - c.corner.x;
+		if (c.corner.y + c.extent.height > save.extent.height)
+			c.extent.height = save.extent.height - c.corner.y;
+		if (c.extent.width <= 0 || c.extent.height <= 0)
+			continue;
+		{
+			RECT sc = c;
+			sc.corner.x += save.corner.x;
+			sc.corner.y += save.corner.y;
+			SetContextClipRect (&sc);
+			memo_play_at (c.corner.x, c.corner.y);
+		}
+	}
+	SetContextClipRect (&save);
+	memo_bx_ok = 0;
+	(void) r;
+	return 1;
+}
+
 void
 atari_memo_begin (void)
 {
@@ -928,6 +1101,13 @@ atari_memo_end (const RECT *r)
 			return 1;
 		}
 		atari_memo_skips++;
+		return 1;
+	}
+	if (atari_memo_valid && memo_n == memo_n_last && memo_boxes (r))
+	{
+		memcpy (memo_last, memo_cur, memo_n * sizeof memo_cur[0]);
+		atari_memo_watch (r);
+		atari_memo_moves++;
 		return 1;
 	}
 	memo_play ();

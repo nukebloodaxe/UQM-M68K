@@ -552,6 +552,9 @@ flashPlanetLocation (void)
 	drawPlanetCursor (TRUE);
 }
 
+#ifdef __ATARI__
+extern int atari_test_flag (const char *name);
+#endif
 void
 RedrawSurfaceScan (const POINT *newLoc)
 {
@@ -579,6 +582,26 @@ RedrawSurfaceScan (const POINT *newLoc)
 #endif
 	if (newLoc)
 	{
+#ifdef __ATARI__
+		/* (stage 22) the lander's frames: the image under the cursor was
+		 * saved every frame (a drawable made, copied from the screen,
+		 * freed: ~65k cycles) and never used - only the site picker
+		 * restores it, after saving its own. NOLOCSAVE.TST = as before */
+		static signed char save_on = -1;
+		if (save_on < 0)
+			save_on = atari_test_flag ("NOLOCSAVE.TST");
+		if (!save_on)
+		{
+			planetLoc = *newLoc;
+			setPlanetCursorLoc (*newLoc);
+			if (eraseFrame)
+			{
+				DestroyDrawable (ReleaseDrawable (eraseFrame));
+				eraseFrame = NULL;
+			}
+		}
+		else
+#endif
 		setPlanetLoc (*newLoc, FALSE);
 	 	drawPlanetCursor (FALSE);
 	}
