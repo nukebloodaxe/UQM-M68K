@@ -48,6 +48,20 @@ TFB_Prim_Point (POINT *p, Color color, DrawMode mode, POINT ctxOrigin)
 		return;
 	}
 #endif
+#ifdef __ATARI__
+	else
+	{	/* (stage 21) an off-screen frame: the pixel directly */
+		extern int atari_canvas_point (TFB_Canvas target, int x, int y,
+				Color c, DrawMode mode);
+		TFB_Image *img = _CurFramePtr->image;
+		if (img && atari_canvas_point (img->NormalImg, r.corner.x,
+				r.corner.y, color, mode))
+		{
+			img->dirty = TRUE;
+			return;
+		}
+	}
+#endif
 	if (_CurFramePtr->Type == SCREEN_DRAWABLE)
 		TFB_DrawScreen_Rect (&r, color, mode, TFB_SCREEN_MAIN);
 	else

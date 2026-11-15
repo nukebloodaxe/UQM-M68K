@@ -5031,6 +5031,29 @@ atari_points_prepare (const RECT *clip, DrawMode mode)
 	return 1;
 }
 
+/* (stage 21) one point onto an off-screen planar frame: the solar
+ * system's orbit ellipses (DrawOval: ~1000 points a view, drawn into
+ * SolarSysFrame), each a 1 x 1 TFB_DrawCanvas_Rect through blit():
+ * ~146 ms an ellipse. The same pixels (pset = blit's 1 x 1 fill, mask
+ * included). 0: not handled here (the caller takes the old way). */
+int atari_nocpoint;	/* NOCPOINT.TST */
+int
+atari_canvas_point (TFB_Canvas target, int x, int y, Color color,
+		DrawMode mode)
+{
+	Canvas *t = target;
+	int x0, y0, x1, y1;
+	if (!t || t->kind != CV_PLANAR || t == mainc || atari_nocpoint)
+		return 0;
+	KD (t);
+	if (mode_skips (mode))
+		return 1;
+	get_clip (t, &x0, &y0, &x1, &y1);
+	if (x >= x0 && y >= y0 && x < x1 && y < y1)
+		pset (t, x, y, pen (color));
+	return 1;
+}
+
 /* battle stars: straight to the main screen, clipped to the context */
 void
 atari_point (int x, int y, Color c, DrawMode mode, const RECT *clip)
@@ -6146,6 +6169,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		{
 			extern int lm_noslide;
 			lm_noslide = atari_flag_present ("NOLMS.TST");
+			atari_nocpoint = atari_flag_present ("NOCPOINT.TST");
 		}
 		{
 			extern int ste_no_narrow;
