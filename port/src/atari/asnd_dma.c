@@ -1303,8 +1303,14 @@ asnd_music_volume (int v)
 	if (v < 0)
 		v = 0;
 	if (v != cur)
-		for (i = 0; i < 256; i++)
-			st_vol[i] = (signed char) (((signed char) i * v) >> 8);
+	{	/* (stage 21) i * v by accumulation: a fade rebuilt the table at
+		 * every step with 256 __mulsi3 calls */
+		long acc = 0;
+		for (i = 0; i < 128; i++, acc += v)
+			st_vol[i] = (signed char) (acc >> 8);
+		for (i = 128, acc = -128L * v; i < 256; i++, acc += v)
+			st_vol[i] = (signed char) (acc >> 8);
+	}
 	cur = v;
 	st_gain = v;
 	st_usevol = 1;

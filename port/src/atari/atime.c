@@ -11,8 +11,18 @@ void NativeUnInitTimeSystem (void) { }
 TimeCount
 NativeGetTimeCounter (void)
 {
+	/* (stage 21) the same tick as the last call: the same answer (the
+	 * game polls the clock far more often than 200 times a second; each
+	 * was a 32-bit divide) */
+	static unsigned long last_t = ~0UL;
+	static TimeCount last_r;
 	unsigned long t = hw_ticks () - t0;
-	return (TimeCount) ((t * 21) / 5);
+	if (t != last_t)
+	{
+		last_t = t;
+		last_r = (TimeCount) ((t * 21) / 5);
+	}
+	return last_r;
 }
 
 unsigned long

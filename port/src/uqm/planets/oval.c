@@ -22,6 +22,36 @@
 #include "libs/graphics/drawable.h"
 
 #include "planets.h"
+#ifdef __ATARI__
+#include "libs/graphics/tfb_prim.h"
+#include "libs/graphics/gfx_common.h"
+/* (stage 21) an ellipse into an off-screen frame (the solar system's
+ * orbits, SolarSysFrame): the points straight to TFB_Prim_Point as
+ * DrawBatch would hand them over (same origin, colour, mode, order),
+ * without DrawBatch's set-up for every 4 points (~8k cycles: 87 ms an
+ * orbit). The screen keeps DrawBatch (its arena / memo bookkeeping). */
+static int oval_direct;
+static POINT oval_origin;
+static Color oval_color;
+static DrawMode oval_mode;
+
+static void
+oval_emit (PRIMITIVE *prim, COUNT start)
+{
+	COUNT i;
+	if (!oval_direct)
+	{
+		DrawBatch (prim, start, 0);
+		return;
+	}
+	for (i = start; i != END_OF_LIST; i = GetSuccLink (GetPrimLinks (&prim[i])))
+		TFB_Prim_Point (&prim[i].Object.Point, oval_color, oval_mode,
+				oval_origin);
+}
+#	define OVAL_BATCH(p, s) oval_emit (p, s)
+#else
+#	define OVAL_BATCH(p, s) DrawBatch (p, s, 0)
+#endif
 
 #define NUM_QUADS 4
 
@@ -140,6 +170,22 @@ DrawOval (RECT *pRect, BYTE num_off_pixels)
 		}
 	}
 
+#ifdef __ATARI__
+	{
+		extern int atari_nocpoint;
+		RECT vr;
+		oval_direct = !atari_nocpoint && _CurFramePtr
+				&& _CurFramePtr->Type != SCREEN_DRAWABLE
+				&& GraphicsSystemActive ()
+				&& GetContextValidRect (&vr, &oval_origin);
+		if (oval_direct)
+		{
+			oval_color = _get_context_fg_color ();
+			oval_mode = _get_context_draw_mode ();
+			BatchGraphics ();
+		}
+	}
+#endif
 	A = pRect->extent.width >> 1;
 	B = pRect->extent.height >> 1;
 
@@ -172,7 +218,7 @@ DrawOval (RECT *pRect, BYTE num_off_pixels)
 			prim[1].Object.Point.x = prim[2].Object.Point.x = A - x;
 			prim[2].Object.Point.y = prim[3].Object.Point.y = B + y;
 
-			DrawBatch (prim, StartPrim, 0);
+			OVAL_BATCH (prim, StartPrim);
 			off = num_off_pixels;
 		}
 
@@ -199,7 +245,7 @@ DrawOval (RECT *pRect, BYTE num_off_pixels)
 			prim[1].Object.Point.x = prim[2].Object.Point.x = A - x;
 			prim[2].Object.Point.y = prim[3].Object.Point.y = B + y;
 
-			DrawBatch (prim, StartPrim, 0);
+			OVAL_BATCH (prim, StartPrim);
 			off = num_off_pixels;
 		}
 
@@ -214,6 +260,11 @@ DrawOval (RECT *pRect, BYTE num_off_pixels)
 		dy -= TwoAsquared;
 		d += Asquared - dy;
 	}
+#ifdef __ATARI__
+	if (oval_direct)
+		UnbatchGraphics ();
+	oval_direct = 0;
+#endif
 }
 
 void
@@ -288,7 +339,7 @@ DrawFilledOval (RECT *pRect)
 			prim[0].Object.Rect.corner.y = B - y;
 			prim[1].Object.Rect.corner.y = B + y;
 
-			DrawBatch (prim, StartPrim, 0);
+			OVAL_BATCH (prim, StartPrim);
 
 			--y;
 			dy -= TwoAsquared;
