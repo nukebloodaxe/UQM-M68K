@@ -3090,6 +3090,24 @@ disp_nearest (int r, int g, int b, int y)
  * leave the pixel (a black source without lift; the same pen where there
  * is no mask to add to) */
 static int
+add_col (Color s, int tpen, const Color *dpal, int factor, int lift, int ty,
+		int masked)
+{
+	Color d = dpal[tpen];
+	int r, g, b, np;
+	if (!(s.r | s.g | s.b) && !lift)
+		return 0x40;
+	r = d.r + (MUL16 (s.r, factor) >> 8) + lift;
+	g = d.g + (MUL16 (s.g, factor) >> 8) + lift;
+	b = d.b + (MUL16 (s.b, factor) >> 8) + lift;
+	r = r < 0 ? 0 : r > 255 ? 255 : r;
+	g = g < 0 ? 0 : g > 255 ? 255 : g;
+	b = b < 0 ? 0 : b > 255 ? 255 : b;
+	np = disp_nearest (r, g, b, ty);
+	return (np == tpen && !masked) ? 0x40 : 0x80 | np;
+}
+
+static int
 add_pair (int k, const Color *dpal, int factor, int lift, int ty, int masked)
 {
 	Color s = atari_pal[k >> 4], d = dpal[k & 15];
@@ -3276,6 +3294,90 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 		t->solid = -1;
 		invalidate (t);
 		return;
+	}
+	if (src->kind == CV_IDX && t->kind == CV_PLANAR && !atari_noaddfast
+			&& src->ncolors > 0 && src->ncolors <= 256)
+	{	/* (stage 21) an indexed source onto planar: the main menu's item
+		 * overlays (newgame-001..005, 114 x 21 etc.). Through the loop
+		 * below each pixel cost ~5000 cycles under the menu's picture
+		 * bands (get_any, then disp_nearest's 16-pen search): ~1.5 s for
+		 * each of the flash's 8 cached frames, made again after every
+		 * cursor move - the menu crawled at ~2 frames a second. The
+		 * result pen only depends on (source index, target pen, the
+		 * row's colours): memoised per palette run of rows. Same pixels
+		 * as the loop below (NOADDF.TST). */
+		int nc = src->ncolors;
+		unsigned char *memo = malloc ((size_t) nc << 4);
+		if (memo)
+		{
+			const Color *dpal = NULL;
+			int i0 = x < x0 ? x0 - x : 0, i1 = src->w;
+			int masked = t->mask != NULL;
+			if (x + i1 > x1)
+				i1 = x1 - x;
+			for (j = 0; j < src->h && i0 < i1; j++)
+			{
+				int ty = y + j, n;
+				const unsigned char *ip;
+				const Color *rp;
+				register unsigned short *q;
+				register unsigned short tb;
+				unsigned short *tmq;
+				if (ty < y0 || ty >= y1)
+					continue;
+				rp = spal_on ? spal_row (ty) : atari_pal;
+				if (rp != dpal)
+				{
+					dpal = rp;
+					memset (memo, 0xff, (size_t) nc << 4);
+				}
+				ip = src->idx + MUL16 (j, src->w) + i0;
+				q = t->pl + ((MUL16 (ty, t->wpl) + ((x + i0) >> 4)) << 2);
+				tmq = masked ? t->mask + MUL16 (ty, t->wpl)
+						+ ((x + i0) >> 4) : NULL;
+				tb = 0x8000 >> ((x + i0) & 15);
+				n = i1 - i0;
+				do
+				{
+					int v = *ip++;
+					if (v != src->trans && v < nc)
+					{
+						register int tp = 0, np;
+						unsigned char *mp;
+						if (q[0] & tb) tp = 1;
+						if (q[1] & tb) tp |= 2;
+						if (q[2] & tb) tp |= 4;
+						if (q[3] & tb) tp |= 8;
+						mp = memo + (v << 4) + tp;
+						np = *mp;
+						if (np == 0xff)
+							np = *mp = add_col (src->pal[v], tp, dpal,
+									factor, lift, ty, masked);
+						if (!(np & 0x40))
+						{
+							if (np & 1) q[0] |= tb; else q[0] &= ~tb;
+							if (np & 2) q[1] |= tb; else q[1] &= ~tb;
+							if (np & 4) q[2] |= tb; else q[2] &= ~tb;
+							if (np & 8) q[3] |= tb; else q[3] &= ~tb;
+							if (tmq)
+								*tmq |= tb;
+						}
+					}
+					if (!(tb >>= 1))
+					{
+						tb = 0x8000;
+						q += 4;
+						if (tmq)
+							tmq++;
+					}
+				}
+				while (--n);
+			}
+			free (memo);
+			t->solid = -1;
+			invalidate (t);
+			return;
+		}
 	}
 	for (j = 0; j < src->h; j++)
 	{
