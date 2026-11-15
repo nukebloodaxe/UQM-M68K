@@ -6144,6 +6144,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			vis_blt = atari_flag_present ("VISBLT.TST");
 		}
 		{
+			extern int lm_noslide;
+			lm_noslide = atari_flag_present ("NOLMS.TST");
+		}
+		{
 			extern int ste_no_narrow;
 			ste_no_narrow = atari_flag_present ("NOSUBNAR.TST");
 		}

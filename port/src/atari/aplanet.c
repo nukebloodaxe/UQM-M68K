@@ -450,7 +450,296 @@ lm_block_avg (lm_block *b, const signed char *topo, int x, int y, int w,
 	b->max = mx;
 }
 
+
+/* (stage 21) The blocks of a whole row from per-column state that slides
+ * down the map, instead of 16 rows read for every block (lm_cols: ~1460
+ * cycles a block, ~18000 blocks a planet: ~3.4 s). A block of column x at
+ * row y covers rows y-8 .. y+7 (those inside the map): rows above y are
+ * already changed by the light map, rows from y on are the original.
+ * - The weights 1 2 3 4 5 5 5 5 5 5 5 5 5 4 3 2 are the sum of five
+ *   nested windows [-8,7] [-7,7] [-6,6] [-5,5] [-4,4]: from row y to
+ *   y+1 the sum loses rows y-8..y-4, gains y+5, y+6, y+7 and y+8 twice,
+ *   and row y, changed meanwhile, counts 5 times its change (rows outside
+ *   the map are 0). avg = trunc (trunc (S / K) / n) as before.
+ * - Max / min: the changed part (rows y-8 .. y-1) and the original part
+ *   (rows y .. y+7) each from blocks of 8 rows (van Herk): the suffix of
+ *   the first block and the prefix of the second. The original's max
+ *   starts at -127 (a -128 is never a max): clamped the same way.
+ * Same blocks as lm_block_avg / lm_cols (LMCHK.TST on the STE,
+ * tools/hostcheck/lmcheck.c on the host). */
+typedef struct
+{	/* 64 bytes a column */
+	short S;			/* 0: the weighted sum for row y */
+	short A;			/* 2: rows y-8 .. y-4 (changed) */
+	short Bs;			/* 4: rows y+5 .. y+7 (original) */
+	signed char pfx, pfn;		/* 6, 7: changed rows of the block of 8
+					 * in progress */
+	signed char sfx[8], sfn[8];	/* 8, 16: changed rows: suffixes of the
+					 * last complete block of 8 */
+	signed char sox[8], son[8];	/* 24, 32: original rows: suffixes of
+					 * the block holding y ... */
+	signed char pox[8], pon[8];	/* 40, 48: ... prefixes of the next */
+	signed char pad[8];
+} lm_colst;
+_Static_assert (sizeof (lm_colst) == 64, "lm_colst: 64 bytes");
+#ifndef AP_HOST
+typedef struct
+{	/* (aplan.s lms_blk) */
+	lm_colst *st;		/* 0 */
+	lm_block *out;		/* 4 */
+	short w, jf, j, K, n;	/* 8 .. 16 */
+} LmsBlk;
+typedef struct
+{	/* (aplan.s lms_nxt) */
+	lm_colst *st;		/* 0 */
+	const signed char *ry, *orig, *m8, *m3, *p5, *p8;	/* 4 .. 24 */
+	short w;		/* 28 */
+} LmsNxt;
+_Static_assert (sizeof (LmsBlk) == 18 && sizeof (LmsNxt) == 30,
+		"lms layouts (aplan.s)");
+void lms_blk (LmsBlk *p);
+void lms_nxt (LmsNxt *p);
+void lms_suf (lm_colst *st, long w, const signed char *row7, long off);
+void lms_pre (lm_colst *st, long w, const signed char *row0, long off);
+#endif
+
+#define LMS_HI (-128)	/* "no value" for a max */
+#define LMS_LO 127	/* ... for a min */
+
+static const signed char *lms_zero;	/* a row of 0 (outside the map) */
+
+static inline const signed char *
+lms_row (const signed char *topo, int w, int h, int r)
+{
+	return (r < 0 || r >= h) ? lms_zero : topo + MULS (r, w);
+}
+
+/* the original part's blocks for rows y .. y+15 (y a multiple of 8) */
+static void
+lms_orig_blocks (lm_colst *st, const signed char *topo, int w, int h, int y)
+{
+	int i, x;
+#ifndef AP_HOST
+	if (y + 15 < h)
+	{	/* (rows past the map: the C below) */
+		lms_suf (st, w, topo + MULS (y + 7, w), 24);
+		lms_pre (st, w, topo + MULS (y + 8, w), 40);
+		return;
+	}
+#endif
+	for (x = 0; x < w; x++)
+	{
+		st[x].pox[7] = st[x].sox[7] = LMS_HI;	/* (rows past the map) */
+		st[x].pon[7] = st[x].son[7] = LMS_LO;
+	}
+	for (i = 7; i >= 0; i--)
+	{
+		const signed char *r = topo + MULS (y + i, w);
+		lm_colst *c = st;
+		if (y + i >= h)
+		{	/* nothing below: as the row after it */
+			if (i < 7)
+				for (x = 0; x < w; x++, c++)
+				{
+					c->sox[i] = c->sox[i + 1];
+					c->son[i] = c->son[i + 1];
+				}
+			continue;
+		}
+		for (x = 0; x < w; x++, c++)
+		{
+			int v = *r++, mx = i < 7 ? c->sox[i + 1] : LMS_HI,
+					mn = i < 7 ? c->son[i + 1] : LMS_LO;
+			c->sox[i] = (signed char) (v > mx ? v : mx);
+			c->son[i] = (signed char) (v < mn ? v : mn);
+		}
+	}
+	for (i = 0; i < 8; i++)
+	{
+		const signed char *r = topo + MULS (y + 8 + i, w);
+		lm_colst *c = st;
+		if (y + 8 + i >= h)
+		{
+			for (x = 0; x < w; x++, c++)
+			{
+				c->pox[i] = i ? c->pox[i - 1] : LMS_HI;
+				c->pon[i] = i ? c->pon[i - 1] : LMS_LO;
+			}
+			continue;
+		}
+		for (x = 0; x < w; x++, c++)
+		{
+			int v = *r++, mx = i ? c->pox[i - 1] : LMS_HI,
+					mn = i ? c->pon[i - 1] : LMS_LO;
+			c->pox[i] = (signed char) (v > mx ? v : mx);
+			c->pon[i] = (signed char) (v < mn ? v : mn);
+		}
+	}
+}
+
+/* state for row 0 */
+static void
+lms_init (lm_colst *st, const signed char *topo, int w, int h)
+{
+	int x, i;
+	for (x = 0; x < w; x++)
+	{
+		lm_colst *c = st + x;
+		int S = 0, B = 0;
+		for (i = 0; i < 8; i++)
+		{
+			c->sfx[i] = LMS_HI;
+			c->sfn[i] = LMS_LO;
+		}
+		c->pfx = LMS_HI;
+		c->pfn = LMS_LO;
+		c->pad[0] = LMS_HI;	/* (lms_blk: pox / pon at j = 0) */
+		c->pad[1] = LMS_LO;
+		for (i = 0; i < LM_DIST; i++)	/* rows 0..7: offsets 0..7 */
+			S += lm_k[i] * lms_row (topo, w, h, i)[x];
+		for (i = 5; i < 8; i++)
+			B += lms_row (topo, w, h, i)[x];
+		c->S = (short) S;
+		c->A = 0;
+		c->Bs = (short) B;
+	}
+	lms_orig_blocks (st, topo, w, h, 0);
+}
+
+/* the blocks of columns 0 .. w-1 for row y (K and n: the row's weight sum
+ * and row count) */
+static void
+lms_blocks (const lm_colst *st, int w, int y, int K, int n, lm_block *out)
+{
+	int x, j = y & 7, jf = (y - 8) & 7, inner = K == 64 && n == 16;
+	const lm_colst *c = st;
+#ifndef AP_HOST
+	{
+		LmsBlk P;
+		P.st = (lm_colst *) st;
+		P.out = out;
+		P.w = (short) w;
+		P.jf = (short) jf;
+		P.j = (short) j;
+		P.K = (short) K;
+		P.n = (short) n;
+		lms_blk (&P);
+		return;
+	}
+#endif
+	for (x = 0; x < w; x++, out++, c++)
+	{
+		int mx = c->sfx[jf], mn = c->sfn[jf], S = c->S;
+		if (c->pfx > mx) mx = c->pfx;
+		if (c->pfn < mn) mn = c->pfn;
+		if (c->sox[j] > mx) mx = c->sox[j];
+		if (c->son[j] < mn) mn = c->son[j];
+		if (j)
+		{
+			if (c->pox[j - 1] > mx) mx = c->pox[j - 1];
+			if (c->pon[j - 1] < mn) mn = c->pon[j - 1];
+		}
+		if (mx < -127)
+			mx = -127;
+		out->max = (short) mx;
+		out->min = (short) mn;
+		if (inner)
+		{	/* S / 64 then / 16, toward zero (as lm_cols) */
+			if (S < 0)
+				S += 63;
+			S >>= 6;
+			if (S < 0)
+				S += 15;
+			out->avg = (short) (S >> 4);
+		}
+		else
+			out->avg = (short) DIVS (DIVS (S, K), n);
+	}
+}
+
+/* row y is done (changed); orig: its values before; on to row y+1:
+ * S += B + 2 c[y+8] - A + 5 (changed - original of row y), then
+ * A loses row y-8 and gains y-3, B loses y+5 and gains y+8 */
+static void
+lms_next (lm_colst *st, const signed char *topo, const signed char *orig,
+		int w, int h, int y)
+{
+	int x;
+	const signed char *ry = topo + MULS (y, w);
+	const signed char *m8 = lms_row (topo, w, h, y - 8);
+	const signed char *m3 = lms_row (topo, w, h, y - 3);
+	const signed char *p5 = lms_row (topo, w, h, y + 5);
+	const signed char *p8 = lms_row (topo, w, h, y + 8);
+	lm_colst *c = st;
+#ifndef AP_HOST
+	{
+		LmsNxt P;
+		P.st = st;
+		P.ry = ry;
+		P.orig = orig;
+		P.m8 = m8;
+		P.m3 = m3;
+		P.p5 = p5;
+		P.p8 = p8;
+		P.w = (short) w;
+		lms_nxt (&P);
+	}
+	if ((y & 7) == 7)
+	{
+		lms_suf (st, w, ry, 8);
+		for (x = 0; x < w; x++, c++)
+		{
+			c->pfx = LMS_HI;
+			c->pfn = LMS_LO;
+		}
+		lms_orig_blocks (st, topo, w, h, y + 1);
+	}
+	return;
+#endif
+	for (x = 0; x < w; x++, c++)
+	{
+		int v = *ry++, q8 = *p8++, A = c->A, B = c->Bs;
+		c->S += (short) (B + q8 + q8 - A + 5 * (v - *orig++));
+		c->A = (short) (A - *m8++ + *m3++);
+		c->Bs = (short) (B - *p5++ + q8);
+		if (v > c->pfx)
+			c->pfx = (signed char) v;
+		if (v < c->pfn)
+			c->pfn = (signed char) v;
+	}
+	if ((y & 7) == 7)
+	{	/* a block of changed rows complete: its suffixes */
+		int i;
+		c = st;
+		for (x = 0; x < w; x++, c++)
+		{
+			c->sfx[7] = LMS_HI;
+			c->sfn[7] = LMS_LO;
+		}
+		for (i = 7; i >= 0; i--)
+		{
+			const signed char *r = topo + MULS (y - 7 + i, w);
+			c = st;
+			for (x = 0; x < w; x++, c++)
+			{
+				int u = *r++, mx = i < 7 ? c->sfx[i + 1] : LMS_HI,
+						mn = i < 7 ? c->sfn[i + 1] : LMS_LO;
+				c->sfx[i] = (signed char) (u > mx ? u : mx);
+				c->sfn[i] = (signed char) (u < mn ? u : mn);
+			}
+		}
+		c = st;
+		for (x = 0; x < w; x++, c++)
+		{
+			c->pfx = LMS_HI;
+			c->pfn = LMS_LO;
+		}
+		lms_orig_blocks (st, topo, w, h, y + 1);
+	}
+}
+
 #define LM_MAXW 256		/* map width supported (242) */
+int lm_noslide;		/* NOLMS.TST: blocks by lm_cols as stage 20 */
 
 void
 ap_light_map (signed char *topo, int w, int h)
@@ -462,6 +751,8 @@ ap_light_map (signed char *topo, int w, int h)
 	signed char *elev;
 	int x, y, mn = 127, mx = -128, med, spread, sfact;
 	long k, n = (long) w * h;
+	lm_colst *lst = NULL;
+	signed char *lorig = NULL;
 
 	if (w > LM_MAXW)
 		return;
@@ -482,8 +773,23 @@ ap_light_map (signed char *topo, int w, int h)
 		return;
 	}
 	sfact = spread < 10 ? 30 : spread < 30 ? 60 : 100;
-	for (k = 0; k < n; k++)
-		topo[k] = (signed char) DIVS (MULS (topo[k] - med, sfact), spread);
+	{	/* (stage 21) the result depends only on the value: 256 divides
+		 * instead of one a point (~0.5 s) */
+		signed char nt[256];
+		for (k = -128; k < 128; k++)
+			nt[k & 255] = (signed char) DIVS (MULS ((int) k - med, sfact),
+					spread);
+		for (k = 0; k < n; k++)
+			topo[k] = nt[(unsigned char) topo[k]];
+	}
+	lst = lm_noslide ? NULL : malloc (w * sizeof (lm_colst) + 2 * LM_MAXW);
+	if (lst)
+	{
+		lorig = (signed char *) (lst + w);
+		memset (lorig + LM_MAXW, 0, LM_MAXW);
+		lms_zero = lorig + LM_MAXW;
+		lms_init (lst, topo, w, h);
+	}
 
 	/* The original keeps a ring of 17 blocks: those of columns -8..7 at
 	 * the row's start, then column x+8's block when it gets to x. Up to
@@ -518,11 +824,29 @@ ap_light_map (signed char *topo, int w, int h)
 		}
 		rd[1] = (short) K;
 		row0 = topo + MULS (y0, w);
-		lm_cols (row0 + w - LM_DIST, w, LM_DIST, rd, &BL (-LM_DIST).min);
-		lm_cols (row0, w, w, rd, &BL (0).min);
-		for (i = -LM_DIST + 2; i <= w - 3; ++i)
-			S5A (i) = BL (i - 2).avg + BL (i - 1).avg + BL (i).avg
-					+ BL (i + 1).avg + BL (i + 2).avg;
+		if (lst)
+		{	/* (stage 21) from the sliding column state */
+			memcpy (lorig, elev, w);
+			lms_blocks (lst, w, y, K, rd[2], &BL (0));
+			memcpy (&BL (-LM_DIST), &BL (w - LM_DIST),
+					LM_DIST * sizeof (lm_block));
+		}
+		else
+		{
+			lm_cols (row0 + w - LM_DIST, w, LM_DIST, rd, &BL (-LM_DIST).min);
+			lm_cols (row0, w, w, rd, &BL (0).min);
+		}
+		{	/* (stage 21) sliding: one add and one subtract a column */
+			int t5 = BL (-LM_DIST).avg + BL (-LM_DIST + 1).avg
+					+ BL (-LM_DIST + 2).avg + BL (-LM_DIST + 3).avg
+					+ BL (-LM_DIST + 4).avg;
+			S5A (-LM_DIST + 2) = (short) t5;
+			for (i = -LM_DIST + 3; i <= w - 3; ++i)
+			{
+				t5 += BL (i + 2).avg - BL (i - 3).avg;
+				S5A (i) = (short) t5;
+			}
+		}
 		for (i = -6; i <= 6; i++)
 			T += S5A (i);
 		P.qh0 = P.qh1 = P.ql0 = P.ql1 = 0;
@@ -558,13 +882,30 @@ ap_light_map (signed char *topo, int w, int h)
 		P.x1 = (short) w;
 		lm_pass (&P);
 		elev = P.elev;
+		if (lst)
+			lms_next (lst, topo, lorig, w, h, y);
 	}
 #else
 	for (y = 0, elev = topo; y < h; ++y)
 	{
 		int i, T = 0, qh0 = 0, qh1 = 0, ql0 = 0, ql1 = 0, next;
-		for (i = -LM_DIST; i < w; ++i)
-			lm_block_avg (&BL (i), topo, i, y, w, h);
+		if (lst)
+		{
+			int K = 0, n = 0;
+			for (i = y - LM_DIST; i < y + LM_DIST; i++)
+				if (i >= 0 && i < h)
+				{
+					K += lm_k[i < y ? y - i : i - y];
+					n++;
+				}
+			memcpy (lorig, elev, w);
+			lms_blocks (lst, w, y, K, n, &BL (0));
+			memcpy (&BL (-LM_DIST), &BL (w - LM_DIST),
+					LM_DIST * sizeof (lm_block));
+		}
+		else
+			for (i = -LM_DIST; i < w; ++i)
+				lm_block_avg (&BL (i), topo, i, y, w, h);
 		for (i = -LM_DIST + 2; i <= w - 3; ++i)
 			S5A (i) = BL (i - 2).avg + BL (i - 1).avg + BL (i).avg
 					+ BL (i + 1).avg + BL (i + 2).avg;
@@ -612,8 +953,11 @@ ap_light_map (signed char *topo, int w, int h)
 			med = (med + DIVS (T, 65)) / 2;
 			*elev = (signed char) (*elev - med);
 		}
+		if (lst)
+			lms_next (lst, topo, lorig, w, h, y);
 	}
 #endif
+	free (lst);
 #undef BL
 #undef S5A
 }

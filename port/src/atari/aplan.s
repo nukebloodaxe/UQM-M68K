@@ -712,3 +712,264 @@ dt_rows:
 	move.w	d5,28(a6)
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
+
+; ------------------------------------------------------------ (stage 21)
+; The light map's blocks from sliding per-column state (aplanet.c
+; lm_colst, 64 bytes a column: 0 S, 2 A, 4 Bs, 6 pfx, 7 pfn, 8 sfx[8],
+; 16 sfn[8], 24 sox[8], 32 son[8], 40 pox[8], 48 pon[8], 56 pad: -128,
+; 127). Same values as aplanet.c's C (lms_* there, tools/hostcheck).
+
+; void lms_blk (LmsBlk *p)
+; LmsBlk: 0 st, 4 out (lm_block: min, max, avg words), 8 w, 10 jf, 12 j,
+;         14 K, 16 n (K = 64, n = 16: the shifts of lm_cols)
+	xdef	lms_blk
+lms_blk:
+	movem.l	d2-d7/a2-a3,-(sp)	; 32 bytes
+	move.l	36(sp),a2
+	move.l	(a2),a0
+	move.l	4(a2),a1
+	move.w	8(a2),d3
+	subq.w	#1,d3
+	bmi	.bx
+	move.w	10(a2),d6		; jf
+	move.w	12(a2),d7		; j
+	move.w	14(a2),d4		; K
+	move.w	16(a2),d5		; n
+	move.w	d7,d0			; the original prefix: pox[j-1], pon[j-1]
+	beq.s	.bj0
+	add.w	#39,d0
+	move.w	d0,a2
+	add.w	#8,d0
+	move.w	d0,a3
+	bra.s	.bj1
+.bj0:	move.w	#56,a2			; (pad: -128, 127)
+	move.w	#57,a3
+.bj1:	cmp.w	#64,d4
+	bne	.bg
+	cmp.w	#16,d5
+	bne	.bg
+.bl:	move.b	8(a0,d6.w),d0		; max
+	move.b	16(a0,d6.w),d1		; min
+	move.b	6(a0),d2
+	cmp.b	d2,d0
+	bge.s	.b1
+	move.b	d2,d0
+.b1:	move.b	7(a0),d2
+	cmp.b	d2,d1
+	ble.s	.b2
+	move.b	d2,d1
+.b2:	move.b	24(a0,d7.w),d2
+	cmp.b	d2,d0
+	bge.s	.b3
+	move.b	d2,d0
+.b3:	move.b	32(a0,d7.w),d2
+	cmp.b	d2,d1
+	ble.s	.b4
+	move.b	d2,d1
+.b4:	move.b	(a0,a2.w),d2
+	cmp.b	d2,d0
+	bge.s	.b5
+	move.b	d2,d0
+.b5:	move.b	(a0,a3.w),d2
+	cmp.b	d2,d1
+	ble.s	.b6
+	move.b	d2,d1
+.b6:	ext.w	d1
+	move.w	d1,(a1)+
+	ext.w	d0
+	cmp.w	#-127,d0
+	bge.s	.b7
+	moveq	#-127,d0
+.b7:	move.w	d0,(a1)+
+	move.w	(a0),d2			; S / 64 then / 16, toward zero
+	bpl.s	.b8
+	add.w	#63,d2
+.b8:	asr.w	#6,d2
+	bpl.s	.b9
+	add.w	#15,d2
+.b9:	asr.w	#4,d2
+	move.w	d2,(a1)+
+	lea	64(a0),a0
+	dbra	d3,.bl
+	bra	.bx
+.bg:	move.b	8(a0,d6.w),d0		; (edge rows: divs as lm_cols)
+	move.b	16(a0,d6.w),d1
+	move.b	6(a0),d2
+	cmp.b	d2,d0
+	bge.s	.g1
+	move.b	d2,d0
+.g1:	move.b	7(a0),d2
+	cmp.b	d2,d1
+	ble.s	.g2
+	move.b	d2,d1
+.g2:	move.b	24(a0,d7.w),d2
+	cmp.b	d2,d0
+	bge.s	.g3
+	move.b	d2,d0
+.g3:	move.b	32(a0,d7.w),d2
+	cmp.b	d2,d1
+	ble.s	.g4
+	move.b	d2,d1
+.g4:	move.b	(a0,a2.w),d2
+	cmp.b	d2,d0
+	bge.s	.g5
+	move.b	d2,d0
+.g5:	move.b	(a0,a3.w),d2
+	cmp.b	d2,d1
+	ble.s	.g6
+	move.b	d2,d1
+.g6:	ext.w	d1
+	move.w	d1,(a1)+
+	ext.w	d0
+	cmp.w	#-127,d0
+	bge.s	.g7
+	moveq	#-127,d0
+.g7:	move.w	d0,(a1)+
+	move.w	(a0),d2
+	ext.l	d2
+	divs.w	d4,d2
+	ext.l	d2
+	divs.w	d5,d2
+	move.w	d2,(a1)+
+	lea	64(a0),a0
+	dbra	d3,.bg
+.bx:	movem.l	(sp)+,d2-d7/a2-a3
+	rts
+
+; void lms_nxt (LmsNxt *p)
+; LmsNxt: 0 st, 4 ry (row y, changed), 8 orig (row y before), 12 m8 (row
+; y-8), 16 m3 (y-3), 20 p5 (y+5), 24 p8 (y+8) - a row of 0 outside the
+; map -, 28 w. S += Bs + 2 q8 - A + 5 (v - orig); A += m3 - m8;
+; Bs += q8 - p5; pfx / pfn take v.
+	xdef	lms_nxt
+lms_nxt:
+	movem.l	d2-d7/a2-a6,-(sp)	; 44 bytes
+	move.l	48(sp),a0
+	move.w	28(a0),d7
+	movem.l	4(a0),a1-a6
+	move.l	(a0),a0
+	subq.w	#1,d7
+	bmi	.nx
+.nl:	move.b	(a1)+,d0
+	ext.w	d0			; v
+	move.b	(a2)+,d1
+	ext.w	d1
+	move.b	(a6)+,d2
+	ext.w	d2			; q8
+	move.w	d0,d3
+	sub.w	d1,d3
+	move.w	d3,d1
+	add.w	d3,d3
+	add.w	d3,d3
+	add.w	d1,d3			; 5 (v - orig)
+	add.w	d2,d3
+	add.w	d2,d3
+	move.w	4(a0),d1		; Bs
+	add.w	d1,d3
+	sub.w	2(a0),d3		; - A
+	add.w	d3,(a0)
+	move.b	(a5)+,d3
+	ext.w	d3
+	sub.w	d3,d2
+	add.w	d2,d1
+	move.w	d1,4(a0)		; Bs + q8 - p5
+	move.b	(a4)+,d3
+	ext.w	d3
+	move.b	(a3)+,d4
+	ext.w	d4
+	sub.w	d4,d3
+	add.w	d3,2(a0)		; A + m3 - m8
+	cmp.b	6(a0),d0
+	ble.s	.n1
+	move.b	d0,6(a0)
+.n1:	cmp.b	7(a0),d0
+	bge.s	.n2
+	move.b	d0,7(a0)
+.n2:	lea	64(a0),a0
+	dbra	d7,.nl
+.nx:	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+; one row of a suffix / prefix: max d0, min d1, stored at i / 8 + i
+LMSROW	macro			; \1 = i, \2 = suba / adda to the next row
+	move.b	(a1),d2
+	cmp.b	d2,d0
+	bge.s	.ma\@
+	move.b	d2,d0
+.ma\@:	cmp.b	d2,d1
+	ble.s	.mi\@
+	move.b	d2,d1
+.mi\@:	move.b	d0,\1(a0)
+	move.b	d1,8+\1(a0)
+	\2.l	d3,a1
+	endm
+SUFROW	macro
+	LMSROW	\1,suba
+	endm
+PREROW	macro
+	LMSROW	\1,adda
+	endm
+
+; void lms_suf (lm_colst *st, long w, const signed char *row7, long off)
+; per column the suffix max / min of 8 rows (row7 = the last, the others
+; w bytes apart above it): max at off + i, min at off + 8 + i, i = 7..0
+	xdef	lms_suf
+lms_suf:
+	movem.l	d2-d5,-(sp)		; 16 bytes
+	move.l	20(sp),a0
+	move.l	24(sp),d4		; w (= the row stride)
+	move.l	28(sp),a1
+	move.l	32(sp),d5		; off
+	add.w	d5,a0
+	subq.w	#1,d4
+	bmi	.sx
+	move.l	24(sp),d3
+.sc:	move.l	a1,-(sp)
+	moveq	#-128,d0
+	moveq	#127,d1
+	SUFROW	7
+	SUFROW	6
+	SUFROW	5
+	SUFROW	4
+	SUFROW	3
+	SUFROW	2
+	SUFROW	1
+	SUFROW	0
+	move.l	(sp)+,a1
+	addq.l	#1,a1
+	lea	64(a0),a0
+	dbra	d4,.sc
+.sx:	movem.l	(sp)+,d2-d5
+	rts
+
+; void lms_pre (lm_colst *st, long w, const signed char *row0, long off)
+; per column the prefix max / min of 8 rows down from row0: max at
+; off + i, min at off + 8 + i, i = 0..7
+	xdef	lms_pre
+lms_pre:
+	movem.l	d2-d5,-(sp)
+	move.l	20(sp),a0
+	move.l	24(sp),d4
+	move.l	28(sp),a1
+	move.l	32(sp),d5
+	add.w	d5,a0
+	subq.w	#1,d4
+	bmi	.px
+	move.l	24(sp),d3
+.pc:	move.l	a1,-(sp)
+	moveq	#-128,d0
+	moveq	#127,d1
+	PREROW	0
+	PREROW	1
+	PREROW	2
+	PREROW	3
+	PREROW	4
+	PREROW	5
+	PREROW	6
+	PREROW	7
+	move.l	(sp)+,a1
+	addq.l	#1,a1
+	lea	64(a0),a0
+	dbra	d4,.pc
+.px:	movem.l	(sp)+,d2-d5
+	rts
