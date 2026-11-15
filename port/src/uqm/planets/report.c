@@ -229,11 +229,21 @@ DoDiscoveryReport (SOUND ReadOutSounds)
 	BOOLEAN ownContext;
 	STAMP saveStamp;
 
+#ifdef __ATARI__
+	extern int atari_arena_suspend (void);
+	extern void atari_arena_resume (void);
+	int arena_held;
+#endif
 #ifdef DEBUG
 	if (disableInteractivity)
 		return;
 #endif
 
+#ifdef __ATARI__
+	/* (stage 22) called inside the lander's arena frame: draw on the
+	 * screen on display, as the PC's UnbatchGraphics does */
+	arena_held = atari_arena_suspend ();
+#endif
 	context = GetScanContext (&ownContext);
 	OldContext = SetContext (context);
 	saveStamp = SaveContextFrame (NULL);
@@ -266,6 +276,10 @@ DoDiscoveryReport (SOUND ReadOutSounds)
 	DestroyDrawable (ReleaseDrawable (saveStamp.frame));
 
 	WaitForNoInput (WAIT_INFINITE, TRUE);
+#ifdef __ATARI__
+	if (arena_held)
+		atari_arena_resume ();
+#endif
 }
 
 

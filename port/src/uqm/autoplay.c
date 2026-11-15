@@ -119,6 +119,9 @@ static const char *cur_func = "-";
 static int ap_doinput;	/* this input frame comes from DoInput (else a modal
 			 * wait: AnyButtonPress loops, reports...) */
 static unsigned long ap_modal;	/* modal frames seen by the running command */
+static unsigned long c_mhold;	/* (stage 22) land: modal frames with no key
+				 * down before selecting (a player reading) */
+static char c_mshot[16];	/* land: shot taken at the hold's last frame */
 static unsigned long cur_runs;	/* frames the current function has run */
 #ifndef __ATARI__
 unsigned long autoplay_game_thread;
@@ -662,6 +665,16 @@ next_command (void)
 			c_left = nw > 3 ? atol (w[3]) : 20000;
 			c_level = -1;
 			ap_modal = 0;
+			/* (stage 22) land KIND N MAX HOLD [SHOT]: a modal wait (the
+			 * discovery report) sees no key for HOLD frames - the text
+			 * types out as for a player - and SHOT is taken at its end */
+			c_mhold = nw > 4 ? atol (w[4]) : 0;
+			c_mshot[0] = 0;
+			if (nw > 5)
+			{
+				strncpy (c_mshot, w[5], sizeof c_mshot - 1);
+				c_mshot[sizeof c_mshot - 1] = 0;
+			}
 			c_menu = 0;
 			c_fly[0] = c_fly[1] = 0;
 			c_release = 0;
@@ -995,7 +1008,14 @@ autoplay_input (void)
 			if (!ap_modal++)
 				out ("## land: modal wait at frame %lu\n", ap_frames);
 			c_fly[0] = 0;
-			c_menu = (ap_modal & 1) ? 0 : 1ul << KEY_MENU_SELECT;
+			if (ap_modal <= c_mhold)
+			{	/* (stage 22) reading: nothing down */
+				if (ap_modal == c_mhold && c_mshot[0])
+					autoplay_platform_shot (c_mshot);
+				c_menu = 0;
+				break;
+			}
+			c_menu = ((ap_modal - c_mhold) & 1) ? 0 : 1ul << KEY_MENU_SELECT;
 			break;
 		}
 		if (c_type == C_LAND)

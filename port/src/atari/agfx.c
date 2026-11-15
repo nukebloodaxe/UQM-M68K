@@ -4982,6 +4982,38 @@ atari_arena_stop (void)
 	aw_y1 = 240;
 }
 
+/* (stage 22) A modal wait drawn in the middle of an arena frame - the
+ * lander's discovery report (report.c), called from the collision check
+ * between atari_arena_begin and atari_arena_end. The PC unbatches there
+ * and the text goes straight to the screen; here every character went
+ * into a back buffer that was never shown (David, Steem: Luna's moonbase,
+ * no text, the game seemed stuck). Suspend: the frame so far is flipped
+ * and drawing goes to the screen on display (marked for the other
+ * buffers as any non-arena draw). Resume: a new back buffer made equal
+ * to the screen, so the rest of the frame finishes over what is shown. */
+int
+atari_arena_suspend (void)
+{
+	static signed char off = -1;	/* NOREPFIX.TST: stage 21's way */
+	if (off < 0)
+		off = atari_test_flag ("NOREPFIX.TST");
+	if (!arena_rec || off)
+		return 0;
+	atari_arena_end ();
+	while (hw_flip_addr)
+		;
+	return 1;
+}
+
+void
+atari_arena_resume (void)
+{
+	atari_arena_begin ();
+	if (!arena_rec)
+		return;
+	memcpy (buf[back], buf[front], 160L * 240);
+}
+
 /* (stage 17) The solar system view's arena ends (the display buffers are
  * made at start-up, so there is nothing to give back; the snapshot goes
  * with the stop) */
