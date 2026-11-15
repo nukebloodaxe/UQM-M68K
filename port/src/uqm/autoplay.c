@@ -467,6 +467,9 @@ tprof_frame (void)
 		tprof[i].slow++;
 		tprof[i].slowt += d;
 	}
+	if (d >= 200)	/* (stage 21) a second and more: which one */
+		log_add (log_Info, "tprof: %lu ms before frame %lu (%s)", d * 5,
+				ap_frames, cur_func ? cur_func : "?");
 }
 
 static void
