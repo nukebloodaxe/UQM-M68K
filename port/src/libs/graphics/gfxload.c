@@ -336,6 +336,15 @@ _GetCelData (uio_Stream *fp, DWORD length)
 				}
 				bat += 4 + len + (len & 1);
 			}
+			if (!img[cel_index])
+			{	/* (stage 21) out of memory with the bundle held (a
+				 * fragmented heap: s08's solar system after a battle):
+				 * let it go, this frame and the rest file by file */
+				free (bun);
+				bun = NULL;
+				img[cel_index] = TFB_DrawCanvas_LoadFromFile (aniDir,
+						filename);
+			}
 		}
 		else
 #else

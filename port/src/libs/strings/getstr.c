@@ -118,16 +118,18 @@ ensureBufSize (char **buf, size_t *curSize, size_t minSize, size_t increment)
  * '\n', at most size - 1 characters, the buffer left alone at the end):
  * ~0.5 s of uio_fgets / uio_ftell at every conversation's start. The old
  * way with STROLD.TST (as the string tables). */
-typedef struct { char *b; long n, pos; } CvMem;
+/* (a 4 KB window refilled from the stream: reading a whole file at once
+ * needed a 56 KB block for the Melnorme - s08 ran out of memory) */
+#define CV_WIN 4096
+typedef struct { char *b; uio_Stream *f; long n, pos, left, used; } CvMem;
 
 static void
 cv_load (CvMem *m, uio_Stream *f, long len)
 {
-	m->pos = 0;
-	m->n = 0;
-	m->b = len > 0 ? HMalloc (len) : NULL;
-	if (m->b)
-		m->n = (long) uio_fread (m->b, 1, len, f);
+	m->f = f;
+	m->n = m->pos = m->used = 0;
+	m->left = len;
+	m->b = len > 0 ? HMalloc (CV_WIN) : NULL;
 }
 
 static char *
@@ -135,7 +137,23 @@ cv_gets (char *buf, int size, CvMem *m)
 {
 	const char *p, *nl;
 	long k;
-	if (m->pos >= m->n || size < 2)
+	if (!m->b || size < 2)
+		return NULL;
+	if (m->n - m->pos < size - 1 && m->left > 0)
+	{	/* keep the rest, refill behind it (a line is < 1024 bytes) */
+		long keep = m->n - m->pos, want = CV_WIN - keep, got;
+		if (keep)
+			memmove (m->b, m->b + m->pos, keep);
+		if (want > m->left)
+			want = m->left;
+		got = (long) uio_fread (m->b + keep, 1, want, m->f);
+		if (got < 0)
+			got = 0;
+		m->left = got < want ? 0 : m->left - got;
+		m->n = keep + got;
+		m->pos = 0;
+	}
+	if (m->pos >= m->n)
 		return NULL;
 	p = m->b + m->pos;
 	k = m->n - m->pos;
@@ -147,6 +165,7 @@ cv_gets (char *buf, int size, CvMem *m)
 	memcpy (buf, p, k);
 	buf[k] = '\0';
 	m->pos += k;
+	m->used += k;
 	return buf;
 }
 #endif
@@ -198,7 +217,7 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 	uio_Stream *fp = NULL;
 	uio_Stream *timestamp_fp = NULL;
 #ifdef __ATARI__
-	CvMem cvm = { NULL, 0, 0 }, cvt = { NULL, 0, 0 };
+	CvMem cvm = { NULL, NULL, 0, 0, 0, 0 }, cvt = { NULL, NULL, 0, 0, 0, 0 };
 	int cv_on = 0;
 #endif
 	StringHashTable_HashTable *nameHashTable = NULL;
@@ -450,7 +469,7 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 #ifdef __ATARI__
 		if (cv_on)
 		{
-			if (cvm.pos >= (long) dataLen)
+			if (cvm.used >= (long) dataLen)
 				break;
 		}
 		else
