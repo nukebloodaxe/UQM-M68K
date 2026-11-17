@@ -77,6 +77,7 @@
 #include "battle.h"
 #include "hyper.h"
 #include "planets/planets.h"
+#include "gameev.h"
 #include "supermelee/melee.h"
 #include "supermelee/meleesetup.h"
 #include "libs/log.h"
@@ -209,6 +210,26 @@ ap_cheat (int nw, char **w)
 					: i < 12 ? DYNAMO_UNIT : i < 15 ? CANNON_WEAPON
 					: EMPTY_SLOT + 2;
 		GLOBAL_SIS (NumLanders) = 4;
+	}
+	else if (!strcmp (w[1], "genocide"))
+	{	/* (stage 25) the end by time: every race's fleet but the Kohr-Ah's
+		 * gone, then their genocide event as the clock would fire it */
+		HFLEETINFO hF, hNext;
+		for (hF = GetHeadLink (&GLOBAL (avail_race_q)); hF; hF = hNext)
+		{
+			FLEET_INFO *F = LockFleetInfo (&GLOBAL (avail_race_q), hF);
+			hNext = _GetSuccLink (F);
+			if (GetIndexFromStarShip (&GLOBAL (avail_race_q), hF)
+					!= BLACK_URQUAN_SHIP)
+				F->actual_strength = 0;
+			else
+			{	/* ... and the Kohr-Ah at Sol, their last stop */
+				F->loc.x = SOL_X;
+				F->loc.y = SOL_Y;
+			}
+			UnlockFleetInfo (&GLOBAL (avail_race_q), hF);
+		}
+		EventHandler (KOHR_AH_GENOCIDE_EVENT);
 	}
 	else if (!strcmp (w[1], "gs") && nw > 3)
 	{
