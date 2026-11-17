@@ -332,6 +332,19 @@ InitEncounter (void)
 	s.origin.x = SIS_SCREEN_WIDTH >> 1;
 	s.origin.y = SIS_SCREEN_HEIGHT >> 1;
 	s.frame = planet[0];
+#ifdef __ATARI__
+	{	/* (stage 24) the encounter's big planet picture (smooth shades:
+		 * hyperspace's purple sphere came out as a grey ring and a blue
+		 * blob in 16 pens) is ordered-dithered like the orbit maps */
+		extern void atari_frame_dither (FRAME f, int on);
+		extern int atari_flag_present (const char *);
+		static int nod = -1;
+		if (nod < 0)
+			nod = atari_flag_present ("NOENCDIT.TST");
+		if (!nod)
+			atari_frame_dither (planet[0], 1);
+	}
+#endif
 	DrawStamp (&s);
 
 	if (LOBYTE (GLOBAL (CurrentActivity)) != IN_LAST_BATTLE)

@@ -1403,7 +1403,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 			c2p_ptab = tc[e].ptab;
 			c2p_mtab = tc[e].mtab;
 		}
-		if (c->dither && c->trans < 0 && c->w <= 1024)
+		if (c->dither && !cmap && c->w <= 1024)
 		{	/* each row's pixels -> two pens and a 4x4 ordered dither
 			 * between them, then the pens through the table (pens of
 			 * this canvas are 0..15 = themselves: dither keeps them) */
@@ -1439,10 +1439,19 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 					int v = s[x];
 					tmp[x] = by[x & 3] < dk[v] ? dp2[v] : dp1[v];
 				}
-				c2p_row_op (tmp, d, ng, c2p_ptab);
 				memset (m, 0xff, ng * 2);
+				if (c->trans >= 0)
+				{	/* (stage 24) a transparent index: pen 0, mask off */
+					for (x = 0; x < c->w; x++)
+						if (s[x] == c->trans)
+						{
+							tmp[x] = 0;
+							m[x >> 4] &= ~(0x8000 >> (x & 15));
+						}
+				}
+				c2p_row_op (tmp, d, ng, c2p_ptab);
 				d += (ng - 1) * 4;
-				m[ng - 1] = keep;
+				m[ng - 1] &= keep;
 				d[0] &= keep;
 				d[1] &= keep;
 				d[2] &= keep;

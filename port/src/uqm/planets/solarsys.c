@@ -1800,9 +1800,13 @@ UninitSolarSys (void)
 	 * flight needs (the last battle ran out of memory). InitSolarSys /
 	 * LoadPlanet load them again. */
 	if (!ste_nolazy ())
-	{
+	{	/* (not the system generator's random context: names are still
+		 * generated below, and outside a system) */
+		RandomContext *keep = SysGenRNG;
+		SysGenRNG = NULL;
 		FreeLanderData ();
 		FreeIPData ();
+		SysGenRNG = keep;
 	}
 #endif
 
