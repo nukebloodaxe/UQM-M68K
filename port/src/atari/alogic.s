@@ -20,6 +20,23 @@ SKIP_COLLISION equ $50			; NONSOLID | DISAPPEARING
 
 	section	.text,code
 ;-------------------------------------------------------------------------
+; void auntarget (ELEMENT *e, ELEMENT *head) - (stage 25) Untarget's walk:
+; every element whose hTarget is e gets 0
+E_TARGET equ	98
+	xdef	auntarget
+auntarget:
+	move.l	4(sp),d1
+	move.l	8(sp),d0
+	beq.s	.ux
+.ul:	move.l	d0,a0
+	cmp.l	E_TARGET(a0),d1
+	bne.s	.un
+	clr.l	E_TARGET(a0)
+.un:	move.l	E_SUCC(a0),d0
+	bne.s	.ul
+.ux:	rts
+
+;-------------------------------------------------------------------------
 ; ELEMENT *acoll_skip(const ELEMENT *e, ELEMENT *t, long process_flags)
 ; ProcessCollisions' loop over the test elements t, t->succ, ...: skips
 ; every element the C loop would do nothing for and returns the first one
@@ -55,18 +72,27 @@ acoll_skip:
 	sub.w	d2,d6
 	sub.w	d2,d7
 	add.w	FR_BOUNDS(a2),d7
+; (stage 25) non-solid elements (ion trails, explosions: most of the
+; last battle's queue) take the short path: flags, process bit, next
 .loop:	move.w	E_FLAGS(a5),d1
-	move.w	d1,d0
+	moveq	#SKIP_COLLISION,d0
+	and.w	d1,d0
+	beq.s	.solid
+	and.w	d3,d1
+	beq.s	.unpr
+.next:	move.l	E_SUCC(a5),d0
+	move.l	d0,a5
+	bne.s	.loop
+	movem.l	(sp)+,d2-d7/a2-a5
+	rts
+.solid:	move.w	d1,d0
 	and.w	d3,d0
 	bne.s	.proc
-	move.l	a5,a1			; not processed yet
+.unpr:	move.l	a5,a1			; not processed yet
 	bsr	apre1
 	bra.s	.box
 .proc:	cmp.l	a4,a5
-	beq	.next
-	moveq	#SKIP_COLLISION,d0
-	and.w	d1,d0
-	bne	.next
+	beq.s	.next
 	move.l	E_FRAME(a5),d0
 	beq	.rules
 	move.l	d0,a3
@@ -131,11 +157,6 @@ acoll_skip:
 	beq	.ret
 	cmp.w	#1,E_LIFE(a5)
 	bls	.ret
-.next:	move.l	E_SUCC(a5),d0
-	move.l	d0,a5
-	bne	.loop
-	movem.l	(sp)+,d2-d7/a2-a5
-	rts
 .ret:	move.l	a5,d0
 	movem.l	(sp)+,d2-d7/a2-a5
 	rts

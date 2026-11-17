@@ -2053,6 +2053,28 @@ FLOOP	macro				; \1 = pen
 .f14:	FLOOP	14
 .f15:	FLOOP	15
 
+; void *memchr(const void *s, int c, size_t n)
+; (stage 25: replaces libcmini's C loop, ~40 cycles a byte -> 18; a
+; conversation's start scans ~0.3 MB of phrase files for line ends)
+	xdef	memchr
+memchr:
+	move.l	4(sp),a0
+	move.b	11(sp),d0
+	move.l	12(sp),d1
+	beq.s	.mh_no
+	subq.l	#1,d1
+.mh_l:	cmp.b	(a0)+,d0
+	dbeq	d1,.mh_l
+	beq.s	.mh_yes
+	sub.l	#$10000,d1		; the next 64 KB, if any
+	bcc.s	.mh_l
+.mh_no:	moveq	#0,d0
+	move.l	d0,a0
+	rts
+.mh_yes: subq.l	#1,a0
+	move.l	a0,d0
+	rts
+
 ; int memcmp(const void *s1, const void *s2, size_t n)
 ; (replaces libcmini's byte loop, ~50 cycles a byte). Both pointers even:
 ; 16 bytes a step with cmpm.l, then bytes from the differing long on.

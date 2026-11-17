@@ -34,6 +34,11 @@
 #include "libs/log.h"
 #include "libs/memlib.h"
 #include "uqm/autoplay.h"
+#ifdef __ATARI__
+#include <ctype.h>
+#include <stdio.h>
+extern int atari_flag_present (const char *);
+#endif
 
 
 #define LOAD_TEAM_NAME_TEXT_COLOR \
@@ -445,6 +450,94 @@ SelectTeamByFileName (MELEE_STATE *pMS, const char *fileName)
 	RefocusView (pMS, index);
 }
 
+#ifdef __ATARI__
+/* (stage 25) GEMDOS names are 8.3: "<team name>.mle" lost everything past
+ * 8 characters, so "Balanced Team 1" and "Balanced Team 2" were both
+ * BALANCED.MLE (the second save replaced the first), and the file just
+ * saved was not found in the list (its name was not the one asked for).
+ * Now a team's file is the first 4 letters / digits of its name and 4 hex
+ * digits of a hash of the whole name, e.g. bala7f3c.mle (a file of
+ * another name already there: the next hash), and the list is sorted by
+ * "<team name>.mle", as the PC sorts its file names. */
+static int ste_teams_old = -1;
+
+static BOOLEAN
+ste_team_name_of (const char *file, char *name, size_t n)
+{
+	MeleeTeam *t = MeleeTeam_new ();
+	uio_Stream *f = uio_fopen (meleeDir, file, "rb");
+	BOOLEAN ok = FALSE;
+	if (f)
+	{
+		if (MeleeTeam_deserialize (t, f) == 0)
+		{
+			snprintf (name, n, "%s", MeleeTeam_getTeamName (t));
+			ok = TRUE;
+		}
+		uio_fclose (f);
+	}
+	MeleeTeam_delete (t);
+	return ok;
+}
+
+static void
+ste_team_file (char *out, size_t n, const char *team)
+{
+	unsigned long h = 5381;
+	const unsigned char *p = (const unsigned char *) team;
+	char pre[5], have[MAX_TEAM_CHARS + 1 + 24];
+	int k = 0, i;
+	for (; *p; p++)
+	{
+		h = ((h << 5) + h) ^ *p;
+		if (k < 4 && isalnum (*p))
+			pre[k++] = tolower (*p);
+	}
+	while (k < 4)
+		pre[k++] = '_';
+	pre[4] = 0;
+	for (i = 0; i < 16; i++)
+	{
+		snprintf (out, n, "%s%04x.mle", pre,
+				(unsigned) ((h ^ (h >> 16)) + i) & 0xffff);
+		if (!ste_team_name_of (out, have, sizeof have)
+				|| !strcmp (have, team))
+			return;		/* free, or this team's own file */
+	}
+}
+
+static void
+ste_sort_teams (MELEE_STATE *pMS)
+{
+	COUNT n = pMS->load.numIndices, i, j;
+	char (*key)[MAX_TEAM_CHARS + 1 + 24 + 8];
+	if (n < 2)
+		return;
+	key = HMalloc (n * sizeof *key);
+	if (!key)
+		return;
+	for (i = 0; i < n; i++)
+	{
+		const char *file = GetDirEntryAddress (SetAbsDirEntryTableIndex (
+				pMS->load.dirEntries, i));
+		char name[MAX_TEAM_CHARS + 1 + 24];
+		if (ste_team_name_of (file, name, sizeof name))
+			snprintf (key[i], sizeof key[i], "%s.mle", name);
+		else
+			snprintf (key[i], sizeof key[i], "%s", file);
+	}
+	for (i = 1; i < n; i++)
+	{	/* insertion sort of the indices by key (a few files) */
+		COUNT v = pMS->load.entryIndices[i];
+		for (j = i; j > 0 && strcmp (key[pMS->load.entryIndices[j - 1]],
+				key[v]) > 0; j--)
+			pMS->load.entryIndices[j] = pMS->load.entryIndices[j - 1];
+		pMS->load.entryIndices[j] = v;
+	}
+	HFree (key);
+}
+#endif
+
 void
 LoadTeamList (MELEE_STATE *pMS)
 {
@@ -461,6 +554,12 @@ LoadTeamList (MELEE_STATE *pMS)
 			sizeof pMS->load.entryIndices[0]);
 	for (i = 0; i < pMS->load.numIndices; i++)
 		pMS->load.entryIndices[i] = i;
+#ifdef __ATARI__
+	if (ste_teams_old < 0)
+		ste_teams_old = atari_flag_present ("TEAMS24.TST");
+	if (!ste_teams_old)
+		ste_sort_teams (pMS);
+#endif
 }
 
 BOOLEAN
@@ -472,6 +571,14 @@ DoSaveTeam (MELEE_STATE *pMS)
 	CONTEXT OldContext;
 	bool saveOk = false;
 
+#ifdef __ATARI__
+	if (ste_teams_old < 0)
+		ste_teams_old = atari_flag_present ("TEAMS24.TST");
+	if (!ste_teams_old)
+		ste_team_file (file, sizeof file,
+				MeleeSetup_getTeamName (pMS->meleeSetup, pMS->side));
+	else
+#endif
 	snprintf (file, sizeof file, "%s.mle",
 			MeleeSetup_getTeamName (pMS->meleeSetup, pMS->side));
 

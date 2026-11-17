@@ -1334,10 +1334,26 @@ RedrawQueue (BOOLEAN clear)
 
 // Set the hTarget field to 0 for all elements in the display list that
 // have hTarget set to ElementPtr.
+#ifdef __ATARI__
+/* (stage 25) the walk in assembler (alogic.s): it runs for every dying
+ * element with a parent - ~300 elements a frame in the last battle */
+extern void auntarget (ELEMENT *e, ELEMENT *head);
+_Static_assert (offsetof (ELEMENT, hTarget) == 98, "auntarget");
+#endif
 void
 Untarget (ELEMENT *ElementPtr)
 {
 	HELEMENT hElement, hNextElement;
+#ifdef __ATARI__
+	static int on = -1;
+	if (on < 0)
+		on = !atari_flag_present ("NOAUNTGT.TST");
+	if (on)
+	{
+		auntarget (ElementPtr, (ELEMENT *) GetHeadElement ());
+		return;
+	}
+#endif
 
 	for (hElement = GetHeadElement (); hElement; hElement = hNextElement)
 	{

@@ -77,6 +77,8 @@
 #include "battle.h"
 #include "hyper.h"
 #include "planets/planets.h"
+#include "supermelee/melee.h"
+#include "supermelee/meleesetup.h"
 #include "libs/log.h"
 #include "libs/mathlib.h"
 #include "libs/gfxlib.h"
@@ -470,6 +472,35 @@ dump_elements (void)
 	}
 }
 
+/* (stage 25) "meleedump": Super Melee's two teams (name, ships) and how
+ * many entries the team load list has */
+static void
+melee_dump (void)
+{
+	extern MELEE_STATE *pMeleeState;
+	int side;
+	FleetShipIndex k;
+	if (!pMeleeState || !pMeleeState->meleeSetup)
+	{
+		out ("melee none\n");
+		return;
+	}
+	for (side = 0; side < 2; side++)
+	{
+		out ("melee %d [%s]:", side, MeleeSetup_getTeamName (
+				pMeleeState->meleeSetup, side));
+		for (k = 0; k < MELEE_FLEET_SIZE; k++)
+			out (" %d", (int) MeleeSetup_getShip (pMeleeState->meleeSetup,
+					side, k));
+		out (" value %d\n", (int) MeleeSetup_getFleetValue (
+				pMeleeState->meleeSetup, side));
+	}
+	out ("melee load list %d entries, top %d cur %d\n",
+			(int) pMeleeState->load.numIndices, (int) pMeleeState->load.top,
+			(int) pMeleeState->load.cur);
+	out_flush ();
+}
+
 static void
 dump (const char *name)
 {
@@ -709,6 +740,8 @@ next_command (void)
 		}
 		else if (!strcmp (w[0], "dump") && nw > 1)
 			dump (w[1]);
+		else if (!strcmp (w[0], "meleedump"))
+			melee_dump ();
 		else if (!strcmp (w[0], "shot") && nw > 1)
 			autoplay_platform_shot (w[1]);
 		else if (!strcmp (w[0], "quit"))

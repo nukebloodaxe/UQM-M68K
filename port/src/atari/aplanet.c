@@ -101,27 +101,57 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 	for (x = 0; x <= AP_R; x++)
 		sq[x] = (unsigned short) ap_isqrt ((unsigned long) (AP_R * AP_R
 				- x * x) << 16);
+	/* (stage 25) the parts of a pixel's light that depend on |x| and |y|
+	 * only (z, the normal's length, the rim's radius: two square roots
+	 * and a divide) once per quadrant pixel, not four times; the x terms
+	 * by adds along the row. The same numbers as before. */
+	unsigned short *qg = malloc (3 * (AP_R + 1) * (AP_R + 1) * sizeof (short));
+	if (qg)
+		memset (qg, 0xff, 3 * (AP_R + 1) * (AP_R + 1) * sizeof (short));
 	for (y = -AP_R; y <= AP_R; y++)
 	{
 		int row = y + AP_R, first = -1, n = 0;
-		unsigned short sqy = sq[y < 0 ? -y : y];
+		int ay = y < 0 ? -y : y;
+		unsigned short sqy = sq[ay];
 		long y8ly = MULS (y, ly) << 8;
-		for (x = -AP_R; x <= AP_R; x++)
+		long yy = MULS (y, y), yst = MULS (y, st), yct = MULS (y, ct);
+		long xl8 = MULS (-AP_R, lx) << 8, lx8 = lx << 8;
+		long xct = MULS (-AP_R, ct), xst = MULS (-AP_R, st);
+		long rad_2 = MULS (-AP_R, -AP_R) + yy;
+		unsigned short *qrow = qg ? qg + 3 * MULU (ay, AP_R + 1) : NULL;
+		for (x = -AP_R; x <= AP_R; x++, xl8 += lx8, xct += ct, xst += st,
+				rad_2 += 2 * x - 1)
 		{
-			long rad_2 = (long) MULS (x, x) + MULS (y, y);
 			long diff, dx, dy, nx, ny;
 			unsigned long rad8 = 0;
+			int ax = x < 0 ? -x : x;
 			if (rad_2 >= (AP_R + 1) * (AP_R + 1))
 				continue;
-			if (rad_2 > AP_R * AP_R)
-				rad8 = ap_isqrt ((unsigned long) rad_2 << 16);
 			{	/* diffuse light (2.14) */
 				long z8, len8, dot;
-				/* z = sqrt (R^2 - x^2) sqrt (R^2 - y^2) / R */
-				z8 = (long) DIVU (MULU (sq[x < 0 ? -x : x], sqy), AP_R << 8);
-				len8 = ap_isqrt (((unsigned long) rad_2 << 16)
-						+ MULU (z8, z8));
-				dot = (MULS (x, lx) << 8) + y8ly + MULS (z8, lz); /* x.22 */
+				unsigned short *q = qrow ? qrow + 3 * ax : NULL;
+				if (q && q[1] != 0xffff)
+				{
+					z8 = q[0];
+					len8 = q[1];
+					rad8 = q[2];
+				}
+				else
+				{
+					if (rad_2 > AP_R * AP_R)
+						rad8 = ap_isqrt ((unsigned long) rad_2 << 16);
+					/* z = sqrt (R^2 - x^2) sqrt (R^2 - y^2) / R */
+					z8 = (long) DIVU (MULU (sq[ax], sqy), AP_R << 8);
+					len8 = ap_isqrt (((unsigned long) rad_2 << 16)
+							+ MULU (z8, z8));
+					if (q)
+					{
+						q[0] = (unsigned short) z8;
+						q[1] = (unsigned short) len8;
+						q[2] = (unsigned short) rad8;
+					}
+				}
+				dot = xl8 + y8ly + MULS (z8, lz); /* x.22 */
 				diff = len8 ? (dot <= 0 ? 0 : DIVS (dot, len8)) : 0;
 				if (diff < 1638)	/* ambient 0.1 */
 					diff = 1638;
@@ -136,8 +166,8 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 			if (diff <= 0)
 				continue;	/* transparent */
 			/* the texel: tilt, then the sphere -> map projection */
-			dx = MULS (x, ct) - MULS (y, st);	/* 2.14 px */
-			dy = MULS (x, st) + MULS (y, ct);
+			dx = xct - yst;	/* 2.14 px */
+			dy = xst + yct;
 			if (rad_2 >= AP_R * AP_R)
 			{	/* (antialiasing goes beyond the radius; few pixels) */
 				unsigned long r8 = rad8 ? rad8 : (unsigned long) AP_R << 8;
@@ -208,6 +238,7 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 	}
 	ap_count = k;
 	free (stab);
+	free (qg);
 }
 
 /* tex[] entry of a texel: palette index i, elevation light variance lvf

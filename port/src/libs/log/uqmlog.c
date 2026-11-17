@@ -198,9 +198,17 @@ log_addV (log_Level level, const char *fmt, va_list list)
 	
 	if ((int)level <= maxStreamLevel)
 	{
-		fprintf (streamOut, "%s\n", full_msg);
 #ifdef __ATARI__
+		{	/* (stage 25) one fwrite: fprintf's "%s\n" went through putc,
+			 * an fwrite a character (~1200 cycles each) */
+			size_t n = strlen (full_msg);
+			full_msg[n] = '\n';
+			fwrite (full_msg, 1, n + 1, streamOut);
+			full_msg[n] = '\0';
+		}
 		fflush (streamOut);
+#else
+		fprintf (streamOut, "%s\n", full_msg);
 #endif
 	}
 

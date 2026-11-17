@@ -2186,6 +2186,7 @@ Melee (void)
 		RandomContext_Delete (MenuState.randomContext);
 		
 		MeleeSetup_delete (MenuState.meleeSetup);
+		pMeleeState = NULL;	/* (stage 25) MenuState is gone */
 
 		FlushInput ();
 	}

@@ -263,14 +263,20 @@ pack_find_rel (uio_DirHandle *dir, const char *rel, int *decided)
 		h = ((h << 5) + h) ^ '/';
 		len++;
 	}
-	while ((c = *rel++) != 0)
-	{
-		if (c == '\\' || (c >= 'A' && c <= 'Z')
-				|| ((c == '.' || c == '/') && prev == '/'))
-			return NULL;
-		h = ((h << 5) + h) ^ (unsigned char) c;
-		prev = c;
-		len++;
+	{	/* (stage 25) the character tests by a table: half the cycles */
+		static const unsigned char cls[256] = { ['\\'] = 1,
+				['A' ... 'Z'] = 1, ['.'] = 2, ['/'] = 2 };
+		const unsigned char *s = (const unsigned char *) rel;
+		unsigned short u, pv = '/';
+		while ((u = *s++) != 0)
+		{
+			if (cls[u] && (cls[u] == 1 || pv == '/'))
+				return NULL;
+			h = ((h << 5) + h) ^ u;
+			pv = u;
+		}
+		prev = (char) pv;
+		len += (int) (s - (const unsigned char *) rel) - 1;
 	}
 	if (prev == '/' || len >= 255)
 		return NULL;

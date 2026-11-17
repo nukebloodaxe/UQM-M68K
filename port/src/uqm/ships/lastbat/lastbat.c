@@ -153,6 +153,15 @@ static RACE_DESC samatra_desc =
 
 static HELEMENT spawn_comet (ELEMENT *ElementPtr);
 
+#ifdef __ATARI__
+#include "atari/amath.h"
+/* (stage 25) a frame index (0..65535, + 1) modulo a small n by divu.w,
+ * not __modsi3: the same result */
+#define FRMOD(X, N) ((COUNT) atari_umod16 ((unsigned long) (X), (N)))
+#else
+#define FRMOD(X, N) ((X) % (N))
+#endif
+
 static void
 comet_preprocess (ELEMENT *ElementPtr)
 {
@@ -307,7 +316,7 @@ turret_preprocess (ELEMENT *ElementPtr)
 	{
 		ElementPtr->next.image.frame =
 				SetAbsFrameIndex (ElementPtr->current.image.frame,
-				(GetFrameIndex (ElementPtr->current.image.frame) % 10) + 1);
+				FRMOD (GetFrameIndex (ElementPtr->current.image.frame), 10) + 1);
 		ElementPtr->state_flags |= CHANGING;
 
 		ElementPtr->turn_wait = TURRET_WAIT;
@@ -441,12 +450,17 @@ generator_preprocess (ELEMENT *ElementPtr)
 	if (ElementPtr->turn_wait > 0)
 		--ElementPtr->turn_wait;
 	else if ((ElementPtr->turn_wait =
+#ifdef __ATARI__	/* (stage 25) divs.w, not __divsi3 (the same quotient) */
+			(BYTE)atari_divs16 ((long)GENERATOR_HITS
+			- (long)ElementPtr->hit_points, 5)) < 3)
+#else
 			(BYTE)((GENERATOR_HITS
 			- ElementPtr->hit_points) / 5)) < 3)
+#endif
 	{
 		ElementPtr->next.image.frame =
 				SetAbsFrameIndex (ElementPtr->current.image.frame,
-				(GetFrameIndex (ElementPtr->current.image.frame) + 1) % 10);
+				FRMOD (GetFrameIndex (ElementPtr->current.image.frame) + 1, 10));
 		ElementPtr->state_flags |= CHANGING;
 	}
 }
@@ -478,7 +492,7 @@ sentinel_preprocess (ELEMENT *ElementPtr)
 	{
 		ElementPtr->next.image.frame =
 				SetAbsFrameIndex (ElementPtr->current.image.frame,
-				(GetFrameIndex (ElementPtr->current.image.frame) + 1) % 6);
+				FRMOD (GetFrameIndex (ElementPtr->current.image.frame) + 1, 6));
 		ElementPtr->state_flags |= CHANGING;
 
 		ElementPtr->thrust_wait = ANIMATION_WAIT;

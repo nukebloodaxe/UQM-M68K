@@ -17,6 +17,10 @@
  */
 
 #include "gfxintrn.h"
+#ifdef __ATARI__
+static void atari_backing_forget (TFB_Image *img);
+extern int atari_flag_present (const char *name);
+#endif
 
 GRAPHICS_STATUS _GraphicsStatusFlags;
 CONTEXT _pCurContext;
@@ -143,7 +147,12 @@ DestroyContext (CONTEXT ContextRef)
 
 	img = ContextRef->FontBacking;
 	if (img)
+	{
+#ifdef __ATARI__
+		atari_backing_forget (img);
+#endif
 		TFB_DrawImage_Delete (img);
+	}
 
 	FreeContext (ContextRef);
 	return TRUE;
@@ -312,6 +321,33 @@ SetContextFontEffect (FRAME EffectFrame)
 	return LastEffect;
 }
 
+#ifdef __ATARI__
+/* (stage 25) a solid-colour font backing is refilled in place when the
+ * colour changes (not deleted and made again: ~16k cycles), and not at all
+ * when it already has that colour (the battle's crew count: grey box, then
+ * black text, at every hit). The colour each backing was filled with: */
+#define BK_N 8
+static struct { TFB_Image *img; Color c; } bk_fill[BK_N];
+static int bk_next, bk_off = -1;
+static void
+atari_backing_forget (TFB_Image *img)
+{
+	int i;
+	for (i = 0; i < BK_N; i++)
+		if (bk_fill[i].img == img)
+			bk_fill[i].img = NULL;
+}
+static int
+bk_find (TFB_Image *img)
+{
+	int i;
+	for (i = 0; i < BK_N; i++)
+		if (bk_fill[i].img == img)
+			return i;
+	return -1;
+}
+#endif
+
 void
 FixContextFontEffect (void)
 {
@@ -326,6 +362,33 @@ FixContextFontEffect (void)
 		return;
 
 	img = _pCurContext->FontBacking;
+#ifdef __ATARI__
+	if (bk_off < 0)
+		bk_off = atari_flag_present ("NOBKFILL.TST");
+	if (img && !bk_off && !(_get_context_fbk_flags () & FBK_IMAGE)
+			&& img->extent.width == w && img->extent.height == h)
+	{
+		Color color = _get_context_fg_color ();
+		int i = bk_find (img);
+		if (i < 0 || bk_fill[i].c.r != color.r || bk_fill[i].c.g != color.g
+				|| bk_fill[i].c.b != color.b || bk_fill[i].c.a != color.a)
+		{
+			RECT r = { {0, 0}, {w, h} };
+			TFB_DrawImage_Rect (&r, color, DRAW_REPLACE_MODE, img);
+			if (i < 0)
+			{
+				i = bk_next;
+				bk_next = (bk_next + 1) & (BK_N - 1);
+			}
+			bk_fill[i].img = img;
+			bk_fill[i].c = color;
+		}
+		UnsetContextFBkFlags (FBK_DIRTY);
+		return;
+	}
+	if (img)
+		atari_backing_forget (img);
+#endif
 	if (img)
 		TFB_DrawScreen_DeleteImage (img);
 
