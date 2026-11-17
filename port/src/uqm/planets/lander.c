@@ -1145,6 +1145,20 @@ BuildObjectList (void)
 	}
 }
 
+#ifdef __ATARI__
+/* (stage 24) Real Time (Setup's Battle Speed, as in battle): the lander's
+ * world is frame-driven at 35 Hz and a frame costs ~57 ms on 8 MHz - it
+ * ran at half speed. DoPlanetSide keeps a 35 Hz schedule and a frame that
+ * is behind it is logic only (at most 2 running): the objects move, the
+ * collisions and pick-ups happen, nothing of the surface view is drawn.
+ * Not under autoplay's virtual clock. */
+static int ste_lander_skip;
+static TimeCount ste_lander_sched;
+#define STE_DRAWN(X) do { if (!ste_lander_skip) { X; } } while (0)
+#else
+#define STE_DRAWN(X) X
+#endif
+
 static void
 ScrollPlanetSide (SIZE dx, SIZE dy, int landingOffset)
 {
@@ -1182,7 +1196,8 @@ ScrollPlanetSide (SIZE dx, SIZE dy, int landingOffset)
 #ifdef __ATARI__
 	/* surface + sprites into a back buffer, flipped at the VBL (the
 	 * battle's arena, agfx.c): drawn straight to the screen they flicker */
-	atari_arena_begin ();
+	if (!ste_lander_skip)
+		atari_arena_begin ();
 #endif
 
 	// Display planet area, accounting for horizontal wrapping if
@@ -1193,7 +1208,8 @@ ScrollPlanetSide (SIZE dx, SIZE dy, int landingOffset)
 		s.origin.x = -new_pt.x + (SURFACE_WIDTH >> 1);
 		s.origin.y = -new_pt.y + (SURFACE_HEIGHT >> 1);
 #ifdef __ATARI__
-		ste_draw_surface (s.origin);
+		if (!ste_lander_skip)
+			ste_draw_surface (s.origin);
 		(void) s;
 #else
 		ClearDrawable ();
@@ -1208,6 +1224,9 @@ ScrollPlanetSide (SIZE dx, SIZE dy, int landingOffset)
 
 	BuildObjectList ();
 	
+#ifdef __ATARI__
+	if (!ste_lander_skip)
+#endif
 	DrawBatch (DisplayArray, DisplayLinks, 0);
 
 	// Draw the lander while is still alive and keep drawing for a few
@@ -1224,12 +1243,12 @@ ScrollPlanetSide (SIZE dx, SIZE dy, int landingOffset)
 			shadow_s.origin.y = lander_s.origin.y;
 			shadow_s.frame = lander_s.frame;
 			SetContextForeGroundColor (BLACK_COLOR);
-			DrawFilledStamp (&shadow_s);
+			STE_DRAWN (DrawFilledStamp (&shadow_s));
 		}
 
 		if (damage_index == 0)
 		{	// No damage -- normal lander
-			DrawStamp (&lander_s);
+			STE_DRAWN (DrawStamp (&lander_s));
 		}
 		else if (shieldHit)
 		{	// Was protected by a shield
@@ -1247,16 +1266,16 @@ ScrollPlanetSide (SIZE dx, SIZE dy, int landingOffset)
 						damage_index));*/
 				SetContextForeGroundColor (
 						BUILD_COLOR (MAKE_RGB15 (0x1F, 0x1F, 0x1F), damage_index));
-				DrawFilledStamp (&shield_s);
+				STE_DRAWN (DrawFilledStamp (&shield_s));
 			}
-			DrawStamp (&lander_s);
+			STE_DRAWN (DrawStamp (&lander_s));
 		}
 		else
 		{	// Direct hit, no shield
 			--damage_index;
 			SetContextForeGroundColor (
 					DamageColorCycle (BLACK_COLOR, damage_index));
-			DrawFilledStamp (&lander_s);
+			STE_DRAWN (DrawFilledStamp (&lander_s));
 		}
 	}
 	
@@ -1273,22 +1292,24 @@ ScrollPlanetSide (SIZE dx, SIZE dy, int landingOffset)
 
 			pPSD->MineralText[0].baseline.x -= dx;
 			pPSD->MineralText[0].baseline.y -= dy;
-			font_DrawText (&pPSD->MineralText[0]);
+			STE_DRAWN (font_DrawText (&pPSD->MineralText[0]));
 			pPSD->MineralText[1].baseline.x =
 					pPSD->MineralText[0].baseline.x;
 			pPSD->MineralText[1].baseline.y =
 					pPSD->MineralText[0].baseline.y + 7;
-			font_DrawText (&pPSD->MineralText[1]);
+			STE_DRAWN (font_DrawText (&pPSD->MineralText[1]));
 			pPSD->MineralText[2].baseline.x =
 					pPSD->MineralText[1].baseline.x;
 			pPSD->MineralText[2].baseline.y =
 					pPSD->MineralText[1].baseline.y + 7;
-			font_DrawText (&pPSD->MineralText[2]);
+			STE_DRAWN (font_DrawText (&pPSD->MineralText[2]));
 		}
 	}
 
 #ifdef __ATARI__
-	atari_arena_end ();	/* (the map and panels: all buffers) */
+	if (!ste_lander_skip)
+		atari_arena_end ();	/* (the map and panels: all buffers) */
+	if (!ste_lander_skip)
 #endif
 	RedrawSurfaceScan (&new_pt);
 
@@ -1643,6 +1664,21 @@ autoplay_land_steer (int scan, unsigned *keys, int *level)
 	return 1;
 }
 
+#ifdef __ATARI__
+static long ste_lander_ndraw, ste_lander_nskip;
+static int
+ste_lander_noskip (void)
+{
+	static int v = -1;
+	if (v < 0)
+	{
+		extern int atari_flag_present (const char *);
+		v = atari_flag_present ("NOLANDRT.TST");
+	}
+	return v;
+}
+#endif
+
 static BOOLEAN
 DoPlanetSide (LanderInputState *pMS)
 {
@@ -1767,6 +1803,34 @@ landerSpeedNumer = WORLD_TO_VELOCITY (48);
 		}
 	}
 
+#ifdef __ATARI__
+	{
+		extern int atari_realtime;
+		extern int autoplay_vtime;
+		if (atari_realtime && !autoplay_vtime && !ste_lander_noskip ())
+		{
+			static int skipped;
+			TimeCount now = GetTimeCounter ();
+			if (!ste_lander_sched || (long) (now - ste_lander_sched)
+					> 8 * PLANET_SIDE_RATE
+					|| (long) (ste_lander_sched - now) > 8 * PLANET_SIDE_RATE)
+				ste_lander_sched = now;
+			ste_lander_skip = (long) (now - ste_lander_sched)
+					> PLANET_SIDE_RATE / 2 && skipped < 2;
+			skipped = ste_lander_skip ? skipped + 1 : 0;
+			if (ste_lander_skip)
+				ste_lander_nskip++;
+			else
+				ste_lander_ndraw++;
+			ScrollPlanetSide (dx, dy, ON_THE_GROUND);
+			ste_lander_skip = 0;
+			ste_lander_sched += PLANET_SIDE_RATE;
+			SleepThreadUntil (ste_lander_sched);
+			pMS->NextTime = GetTimeCounter () + PLANET_SIDE_RATE;
+			return TRUE;
+		}
+	}
+#endif
 	ScrollPlanetSide (dx, dy, ON_THE_GROUND);
 
 	SleepThreadUntil (pMS->NextTime);
@@ -2132,6 +2196,11 @@ PlanetSide (POINT planetLoc)
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
 #ifdef __ATARI__
 	atari_arena_stop ();
+	if (ste_lander_ndraw + ste_lander_nskip)
+		log_add (log_Info, "lander: real time, %ld frames drawn, %ld logic"
+				" only", ste_lander_ndraw, ste_lander_nskip);
+	ste_lander_ndraw = ste_lander_nskip = 0;
+	ste_lander_sched = 0;
 	{	/* (kept for another landing on this planet) */
 		extern void ste_surf_keep (void *);
 		ste_surf_keep (ste_surf);
