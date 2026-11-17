@@ -400,6 +400,14 @@ DoPresentation (void *pIS)
 			if (pPIS->Frame)
 				DestroyDrawable (ReleaseDrawable (pPIS->Frame));
 			pPIS->Frame = CaptureDrawable (LoadGraphicFile (pPIS->Buffer));
+#ifdef __ATARI__
+			{	/* MEMMAP.TST: the heap after a presentation's pictures */
+				extern int atari_memlog;
+				extern void atari_heap_log (const char *);
+				if (atari_memlog)
+					atari_heap_log (pPIS->Buffer);
+			}
+#endif
 		}
 		else if (strcmp (Opcode, "MUSIC") == 0)
 		{	/* set music */

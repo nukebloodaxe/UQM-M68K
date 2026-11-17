@@ -43,8 +43,12 @@ loadResourceDesc (ResourceDesc *desc)
 		long f0 = atari_memlog ? atari_heap_free (NULL) : 0;
 		desc->vtable->loadFun (desc->fname, &desc->resdata);
 		if (atari_memlog)
-			log_add (log_Info, "res: %ld bytes for %s",
-					f0 - atari_heap_free (NULL), desc->fname);
+		{
+			long big, f1 = atari_heap_free (&big);
+			log_add (log_Info, "res: %ld bytes for %s (free %ld KB,"
+					" largest %ld KB)", f0 - f1, desc->fname,
+					f1 >> 10, big >> 10);
+		}
 	}
 #else
 	desc->vtable->loadFun (desc->fname, &desc->resdata);
