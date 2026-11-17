@@ -563,7 +563,24 @@ atari_set_palette (const Color *p)
 		else
 			build_lut ();
 	}
-	atari_pal_version++;
+	{	/* (stage 26) a palette seen before gets its version back: the
+		 * caches made under the default palette stay good across Super
+		 * Melee's menu (a new version each time made the battle's
+		 * graphics converted at start-up stale: -0.5 fps) */
+		static Color seen[2][16];
+		static long seen_ver[2], ver_next = 1;
+		int k = pal_default ? 0 : 1;
+		if (ver_next == 1)
+			ver_next = atari_pal_version;
+		if (seen_ver[k] && !memcmp (seen[k], p, sizeof seen[k]))
+			atari_pal_version = seen_ver[k];
+		else
+		{
+			atari_pal_version = ++ver_next;
+			memcpy (seen[k], p, sizeof seen[k]);
+			seen_ver[k] = atari_pal_version;
+		}
+	}
 	atari_gfx_serial++;
 	push_palette (fade_last < 0 ? 255 : fade_last);
 }
