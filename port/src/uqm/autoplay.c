@@ -110,6 +110,7 @@ static int c_release;		/* a release frame follows */
 static char c_func[48];
 
 static int ap_trace;
+static int ap_god;		/* cheat god: "fight" tops up the crew */
 static int ap_sleeplog;	/* "sleeplog 1": every sleep in the output */
 extern int autoplay_isect;
 static int ap_full;	/* dumps list every element */
@@ -145,6 +146,8 @@ static void ap_init (void);
  *   ru N / fuel N (1/100 units) / crew N / bio N / landers N
  *   gs NAME V      a game state from the table below
  *   pos X Y        the flagship's place in hyperspace (universe units)
+ *   god 1          (stage 24) under "fight" player 1's ship never runs out
+ *                  of crew (the Sa-Matra: see fight_steer)
  *   win            the next battle is won at once (battle.c instantVictory)
  *   victory        the game is won: the ending (from IP flight)
  *   nonpc          the fleet met loses all its ships (with win: beaten)
@@ -173,6 +176,8 @@ ap_cheat (int nw, char **w)
 		instantVictory = TRUE;
 	else if (!strcmp (w[1], "victory"))	/* as after the last battle */
 		GLOBAL (CurrentActivity) = WON_LAST_BATTLE | (a ? CHECK_ABORT : 0);
+	else if (!strcmp (w[1], "god"))	/* player 1's ship keeps its crew in battle */
+		ap_god = (int) a;
 	else if (!strcmp (w[1], "nonpc"))	/* the fleet met has no ship left */
 		ReinitQueue (&GLOBAL (npc_built_ship_q));
 	else if (!strcmp (w[1], "pos"))
@@ -945,6 +950,61 @@ fight_steer (void)
 	GetElementStarShip (me, &sp);
 	if (!sp)
 		return 0;
+	if (ap_god && me->crew_level < 40)
+		me->crew_level = 40;
+	if (LOBYTE (GLOBAL (CurrentActivity)) == IN_LAST_BATTLE)
+	{	/* (stage 24) the Sa-Matra: shoot the nearest shield generator
+		 * (the elements of mass MAX_SHIP_MASS * 10) from close by; when
+		 * none is left fly into the Sa-Matra (its gate: the bomb). Use
+		 * with "cheat god 1": no dodging of sentinels and comets here. */
+		ELEMENT *gen = NULL;
+		long best = 0x7fffffffL;
+		for (h = GetHeadElement (); h; h = hn)
+		{
+			ELEMENT *e;
+			LockElement (h, &e);
+			hn = GetSuccElement (e);
+			if (e->playerNr == 1 && !(e->state_flags & (PLAYER_SHIP
+					| DISAPPEARING)) && e->mass_points == MAX_SHIP_MASS * 10
+					&& e->hit_points > 0)
+			{
+				long gx = WRAP_DELTA_X ((long) e->current.location.x
+						- me->current.location.x);
+				long gy = WRAP_DELTA_Y ((long) e->current.location.y
+						- me->current.location.y);
+				long gd = gx * gx + gy * gy;
+				if (gd < best)
+				{
+					best = gd;
+					gen = e;
+				}
+			}
+			UnlockElement (h);
+		}
+		if (gen)
+			foe = gen;
+		dx = (long) foe->current.location.x - me->current.location.x;
+		dy = (long) foe->current.location.y - me->current.location.y;
+		dx = WRAP_DELTA_X (dx);
+		dy = WRAP_DELTA_Y (dy);
+		dist = square_root (dx * dx + dy * dy);
+		want = NORMALIZE_FACING (ANGLE_TO_FACING (ARCTAN ((SIZE) dx,
+				(SIZE) dy)));
+		d = NORMALIZE_FACING (want - sp->ShipFacing);
+		if (d)
+			k |= (d < 8) ? (1u << KEY_RIGHT) : (1u << KEY_LEFT);
+		if (!gen)
+		{	/* into the gate */
+			if (d <= 1 || d >= 15)
+				k |= 1u << KEY_UP;
+			return k;
+		}
+		if ((d <= 1 || d >= 15) && dist > DISPLAY_TO_WORLD (120))
+			k |= 1u << KEY_UP;
+		if (d == 0 || (dist < DISPLAY_TO_WORLD (150) && (d <= 1 || d >= 15)))
+			k |= 1u << KEY_WEAPON;
+		return k;
+	}
 	dx = (long) foe->current.location.x - me->current.location.x;
 	dy = (long) foe->current.location.y - me->current.location.y;
 	dx = WRAP_DELTA_X (dx);

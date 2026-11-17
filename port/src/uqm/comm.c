@@ -104,6 +104,9 @@ static CONTEXT TextCacheContext;
 static FRAME TextCacheFrame;
 
 
+#ifdef __ATARI__
+FONT ste_PlayerFont;	/* (stage 24) loaded once, setup.c */
+#endif
 RECT CommWndRect = {
 	// default values; actually inited by HailAlien()
 	{SIS_ORG_X, SIS_ORG_Y},
@@ -1351,7 +1354,11 @@ HailAlien (void)
 	TalkingFinished = FALSE;
 
 	ES.InputFunc = DoCommunication; AP_NAME (DoCommunication);
+#ifdef __ATARI__
+	PlayerFont = ste_PlayerFont ? ste_PlayerFont : LoadFont (PLAYER_FONT);
+#else
 	PlayerFont = LoadFont (PLAYER_FONT);
+#endif
 
 	CommData.AlienFrame = CaptureDrawable (
 			LoadGraphic (CommData.AlienFrameRes));
@@ -1481,6 +1488,9 @@ HailAlien (void)
 	DestroyContext (TextCacheContext);
 	DestroyDrawable (ReleaseDrawable (TextCacheFrame));
 
+#ifdef __ATARI__
+	if (PlayerFont != ste_PlayerFont)
+#endif
 	DestroyFont (PlayerFont);
 
 	// Some support code tests either of these to see if the

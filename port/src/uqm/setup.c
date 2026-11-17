@@ -199,6 +199,13 @@ InitKernel (void)
 		return FALSE;
 
 	TinyFont = LoadFont (TINY_FONT);
+#ifdef __ATARI__
+	{	/* (stage 24) the conversations' player font stays loaded: it was
+		 * read and decoded at every conversation's start (~0.3 s) */
+		extern FONT ste_PlayerFont;
+		ste_PlayerFont = LoadFont (PLAYER_FONT);
+	}
+#endif
 	if (TinyFont == NULL)
 		return FALSE;
 

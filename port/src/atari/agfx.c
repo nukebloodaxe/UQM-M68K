@@ -6491,7 +6491,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			log_add (log_Warning, "square_root self-test FAILED (%lu)", bad);
 	}
 	{
-		int bad = ablit0_selftest (atari_selftest_full () ? 280 : 56);
+		int bad = ablit0_selftest (atari_selftest_full () ? 280 : 14);	/* (stage 24: 56 cases were 0.85 s of the start-up) */
 		if (bad)
 			log_add (log_Warning, "aligned blit self-test FAILED (%d)", bad);
 	}
