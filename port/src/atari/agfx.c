@@ -568,6 +568,28 @@ atari_set_palette (const Color *p)
 	push_palette (fade_last < 0 ? 255 : fade_last);
 }
 
+/* (stage 26) Super Melee's palette: the default one with its brown
+ * (pen 13: a few pixels of some ship icons, which go to the nearest other
+ * pen meanwhile) made navy. The PC's ship boxes (0,0,99) were an exact
+ * tie between black and blue (the first wins: black), the team list
+ * (30,30,93) and the frames' shades went to black. Set at InitMelee, the
+ * default back before a battle's loads and on leaving (NONAVY.TST: no
+ * change). */
+void
+atari_set_melee_palette (void)
+{
+	extern const Color *atari_def_pal (void);
+	Color p[16];
+	if (atari_test_flag ("NONAVY.TST"))
+		return;
+	memcpy (p, atari_def_pal (), sizeof p);
+	p[13].r = 0x11;
+	p[13].g = 0x11;
+	p[13].b = 0x55;
+	p[13].a = 0xff;
+	atari_set_palette (p);
+}
+
 /* ------------------------------------------------------------ screen palettes
  * A full-screen picture with its own 16 colours (title, main menu) is
  * stored as indices into them (tools/scrpal.py): it converts with pens =
@@ -4136,6 +4158,8 @@ glyph_mask (const TFB_Char *fc, int w, int h, int wpl)
 	return e->m;
 }
 
+int atari_norowpen;	/* NOROWPEN.TST: gradient glyphs by the sprite path */
+
 void
 TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
 		DrawMode mode, TFB_Canvas target)
@@ -4238,6 +4262,83 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
 					return;
 				}
 				/* clipped on the left or right: undo, take the sprite path */
+				x = ox; y = oy; w = ow; h = oh; sx = sy = 0;
+			}
+			else if (!uni && !t->mask && !atari_norowpen && h <= 64)
+			{	/* (stage 26) one pen per row under the glyph (the font
+				 * gradients: every row of their backing is one colour):
+				 * atext per run of rows of the same pen. 25k cycles a
+				 * gradient character through the sprite path. Rows
+				 * without glyph pixels go with either neighbour. */
+				signed char rp[64];
+				int ok = 1, ow = w, ox = x, oy = y, oh = h;
+				mm = m;
+				bq = bp;
+				for (j = 0; j < h && ok; j++, bq += bstep)
+				{
+					unsigned short ra[4] = {0, 0, 0, 0}, rf = 1;
+					unsigned short allm = 0;
+					for (g = 0; g < wpl; g++)
+					{
+						unsigned short mk = *mm++;
+						allm |= mk;
+						for (k = 0; k < 4; k++)
+						{
+							unsigned short v = bq[g * 4 + k] & mk;
+							ra[k] |= v;
+							if (v && v != mk)
+								rf = 0;
+						}
+					}
+					if (!allm)
+						rp[j] = -1;
+					else
+					{
+						int pen = (ra[0] ? 1 : 0) | (ra[1] ? 2 : 0)
+								| (ra[2] ? 4 : 0) | (ra[3] ? 8 : 0);
+						/* every word of the row: each plane all or none */
+						if (rf)
+						{
+							const unsigned short *m2 = mm - wpl;
+							for (g = 0; g < wpl && rf; g++)
+								for (k = 0; k < 4; k++)
+									if (((pen >> k) & 1)
+											&& (bq[g * 4 + k] & m2[g]) != m2[g])
+										rf = 0;
+						}
+						if (!rf)
+							ok = 0;
+						rp[j] = pen;
+					}
+				}
+				if (ok && clip_rect (t, &x, &y, &w, &h, &sx, &sy)
+						&& sx == 0 && w == ow)
+				{
+					int j0, pen = -1;
+					unsigned short *d0 = t->pl + (MUL16 (y, t->wpl) + (x >> 4)) * 4;
+					long ds = t->wpl * 8L;
+					if (t == mainc && mark_rows)
+						mark (x, y, w, h);
+					t->solid = -1;
+					/* empty rows take the next pen (or the last) */
+					for (j = sy + h - 1; j >= sy; j--)
+						if (rp[j] < 0)
+							rp[j] = pen;
+						else
+							pen = rp[j];
+					for (j = sy; j < sy + h; j = j0)
+					{
+						pen = rp[j];
+						for (j0 = j + 1; j0 < sy + h && rp[j0] == pen; j0++)
+							;
+						if (pen >= 0)
+							atext ((unsigned short *) ((char *) d0
+									+ (j - sy) * ds),
+									m + MUL16 (j, wpl), j0 - j, wpl, x & 15,
+									ds, pen);
+					}
+					return;
+				}
 				x = ox; y = oy; w = ow; h = oh; sx = sy = 0;
 			}
 		}
@@ -6559,6 +6660,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		atari_nosparse = atari_flag_present ("NOSPARSE.TST");
 		cb_noalign = atari_flag_present ("NOCBALN.TST");
 		atari_notextoff = atari_flag_present ("NOTXTOFF.TST");
+		atari_norowpen = atari_flag_present ("NOROWPEN.TST");
 		atari_cm_ste_off = atari_flag_present ("NOCMSTE.TST");
 		atari_fliptst = atari_flag_present ("FLIPTST.TST");
 		{

@@ -878,6 +878,12 @@ InitMelee (MELEE_STATE *pMS)
 {
 	RECT r;
 
+#ifdef __ATARI__
+	{	/* (stage 26) navy pen (agfx.c) */
+		extern void atari_set_melee_palette (void);
+		atari_set_melee_palette ();
+	}
+#endif
 	SetContext (SpaceContext);
 	SetContextFGFrame (Screen);
 	SetContextClipRect (NULL);
@@ -1487,6 +1493,12 @@ StartMelee (MELEE_STATE *pMS)
 		FlushColorXForms ();
 		StopMusic ();
 	}
+#ifdef __ATARI__
+	{	/* (stage 26) the battle's graphics with the default pens */
+		extern void atari_set_default_palette (void);
+		atari_set_default_palette ();
+	}
+#endif
 	FadeMusic (NORMAL_VOLUME, 0);
 	if (pMS->hMusic)
 	{
@@ -2187,6 +2199,12 @@ Melee (void)
 		
 		MeleeSetup_delete (MenuState.meleeSetup);
 		pMeleeState = NULL;	/* (stage 25) MenuState is gone */
+#ifdef __ATARI__
+		{	/* (stage 26) the main menu's caches with the default pens */
+			extern void atari_set_default_palette (void);
+			atari_set_default_palette ();
+		}
+#endif
 
 		FlushInput ();
 	}
