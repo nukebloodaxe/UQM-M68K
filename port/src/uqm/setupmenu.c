@@ -75,7 +75,9 @@ static void clear_control (WIDGET_CONTROLENTRY *widget);
 /* one extra choice built in code (not in the setup string table):
  * Battle speed, Smooth (every frame drawn) / Real Time (frames skipped) */
 #define ATARI_RT_CHOICE    CHOICE_COUNT
-#define CHOICE_SLOTS       (CHOICE_COUNT + 1)
+/* (stage 27) Lander speed, Smooth (default) / Real Time - its own choice */
+#define ATARI_LRT_CHOICE   (CHOICE_COUNT + 1)
+#define CHOICE_SLOTS       (CHOICE_COUNT + 2)
 #else
 #define CHOICE_SLOTS       CHOICE_COUNT
 #endif
@@ -103,7 +105,7 @@ static int choice_widths[CHOICE_SLOTS] = {
 	2, 2, 3, 2, 2, 3, 3, 2,	3, 3, 
 	3, 2, 2, 2
 #ifdef __ATARI__
-	, 2
+	, 2, 2
 #endif
 	};
 
@@ -172,6 +174,7 @@ static WIDGET *engine_widgets[] = {
 #endif
 #ifdef __ATARI__
 	(WIDGET *)(&choices[ATARI_RT_CHOICE]),
+	(WIDGET *)(&choices[ATARI_LRT_CHOICE]),
 #endif
 	(WIDGET *)(&buttons[1]),
 	NULL };
@@ -457,6 +460,7 @@ SetDefaults (void)
 	choices[23].selected = opts.keepaspect;
 #ifdef __ATARI__
 	choices[ATARI_RT_CHOICE].selected = opts.atari_realtime;
+	choices[ATARI_LRT_CHOICE].selected = opts.atari_landerrt;
 #endif
 
 	sliders[0].value = opts.musicvol;
@@ -494,6 +498,7 @@ PropagateResults (void)
 	opts.keepaspect = choices[23].selected;
 #ifdef __ATARI__
 	opts.atari_realtime = choices[ATARI_RT_CHOICE].selected;
+	opts.atari_landerrt = choices[ATARI_LRT_CHOICE].selected;
 #endif
 
 	opts.musicvol = sliders[0].value;
@@ -1024,6 +1029,21 @@ init_widgets (void)
 		c->maxcolumns = choice_widths[ATARI_RT_CHOICE];
 		c->onChange = NULL;
 	}
+	{
+		static CHOICE_OPTION lrt_opts[2] = {
+			{ "Smooth", { "Every lander frame is drawn.",
+					"The surface runs slower than",
+					"on the PC; the picture is steady." } },
+			{ "Real Time", { "The lander keeps its true speed;",
+					"frames are skipped when the",
+					"STE falls behind (jerkier)." } },
+		};
+		WIDGET_CHOICE *c = &choices[ATARI_LRT_CHOICE];
+		*c = choices[ATARI_RT_CHOICE];
+		c->category = "Lander Speed";
+		c->options = lrt_opts;
+		c->maxcolumns = choice_widths[ATARI_LRT_CHOICE];
+	}
 #endif
 
 	/* The first choice is resolution, and is handled specially */
@@ -1403,7 +1423,9 @@ GetGlobalOptions (GLOBALOPTS *opts)
 #ifdef __ATARI__
 	{
 		extern int atari_realtime;
+		extern int atari_lander_rt;
 		opts->atari_realtime = atari_realtime ? 1 : 0;
+		opts->atari_landerrt = atari_lander_rt ? 1 : 0;
 	}
 #endif
 	switch (snddriver) {
@@ -1704,6 +1726,11 @@ SetGlobalOptions (GLOBALOPTS *opts)
 		extern int atari_realtime;
 		atari_realtime = opts->atari_realtime != 0;
 		res_PutBoolean ("config.atari_realtime", atari_realtime);
+		{
+			extern int atari_lander_rt;
+			atari_lander_rt = opts->atari_landerrt != 0;
+			res_PutBoolean ("config.atari_landerrt", atari_lander_rt);
+		}
 	}
 #endif
 	res_PutInteger ("config.gamma", (int) (optGamma * GAMMA_SCALE + 0.5));

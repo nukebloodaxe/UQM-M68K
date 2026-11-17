@@ -705,6 +705,11 @@ getUserConfigOptions (struct options_struct *options)
 		extern int atari_realtime;
 		if (res_IsBoolean ("config.atari_realtime"))
 			atari_realtime = res_GetBoolean ("config.atari_realtime");
+		{	/* (stage 27) the lander has its own option, Smooth by default */
+			extern int atari_lander_rt;
+			if (res_IsBoolean ("config.atari_landerrt"))
+				atari_lander_rt = res_GetBoolean ("config.atari_landerrt");
+		}
 	}
 #endif
 

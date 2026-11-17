@@ -1665,6 +1665,9 @@ autoplay_land_steer (int scan, unsigned *keys, int *level)
 }
 
 #ifdef __ATARI__
+/* (stage 27) Setup's "Lander Speed": 0 Smooth (default, David 18 Nov),
+ * 1 Real Time (config.atari_landerrt). LANDRT.TST = Real Time. */
+int atari_lander_rt;
 static long ste_lander_ndraw, ste_lander_nskip;
 static int
 ste_lander_noskip (void)
@@ -1674,6 +1677,8 @@ ste_lander_noskip (void)
 	{
 		extern int atari_flag_present (const char *);
 		v = atari_flag_present ("NOLANDRT.TST");
+		if (atari_flag_present ("LANDRT.TST"))
+			atari_lander_rt = 1;
 	}
 	return v;
 }
@@ -1805,9 +1810,8 @@ landerSpeedNumer = WORLD_TO_VELOCITY (48);
 
 #ifdef __ATARI__
 	{
-		extern int atari_realtime;
 		extern int autoplay_vtime;
-		if (atari_realtime && !autoplay_vtime && !ste_lander_noskip ())
+		if (!ste_lander_noskip () && atari_lander_rt && !autoplay_vtime)
 		{
 			static int skipped;
 			TimeCount now = GetTimeCounter ();
