@@ -970,6 +970,36 @@ uio_mkdir (uio_DirHandle *dir, const char *name, mode_t mode)
 	return Dcreate (hp) ? -1 : 0;
 }
 
+/* (stage 23) a pack file's place, and reads from it: a big image is read
+ * straight into its index array (file buffer + array were two blocks of
+ * its size - the encounter's 55 KB star background could not be loaded
+ * late in a session). Returns the size, -1 if not a pack file. */
+long
+auio_pack_locate (uio_DirHandle *dir, const char *path, unsigned long *off)
+{
+	PackEnt *e;
+	int ok;
+	if (!dir || dir->kind != K_PACK)
+		return -1;
+	e = pack_find_rel (dir, path, &ok);
+	if (!ok)
+	{
+		char v[256];
+		vjoin (v, sizeof v, dir->path, path);
+		e = pack_find (v);
+	}
+	if (!e || (e->size & 0x80000000UL))
+		return -1;
+	*off = e->offset;
+	return (long) e->size;
+}
+
+long
+auio_pack_read (unsigned long off, void *buf, long n)
+{
+	return pack_read (off, buf, n);
+}
+
 void *
 auio_load (uio_DirHandle *dir, const char *path, long *size)
 {

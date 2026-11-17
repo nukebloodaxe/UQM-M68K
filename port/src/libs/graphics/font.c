@@ -350,6 +350,12 @@ _text_blt (RECT *pClipRect, TEXT *TextPtr, POINT ctxOrigin)
 	if (_CurFramePtr->Type == SCREEN_DRAWABLE)
 	{
 		atari_sync_scissor ();
+		{	/* (stage 23) where the string goes: agfx's contrast test */
+			extern RECT atari_text_box;
+			atari_text_box.corner.x = pClipRect->corner.x + ctxOrigin.x;
+			atari_text_box.corner.y = pClipRect->corner.y + ctxOrigin.y;
+			atari_text_box.extent = pClipRect->extent;
+		}
 		atari_fast = atari_text_begin (backing, mode,
 				origin.y + ctxOrigin.y);
 		if (atari_fast == 2)

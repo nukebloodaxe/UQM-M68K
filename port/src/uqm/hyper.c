@@ -305,6 +305,9 @@ FreeHyperData (void)
 	DestroyDrawable (ReleaseDrawable (hyperstars[2]));
 	hyperstars[2] = 0;
 
+#ifdef __ATARI__
+	{ extern int atari_quasi; atari_quasi = 0; }
+#endif
 	DestroyColorMap (ReleaseColorMap (hypercmaps[0]));
 	hypercmaps[0] = 0;
 	DestroyColorMap (ReleaseColorMap (hypercmaps[1]));
@@ -376,12 +379,21 @@ LoadHyperspace (void)
 	{
 		SetContextBackGroundColor (
 				BUILD_COLOR (MAKE_RGB15 (0x07, 0x00, 0x00), 0x2F));
+#ifdef __ATARI__
+		{ extern int atari_quasi; atari_quasi = 0; }
+#endif
 		SetColorMap (GetColorMapAddress (hypercmaps[0]));
 	}
 	else
 	{
 		SetContextBackGroundColor (
 				BUILD_COLOR (MAKE_RGB15 (0x00, 0x1A, 0x00), 0x2F));
+#ifdef __ATARI__
+		{	/* (stage 23) greens on green: see agfx.c cmap_pens */
+			extern int atari_quasi, atari_flag_present (const char *);
+			atari_quasi = !atari_flag_present ("NOQUASI.TST");
+		}
+#endif
 		SetColorMap (GetColorMapAddress (hypercmaps[1]));
 		SET_GAME_STATE (USED_BROADCASTER, 0);
 		SET_GAME_STATE (BROADCASTER_RESPONSE, 0);

@@ -54,6 +54,7 @@
  *                   output: where the builds' clocks part
  *   cyborg [0|1]    the game's Cyborg option: the AI flies the flagship
  *                   side in adventure battles (normal speed)
+ *   cheat WHAT ...  (stage 23) set game state directly: see ap_cheat
  *   quit            exit the game (exit status 0); a failed 'until' exits 3
  * Menu keys: up down left right select cancel special pageup pagedown home
  * end zoomin zoomout delete backspace editcancel search next pause exit.
@@ -72,6 +73,10 @@
 #include "element.h"
 #include "setup.h"
 #include "save.h"
+#include "build.h"
+#include "battle.h"
+#include "hyper.h"
+#include "planets/planets.h"
 #include "libs/log.h"
 #include "libs/mathlib.h"
 #include "libs/gfxlib.h"
@@ -134,6 +139,91 @@ static struct { void *fn; const char *name; } names[MAX_NAMES];
 static int n_names;
 
 static void ap_init (void);
+
+/* (stage 23) cheat WHAT [ARGS]: shortcuts so that a session can start
+ * deep in the game (both builds: the same state changes).
+ *   ru N / fuel N (1/100 units) / crew N / bio N / landers N
+ *   gs NAME V      a game state from the table below
+ *   pos X Y        the flagship's place in hyperspace (universe units)
+ *   win            the next battle is won at once (battle.c instantVictory)
+ *   victory        the game is won: the ending (from IP flight)
+ *   nonpc          the fleet met loses all its ships (with win: beaten)
+ *   ally RACE / escort RACE N   (race = races.h index)
+ *   equip          thrusters, jets, lander upgrades, crew pods, fuel tanks
+ */
+extern BOOLEAN instantVictory;
+static void
+ap_cheat (int nw, char **w)
+{
+	long a = nw > 2 ? strtol (w[2], NULL, 0) : 0;
+	long b = nw > 3 ? strtol (w[3], NULL, 0) : 0;
+	int i;
+
+	if (!strcmp (w[1], "ru"))
+		GLOBAL_SIS (ResUnits) = (DWORD) a;
+	else if (!strcmp (w[1], "fuel"))
+		GLOBAL_SIS (FuelOnBoard) = (DWORD) a;
+	else if (!strcmp (w[1], "crew"))
+		GLOBAL_SIS (CrewEnlisted) = (COUNT) a;
+	else if (!strcmp (w[1], "bio"))
+		GLOBAL_SIS (TotalBioMass) = (COUNT) a;
+	else if (!strcmp (w[1], "landers"))
+		GLOBAL_SIS (NumLanders) = (BYTE) a;
+	else if (!strcmp (w[1], "win"))
+		instantVictory = TRUE;
+	else if (!strcmp (w[1], "victory"))	/* as after the last battle */
+		GLOBAL (CurrentActivity) = WON_LAST_BATTLE | (a ? CHECK_ABORT : 0);
+	else if (!strcmp (w[1], "nonpc"))	/* the fleet met has no ship left */
+		ReinitQueue (&GLOBAL (npc_built_ship_q));
+	else if (!strcmp (w[1], "pos"))
+	{
+		GLOBAL_SIS (log_x) = UNIVERSE_TO_LOGX (a);
+		GLOBAL_SIS (log_y) = UNIVERSE_TO_LOGY (b);
+	}
+	else if (!strcmp (w[1], "ally"))
+		SetRaceAllied ((int) a, TRUE);
+	else if (!strcmp (w[1], "escort"))
+		AddEscortShips ((int) a, (int) b);
+	else if (!strcmp (w[1], "equip"))
+	{
+		for (i = 0; i < NUM_DRIVE_SLOTS; i++)
+			GLOBAL_SIS (DriveSlots[i]) = FUSION_THRUSTER;
+		for (i = 0; i < NUM_JET_SLOTS; i++)
+			GLOBAL_SIS (JetSlots[i]) = TURNING_JETS;
+		SET_GAME_STATE (LANDER_SHIELDS, (1 << EARTHQUAKE_DISASTER)
+				| (1 << BIOLOGICAL_DISASTER) | (1 << LIGHTNING_DISASTER)
+				| (1 << LAVASPOT_DISASTER));
+		SET_GAME_STATE (IMPROVED_LANDER_SPEED, 1);
+		SET_GAME_STATE (IMPROVED_LANDER_CARGO, 1);
+		SET_GAME_STATE (IMPROVED_LANDER_SHOT, 1);
+		for (i = 0; i < NUM_MODULE_SLOTS; i++)
+			GLOBAL_SIS (ModuleSlots[i]) = i < 4 ? CREW_POD
+					: i < 8 ? FUEL_TANK : i < 10 ? STORAGE_BAY
+					: i < 12 ? DYNAMO_UNIT : i < 15 ? CANNON_WEAPON
+					: EMPTY_SLOT + 2;
+		GLOBAL_SIS (NumLanders) = 4;
+	}
+	else if (!strcmp (w[1], "gs") && nw > 3)
+	{
+#define CG(N) else if (!strcmp (w[2], #N)) SET_GAME_STATE (N, (BYTE) b);
+		if (0)
+			;
+		CG (PORTAL_SPAWNER) CG (PORTAL_SPAWNER_ON_SHIP)
+		CG (TALKING_PET_ON_SHIP) CG (UTWIG_BOMB_ON_SHIP)
+		CG (CHMMR_BOMB_STATE) CG (URQUAN_MESSED_UP) CG (KOHR_AH_FRENZY)
+		CG (STARBASE_AVAILABLE) CG (MELNORME_CREDIT0) CG (MELNORME_CREDIT1)
+		CG (ARILOU_SPACE) CG (ARILOU_SPACE_SIDE) CG (SUN_DEVICE_ON_SHIP)
+		CG (ROSY_SPHERE_ON_SHIP) CG (AQUA_HELIX_ON_SHIP)
+		CG (CLEAR_SPINDLE_ON_SHIP) CG (ULTRON_CONDITION)
+		CG (MOONBASE_ON_SHIP) CG (YEHAT_CIVIL_WAR) CG (AWARE_OF_SAMATRA)
+		CG (KNOW_ABOUT_SHATTERED) CG (CHMMR_UNLEASHED)
+		else
+			out ("## cheat gs: no such state %s\n", w[2]);
+#undef CG
+	}
+	else
+		out ("## cheat: unknown %s\n", w[1]);
+}
 
 void
 autoplay_name (void *fn, const char *name)
@@ -582,6 +672,12 @@ next_command (void)
 						| (1 << COMBAT_SPEED_SHIFT);
 			out ("## cyborg %s (frame %lu)\n", (GLOBAL (glob_flags)
 					& CYBORG_ENABLED) ? "on" : "off", ap_frames);
+		}
+		else if (!strcmp (w[0], "cheat") && nw > 1)
+		{	/* (stage 23) shortcuts to far parts of the game */
+			ap_cheat (nw, w);
+			out ("## cheat %s %s (frame %lu)\n", w[1], nw > 2 ? w[2] : "",
+					ap_frames);
 		}
 		else if (!strcmp (w[0], "seed") && nw > 1)
 		{

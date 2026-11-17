@@ -286,6 +286,15 @@ ShowPresentationFile (const char *name)
 	return result;
 }
 
+#ifdef __ATARI__
+/* (stage 23) the ending's flagship sequence, see DRAW / RESTBG / DSYNC */
+static RECT ste_last_sis;	/* the ship as last drawn (screen) */
+static int ste_bg_pending;	/* a RESTBG waits for the ship's draw */
+static int ste_pres_skip;	/* 1: skip the next frame, -1: skipping */
+int ste_norz;			/* NORZ.TST: RotateFrame + scaled draw */
+extern int autoplay_vtime;
+#endif
+
 static BOOLEAN
 DoPresentation (void *pIS)
 {
@@ -440,6 +449,13 @@ DoPresentation (void *pIS)
 			{
 				pPIS->TimeOut = pPIS->LastSyncTime
 						+ msecs * ONE_SECOND / 1000;
+#ifdef __ATARI__
+				/* (stage 23) late by 1/20 s or more: the next frame of a
+				 * RESTBG sequence is skipped (never two running) */
+				ste_pres_skip = (ste_pres_skip == 0 && !autoplay_vtime
+						&& (SDWORD) (GetTimeCounter () - pPIS->TimeOut)
+						> ONE_SECOND / 20) ? 1 : 0;
+#endif
 				pPIS->TimeOutOnSkip = FALSE;
 				return TRUE;
 			}
@@ -555,6 +571,17 @@ DoPresentation (void *pIS)
 		}
 		else if (strcmp (Opcode, "RESTBG") == 0)
 		{	/* restore background */
+#ifdef __ATARI__
+			if (!ste_norz && ste_last_sis.extent.width > 0)
+			{	/* (stage 23) left to the ship's draw: the whole 320 x 200
+				 * copied back on the screen on display, then the ship,
+				 * flickered; and a frame the STE is late for is dropped */
+				ste_bg_pending = 1;
+				if (ste_pres_skip > 0)
+					ste_pres_skip = -1;
+				continue;
+			}
+#endif
 			TFB_DrawScreen_Copy (&pPIS->clip_r,
 					TFB_SCREEN_EXTRA, TFB_SCREEN_MAIN);
 		}
@@ -616,6 +643,39 @@ DoPresentation (void *pIS)
 
 				s.frame = SetAbsFrameIndex (pPIS->SisFrame, 0);
 			}
+#ifdef __ATARI__
+			if (draw_what == PRES_DRAW_SIS && s.frame && !ste_norz)
+			{	/* (stage 23) turned and scaled in one pass: agfx.c */
+				extern FRAME atari_rotozoom (FRAME, int, int);
+				FRAME rf;
+				if (ste_pres_skip < 0)
+					continue;	/* behind: this frame is not drawn */
+				rf = atari_rotozoom (s.frame, -angle, scale);
+				if (rf)
+				{
+					RECT lr;
+					s.frame = rf;
+					s.origin.x = x;
+					s.origin.y = y;
+					if (ste_bg_pending)
+					{	/* put back what the last ship covered only */
+						if (ste_last_sis.extent.width > 0)
+							TFB_DrawScreen_Copy (&ste_last_sis,
+									TFB_SCREEN_EXTRA, TFB_SCREEN_MAIN);
+						ste_bg_pending = 0;
+					}
+					DrawStamp (&s);
+					GetFrameRect (rf, &lr);
+					lr.corner.x += x + pPIS->clip_r.corner.x;
+					lr.corner.y += y + pPIS->clip_r.corner.y;
+					if (BoxIntersect (&lr, &pPIS->clip_r, &lr))
+						ste_last_sis = lr;
+					else
+						ste_last_sis.extent.width = 0;
+					continue;
+				}
+			}
+#endif
 			if (angle != 0)
 			{
 				if (angle != pPIS->LastAngle
@@ -767,6 +827,14 @@ ShowSlidePresentation (STRING PresStr)
 
 	DestroyMusic (pis.MusicRef);
 	DestroyDrawable (ReleaseDrawable (pis.RotatedFrame));
+#ifdef __ATARI__
+	{
+		extern void atari_rotozoom_free (void);
+		atari_rotozoom_free ();
+		ste_last_sis.extent.width = 0;
+		ste_bg_pending = ste_pres_skip = 0;
+	}
+#endif
 	DestroyDrawable (ReleaseDrawable (pis.Frame));
 	for (i = 0; i < MAX_FONTS; ++i)
 		DestroyFont (pis.Fonts[i]);

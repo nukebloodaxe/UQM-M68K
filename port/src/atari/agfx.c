@@ -1114,19 +1114,38 @@ static struct { long ver, palver, pserial; unsigned char pens[256]; }
 		cmp_cache[256];
 static long pserial_next = 1;
 
+int atari_quasi;	/* (stage 23) hyper.c: in QuasiSpace (NOQUASI.TST: 0) */
+static UBYTE cmp_quasi[256];
 static const unsigned char *
 cmap_pens (TFB_ColorMap *cmap)
 {
 	int i, k = cmap->index & 255;
 	if (cmp_cache[k].ver != cmap->ste_serial
-			|| cmp_cache[k].palver != atari_pal_version)
+			|| cmp_cache[k].palver != atari_pal_version
+			|| cmp_quasi[k] != (UBYTE) atari_quasi)
 	{
 		Color cols[256];
+		cmp_quasi[k] = (UBYTE) atari_quasi;
 		int changed = cmp_cache[k].palver != atari_pal_version;
 		GetColorMapColors (cols, cmap);
 		for (i = 0; i < 256; i++)
 		{
-			int pn = pen (cols[i]);
+			int pn;
+			if (atari_quasi && cols[i].r < 64 && cols[i].b < 64
+					&& cols[i].g > cols[i].r)
+			{	/* (stage 23) QuasiSpace: everything is a green on bright
+				 * green, and the 16 pens have two greens - the flagship
+				 * took the background's. A steeper curve: only the
+				 * brightest stay the background's pen, then dark green,
+				 * then black. */
+				Color q = cols[i];
+				q.g = (UBYTE) (MUL16 (q.g, q.g) >> 8);
+				q.r >>= 1;
+				q.b >>= 1;
+				pn = pen (q);
+			}
+			else
+				pn = pen (cols[i]);
 			if (cmp_cache[k].pens[i] != pn)
 			{
 				cmp_cache[k].pens[i] = pn;
@@ -1881,6 +1900,9 @@ fade_word (Color c, int fade)
 #define HWB_MAX 34
 static unsigned short *hwb_buf[3];	/* (malloc'd while bands show: the
 					 * heap is tight at the intro) */
+RECT atari_text_box;	/* (stage 23) font.c: the string's box on the screen */
+int atari_notxtcon;	/* NOTXTCON.TST */
+long atari_stat_txtcon;
 static int hwb_owner;		/* 0 none, 1 comm, 2 picture */
 static long hwb_wbad, hwb_wchk;	/* CBLOG.TST: kept words v colours */
 static long hwb_clash;	/* a table written while on display */
@@ -1891,6 +1913,7 @@ static long hwb_clash;	/* a table written while on display */
  * made ~1 split in 10 miss its blank while the comm alien talked */
 extern int atari_blitter;
 static int hwb_blt_keep = -1;
+static int hwb_owner_on (void) { return hwb_owner != 0; }
 static short hwb_bmin_keep;
 
 /* n bands from line[b] with colours col[b] (faded here); restore >= 0:
@@ -4289,6 +4312,48 @@ atari_text_begin_on (TFB_Canvas target, TFB_Image *backing, DrawMode mode,
 			}
 		}
 	}
+	else if (t == mainc && atari_text_box.extent.width > 0
+			&& !atari_text_trace && !atari_notxtcon && !hwb_owner_on ())
+	{	/* (stage 23) text that would not show: every point sampled under
+		 * it already has its pen (two colours the PC tells apart share a
+		 * pen of the 16 - the status panel's date, dark green on green;
+		 * "CAPTAIN", blue on blue). Then the nearest other pen. */
+		short bx = atari_text_box.corner.x, by = atari_text_box.corner.y;
+		short bw = atari_text_box.extent.width;
+		short bh = atari_text_box.extent.height, i, j, same = 0, n = 0;
+		for (j = 1; j <= 3; j++)
+			for (i = 1; i <= 4; i++)
+			{
+				short px = bx + MUL16 (bw, i) / 5;
+				short py = by + MUL16 (bh, j) / 4;
+				if (px < 0 || py < 0 || px >= t->w || py >= t->h)
+					continue;
+				n++;
+				if (pget (t, px, py) == txt.pen)
+					same++;
+			}
+		if (n >= 6 && same == n)
+		{
+			Color c = get_any (backing->NormalImg, 0, 0);
+			long bd = 0x7fffffffL;
+			short best = txt.pen;
+			for (i = 0; i < 16; i++)
+			{
+				short dr = c.r - atari_pal[i].r, dg = c.g - atari_pal[i].g;
+				short db = c.b - atari_pal[i].b;
+				long d = MUL16 (dr, dr) * 3 + MUL16 (dg, dg) * 4
+						+ MUL16 (db, db) * 2;
+				if (i != txt.pen && d < bd)
+				{
+					bd = d;
+					best = i;
+				}
+			}
+			txt.pen = best;
+			atari_stat_txtcon++;
+		}
+	}
+	atari_text_box.extent.width = 0;
 	txt.bw = bk->w;
 	txt.bh = bk->h;
 	get_clip (t, &txt.x0, &txt.y0, &txt.x1, &txt.y1);
@@ -5813,6 +5878,137 @@ TFB_DrawCanvas_SetPixelIndexes (TFB_Canvas canvas, const BYTE *data, int w,
 	return TRUE;
 }
 
+/* ------------------------------------------------------------ (stage 23)
+ * The ending's flagship (intro.c DRAW SIS x y scale angle): the PC rotates
+ * the ship's frame (RotateFrame: a new RGB frame per angle) and draws it
+ * scaled. Here that was an RGB canvas of 4 bytes a pixel per angle (out of
+ * memory at 132 x 254) and seconds of per-pixel C a frame. Now: the ship
+ * once as bytes (pens, 16 = transparent), each frame rotated and scaled
+ * in one pass into an IDX frame of pens (fixed point, nearest), which the
+ * usual stamp path converts and draws. The last (angle, scale) is kept.
+ * hot = the frame's hot spot stays the centre of rotation, as RotateFrame. */
+static Canvas *frame_canvas (FRAME f);
+BYTE *atari_frame_make_idx (FRAME f, const Color *pal, int n, int trans,
+		int penidx);
+void atari_frame_changed (FRAME f);
+static struct { FRAME src; BYTE *px; short w, h; FRAME out; DRAWABLE outd;
+		int angle, scale; } rz;
+
+void
+atari_rotozoom_free (void)
+{
+	if (rz.outd)
+		DestroyDrawable (ReleaseDrawable (rz.out));
+	free (rz.px);
+	memset (&rz, 0, sizeof rz);
+}
+
+FRAME
+atari_rotozoom (FRAME src, int angle_deg, int scale)
+{
+	extern double sin (double), cos (double);
+	Canvas *c = frame_canvas (src);
+	long cs, sn, ax, ay, bx, by;
+	short x, y, w, h, minx, miny, maxx, maxy, i, dw, dh;
+	short hx, hy, key;
+	BYTE *d, *row;
+	static Color pal16[17];
+	if (!c || c->kind != CV_PLANAR || scale <= 0)
+		return NULL;
+	if (rz.src == src && rz.out && rz.angle == angle_deg
+			&& rz.scale == scale)
+		return rz.out;
+	w = c->w; h = c->h;
+	if (rz.src != src || !rz.px)
+	{
+		atari_rotozoom_free ();
+		rz.px = malloc ((long) w * h);
+		if (!rz.px)
+			return NULL;
+		key = c->pkey - 1;
+		for (y = 0, d = rz.px; y < h; y++)
+			for (x = 0; x < w; x++)
+			{
+				BYTE pn = (BYTE) pget (c, x, y);
+				*d++ = (pn == key || (c->mask && !mget (c, x, y))) ? 16 : pn;
+			}
+		rz.src = src; rz.w = w; rz.h = h;
+	}
+	if (rz.outd)
+	{
+		DestroyDrawable (ReleaseDrawable (rz.out));
+		rz.outd = 0; rz.out = NULL;
+	}
+	{	/* 16.16, a turn to the left on the screen for a positive angle */
+		double a = angle_deg * 3.14159265358979 / 180.0;
+		cs = (long) (cos (a) * 65536.0);
+		sn = (long) (sin (a) * 65536.0);
+	}
+	hx = src->HotSpot.x; hy = src->HotSpot.y;
+	minx = miny = 32767; maxx = maxy = -32767;
+	for (i = 0; i < 4; i++)
+	{	/* the corners, about the hot spot, turned and scaled */
+		long px = ((i & 1) ? w - hx : -hx), py = ((i & 2) ? h - hy : -hy);
+		long rx = (px * cs + py * sn) >> 8, ry = (py * cs - px * sn) >> 8;
+		short qx = (short) ((rx * scale) >> 16), qy = (short) ((ry * scale) >> 16);
+		if (qx < minx) minx = qx;
+		if (qx > maxx) maxx = qx;
+		if (qy < miny) miny = qy;
+		if (qy > maxy) maxy = qy;
+	}
+	minx--; miny--; maxx++; maxy++;
+	dw = maxx - minx + 1; dh = maxy - miny + 1;
+	if (dw > 320) dw = 320;
+	if (dh > 400) dh = 400;
+	rz.outd = CreateDrawable (WANT_PIXMAP, dw, dh, 1);
+	rz.out = rz.outd ? CaptureDrawable (rz.outd) : NULL;
+	if (!rz.out)
+	{
+		rz.outd = 0;
+		return NULL;
+	}
+	for (i = 0; i < 16; i++)
+		pal16[i] = atari_pal[i];
+	d = atari_frame_make_idx (rz.out, pal16, 17, 16, 1);
+	if (!d)
+	{
+		atari_rotozoom_free ();
+		return NULL;
+	}
+	/* source step per destination pixel: the inverse turn / scale */
+	ax = (cs << 8) / scale;		/* d(src x) / d(dst x) */
+	ay = (sn << 8) / scale;		/* d(src y) / d(dst x) */
+	bx = -ay;			/* d(src x) / d(dst y) */
+	by = ax;
+	for (y = 0; y < dh; y++)
+	{
+		long sx = ((long) hx << 16) + 32768L + ax * minx + bx * (miny + y);
+		long sy = ((long) hy << 16) + 32768L + ay * minx + by * (miny + y);
+		for (x = 0; x < dw; x++)
+		{
+			short ix = (short) (sx >> 16), iy = (short) (sy >> 16);
+			if ((unsigned short) ix < (unsigned short) w
+					&& (unsigned short) iy < (unsigned short) h)
+				*d++ = rz.px[MUL16 (iy, w) + ix];
+			else
+				*d++ = 16;
+			sx += ax;
+			sy += ay;
+		}
+	}
+	(void) row;
+	{
+		HOT_SPOT hs2;
+		hs2.x = -minx;
+		hs2.y = -miny;
+		SetFrameHot (rz.out, hs2);
+	}
+	atari_frame_changed (rz.out);
+	rz.angle = angle_deg;
+	rz.scale = scale;
+	return rz.out;
+}
+
 const char *TFB_DrawCanvas_GetError (void) { return "atari canvas error"; }
 
 /* ------------------------------------------------------------ loading
@@ -5821,13 +6017,39 @@ const char *TFB_DrawCanvas_GetError (void) { return "atari canvas error"; }
  */
 TFB_Canvas atari_canvas_from_aimg (const unsigned char *f, long size,
 		const char *fileName);
+static long aimg_stream_at = -1;	/* pack offset of the AIMG being read in
+					 * parts (LoadFromFile), else -1 */
+int atari_noistream;	/* NOISTRM.TST: whole-file image reads */
 
 TFB_Canvas
 TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 {
 	long size;
-	unsigned char *f = auio_load (dir, fileName, &size);
+	unsigned char *f;
 	TFB_Canvas c;
+	{	/* (stage 23) a plain AIMG of 8 KB or more: header and palette
+		 * from a small buffer, the indices read into the canvas */
+		extern long auio_pack_locate (void *, const char *, unsigned long *);
+		extern long auio_pack_read (unsigned long, void *, long);
+		static unsigned char hd[12 + 768];
+		unsigned long off;
+		size = atari_noistream ? -1 : auio_pack_locate (dir, fileName, &off);
+		if (size >= 8192 && auio_pack_read (off, hd, sizeof hd) == sizeof hd
+				&& !memcmp (hd, "AIMG", 4))
+		{
+			long n = (hd[10] << 8) | hd[11];
+			long body = 12 + n * 3 + MUL16 ((hd[4] << 8) | hd[5],
+					(hd[6] << 8) | hd[7]);
+			if (n <= 256 && body == size)
+			{
+				aimg_stream_at = (long) off;
+				c = atari_canvas_from_aimg (hd, size, fileName);
+				aimg_stream_at = -1;
+				return c;
+			}
+		}
+	}
+	f = auio_load (dir, fileName, &size);
 	if (!f)
 		return NULL;
 	c = atari_canvas_from_aimg (f, size, fileName);
@@ -5911,6 +6133,15 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 			}
 		}
 		last_ok = ok;
+	}
+	if (aimg_stream_at >= 0)
+	{
+		extern long auio_pack_read (unsigned long, void *, long);
+		long len = MUL16 (w, h);
+		if (auio_pack_read ((unsigned long) aimg_stream_at + 12 + n * 3,
+				c->idx, len) != len)
+			log_add (log_Warning, "%s: AIMG read failed", fileName);
+		return (TFB_Canvas) c;	/* (no planar blocks behind a plain one) */
 	}
 	memcpy (c->idx, f + 12 + n * 3, MUL16 (w, h));
 	{	/* a screen picture's planar version from the pack (mkpack.py
@@ -6251,6 +6482,12 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		{
 			extern int atari_notrace;
 			atari_notrace = atari_flag_present ("NOTRACE.TST");
+			atari_notxtcon = atari_flag_present ("NOTXTCON.TST");
+			{
+				extern int ste_norz;
+				ste_norz = atari_flag_present ("NORZ.TST");
+			}
+			atari_noistream = atari_flag_present ("NOISTRM.TST");
 		}
 		atari_noaddfast = atari_flag_present ("NOADDF.TST");
 		{
