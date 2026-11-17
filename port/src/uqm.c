@@ -406,6 +406,12 @@ main (int argc, char *argv[])
 	optWhichShield = options.whichShield.value;
 	optSmoothScroll = options.smoothScroll.value;
 	optMeleeScale = options.meleeScale.value;
+#ifdef __ATARI__
+	/* (stage 24) whatever an older UQM.CFG says */
+	optMeleeScale = TFB_SCALE_STEP;
+	optWhichIntro = OPT_PC;
+	optWhichShield = OPT_PC;
+#endif
 	optKeepAspectRatio = options.keepAspectRatio.value;
 	optSubtitles = options.subtitles.value;
 	optStereoSFX = options.stereoSFX.value;

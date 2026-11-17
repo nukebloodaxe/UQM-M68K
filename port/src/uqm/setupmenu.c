@@ -163,9 +163,13 @@ static WIDGET *engine_widgets[] = {
 	(WIDGET *)(&choices[6]),
 	(WIDGET *)(&choices[7]),
 	(WIDGET *)(&choices[8]),
+#ifndef __ATARI__
+	/* (stage 24) not on the STE: smooth melee zoom (scaled sprites),
+	 * 3DO movies (none), the pulsating shield (off since stage 11) */
 	(WIDGET *)(&choices[13]),
 	(WIDGET *)(&choices[11]),
 	(WIDGET *)(&choices[17]),
+#endif
 #ifdef __ATARI__
 	(WIDGET *)(&choices[ATARI_RT_CHOICE]),
 #endif
@@ -1667,6 +1671,14 @@ SetGlobalOptions (GLOBALOPTS *opts)
 	optRemixMusic = (opts->musicremix == OPTVAL_ENABLED);
 	optSpeech = (opts->speech == OPTVAL_ENABLED);
 	optWhichIntro = (opts->intro == OPTVAL_3DO) ? OPT_3DO : OPT_PC;
+#ifdef __ATARI__
+	optWhichShield = OPT_PC;
+	optMeleeScale = TFB_SCALE_STEP;
+	optWhichIntro = OPT_PC;
+	opts->shield = OPTVAL_PC;
+	opts->meleezoom = OPTVAL_PC;
+	opts->intro = OPTVAL_PC;
+#endif
 	optStereoSFX = (opts->stereo == OPTVAL_ENABLED);
 	optKeepAspectRatio = (opts->keepaspect == OPTVAL_ENABLED);
 	PlayerControls[0] = opts->player1;

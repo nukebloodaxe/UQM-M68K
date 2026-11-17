@@ -277,6 +277,20 @@ GetSphereRect (FLEET_INFO *FleetPtr, RECT *pRect, RECT *pRepairRect)
 	}
 }
 
+#ifdef __ATARI__
+static int
+ste_starpc (void)
+{
+	static int v = -1;
+	if (v < 0)
+	{
+		extern int atari_flag_present (const char *);
+		v = atari_flag_present ("STARPC.TST");
+	}
+	return v;
+}
+#endif
+
 static void
 DrawStarMap (COUNT race_update, RECT *pClipRect)
 {
@@ -326,8 +340,17 @@ DrawStarMap (COUNT race_update, RECT *pClipRect)
 	if (which_space <= 1)
 	{
 		SDPtr = &star_array[0];
+#ifdef __ATARI__
+		/* (stage 24) the PC's dark blue grid and near-black fuel range
+		 * both fall on the black pen: the grid in the dark grey pen, the
+		 * range in dark red (STARPC.TST: the PC's colours) */
+		SetContextForeGroundColor (ste_starpc () ?
+				BUILD_COLOR (MAKE_RGB15 (0x00, 0x00, 0x07), 0x57) :
+				BUILD_COLOR (MAKE_RGB15 (0x08, 0x08, 0x08), 0x57));
+#else
 		SetContextForeGroundColor (
 				BUILD_COLOR (MAKE_RGB15 (0x00, 0x00, 0x07), 0x57));
+#endif
 		SetContextBackGroundColor (BLACK_COLOR);
 	}
 	else
@@ -373,8 +396,14 @@ DrawStarMap (COUNT race_update, RECT *pClipRect)
 		r.corner.y = UNIVERSE_TO_DISPY (r.corner.y)
 				- (r.extent.height >> 1);
 
+#ifdef __ATARI__
+		OldColor = SetContextForeGroundColor (ste_starpc () ?
+				BUILD_COLOR (MAKE_RGB15 (0x03, 0x03, 0x03), 0x22) :
+				BUILD_COLOR (MAKE_RGB15 (0x0C, 0x00, 0x00), 0x22));
+#else
 		OldColor = SetContextForeGroundColor (
 				BUILD_COLOR (MAKE_RGB15 (0x03, 0x03, 0x03), 0x22));
+#endif
 		DrawFilledOval (&r);
 		SetContextForeGroundColor (OldColor);
 	}
@@ -392,6 +421,12 @@ DrawStarMap (COUNT race_update, RECT *pClipRect)
 		r.corner.y = UNIVERSE_TO_DISPY (MAX_Y_UNIVERSE + 1);
 		r.extent.width = 1;
 		r.extent.height = SIS_SCREEN_HEIGHT << zoomLevel;
+#ifdef __ATARI__
+		/* (the PC draws every vertical line again for each horizontal
+		 * one: 11 x 11 fills of the window's height) */
+		if (i != MAX_Y_UNIVERSE + 1)
+			continue;
+#endif
 		for (j = MAX_X_UNIVERSE + 1; j >= 0; j -= GRID_DELTA)
 		{
 			r.corner.x = UNIVERSE_TO_DISPX (j);
