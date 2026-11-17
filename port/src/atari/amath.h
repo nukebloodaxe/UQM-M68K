@@ -31,4 +31,14 @@ atari_mulu16 (unsigned short a, unsigned short b)
 	return r;
 }
 
+/* a * b, both signed 16 bit (muls.w; gcc sometimes calls __mulsi3 for
+ * (long) (short) a * (short) b) */
+static inline long
+atari_muls16 (short a, short b)
+{
+	long r = a;
+	__asm__ ("muls.w %1,%0" : "+d" (r) : "dmi" (b) : "cc");
+	return r;
+}
+
 #endif

@@ -983,7 +983,7 @@ free_canvas (Canvas *c)
 static inline int
 pget (Canvas *c, int x, int y)
 {
-	unsigned short *p = c->pl + (MUL16 (y, c->wpl) + (x >> 4)) * 4;
+	unsigned short *p = c->pl + (atari_muls16 (y, c->wpl) + (x >> 4)) * 4;
 	unsigned short b = 0x8000 >> (x & 15);
 	return ((p[0] & b) ? 1 : 0) | ((p[1] & b) ? 2 : 0) | ((p[2] & b) ? 4 : 0)
 			| ((p[3] & b) ? 8 : 0);
@@ -4342,8 +4342,8 @@ atari_text_begin_on (TFB_Canvas target, TFB_Image *backing, DrawMode mode,
 		for (j = 1; j <= 3; j++)
 			for (i = 1; i <= 4; i++)
 			{
-				short px = bx + MUL16 (bw, i) / 5;
-				short py = by + MUL16 (bh, j) / 4;
+				short px = bx + atari_divs16 (MUL16 (bw, i), 5);
+				short py = by + atari_divs16 (MUL16 (bh, j), 4);
 				if (px < 0 || py < 0 || px >= t->w || py >= t->h)
 					continue;
 				n++;
