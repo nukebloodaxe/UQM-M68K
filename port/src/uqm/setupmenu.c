@@ -1646,7 +1646,18 @@ SetGlobalOptions (GLOBALOPTS *opts)
 	}
 
 	optSubtitles = (opts->subtitles == OPTVAL_ENABLED) ? TRUE : FALSE;
+#ifdef __ATARI__
+	{	/* the menu pictures are only loaded for the 3DO style */
+		extern FRAME PlayFrame;
+		extern void atari_load_playframe (void);
+		int was = optWhichMenu;
+		optWhichMenu = (opts->menu == OPTVAL_3DO) ? OPT_3DO : OPT_PC;
+		if (was != optWhichMenu && PlayFrame)
+			atari_load_playframe ();
+	}
+#else
 	optWhichMenu = (opts->menu == OPTVAL_3DO) ? OPT_3DO : OPT_PC;
+#endif
 	optWhichFonts = (opts->text == OPTVAL_3DO) ? OPT_3DO : OPT_PC;
 	optWhichCoarseScan = (opts->cscan == OPTVAL_3DO) ? OPT_3DO : OPT_PC;
 	optSmoothScroll = (opts->scroll == OPTVAL_3DO) ? OPT_3DO : OPT_PC;

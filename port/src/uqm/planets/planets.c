@@ -268,6 +268,7 @@ LoadPlanet (FRAME SurfDefFrame)
 
 	pPlanetDesc = pSolarSysState->pOrbitalDesc;
 #ifdef __ATARI__
+	LoadLanderData ();	/* (stage 24: here, not at the system's entry) */
 	{ extern void atari_heap_log (const char *); atari_heap_log ("orbit start"); }
 #endif
 	GeneratePlanetSurface (pPlanetDesc, SurfDefFrame);

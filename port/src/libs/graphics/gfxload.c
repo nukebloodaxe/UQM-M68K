@@ -190,6 +190,7 @@ atari_scan_ani (const char *l, char *name, int *a, int *b, int *c, int *d)
 
 #ifdef __ATARI__
 extern int atari_noanib;
+int atari_cel_stub_n;	/* the first n frames of the next .ani: stubs */
 #endif
 void *
 _GetCelData (uio_Stream *fp, DWORD length)
@@ -312,7 +313,21 @@ _GetCelData (uio_Stream *fp, DWORD length)
 		atari_scan_ani (CurrentLine, &filename[n],
 			&ani[cel_index].transparent_color, &ani[cel_index].colormap_index, 
 			&ani[cel_index].hotspot_x, &ani[cel_index].hotspot_y);
-		if (bun)
+		if (cel_index < atari_cel_stub_n)
+		{	/* (stage 24) a frame that is never drawn (the 3DO menu's
+			 * pictures under the PC's text menus): 1 x 1, no file read */
+			if (bun && bat + 4 <= bsz)
+			{
+				long len = ((long) (bun[bat] & 0x7f) << 24)
+						| ((long) bun[bat + 1] << 16)
+						| ((long) bun[bat + 2] << 8) | bun[bat + 3];
+				bat += 4 + len + (len & 1);
+				bprev_ok = 0;
+			}
+			img[cel_index] = TFB_DrawCanvas_New_Paletted (1, 1, NULL, -1);
+			ani[cel_index].hotspot_x = ani[cel_index].hotspot_y = 0;
+		}
+		else if (bun)
 		{
 			extern TFB_Canvas atari_canvas_from_aimg (const unsigned char *,
 					long, const char *);

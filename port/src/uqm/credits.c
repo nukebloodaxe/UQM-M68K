@@ -521,9 +521,16 @@ processCreditsFrame (void)
 			for (k = 0; k < 4; k++)
 				if (part[k].extent.width > 0 && part[k].extent.height > 0)
 				{
+					/* (stage 24) a clip rectangle's corner is the drawing
+					 * origin: the copy was drawn that much down / right
+					 * (the cut-out's blue under the window, no text) */
 					SetContextClipRect (&part[k]);
+					s.origin.x = -part[k].corner.x;
+					s.origin.y = -part[k].corner.y;
 					DrawStamp (&s);
 				}
+			s.origin.x = 0;
+			s.origin.y = 0;
 			SetContextClipRect (&keep);
 		}
 		else

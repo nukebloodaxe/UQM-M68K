@@ -19,6 +19,7 @@
 #include "solarsys.h"
 #include "../comm.h"
 #include "lander.h"
+#include "../hyper.h"
 #include "../colors.h"
 #include "../controls.h"
 #include "../menustat.h"
@@ -1616,6 +1617,20 @@ EnterPlanetOrbit (void)
 	}
 }
 
+#ifdef __ATARI__
+int
+ste_nolazy (void)
+{
+	static int v = -1;
+	if (v < 0)
+	{
+		extern int atari_flag_present (const char *);
+		v = atari_flag_present ("NOLAZY.TST");
+	}
+	return v;
+}
+#endif
+
 static void
 InitSolarSys (void)
 {
@@ -1624,8 +1639,20 @@ InitSolarSys (void)
 	PLANET_DESC *orbital;
 
 
+#ifdef __ATARI__
+	/* (stage 24) memory: the hyperspace graphics (~110 KB) go while a
+	 * solar system is up (LoadHyperspace reads them again); the lander's
+	 * graphics and sounds (~200 KB) are loaded at the first orbit
+	 * (planets.c LoadPlanet), not here. NOLAZY.TST: the PC's way. */
+	if (!ste_nolazy ())
+		FreeHyperData ();
+	LoadIPData ();
+	if (ste_nolazy ())
+		LoadLanderData ();
+#else
 	LoadIPData ();
 	LoadLanderData ();
+#endif
 
 	Reentry = (GLOBAL (ShipFacing) != 0);
 	if (!Reentry)
@@ -1767,6 +1794,17 @@ UninitSolarSys (void)
 
 //FreeLanderData ();
 //FreeIPData ();
+#ifdef __ATARI__
+	/* (stage 24) the PC keeps these for the rest of the game; on the STE
+	 * they are ~300 KB that the next battle, conversation or hyperspace
+	 * flight needs (the last battle ran out of memory). InitSolarSys /
+	 * LoadPlanet load them again. */
+	if (!ste_nolazy ())
+	{
+		FreeLanderData ();
+		FreeIPData ();
+	}
+#endif
 
 	DestroyDrawable (ReleaseDrawable (StarsFrame));
 	StarsFrame = NULL;

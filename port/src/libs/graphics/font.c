@@ -355,6 +355,11 @@ _text_blt (RECT *pClipRect, TEXT *TextPtr, POINT ctxOrigin)
 			atari_text_box.corner.x = pClipRect->corner.x + ctxOrigin.x;
 			atari_text_box.corner.y = pClipRect->corner.y + ctxOrigin.y;
 			atari_text_box.extent = pClipRect->extent;
+			{	/* (stage 24) the colour asked for: the backing only
+				 * has its pen */
+				extern Color atari_text_want;
+				atari_text_want = _get_context_fg_color ();
+			}
 		}
 		atari_fast = atari_text_begin (backing, mode,
 				origin.y + ctxOrigin.y);

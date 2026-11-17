@@ -1822,8 +1822,11 @@ LoadLanderData (void)
 			CaptureDrawable (LoadGraphic (LANDER_LAUNCH_MASK_PMAP_ANIM));
 	LanderFrame[6] =
 			CaptureDrawable (LoadGraphic (LANDER_RETURN_MASK_PMAP_ANIM));
+#ifndef __ATARI__
+	/* (never used: 101 KB and a 100 KB read on the STE) */
 	LanderFrame[7] =
 			CaptureDrawable (LoadGraphic (ORBIT_VIEW_ANIM));
+#endif
 	
 	LanderSounds = CaptureSound (LoadSound (LANDER_SOUNDS));
 

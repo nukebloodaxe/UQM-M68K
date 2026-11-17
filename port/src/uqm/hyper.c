@@ -331,9 +331,21 @@ LoadHyperData (void)
 	}
 }
 
+#ifdef __ATARI__
+/* the coordinates last drawn in the title bar; LoadHyperspace forgets them
+ * (stage 24: back from a planet at the same place the bar kept the
+ * planet's name - QuasiSpace after the Arilou homeworld) */
+static POINT ste_coord_shown;
+static BYTE ste_coord_lag;
+#endif
+
 BOOLEAN
 LoadHyperspace (void)
 {
+#ifdef __ATARI__
+	ste_coord_shown.x = ste_coord_shown.y = -1;
+	ste_coord_lag = 255;
+#endif
 	hyper_dx = 0;
 	hyper_dy = 0;
 	hyper_extra = 0;
@@ -1669,17 +1681,16 @@ SeedUniverse (void)
 	{	/* the coordinates in the title bar cost ~140k cycles a draw (a
 		 * third of a frame) and change every other frame at speed: drawn
 		 * 4 times a second, and once more when the ship has stopped */
-		static POINT shown;
-		static BYTE lag;
 		if (universe.x != GLOBAL (ShipStamp.origin.x)
 				|| universe.y != GLOBAL (ShipStamp.origin.y))
 			GLOBAL (ShipStamp.origin) = universe;
-		if (lag < 255)
-			lag++;
-		if ((universe.x != shown.x || universe.y != shown.y) && lag >= 6)
+		if (ste_coord_lag < 255)
+			ste_coord_lag++;
+		if ((universe.x != ste_coord_shown.x
+				|| universe.y != ste_coord_shown.y) && ste_coord_lag >= 6)
 		{
-			lag = 0;
-			shown = universe;
+			ste_coord_lag = 0;
+			ste_coord_shown = universe;
 			DrawHyperCoords (universe);
 		}
 	}

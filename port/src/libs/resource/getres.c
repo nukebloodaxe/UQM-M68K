@@ -36,7 +36,19 @@ lookupResourceDesc (RESOURCE_INDEX idx, RESOURCE res)
 void
 loadResourceDesc (ResourceDesc *desc)
 {
+#ifdef __ATARI__
+	{	/* MEMMAP.TST: what each resource takes from the heap */
+		extern int atari_memlog;
+		extern long atari_heap_free (long *largest);
+		long f0 = atari_memlog ? atari_heap_free (NULL) : 0;
+		desc->vtable->loadFun (desc->fname, &desc->resdata);
+		if (atari_memlog)
+			log_add (log_Info, "res: %ld bytes for %s",
+					f0 - atari_heap_free (NULL), desc->fname);
+	}
+#else
 	desc->vtable->loadFun (desc->fname, &desc->resdata);
+#endif
 }
 
 void *

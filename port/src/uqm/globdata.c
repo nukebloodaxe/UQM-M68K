@@ -25,6 +25,7 @@
 #include "setup.h"
 #include "units.h"
 #include "hyper.h"
+#include "options.h"
 #include "resinst.h"
 #include "nameref.h"
 #include "build.h"
@@ -201,6 +202,27 @@ copyFleetInfo (FLEET_INFO *dst, SHIP_INFO *src, FLEET_STUFF *fleet)
 	dst->known_loc = fleet->known_loc;
 }
 
+#ifdef __ATARI__
+/* (stage 24) PlayFrame's first 39 frames are the 3DO menu's pictures
+ * (56 x 63 each, ~150 KB with their tables); under the PC's text menus they
+ * are only tested for "is there one". Stubs then; setupmenu.c calls this
+ * again when the menu style changes while a game is loaded. */
+void
+atari_load_playframe (void)
+{
+	extern int atari_cel_stub_n;
+	extern int atari_flag_present (const char *);
+	static int full = -1;
+	if (full < 0)
+		full = atari_flag_present ("PLAYFULL.TST");
+	if (PlayFrame)
+		DestroyDrawable (ReleaseDrawable (PlayFrame));
+	atari_cel_stub_n = (optWhichMenu == OPT_PC && !full) ? 39 : 0;
+	PlayFrame = CaptureDrawable (LoadGraphic (PLAYMENU_ANIM));
+	atari_cel_stub_n = 0;
+}
+#endif
+
 BOOLEAN
 InitGameStructures (void)
 {
@@ -208,7 +230,11 @@ InitGameStructures (void)
 
 	InitGlobData ();
 
+#ifdef __ATARI__
+	atari_load_playframe ();
+#else
 	PlayFrame = CaptureDrawable (LoadGraphic (PLAYMENU_ANIM));
+#endif
 	
 	{
 		COUNT num_ships;

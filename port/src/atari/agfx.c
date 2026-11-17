@@ -1877,18 +1877,23 @@ fade_word (Color c, int fade)
 	if (fade == 255)
 		return ((unsigned short) ste_nib[c.r] << 8) | (ste_nib[c.g] << 4)
 				| ste_nib[c.b];
+	/* (stage 24) n / 255 for n <= 65025 is (n + 1 + (n >> 8)) >> 8, the
+	 * products 16-bit: was three __mulsi3 + __divsi3 a colour, 432
+	 * colours a fade step of a banded screen (0.2 s) */
+#define DIV255(n) ((unsigned short) ((n) + 1 + ((n) >> 8)) >> 8)
 	if (fade < 255)
 	{
-		r = r * fade / 255;
-		g = g * fade / 255;
-		b = b * fade / 255;
+		unsigned short f = fade < 0 ? 0 : fade, n;
+		n = (unsigned short) r * f; r = DIV255 (n);
+		n = (unsigned short) g * f; g = DIV255 (n);
+		n = (unsigned short) b * f; b = DIV255 (n);
 	}
 	else if (fade > 255)
 	{
-		int f = fade - 255;
-		r += (255 - r) * f / 255;
-		g += (255 - g) * f / 255;
-		b += (255 - b) * f / 255;
+		unsigned short f = fade - 255 > 255 ? 255 : fade - 255, n;
+		n = (unsigned short) (255 - r) * f; r += DIV255 (n);
+		n = (unsigned short) (255 - g) * f; g += DIV255 (n);
+		n = (unsigned short) (255 - b) * f; b += DIV255 (n);
 	}
 	return ste_word (r, g, b);
 }
@@ -1902,6 +1907,8 @@ static unsigned short *hwb_buf[3];	/* (malloc'd while bands show: the
 					 * heap is tight at the intro) */
 RECT atari_text_box;	/* (stage 23) font.c: the string's box on the screen */
 int atari_notxtcon;	/* NOTXTCON.TST */
+Color atari_text_want;	/* (stage 24) font.c: the text colour asked for */
+int atari_txtcon23;	/* TXTCON23.TST: stage 23's rule (same pen only) */
 long atari_stat_txtcon;
 static int hwb_owner;		/* 0 none, 1 comm, 2 picture */
 static long hwb_wbad, hwb_wchk;	/* CBLOG.TST: kept words v colours */
@@ -4320,7 +4327,9 @@ atari_text_begin_on (TFB_Canvas target, TFB_Image *backing, DrawMode mode,
 		 * "CAPTAIN", blue on blue). Then the nearest other pen. */
 		short bx = atari_text_box.corner.x, by = atari_text_box.corner.y;
 		short bw = atari_text_box.extent.width;
-		short bh = atari_text_box.extent.height, i, j, same = 0, n = 0;
+		short bh = atari_text_box.extent.height, i, j, n = 0, bg = -1;
+		BYTE cnt[16];
+		memset (cnt, 0, sizeof cnt);
 		for (j = 1; j <= 3; j++)
 			for (i = 1; i <= 4; i++)
 			{
@@ -4329,27 +4338,42 @@ atari_text_begin_on (TFB_Canvas target, TFB_Image *backing, DrawMode mode,
 				if (px < 0 || py < 0 || px >= t->w || py >= t->h)
 					continue;
 				n++;
-				if (pget (t, px, py) == txt.pen)
-					same++;
+				cnt[pget (t, px, py) & 15]++;
 			}
-		if (n >= 6 && same == n)
+		/* (stage 24) the background = the pen under 3/4 of the points;
+		 * text too near it (the same pen, or a pen that only differs a
+		 * little: the PC menus' selected item, cyan on light blue) takes
+		 * the pen nearest its colour among those that stand out */
+		for (i = 0; i < 16; i++)
+			if (cnt[i] * 4 >= n * 3)
+				bg = i;
+#define TXT_FAR 40000L
+#define PEN_D(P, Q) (MUL16 ((P).r - (Q).r, (P).r - (Q).r) * 3 \
+		+ MUL16 ((P).g - (Q).g, (P).g - (Q).g) * 4 \
+		+ MUL16 ((P).b - (Q).b, (P).b - (Q).b) * 2)
+		if (n >= 6 && bg >= 0 && (bg == txt.pen || (!atari_txtcon23
+				&& PEN_D (atari_pal[txt.pen], atari_pal[bg]) < TXT_FAR)))
 		{
-			Color c = get_any (backing->NormalImg, 0, 0);
-			long bd = 0x7fffffffL;
-			short best = txt.pen;
+			Color c = atari_txtcon23 ? get_any (backing->NormalImg, 0, 0)
+					: atari_text_want;
+			long bd = 0x7fffffffL, bd2 = 0x7fffffffL;
+			short best = -1, best2 = txt.pen;
+			/* brighter or darker than the background, as asked for */
+#define PEN_L(P) ((short) ((P).r * 3 + (P).g * 4 + (P).b * 2))
+			short lb = PEN_L (atari_pal[bg]);
+			short up = PEN_L (c) >= lb;
 			for (i = 0; i < 16; i++)
 			{
-				short dr = c.r - atari_pal[i].r, dg = c.g - atari_pal[i].g;
-				short db = c.b - atari_pal[i].b;
-				long d = MUL16 (dr, dr) * 3 + MUL16 (dg, dg) * 4
-						+ MUL16 (db, db) * 2;
-				if (i != txt.pen && d < bd)
-				{
-					bd = d;
-					best = i;
-				}
+				long d = PEN_D (c, atari_pal[i]);
+				if (i == bg)
+					continue;
+				if (d < bd2)
+					bd2 = d, best2 = i;	/* (stage 23: any other pen) */
+				if (d < bd && PEN_D (atari_pal[i], atari_pal[bg]) >= TXT_FAR
+						&& (PEN_L (atari_pal[i]) >= lb) == up)
+					bd = d, best = i;
 			}
-			txt.pen = best;
+			txt.pen = (best >= 0 && !atari_txtcon23) ? best : best2;
 			atari_stat_txtcon++;
 		}
 	}
@@ -5980,21 +6004,83 @@ atari_rotozoom (FRAME src, int angle_deg, int scale)
 	ay = (sn << 8) / scale;		/* d(src y) / d(dst x) */
 	bx = -ay;			/* d(src x) / d(dst y) */
 	by = ax;
-	for (y = 0; y < dh; y++)
-	{
-		long sx = ((long) hx << 16) + 32768L + ax * minx + bx * (miny + y);
-		long sy = ((long) hy << 16) + 32768L + ay * minx + by * (miny + y);
-		for (x = 0; x < dw; x++)
+	{	/* (stage 24) per row: the run of destination pixels whose source
+		 * point lies inside the picture (four divides), the rest
+		 * transparent; inside, no tests and no multiplies (row pointers) */
+		long sx0 = ((long) hx << 16) + 32768L + ax * minx + bx * miny;
+		long sy0 = ((long) hy << 16) + 32768L + ay * minx + by * miny;
+		long wl = (long) w << 16, hl = (long) h << 16;
+		BYTE **rp = malloc ((long) h * sizeof (BYTE *));
+		if (!rp)
 		{
-			short ix = (short) (sx >> 16), iy = (short) (sy >> 16);
-			if ((unsigned short) ix < (unsigned short) w
-					&& (unsigned short) iy < (unsigned short) h)
-				*d++ = rz.px[MUL16 (iy, w) + ix];
-			else
-				*d++ = 16;
-			sx += ax;
-			sy += ay;
+			atari_rotozoom_free ();
+			return NULL;
 		}
+		for (y = 0; y < h; y++)
+			rp[y] = rz.px + MUL16 (y, w);
+		for (y = 0; y < dh; y++, sx0 += bx, sy0 += by)
+		{
+			long sx = sx0, sy = sy0;
+			long lo = 0, hi = dw - 1, t;
+			short n;
+			/* 0 <= sx + ax x < wl, 0 <= sy + ay x < hl */
+			if (ax > 0)
+			{
+				if (sx < 0) { t = (-sx + ax - 1) / ax; if (t > lo) lo = t; }
+				t = sx >= wl ? -1 : (wl - 1 - sx) / ax; if (t < hi) hi = t;
+			}
+			else if (ax < 0)
+			{
+				if (sx >= wl) { t = (sx - wl + 1 - ax - 1) / -ax; if (t > lo) lo = t; }
+				t = sx < 0 ? -1 : sx / -ax; if (t < hi) hi = t;
+			}
+			else if (sx < 0 || sx >= wl)
+				hi = -1;
+			if (ay > 0)
+			{
+				if (sy < 0) { t = (-sy + ay - 1) / ay; if (t > lo) lo = t; }
+				t = sy >= hl ? -1 : (hl - 1 - sy) / ay; if (t < hi) hi = t;
+			}
+			else if (ay < 0)
+			{
+				if (sy >= hl) { t = (sy - hl + 1 - ay - 1) / -ay; if (t > lo) lo = t; }
+				t = sy < 0 ? -1 : sy / -ay; if (t < hi) hi = t;
+			}
+			else if (sy < 0 || sy >= hl)
+				hi = -1;
+			if (hi < lo)
+			{
+				memset (d, 16, dw);
+				d += dw;
+				continue;
+			}
+			if (lo > 0)
+			{
+				memset (d, 16, lo);
+				d += lo;
+				if (lo < 256)
+					sx += MUL16 (lo, (short) (ax >> 16)) * 65536L
+							+ (long) (unsigned short) lo * (unsigned short) ax,
+					sy += MUL16 (lo, (short) (ay >> 16)) * 65536L
+							+ (long) (unsigned short) lo * (unsigned short) ay;
+				else
+					sx += ax * lo, sy += ay * lo;
+			}
+			n = (short) (hi - lo + 1);
+			do
+			{
+				*d++ = rp[(short) (sy >> 16)][(short) (sx >> 16)];
+				sx += ax;
+				sy += ay;
+			}
+			while (--n);
+			if (hi < dw - 1)
+			{
+				memset (d, 16, dw - 1 - hi);
+				d += dw - 1 - hi;
+			}
+		}
+		free (rp);
 	}
 	(void) row;
 	{
@@ -6062,6 +6148,7 @@ int atari_aimg_same_pal;	/* (gfxload.c, .ani bundles) the palette is the
 				 * previous image's: no compare */
 int atari_nopln1;	/* NOPLN1.TST: ignore the pack's planar versions */
 int atari_plnchk;	/* PLNCHK.TST: compare them with c2p */
+int atari_memlog;	/* MEMMAP.TST: log each resource's heap use */
 long atari_plnchk_n, atari_plnchk_bad;
 
 TFB_Canvas
@@ -6452,6 +6539,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_nopreconv = atari_test_flag ("NOPRECONV.TST");
 	atari_nopln1 = atari_test_flag ("NOPLN1.TST");
 	atari_plnchk = atari_test_flag ("PLNCHK.TST");
+	atari_memlog = atari_flag_present ("MEMMAP.TST");
 	{ extern int atari_noanib; atari_noanib = atari_test_flag ("NOANIB.TST"); }
 	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); }
 	{	/* stage 12 test flags, read once (a GEMDOS call each) */
@@ -6483,6 +6571,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			extern int atari_notrace;
 			atari_notrace = atari_flag_present ("NOTRACE.TST");
 			atari_notxtcon = atari_flag_present ("NOTXTCON.TST");
+			atari_txtcon23 = atari_flag_present ("TXTCON23.TST");
 			{
 				extern int ste_norz;
 				ste_norz = atari_flag_present ("NORZ.TST");
