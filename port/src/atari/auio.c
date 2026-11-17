@@ -16,6 +16,7 @@
 #include <mint/osbind.h>
 #include "atari/auio.h"
 #include "libs/log.h"
+extern int atari_flag_present (const char *name);	/* amain.c */
 
 enum { K_PACK = 1, K_HOST = 2 };
 
@@ -268,15 +269,31 @@ pack_find_rel (uio_DirHandle *dir, const char *rel, int *decided)
 				['A' ... 'Z'] = 1, ['.'] = 2, ['/'] = 2 };
 		const unsigned char *s = (const unsigned char *) rel;
 		unsigned short u, pv = '/';
-		while ((u = *s++) != 0)
-		{
-			if (cls[u] && (cls[u] == 1 || pv == '/'))
+		static int c_way = -1;
+		extern long apath_hash (const unsigned char *, unsigned long *,
+				const unsigned char *);	/* amisc.s */
+		if (c_way < 0)
+			c_way = atari_flag_present ("PATHC.TST");
+		if (!c_way)
+		{	/* (stage 26) the loop in assembler */
+			long n = apath_hash (s, &h, cls);
+			if (n < 0)
 				return NULL;
-			h = ((h << 5) + h) ^ u;
-			pv = u;
+			prev = (char) s[n - 1];
+			len += (int) n;
 		}
-		prev = (char) pv;
-		len += (int) (s - (const unsigned char *) rel) - 1;
+		else
+		{
+			while ((u = *s++) != 0)
+			{
+				if (cls[u] && (cls[u] == 1 || pv == '/'))
+					return NULL;
+				h = ((h << 5) + h) ^ u;
+				pv = u;
+			}
+			prev = (char) pv;
+			len += (int) (s - (const unsigned char *) rel) - 1;
+		}
 	}
 	if (prev == '/' || len >= 255)
 		return NULL;

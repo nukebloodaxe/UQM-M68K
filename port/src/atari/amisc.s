@@ -372,3 +372,45 @@ am_1:
 am_out:
 	move.l	(sp)+,d2
 	rts
+
+; long apath_hash (const unsigned char *s, unsigned long *ph,
+;                  const unsigned char *cls)
+;
+; (stage 26) auio.c pack_find_rel's loop: h = h * 33 ^ c over the
+; characters (h from *ph), refused (-1) at a character of class 1 (upper
+; case, backslash) or of class 2 ('.', '/') after a '/' (or at the
+; start); else the number of characters and *ph = h (the last character
+; is s[n - 1]). ~90 cycles a character (the C: ~165).
+	xdef	apath_hash
+apath_hash:
+	movem.l	d2-d3/a2,-(sp)
+	move.l	16(sp),a0
+	move.l	20(sp),a1
+	move.l	24(sp),a2
+	move.l	(a1),d1
+	moveq	#'/',d3			; the previous character
+	moveq	#0,d0
+	move.l	a0,-(sp)
+.ph_l:	move.b	(a0)+,d0
+	beq.s	.ph_d
+	move.b	(a2,d0.w),d2
+	bne.s	.ph_c
+.ph_h:	move.l	d1,d2
+	lsl.l	#5,d2
+	add.l	d2,d1
+	eor.l	d0,d1
+	move.b	d0,d3
+	bra.s	.ph_l
+.ph_c:	cmp.b	#1,d2
+	beq.s	.ph_x
+	cmp.b	#'/',d3
+	bne.s	.ph_h
+.ph_x:	addq.l	#4,sp
+	moveq	#-1,d0
+	bra.s	.ph_o
+.ph_d:	move.l	d1,(a1)
+	move.l	a0,d0
+	sub.l	(sp)+,d0
+	subq.l	#1,d0
+.ph_o:	movem.l	(sp)+,d2-d3/a2
+	rts
