@@ -192,6 +192,27 @@ atari_scan_ani (const char *l, char *name, int *a, int *b, int *c, int *d)
 extern int atari_noanib;
 int atari_cel_stub_n;	/* the first n frames of the next .ani: stubs */
 #endif
+#ifdef __ATARI__
+/* fgets on a memory buffer: through '\n', at most size - 1 characters */
+static char *
+ani_gets (char *buf, int size, const char *t, long n, long *pos)
+{
+	const char *p = t + *pos, *nl;
+	long k = n - *pos;
+	if (k <= 0 || size < 2)
+		return NULL;
+	if (k > size - 1)
+		k = size - 1;
+	nl = memchr (p, '\n', k);
+	if (nl)
+		k = nl - p + 1;
+	memcpy (buf, p, k);
+	buf[k] = '\0';
+	*pos += k;
+	return buf;
+}
+#endif
+
 void *
 _GetCelData (uio_Stream *fp, DWORD length)
 {
@@ -261,9 +282,32 @@ _GetCelData (uio_Stream *fp, DWORD length)
 		}
 	}
 
+#ifdef __ATARI__
+	/* (stage 28) the .ani text read once and taken a line at a time from
+	 * memory, with fgets' semantics (two uio_fgets a frame were ~8k
+	 * cycles: ~0.1 s for a conversation's alien) */
+	char *atxt = NULL;
+	long apos = 0, alen = 0;
+	if (!aniMount && length > 0 && length < 32768)
+	{
+		atxt = HMalloc (length);
+		uio_fseek (aniFile, opos, SEEK_SET);
+		if (atxt && (alen = (long) uio_fread (atxt, 1, length, aniFile))
+				!= (long) length)
+		{
+			HFree (atxt);
+			atxt = NULL;
+		}
+	}
+#	define ANI_GETS() (atxt ? ani_gets (CurrentLine, sizeof CurrentLine, \
+			atxt, alen, &apos) : uio_fgets (CurrentLine, \
+			sizeof (CurrentLine), aniFile))
+#else
+#	define ANI_GETS() uio_fgets (CurrentLine, sizeof (CurrentLine), aniFile)
+#endif
 	cel_total = 0;
 	uio_fseek (aniFile, opos, SEEK_SET);
-	while (uio_fgets (CurrentLine, sizeof (CurrentLine), aniFile))
+	while (ANI_GETS ())
 	{
 		++cel_total;
 	}
@@ -307,7 +351,10 @@ _GetCelData (uio_Stream *fp, DWORD length)
 #endif
 	cel_index = 0;
 	uio_fseek (aniFile, opos, SEEK_SET);
-	while (uio_fgets (CurrentLine, sizeof (CurrentLine), aniFile) && cel_index < cel_total)
+#ifdef __ATARI__
+	apos = 0;
+#endif
+	while (ANI_GETS () && cel_index < cel_total)
 	{
 #ifdef __ATARI__
 		atari_scan_ani (CurrentLine, &filename[n],
@@ -383,13 +430,23 @@ _GetCelData (uio_Stream *fp, DWORD length)
 			++cel_index;
 		}
 
+#ifdef __ATARI__
+		if (atxt)
+		{
+			if (apos >= (long) length)
+				break;
+		}
+		else
+#endif
 		if ((int)uio_ftell (aniFile) - (int)opos >= (int)length)
 			break;
 	}
+#undef ANI_GETS
 
 #ifdef __ATARI__
 	if (bun)
 		free (bun);
+	HFree (atxt);
 #endif
 	Drawable = NULL;
 	if (cel_index && (Drawable = AllocDrawable (cel_index)))
@@ -471,7 +528,45 @@ typedef struct BuildCharDesc
 {
 	TFB_Canvas canvas;
 	UniChar index;
+#ifdef __ATARI__
+	const unsigned char *aimg;	/* (stage 28) a bundle's glyph, no canvas */
+#endif
 } BuildCharDesc;
+
+#ifdef __ATARI__
+/* (stage 28) processFontChar for a glyph straight from its AIMG in the
+ * font bundle: the same extent, data (255 where the index is not the
+ * transparent one, as agfx.c TFB_DrawCanvas_GetFontCharData for an
+ * indexed canvas) and hot spot - without making and deleting a canvas
+ * per glyph (~20k cycles each: ~0.2 s at a conversation's start) */
+static void
+processFontCharAimg (TFB_Char* CharPtr, const unsigned char *f)
+{
+	int w = (f[4] << 8) | f[5], h = (f[6] << 8) | f[7], x, y;
+	short trans = (short) ((f[8] << 8) | f[9]);
+	int n = (f[10] << 8) | f[11], tr;
+	const unsigned char *s = f + 12 + n * 3;
+	unsigned char t;
+	BYTE *d;
+	if (trans == -2)
+		trans = -1;
+	tr = trans >= 0 && trans < 256;
+	t = (unsigned char) trans;
+	CharPtr->extent.width = w;
+	CharPtr->extent.height = h;
+	d = HMalloc (w * h * sizeof (BYTE));
+	CharPtr->data = d;
+	CharPtr->pitch = w;
+	if (d)
+		for (y = 0; y < h; y++, d += w, s += w)
+			for (x = 0; x < w; x++)
+				d[x] = (tr && s[x] == t) ? 0 : 255;
+	CharPtr->disp.width = w + 1;
+	CharPtr->disp.height = h + 1;
+	CharPtr->HotSpot = MAKE_HOT_SPOT (0, h + (h == 8 ? -1 : h == 9 ? -2
+			: h > 9 ? -3 : 0));
+}
+#endif
 
 static int
 compareBCDIndex (const void *arg1, const void *arg2)
@@ -493,6 +588,15 @@ _GetFontData (uio_Stream *fp, DWORD length)
 	uio_DirHandle *fontDirHandle = NULL;
 	uio_MountHandle *fontMount = NULL;
 	FONT fontPtr = NULL;
+#ifdef __ATARI__
+	unsigned char *font_bun = NULL;
+	static int font_nodirect = -1;
+	if (font_nodirect < 0)
+	{
+		extern int atari_flag_present (const char *);
+		font_nodirect = atari_flag_present ("FONTCV.TST");
+	}
+#endif
 
 	if (_cur_resfile_name == 0)
 		goto err;
@@ -519,25 +623,43 @@ _GetFontData (uio_Stream *fp, DWORD length)
 				unsigned code = (bun[at] << 8) | bun[at + 1];
 				long len = ((long) bun[at + 2] << 24) | ((long) bun[at + 3] << 16)
 						| ((long) bun[at + 4] << 8) | bun[at + 5];
-				TFB_Canvas canvas;
-				EXTENT size;
+				const unsigned char *g = bun + at + 6;
 				if (at + 6 + len > bsz)
 					break;
-				canvas = atari_canvas_from_aimg (bun + at + 6, len, bn);
 				at += 6 + len + (len & 1);
-				if (canvas == NULL)
-					continue;
-				TFB_DrawCanvas_GetExtent (canvas, &size);
-				if (size.width == 0 || size.height == 0)
-				{
-					TFB_DrawCanvas_Delete (canvas);
-					continue;
+				if (font_nodirect)
+				{	/* FONTCV.TST: a canvas per glyph (stage 27) */
+					TFB_Canvas canvas;
+					EXTENT size;
+					canvas = atari_canvas_from_aimg (g, len, bn);
+					if (canvas == NULL)
+						continue;
+					TFB_DrawCanvas_GetExtent (canvas, &size);
+					if (size.width == 0 || size.height == 0)
+					{
+						TFB_DrawCanvas_Delete (canvas);
+						continue;
+					}
+					bcds[numBCDs].canvas = canvas;
+					bcds[numBCDs].aimg = NULL;
 				}
-				bcds[numBCDs].canvas = canvas;
+				else
+				{	/* (the checks atari_canvas_from_aimg makes) */
+					int w, h;
+					if (len < 12 || memcmp (g, "AIMG", 4))
+						continue;
+					w = (g[4] << 8) | g[5];
+					h = (g[6] << 8) | g[7];
+					if (len < 12 + ((g[10] << 8) | g[11]) * 3L + (long) w * h
+							|| w == 0 || h == 0)
+						continue;
+					bcds[numBCDs].canvas = NULL;
+					bcds[numBCDs].aimg = g;
+				}
 				bcds[numBCDs].index = code;
 				numBCDs++;
 			}
-			free (bun);
+			font_bun = bun;	/* (the glyphs point into it: freed at the end) */
 			if (!bcds)
 				goto err;
 			goto atari_have_glyphs;
@@ -644,6 +766,9 @@ _GetFontData (uio_Stream *fp, DWORD length)
 
 		bcds[numBCDs].canvas = canvas;
 		bcds[numBCDs].index = charIndex;
+#ifdef __ATARI__
+		bcds[numBCDs].aimg = NULL;
+#endif
 		numBCDs++;
 	}
 	uio_closeDir (fontDirHandle);
@@ -708,12 +833,23 @@ atari_have_glyphs:
 						log_add (log_Debug, "Duplicate image for character %d "
 								"for font %s.", (int) bcd->index,
 								_cur_resfile_name);
-						TFB_DrawCanvas_Delete (bcd->canvas);
+						if (bcd->canvas)
+							TFB_DrawCanvas_Delete (bcd->canvas);
 						continue;
 					}
 					
+#ifdef __ATARI__
+					if (bcd->aimg)
+					{
+						processFontCharAimg (destChar, bcd->aimg);
+						goto atari_char_done;
+					}
+#endif
 					processFontChar (destChar, bcd->canvas);
 					TFB_DrawCanvas_Delete (bcd->canvas);
+#ifdef __ATARI__
+				atari_char_done:
+#endif
 
 					if (destChar->disp.height > fontPtr->Leading)
 						fontPtr->Leading = destChar->disp.height;
@@ -730,6 +866,10 @@ atari_have_glyphs:
 	fontPtr->Leading++;
 
 	HFree (bcds);
+#ifdef __ATARI__
+	if (font_bun)
+		free (font_bun);
+#endif
 
 	(void) fp;  /* Satisfying compiler (unused parameter) */
 	(void) length;  /* Satisfying compiler (unused parameter) */
@@ -743,9 +883,14 @@ err:
 	{
 		size_t bcdI;
 		for (bcdI = 0; bcdI < numBCDs; bcdI++)
-			TFB_DrawCanvas_Delete (bcds[bcdI].canvas);
+			if (bcds[bcdI].canvas)
+				TFB_DrawCanvas_Delete (bcds[bcdI].canvas);
 		HFree (bcds);
 	}
+#ifdef __ATARI__
+	if (font_bun)
+		free (font_bun);
+#endif
 	
 	if (fontDirHandle != NULL)
 		uio_closeDir (fontDirHandle);
