@@ -635,18 +635,11 @@ atari_set_palette (const Color *p)
 			if (p[k].r != def_lut_pal[k * 3] || p[k].g != def_lut_pal[k * 3 + 1]
 					|| p[k].b != def_lut_pal[k * 3 + 2])
 				break;
-		long t0 = *(volatile long *) 0x4baL;
 		pal_default = k == 16;
 		if (k == 16)
 			memcpy (lut, def_lut, sizeof lut);
 		else if (!build_lut_near_default ())
 			build_lut ();
-		static int paltime = -1;
-		if (paltime < 0)
-			paltime = atari_flag_present ("PALTIME.TST");
-		if (paltime)
-			log_add (log_Info, "palette: lut in %ld ms",
-					(*(volatile long *) 0x4baL - t0) * 5);
 	}
 	{	/* (stage 26) a palette seen before gets its version back: the
 		 * caches made under the default palette stay good across Super

@@ -29,6 +29,7 @@ static int surf_tried;
 static unsigned short surf_w, surf_h;
 static unsigned long surf_count;
 static long surf_hits, surf_miss;
+static int surf_cdec;	/* SURFC.TST: the C decoder (else asurf.s) */
 
 static unsigned long
 be32 (const unsigned char *p)
@@ -48,6 +49,7 @@ surf_open (void)
 	surf_tried = 1;
 	if (atari_flag_present ("NOSURF.TST"))
 		return 0;
+	surf_cdec = atari_flag_present ("SURFC.TST");
 	strcpy (name, "SURF.PAK");
 	fh = Fopen ("SURF.LOC", 0);
 	if (fh >= 0)
@@ -137,6 +139,12 @@ surf_find (unsigned long seed, int type, long *len)
  * stride w) - or, with rows != NULL, into a 2-row ring and call put for
  * each finished row. Returns the byte after the stream or NULL. */
 static unsigned short dtab[1 << MAXLEN];	/* sym << 8 | len */
+static signed char *lt_topo;
+static signed char lt_tab[256];
+static int lt_w;
+void asurf_dec (const unsigned short *bits, const unsigned short *dtab,
+		signed char *out, const signed char *up0, long w, long h,
+		signed char *topo, const signed char *ltab);
 
 static const unsigned char *
 build_tab (const unsigned char *p)
@@ -190,6 +198,17 @@ dec_stream (const unsigned char *p, signed char *out, int w, int h,
 	nbytes = (p[0] << 8) | p[1];
 	bits = p + 2;
 	p = bits + nbytes;
+#ifdef __ATARI__
+	if (!surf_cdec)
+	{	/* asurf.s */
+		static signed char zrow[512];
+		if (ring)
+			memset (out + w, 0, w);
+		asurf_dec ((const unsigned short *) bits, dtab, out,
+				ring ? out + w : zrow, w, h, ring ? lt_topo : NULL, lt_tab);
+		return p;
+	}
+#endif
 	for (y = 0; y < h; ++y)
 	{
 		signed char *row = ring ? out + (y & 1) * w : out + (long) y * w;
@@ -221,9 +240,6 @@ dec_stream (const unsigned char *p, signed char *out, int w, int h,
 }
 
 /* the light map step: topo (final terrain) -> light map in place */
-static signed char *lt_topo;
-static signed char lt_tab[256];
-static int lt_w;
 void
 atari_surf_row_hook (signed char *mrow, int y)
 {
