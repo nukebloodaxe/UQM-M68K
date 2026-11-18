@@ -63,6 +63,34 @@
 static BOOLEAN DoIpFlight (SOLARSYS_STATE *pSS);
 static void DrawSystem (SIZE radius, BOOLEAN IsInnerSystem);
 static FRAME CreateStarBackGround (void);
+#ifdef __ATARI__
+/* (stage 29) the last system's star background, kept between IP entries
+ * (atari_squeeze drops it first); keyed by the star and the palette
+ * version it was drawn in. NOSTARCACHE.TST: made every time. */
+static FRAME ste_stars_cache;
+static const STAR_DESC *ste_stars_star;
+static long ste_stars_ver;
+static DWORD ste_stars_rng;
+extern long atari_pal_version;
+int
+ste_stars_squeeze (void)
+{
+	if (!ste_stars_cache)
+		return 0;
+	DestroyDrawable (ReleaseDrawable (ste_stars_cache));
+	ste_stars_cache = 0;
+	return 1;
+}
+static int
+ste_stars_off (void)
+{
+	extern int atari_flag_present (const char *);
+	static int off = -1;
+	if (off < 0)
+		off = atari_flag_present ("NOSTARCACHE.TST");
+	return off;
+}
+#endif
 static void DrawInnerSystem (void);
 static void DrawOuterSystem (void);
 static void ValidateOrbits (void);
@@ -1668,7 +1696,24 @@ InitSolarSys (void)
 	}
 
 
+#ifdef __ATARI__
+	if (ste_stars_cache && ste_stars_star == CurStarDescPtr
+			&& ste_stars_ver == atari_pal_version && !ste_stars_off ())
+	{	/* (stage 29) the same system's stars again: no 280 stamps */
+		StarsFrame = ste_stars_cache;
+		ste_stars_cache = 0;
+		RandomContext_SeedRandom (SysGenRNG, ste_stars_rng);
+	}
+	else
+	{
+		ste_stars_squeeze ();
+		ste_stars_ver = atari_pal_version;
+		StarsFrame = CreateStarBackGround ();
+		ste_stars_rng = RandomContext_GetSeed (SysGenRNG);
+	}
+#else
 	StarsFrame = CreateStarBackGround ();
+#endif
 	
 	SetContext (SpaceContext);
 	SetContextFGFrame (Screen);
@@ -1810,7 +1855,19 @@ UninitSolarSys (void)
 	}
 #endif
 
+#ifdef __ATARI__
+	ste_stars_squeeze ();
+	if (!ste_stars_off ())
+	{	/* kept for this system's next IP entry (after a conversation...);
+		 * the first thing malloc gives back when memory runs out */
+		ste_stars_cache = StarsFrame;
+		ste_stars_star = CurStarDescPtr;
+	}
+	else
+		DestroyDrawable (ReleaseDrawable (StarsFrame));
+#else
 	DestroyDrawable (ReleaseDrawable (StarsFrame));
+#endif
 	StarsFrame = NULL;
 
 	if (GLOBAL (CurrentActivity) & END_INTERPLANETARY)

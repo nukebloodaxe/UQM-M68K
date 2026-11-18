@@ -331,6 +331,143 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 	StringOffs = 0;
 	ClipOffs = 0;
 	TSOffs = 0;
+#ifdef __ATARI__
+	{	/* (stage 29) the parse made by mkpack (<txt>.cvb): the same
+		 * buffers as the loop below; NOCVB.TST: the text */
+		extern void *auio_load (uio_DirHandle *, const char *, long *);
+		extern int atari_flag_present (const char *);
+		static int nocvb = -1;
+		unsigned char *cb = NULL, *q, *e;
+		long cn = 0;
+		char cname[1040];
+		if (nocvb < 0)
+			nocvb = atari_flag_present ("NOCVB.TST");
+		if (!nocvb && strlen (paths) < 1030)
+		{
+			strcpy (cname, paths);
+			strcat (cname, ".cvb");
+			cb = auio_load (contentDir, cname, &cn);
+		}
+		if (cb && cn >= 6 && !memcmp (cb, "CVB1", 4))
+		{
+			int cnt = (cb[4] << 8) | cb[5], k;
+			e = cb + cn;
+			{	/* the buffers and the name table at their sizes at once
+				 * (the table grew from 4 entries, resized by doubles) */
+				size_t tn = 0, tsz = 0, tc = 0;
+				for (q = cb + 6, k = 0; k < cnt && q + 6 <= e; k++)
+				{
+					unsigned nl = (q[0] << 8) | q[1], sl = (q[2] << 8) | q[3],
+							bl = (q[4] << 8) | q[5];
+					tn += nl;
+					tsz += sl;
+					if (bl)
+						tc += path_len + bl;
+					q += 6 + nl + sl + bl;
+				}
+				if (!ensureBufSize (&namedata, &tot_name_size, tn, POOL_SIZE)
+						|| !ensureBufSize (&strdata, &tot_string_size, tsz,
+						POOL_SIZE) || !ensureBufSize (&clipdata, &tot_clip_size,
+						tc, POOL_SIZE))
+					goto err;
+				if (cnt > 4)
+				{
+					StringHashTable_HashTable *t = StringHashTable_newHashTable (
+							NULL, NULL, NULL, NULL, NULL, cnt, 0.85, 0.9);
+					if (t)
+					{
+						StringHashTable_deleteHashTable (nameHashTable);
+						nameHashTable = t;
+					}
+				}
+			}
+			q = cb + 6;
+			for (k = 0; k < cnt && q + 6 <= e; k++)
+			{
+				unsigned nl = (q[0] << 8) | q[1], sl = (q[2] << 8) | q[3],
+						bl = (q[4] << 8) | q[5];
+				const char *name = (const char *) q + 6, *txt = name + nl,
+						*ts = txt + sl;
+				q += 6 + nl + sl + bl;
+				if (q > e)
+					break;
+				++stringI;
+				if (!ensureBufSize (&namedata, &tot_name_size,
+						NameOffs + nl, POOL_SIZE))
+					goto err;
+				memcpy (&namedata[NameOffs], name, nl);
+				NameOffs += nl;
+				nlen[stringI] = nl;
+				slen[stringI] = sl;
+				if (sl)
+				{
+					if (!ensureBufSize (&strdata, &tot_string_size,
+							StringOffs + sl, POOL_SIZE))
+						goto err;
+					memcpy (&strdata[StringOffs], txt, sl);
+					StringOffs += sl;
+				}
+				if (timestamp_fp)
+				{	/* (as the loop below) */
+					char TimeStampLine[1024];
+					char *tsptr;
+					BOOLEAN ts_ok = FALSE;
+					CV_GETS (TimeStampLine, sizeof (TimeStampLine), timestamp_fp,
+							&cvt);
+					if (TimeStampLine[0] == '#')
+					{
+						tslen[stringI] = 0;
+						tsptr = strstr (TimeStampLine, name);
+						if (tsptr)
+						{
+							int l;
+							tsptr += strlen(name) + 1;
+							ts_ok = TRUE;
+							while (! strcspn(tsptr," \t\r\n") && *tsptr)
+								tsptr++;
+							if (*tsptr)
+							{
+								l = strlen (tsptr) + 1;
+								if (!ensureBufSize (&ts_data, &tot_ts_size, TSOffs + l,
+										POOL_SIZE))
+									goto err;
+								strcpy (&ts_data[TSOffs], tsptr);
+								TSOffs += l;
+								tslen[stringI] = l;
+							}
+						}
+					}
+					if (!ts_ok)
+					{
+						log_add (log_Warning, "Invalid timestamp data "
+								"for '%s'.  Disabling timestamps", name);
+						HFree (ts_data);
+						ts_data = NULL;
+						uio_fclose (timestamp_fp);
+						timestamp_fp = NULL;
+						TSOffs = 0;
+					}
+				}
+				clen[stringI] = 0;
+				if (bl)
+				{
+					int l = path_len + (int) bl;
+					if (!ensureBufSize (&clipdata, &tot_clip_size,
+							ClipOffs + l, POOL_SIZE))
+						goto err;
+					if (clip_path)
+						strcpy (&clipdata[ClipOffs], clip_path);
+					memcpy (&clipdata[ClipOffs + path_len], ts, bl);
+					ClipOffs += l;
+					clen[stringI] = l;
+				}
+			}
+			HFree (cb);
+			goto cvb_done;
+		}
+		HFree (cb);
+	}
+#endif
 	for (;;)
 	{
 		int l;
@@ -477,6 +614,9 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 		if ((int)uio_ftell (fp) - (int)opos >= (int)dataLen)
 			break;
 	}
+#ifdef __ATARI__
+cvb_done:
+#endif
 #undef CV_GETS
 	if (stringI >= 0)
 	{
@@ -511,6 +651,10 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 				h = h * 33 ^ (unsigned char) strdata[o];
 			for (o = 0; o < TSOffs; o++)
 				h = h * 33 ^ (unsigned char) ts_data[o];
+			for (o = 0; o < NameOffs; o++)	/* (stage 29: names, clips) */
+				h = h * 33 ^ (unsigned char) namedata[o];
+			for (o = 0; o < ClipOffs; o++)
+				h = h * 33 ^ (unsigned char) clipdata[o];
 			log_add (log_Info, "conv %d strings %lu bytes hash %08lx",
 					stringI + 1, (unsigned long) StringOffs, h);
 		}

@@ -333,14 +333,34 @@ _GetCelData (uio_Stream *fp, DWORD length)
 	 * graphics): one lookup and one read instead of one per frame */
 	unsigned char *bun = NULL;
 	long bat = 6, bsz = 0;
+	long bstr = -1, bend = 0;	/* (stage 29) a big bundle, streamed: the
+					 * pack offset of its next frame */
 	int bprev_ok = 0;	/* the line before made an image */
+	extern long auio_pack_locate (void *, const char *, unsigned long *);
+	extern long auio_pack_read (unsigned long, void *, long);
+	extern TFB_Canvas atari_canvas_from_pack (unsigned long, long, int,
+			const char *);
 	if (!aniMount && _cur_resfile_name && !atari_noanib)
 	{
 		extern void *auio_load (uio_DirHandle *, const char *, long *);
 		char bn[PATH_MAX];
+		unsigned long boff;
+		long bn_sz;
 		strcpy (bn, "_bundle/");
 		strncat (bn, _cur_resfile_name, sizeof bn - 9);
-		bun = auio_load (contentDir, bn, &bsz);
+		bn_sz = auio_pack_locate (contentDir, bn, &boff);
+		if (bn_sz > 65536L)
+		{	/* (mkpack: base/nav's big ones) read frame by frame */
+			unsigned char h6[6];
+			if (auio_pack_read (boff, h6, 6) == 6 && !memcmp (h6, "AANB", 4)
+					&& ((h6[4] << 8) | h6[5]) == cel_total)
+			{
+				bstr = (long) boff + 6;
+				bend = (long) boff + bn_sz;
+			}
+		}
+		else if (bn_sz >= 6)
+			bun = auio_load (contentDir, bn, &bsz);
 		if (bun && (bsz < 6 || memcmp (bun, "AANB", 4)
 				|| ((bun[4] << 8) | bun[5]) != cel_total))
 		{
@@ -371,8 +391,48 @@ _GetCelData (uio_Stream *fp, DWORD length)
 				bat += 4 + len + (len & 1);
 				bprev_ok = 0;
 			}
+			else if (bstr >= 0 && bstr + 4 <= bend)
+			{
+				unsigned char l4[4];
+				if (auio_pack_read ((unsigned long) bstr, l4, 4) == 4)
+				{
+					long len = ((long) (l4[0] & 0x7f) << 24)
+							| ((long) l4[1] << 16) | ((long) l4[2] << 8) | l4[3];
+					bstr += 4 + len + (len & 1);
+				}
+				else
+					bstr = -1;
+				bprev_ok = 0;
+			}
 			img[cel_index] = TFB_DrawCanvas_New_Paletted (1, 1, NULL, -1);
 			ani[cel_index].hotspot_x = ani[cel_index].hotspot_y = 0;
+		}
+		else if (bstr >= 0)
+		{	/* (stage 29) the streamed bundle's next frame */
+			unsigned char l4[4];
+			img[cel_index] = NULL;
+			if (bstr + 4 <= bend
+					&& auio_pack_read ((unsigned long) bstr, l4, 4) == 4)
+			{
+				long len = ((long) (l4[0] & 0x7f) << 24) | ((long) l4[1] << 16)
+						| ((long) l4[2] << 8) | l4[3];
+				if (bstr + 4 + len <= bend)
+					img[cel_index] = atari_canvas_from_pack (
+							(unsigned long) bstr + 4, len,
+							(l4[0] & 0x80) && bprev_ok, filename);
+				bprev_ok = img[cel_index] != NULL;
+				{
+					extern void asnd_poll (void);
+					asnd_poll ();
+				}
+				bstr += 4 + len + (len & 1);
+			}
+			if (!img[cel_index])
+			{	/* (as below) file by file from here */
+				bstr = -1;
+				img[cel_index] = TFB_DrawCanvas_LoadFromFile (aniDir,
+						filename);
+			}
 		}
 		else if (bun)
 		{

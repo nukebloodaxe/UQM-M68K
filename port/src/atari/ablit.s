@@ -2085,11 +2085,19 @@ memcmp:
 	move.l	8(sp),a1
 	move.w	a0,d0
 	move.w	a1,d1
-	or.w	d1,d0
+	eor.w	d1,d0			; (stage 29) both odd: one byte first
 	move.l	12(sp),d1
 	beq.s	.mc_eq
 	btst	#0,d0
 	bne.s	.mc_bytes
+	move.w	a0,d0
+	btst	#0,d0
+	beq.s	.mc_even
+	cmpm.b	(a1)+,(a0)+
+	bne.s	.mc_back1
+	subq.l	#1,d1
+	beq.s	.mc_eq
+.mc_even:
 	move.l	d1,d0
 	lsr.l	#4,d0			; 16-byte blocks
 	beq.s	.mc_tail
@@ -2112,6 +2120,11 @@ memcmp:
 	subq.l	#4,a0
 	subq.l	#4,a1
 	moveq	#4,d1			; the difference is in these 4 bytes
+	bra.s	.mc_bytes
+.mc_back1:
+	subq.l	#1,a0
+	subq.l	#1,a1
+	moveq	#1,d1
 	bra.s	.mc_bytes
 .mc_tail:
 	tst.l	d1

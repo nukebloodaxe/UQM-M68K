@@ -1868,9 +1868,11 @@ cb_scan (void)
 	return changed;
 }
 
-static unsigned short
+static inline unsigned short
 rd16 (const unsigned char *p)
-{
+{	/* (stage 29) a word read where it is even (big-endian: the same) */
+	if (!((unsigned long) p & 1))
+		return *(const unsigned short *) p;
 	return (p[0] << 8) | p[1];
 }
 
@@ -6389,12 +6391,61 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 				return c;
 			}
 		}
+		if (size >= 12 && size < 8192)
+		{	/* (stage 29) small: read from where the lookup found it
+			 * (auio_load would look it up again) */
+			f = malloc (size);
+			if (f && auio_pack_read (off, f, size) == size)
+			{
+				c = atari_canvas_from_aimg (f, size, fileName);
+				free (f);
+				return c;
+			}
+			free (f);
+		}
 	}
 	f = auio_load (dir, fileName, &size);
 	if (!f)
 		return NULL;
 	c = atari_canvas_from_aimg (f, size, fileName);
 	free (f);
+	return c;
+}
+
+/* (stage 29) an AIMG at a pack offset (a frame of a streamed .ani
+ * bundle): large ones read into the canvas (as LoadFromFile), small ones
+ * through a buffer; same_pal = the bundle says the palette is the
+ * previous frame's */
+extern int atari_aimg_same_pal;
+TFB_Canvas
+atari_canvas_from_pack (unsigned long off, long size, int same_pal,
+		const char *fileName)
+{
+	extern long auio_pack_read (unsigned long, void *, long);
+	static unsigned char hd[12 + 768];
+	unsigned char *f;
+	TFB_Canvas c = NULL;
+	atari_aimg_same_pal = same_pal;
+	if (size >= 8192 && auio_pack_read (off, hd, sizeof hd) == sizeof hd
+			&& !memcmp (hd, "AIMG", 4))
+	{
+		long n = (hd[10] << 8) | hd[11];
+		long body = 12 + n * 3 + MUL16 ((hd[4] << 8) | hd[5],
+				(hd[6] << 8) | hd[7]);
+		if (n <= 256 && body == size)
+		{
+			aimg_stream_at = (long) off;
+			c = atari_canvas_from_aimg (hd, size, fileName);
+			aimg_stream_at = -1;
+			atari_aimg_same_pal = 0;
+			return c;
+		}
+	}
+	f = malloc (size);
+	if (f && auio_pack_read (off, f, size) == size)
+		c = atari_canvas_from_aimg (f, size, fileName);
+	free (f);
+	atari_aimg_same_pal = 0;
 	return c;
 }
 
@@ -6438,7 +6489,11 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 		/* the frames of an animation share one palette: the same bytes as
 		 * the last file's give the same interned table without expanding
 		 * and hashing it again (~25k cycles a frame at a ship's load) */
-		static unsigned char last_raw[768];
+		static unsigned char last_raw_b[770];	/* (stage 29: its parity is
+						 * the file's: memcmp by longs) */
+		static int last_par;
+		int par = (int) (((long) f + 12) & 1);
+		unsigned char *last_raw = last_raw_b + par;
 		static int last_n = -1;
 		static Color *last_pal;
 		static Color tmp[256];
@@ -6446,7 +6501,7 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 		int m = n ? (n < 256 ? n : 256) : 1, ok = 0;
 		if (n > 0 && n <= 256 && n == last_n && last_pal
 				&& ((atari_aimg_same_pal && last_ok)
-				|| !memcmp (f + 12, last_raw, n * 3)))
+				|| (par == last_par && !memcmp (f + 12, last_raw, n * 3))))
 		{
 			((Blob *) last_pal - 1)->refs++;
 			c->pal = last_pal;
@@ -6471,6 +6526,7 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 				((Blob *) last_pal - 1)->refs++;
 				last_n = n;
 				memcpy (last_raw, f + 12, n * 3);
+				last_par = par;
 				ok = 1;
 			}
 		}
