@@ -534,11 +534,15 @@ asnd_init (void)
 {
 	unsigned char hdr[16];
 	long i;
-	{
+	{	/* (stage 31: development runs only, see amain.c atari_dev_run) */
+		extern int atari_dev_run (void);
 		long t0 = *(volatile long *) 0x4baL;
-		int bad = selftest ();
-		log_add (log_Info, "sound: mixer self-test %d bad (%ld ticks)", bad,
-				*(volatile long *) 0x4baL - t0);
+		if (atari_dev_run ())
+		{
+			int bad = selftest ();
+			log_add (log_Info, "sound: mixer self-test %d bad (%ld ticks)",
+					bad, *(volatile long *) 0x4baL - t0);
+		}
 	}
 	nosfx = atari_test_flag ("NOSFX.TST");
 	if (atari_test_flag ("NOSOUND.TST"))

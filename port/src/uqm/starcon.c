@@ -185,7 +185,9 @@ while (--ac > 0)
 #ifdef __ATARI__
 	{	/* (stage 30) the publishing sigil, while the kernel loads */
 		extern void atari_sigil_start (void);
+		extern void atari_blitter_init (void);
 		atari_sigil_start ();
+		atari_blitter_init ();	/* (stage 31: while the sigil turns) */
 	}
 #endif
 	{

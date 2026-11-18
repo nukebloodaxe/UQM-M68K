@@ -270,6 +270,21 @@ atari_flag_glob (const char *pat)
 	return Fsfirst (pat, 0) == 0;
 }
 
+/* (stage 31) a development run: a test hook (*.TST) or AUTOPLAY.TXT next to
+ * the program (the sigil is shown only when this is 0). The CPU-only
+ * self-tests (c2p, memcmp, square_root, the aligned blit, the sound mixer)
+ * run only then: they check assembler against C references - nothing a real
+ * machine could change - and cost ~1.2 s of every start. The BLiTTER's
+ * self-test always runs. */
+int
+atari_dev_run (void)
+{
+	static int v = -1;
+	if (v < 0)
+		v = atari_flag_glob ("*.TST") || atari_flag_present ("AUTOPLAY.TXT");
+	return v;
+}
+
 /* SELFTEST.TST: the long start-up self-tests (else short ones, ~1 s) */
 int
 atari_selftest_full (void)

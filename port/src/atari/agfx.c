@@ -6877,9 +6877,12 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		log_add (log_Info, "lut self-test: %d bad", bad);
 	}
 	long st_t0 = *(volatile long *) 0x4baL, st_t1, st_t2, st_t3, st_t4;
-	if (c2p_selftest ())
+	extern int atari_dev_run (void);
+	int dev = atari_dev_run ();	/* (stage 31: the CPU-only ones) */
+	if (dev && c2p_selftest ())
 		log_add (log_Warning, "c2p_row self-test FAILED");
 	st_t1 = *(volatile long *) 0x4baL;
+	if (dev)
 	{	/* memcmp (ablit.s) against a byte loop: lengths, alignments,
 		 * where the difference is, its sign */
 		static unsigned char ma[80], mb[80];
@@ -6909,6 +6912,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			log_add (log_Warning, "memcmp self-test FAILED (%d)", bad);
 	}
 	st_t2 = *(volatile long *) 0x4baL;
+	if (dev)
 	{	/* asm square_root against UQM's C one */
 		extern COUNT square_root (DWORD), square_root_c (DWORD);
 		unsigned long v = 1, bad = 0;
@@ -6926,54 +6930,27 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		if (bad || square_root (0xffffffffUL) != square_root_c (0xffffffffUL))
 			log_add (log_Warning, "square_root self-test FAILED (%lu)", bad);
 	}
+	if (dev)
 	{
 		int bad = ablit0_selftest (atari_selftest_full () ? 280 : 14);	/* (stage 24: 56 cases were 0.85 s of the start-up) */
 		if (bad)
 			log_add (log_Warning, "aligned blit self-test FAILED (%d)", bad);
 	}
 	st_t3 = *(volatile long *) 0x4baL;
-	{	/* STE BLiTTER: XBIOS Blitmode(-1) bit 1 = present */
+	{	/* STE BLiTTER: XBIOS Blitmode(-1) bit 1 = present. (Stage 31) its
+		 * self-test runs later, while the sigil turns: atari_blitter_init,
+		 * called by starcon.c; until then every blit is the CPU's */
 		long bm = xbios_blitmode (-1);
 		extern volatile char hw_blt_hw;
 		hw_blt_hw = (bm & 2) != 0;	/* (hw.s halts it at the border) */
-		if ((bm & 2) && !atari_test_flag ("NOBLIT.TST"))
-		{
-			int bad = blt_selftest (atari_selftest_full () ? 160 : 48);
-			if (atari_test_flag ("BLTTIME.TST"))
-			{	/* blitter vs CPU timing for sprite sizes (200 Hz ticks) */
-				Canvas *a = new_planar (320, 64, 0), *sp = new_planar (64, 48, 1);
-				static const short sz[][2] = { {8,9}, {16,16}, {24,9}, {32,32}, {48,40},
-						{9,4}, {9,9}, {12,16}, {16,24}, {24,16}, {40,8}, {9,32} };
-				int k, n;
-				for (k = 0; k < 12; k++)
-				{
-					long t0, t1, t2;
-					t0 = *(volatile long *) 0x4baL;
-					for (n = 0; n < 500; n++)
-						blt_masked (a, 3 + (n & 7), 4, sp, 0, 0, sz[k][0], sz[k][1]);
-					t1 = *(volatile long *) 0x4baL;
-					atari_blitter = 0;
-					for (n = 0; n < 500; n++)
-						blit (a, 3 + (n & 7), 4, sp, 0, 0, sz[k][0], sz[k][1], 0, 0, NULL, 0);
-					atari_blitter = 1;
-					t2 = *(volatile long *) 0x4baL;
-					log_add (log_Info, "BLTTIME %dx%d: blitter %ld cpu %ld (x500, 5 ms ticks)",
-							sz[k][0], sz[k][1], t1 - t0, t2 - t1);
-				}
-			}
-			atari_blitter = bad == 0;
-			blt_core_min = BLT_CORE_MIN;
-			log_add (log_Info, "blitter: %s (self-test %d bad)",
-					atari_blitter ? "on" : "OFF", bad);
-		}
-		else
-			log_add (log_Info, "blitter: not used");
 	}
 	st_t4 = *(volatile long *) 0x4baL;
-	log_add (log_Info, "self-tests (5 ms ticks): c2p %ld, memcmp %ld,"
-			" square_root %ld, blitter %ld", st_t1 - st_t0, st_t2 - st_t1,
-			st_t3 - st_t2, st_t4 - st_t3);
-	ast_blit_min = atari_blitter ? AST_BLIT_MIN : 32767;
+	if (dev)
+		log_add (log_Info, "self-tests (5 ms ticks): c2p %ld, memcmp %ld,"
+				" square_root %ld", st_t1 - st_t0, st_t2 - st_t1,
+				st_t3 - st_t2);
+	(void) st_t4;
+	ast_blit_min = 32767;	/* (atari_blitter_init) */
 	atari_noastamp = atari_test_flag ("NOASTAMP.TST");
 	atari_nopre = atari_test_flag ("NOPRE.TST");
 	atari_notext = atari_test_flag ("NOTEXT.TST");
@@ -7036,6 +7013,59 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	hw_border (1);
 	TFB_DrawCanvas_Initialize ();
 	return 0;
+}
+
+/* (stage 31) the BLiTTER's self-test and switch-on, called by starcon.c
+ * right after atari_sigil_start: the ~0.8 s test runs while the sigil turns
+ * (the kernel loads in less than the sigil's 4.6 s) instead of before it.
+ * Until then atari_blitter = 0: the CPU draws (the same pixels). */
+void
+atari_blitter_init (void)
+{
+	static int done;
+	long t0 = *(volatile long *) 0x4baL;
+	if (done)
+		return;
+	done = 1;
+	{
+		extern volatile char hw_blt_hw;
+		long bm = hw_blt_hw ? 2 : 0;
+		if ((bm & 2) && !atari_test_flag ("NOBLIT.TST"))
+		{
+			int bad = blt_selftest (atari_selftest_full () ? 160 : 48);
+			if (atari_test_flag ("BLTTIME.TST"))
+			{	/* blitter vs CPU timing for sprite sizes (200 Hz ticks) */
+				Canvas *a = new_planar (320, 64, 0), *sp = new_planar (64, 48, 1);
+				static const short sz[][2] = { {8,9}, {16,16}, {24,9}, {32,32}, {48,40},
+						{9,4}, {9,9}, {12,16}, {16,24}, {24,16}, {40,8}, {9,32} };
+				int k, n;
+				for (k = 0; k < 12; k++)
+				{
+					long t0, t1, t2;
+					t0 = *(volatile long *) 0x4baL;
+					for (n = 0; n < 500; n++)
+						blt_masked (a, 3 + (n & 7), 4, sp, 0, 0, sz[k][0], sz[k][1]);
+					t1 = *(volatile long *) 0x4baL;
+					atari_blitter = 0;
+					for (n = 0; n < 500; n++)
+						blit (a, 3 + (n & 7), 4, sp, 0, 0, sz[k][0], sz[k][1], 0, 0, NULL, 0);
+					atari_blitter = 1;
+					t2 = *(volatile long *) 0x4baL;
+					log_add (log_Info, "BLTTIME %dx%d: blitter %ld cpu %ld (x500, 5 ms ticks)",
+							sz[k][0], sz[k][1], t1 - t0, t2 - t1);
+				}
+			}
+			atari_blitter = bad == 0;
+			blt_core_min = BLT_CORE_MIN;
+			log_add (log_Info, "blitter: %s (self-test %d bad)",
+					atari_blitter ? "on" : "OFF", bad);
+		}
+		else
+			log_add (log_Info, "blitter: not used");
+	}
+	log_add (log_Info, "blitter self-test: %ld ticks (5 ms)",
+			*(volatile long *) 0x4baL - t0);
+	ast_blit_min = atari_blitter ? AST_BLIT_MIN : 32767;
 }
 
 void TFB_UninitGraphics (void) { hw_border (0); }
