@@ -2519,6 +2519,7 @@ cb_nearest (int b, Color c)
 
 int atari_fliptst;
 int cb_noalign;	/* NOCBALN.TST: stage 18's unaligned, always masked ones */
+int cb_c2pmask;	/* NOCBOP.TST: opaque frames through c2p_row's mask lane */
 
 extern void amark (const unsigned char *s, long n, unsigned char *used);
 
@@ -2597,12 +2598,13 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 		{	/* this band's pens; indices the fit never saw in this band
 			 * (but used in these rows) get the nearest of its colours */
 			unsigned char *pm = cb.pm + ((long) cmi * cb.nb + b) * 256;
-			unsigned char used[256];
-			int i, r0 = y, r1 = cb.wy + (b + 1) * cb.H - ys;
+			union { unsigned char c[256]; unsigned long l[64]; } uu;
+			unsigned char *used = uu.c;
+			int i, i4, r0 = y, r1 = cb.wy + (b + 1) * cb.H - ys;
 			lastb = b;
 			if (b == cb.nb - 1 || r1 > c->h)
 				r1 = c->h;
-			memset (used, 0, sizeof used);
+			memset (used, 0, 256);
 			/* (stage 21) the band's rows are contiguous: one pass in
 			 * assembler (was ~66 cycles a pixel through two indices) */
 			if (r1 > r0)
@@ -2611,7 +2613,12 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 			/* (the margin and the last group's padding: index 0 when the
 			 * frame has no transparent one - those pixels can show) */
 			used[c->trans >= 0 && c->trans < 256 ? c->trans : 0] = 1;
-			for (i = 0; i < nidx; i++)
+			/* (stage 31) four indices at a time: most are not used */
+			for (i4 = 0; i4 < (nidx >> 2); i4++)
+			{
+			if (!uu.l[i4])
+				continue;
+			for (i = i4 << 2; i < (i4 << 2) + 4; i++)
 			{
 				int pn;
 				if (!used[i])
@@ -2634,10 +2641,21 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 				}
 				ptab[i] = pen4[pn & 15];
 			}
+			}
 			if (c->trans >= 0 && c->trans < 256)
 				ptab[c->trans] = 0;
 		}
-		if (full)
+		/* (stage 31) an opaque frame (the alien's background): its mask
+		 * is all ones - no mask lane (NOCBOP.TST: as before) */
+		if (opaque && !cb_c2pmask)
+		{
+			int k;
+			if (full)
+				c2p_row_op (s, d, full, ptab);
+			for (k = 0; k < full; k++)
+				m[k] = 0xffff;
+		}
+		else if (full)
 			c2p_row (s, d, m, full, ptab, mtab);
 		if (rem)
 		{
@@ -2646,7 +2664,13 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 			memset (t + rem, c->trans >= 0 ? c->trans : 0, 16 - rem);
 			d += full * 4;
 			m += full;
-			c2p_row (t, d, m, 1, ptab, mtab);
+			if (opaque && !cb_c2pmask)
+			{
+				c2p_row_op (t, d, 1, ptab);
+				m[0] = 0xffff;
+			}
+			else
+				c2p_row (t, d, m, 1, ptab, mtab);
 			d[0] &= keep;
 			d[1] &= keep;
 			d[2] &= keep;
@@ -6971,6 +6995,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		cb_bltflag = atari_flag_present ("CBBLT.TST");
 		atari_nosparse = atari_flag_present ("NOSPARSE.TST");
 		cb_noalign = atari_flag_present ("NOCBALN.TST");
+		cb_c2pmask = atari_flag_present ("NOCBOP.TST");
 		atari_notextoff = atari_flag_present ("NOTXTOFF.TST");
 		atari_norowpen = atari_flag_present ("NOROWPEN.TST");
 		atari_cm_ste_off = atari_flag_present ("NOCMSTE.TST");
