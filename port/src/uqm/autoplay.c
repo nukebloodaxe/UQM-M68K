@@ -52,12 +52,14 @@
  *   every N         a dump every N frames (named fFRAME; 0 = off)
  *   full [0|1]      dumps list every display element too
  *   trace [0|1]     log every change of the running input function
- *   ipgo N [MAX]    steer the flagship in IP flight to body N of the
+ *   ipgo N [MAX [direct]] steer the flagship in IP flight to body N of the
  *                   current view (outer: planet N, inner: moon N, -1 = the
  *                   planet, "ship" = the first ship group in view, "out" =
  *                   away from the middle: out of the
  *                   inner system / into hyperspace) until the view
- *                   changes or the flight stops
+ *                   changes or the flight stops ("direct": straight at
+ *                   it, not around the other bodies - a moon close to
+ *                   its planet)
  *   hsgo X Y [MAX]  hyperspace: fly to universe X Y (plandata.c units:
  *                   the starmap's coordinates x 10) until hyperspace is
  *                   left (a system entered, an encounter...)
@@ -100,6 +102,7 @@
 
 int autoplay_on;
 int autoplay_vtime;
+int autoplay_ip_direct;	/* (stage 31) ipgo ... direct: no steering around */
 int autoplay_wanted = 1;
 
 static int ap_inited;
@@ -267,6 +270,8 @@ ap_cheat (int nw, char **w)
 		CG (SYREEN_SHUTTLE_ON_SHIP) CG (VUX_BEAST_ON_SHIP)
 		CG (DESTRUCT_CODE_ON_SHIP) CG (PORTAL_KEY_ON_SHIP)
 		CG (BURV_BROADCASTERS_ON_SHIP)
+		/* (stage 31: t_pet) */
+		CG (UMGAH_ZOMBIE_BLOBBIES)
 		else
 			out ("## cheat gs: no such state %s\n", w[2]);
 #undef CG
@@ -917,6 +922,7 @@ next_command (void)
 					: atoi (w[1]);
 			c_view = -1;
 			c_left = nw > 2 ? atol (w[2]) : 20000;
+			autoplay_ip_direct = nw > 3 && !strcmp (w[3], "direct");
 			c_menu = 0;
 			c_fly[0] = c_fly[1] = 0;
 			c_release = 0;

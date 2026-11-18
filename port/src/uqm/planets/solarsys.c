@@ -348,6 +348,13 @@ autoplay_ip_steer (int idx, unsigned *keys, int *view)
 				ob[n++] = &pSolarSysState->PlanetDesc[i];
 			}
 		}
+		{	/* (stage 31) "ipgo N MAX direct": straight at the target (a
+			 * moon close to its planet: the push around the planet kept
+			 * the ship circling - the Syreen vault's) */
+			extern int autoplay_ip_direct;
+			if (autoplay_ip_direct)
+				n = 0;
+		}
 		if (getenv ("AP_TRACE"))
 			for (i = 0; i < n; ++i)
 				log_add (log_Info, "body %d at %d,%d", i, ap_body_pos (ob[i]).x,
