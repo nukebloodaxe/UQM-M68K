@@ -138,13 +138,13 @@ surf_find (unsigned long seed, int type, long *len)
 /* decode one stream (MED residuals, canonical Huffman) into out (w x h,
  * stride w) - or, with rows != NULL, into a 2-row ring and call put for
  * each finished row. Returns the byte after the stream or NULL. */
-static unsigned short dtab[1 << MAXLEN];	/* sym << 8 | len */
+static unsigned char dlen[1 << MAXLEN], dsym[1 << MAXLEN]; /* (stage 28) */
 static signed char *lt_topo;
 static signed char lt_tab[256];
 static int lt_w;
-void asurf_dec (const unsigned short *bits, const unsigned short *dtab,
+void asurf_dec (const unsigned short *bits, const unsigned char *dlen,
 		signed char *out, const signed char *up0, long w, long h,
-		signed char *topo, const signed char *ltab);
+		signed char *topo, const signed char *ltab, const unsigned char *dsym);
 
 static const unsigned char *
 build_tab (const unsigned char *p)
@@ -154,21 +154,19 @@ build_tab (const unsigned char *p)
 	p += 2;
 	if (n == 1)
 	{	/* one symbol, length 1: every index decodes it */
-		unsigned short e = (p[0] << 8) | 1;
-		for (i = 0; i < (1 << MAXLEN); ++i)
-			dtab[i] = e;
+		memset (dlen, 1, sizeof dlen);
+		memset (dsym, p[0], sizeof dsym);
 		return p + 2;
 	}
 	for (i = 0; i < n; ++i, p += 2)
 	{
-		unsigned s = p[0], l = p[1], j, base, cnt;
-		unsigned short e = (s << 8) | l;
+		unsigned s = p[0], l = p[1], base, cnt;
 		code <<= (l - prev);
 		prev = l;
 		base = code << (MAXLEN - l);
 		cnt = 1u << (MAXLEN - l);
-		for (j = 0; j < cnt; ++j)
-			dtab[base + j] = e;
+		memset (dlen + base, (int) l, cnt);
+		memset (dsym + base, (int) s, cnt);
 		code++;
 	}
 	return p;
@@ -204,8 +202,9 @@ dec_stream (const unsigned char *p, signed char *out, int w, int h,
 		static signed char zrow[512];
 		if (ring)
 			memset (out + w, 0, w);
-		asurf_dec ((const unsigned short *) bits, dtab, out,
-				ring ? out + w : zrow, w, h, ring ? lt_topo : NULL, lt_tab);
+		asurf_dec ((const unsigned short *) bits, dlen, out,
+				ring ? out + w : zrow, w, h, ring ? lt_topo : NULL, lt_tab,
+				dsym);
 		return p;
 	}
 #endif
@@ -215,7 +214,7 @@ dec_stream (const unsigned char *p, signed char *out, int w, int h,
 		const signed char *up = ring ? out + ((y + 1) & 1) * w : row - w;
 		for (x = 0; x < w; ++x)
 		{
-			unsigned short e;
+			unsigned ix;
 			int pr;
 			if (nb < MAXLEN)
 			{
@@ -223,15 +222,15 @@ dec_stream (const unsigned char *p, signed char *out, int w, int h,
 				bits += 2;
 				nb += 16;
 			}
-			e = dtab[(unsigned) (acc >> (nb - MAXLEN)) & ((1 << MAXLEN) - 1)];
-			nb -= e & 15;
+			ix = (unsigned) (acc >> (nb - MAXLEN)) & ((1 << MAXLEN) - 1);
+			nb -= dlen[ix];
 			if (y == 0)
 				pr = x ? row[x - 1] : 0;
 			else if (x == 0)
 				pr = up[0];
 			else
 				pr = med (row[x - 1], up[x], up[x - 1]);
-			row[x] = (signed char) (pr + (e >> 8));
+			row[x] = (signed char) (pr + dsym[ix]);
 		}
 		if (ring)
 			atari_surf_row_hook (row, y);
@@ -304,7 +303,11 @@ atari_surf_light (signed char *topo, int w, int h)
 	{
 		sfact = spread < 10 ? 30 : spread < 30 ? 60 : 100;
 		for (v = -128; v < 128; ++v)
-			lt_tab[v + 128] = (signed char) ((v - med_) * sfact / spread);
+		{	/* (stage 28: divs.w - |(v - med_) * sfact| < 32768) */
+			long q = (long) ((v - med_) * sfact);
+			__asm__ ("divs.w %1,%0" : "+d" (q) : "d" ((short) spread));
+			lt_tab[v + 128] = (signed char) (short) q;
+		}
 		/* skip stream T */
 		p = cur_blob + 12;
 		{

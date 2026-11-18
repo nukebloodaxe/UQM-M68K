@@ -74,6 +74,16 @@ int ap_count;
 		__asm__ ("divu.w %1,%0" : "+d" (r_) : "d" ((unsigned short) (b))); \
 		(unsigned) (unsigned short) r_; })
 #endif
+/* (stage 28) a % b for 0 <= a < 65536 * b, 0 < b < 65536 (divu.w: the
+ * remainder; libgcc's __modsi3 was ~1100 cycles) */
+#ifdef AP_HOST
+#define UMODW(a, b) ((int) ((unsigned long) (a) % (unsigned short) (b)))
+#else
+#define UMODW(a, b) ({ unsigned long r_ = (a); \
+		__asm__ ("divu.w %1,%0\n\tswap %0" : "+d" (r_) \
+				: "d" ((unsigned short) (b))); \
+		(int) (unsigned short) r_; })
+#endif
 
 void
 ap_setup (int locx, int locy, int tilt, int tw, int maph)
@@ -241,6 +251,147 @@ ap_setup (int locx, int locy, int tilt, int tw, int maph)
 	free (qg);
 }
 
+/* (stage 28) the sphere set-up in two halves. ap_setup's texel half (the
+ * tilt, the sphere -> map projection: ap_off) depends on the tilt alone,
+ * its geometry (which pixels show, z, the normal's length, the rim) on
+ * nothing: both are made on the host by this same code (tools/mksphere.py
+ * -> UQM.PAK _sphere/geom, _sphere/tNNN) and only the light half runs at
+ * orbit entry (ap_setup_fast). The same arrays as ap_setup (APSCHK.TST
+ * compares them on the STE, mksphere.py on the host for every tilt).
+ *
+ * ap_geom: per quadrant pixel (ax, ay), ay major, (R + 1)^2 x 3 words:
+ * z8, len8 and the rim's factor (256 inside the radius, 0 = not shown). */
+void
+ap_geom (unsigned short *g)
+{
+	unsigned short sq[AP_R + 1];
+	int ax, ay;
+	for (ax = 0; ax <= AP_R; ax++)
+		sq[ax] = (unsigned short) ap_isqrt ((unsigned long) (AP_R * AP_R
+				- ax * ax) << 16);
+	for (ay = 0; ay <= AP_R; ay++)
+		for (ax = 0; ax <= AP_R; ax++, g += 3)
+		{
+			long rad_2 = MULS (ax, ax) + MULS (ay, ay), z8, len8, f = 256;
+			unsigned long rad8 = 0;
+			g[0] = g[1] = g[2] = 0;
+			if (rad_2 >= (AP_R + 1) * (AP_R + 1))
+				continue;
+			if (rad_2 > AP_R * AP_R)
+				rad8 = ap_isqrt ((unsigned long) rad_2 << 16);
+			z8 = (long) DIVU (MULU (sq[ax], sq[ay]), AP_R << 8);
+			len8 = ap_isqrt (((unsigned long) rad_2 << 16) + MULU (z8, z8));
+			if (rad8)
+			{
+				f = 256 - ((long) rad8 - (AP_R << 8));
+				if (f < 0)
+					f = 0;
+			}
+			g[0] = (unsigned short) z8;
+			g[1] = (unsigned short) len8;
+			g[2] = (unsigned short) f;
+		}
+}
+
+/* the light half from the geometry, then ap_off from a tilt's table
+ * (t, n bytes: "APST", ct, st, count, then per row the first texel as
+ * (nx, ny) and one byte a pixel: dny << 4 | dnx (4-bit, signed), or 0x88
+ * and the next texel as (nx, ny)). Returns 0 if the table does not fit
+ * (the caller then runs ap_setup). */
+int
+ap_setup_fast (int locx, int locy, const unsigned short *geom, int tw,
+		const unsigned char *t, long n)
+{
+	long lx, ly, lz;
+	int y, k = 0, cnt;
+	const unsigned char *e = t + n;
+	if (n < 10 || memcmp (t, "APST", 4))
+		return 0;
+	cnt = (t[8] << 8) | t[9];
+	t += 10;
+	{	/* as ap_setup */
+		double lrad = sqrt ((double) locx * locx + (double) locy * locy);
+		double vx = -(double) locx, vy = -(double) locy, vz = 1.2 * lrad;
+		double len = sqrt (vx * vx + vy * vy + vz * vz);
+		if (len == 0)
+			vz = len = 1;
+		lx = (long) floor (vx / len * 16384 + 0.5);
+		ly = (long) floor (vy / len * 16384 + 0.5);
+		lz = (long) floor (vz / len * 16384 + 0.5);
+	}
+	for (y = -AP_R; y <= AP_R; y++)
+	{
+		int row = y + AP_R, ay = y < 0 ? -y : y, m, x;
+		const unsigned short *gq = geom + 3 * MULU (ay, AP_R + 1);
+		long y8ly = MULS (y, ly) << 8, xl8, lx8 = lx << 8;
+		const unsigned char *bay = ap_bayer[row & 3];
+		for (m = AP_R; m >= 0 && gq[3 * m + 2] == 0; m--)
+			;
+		if (m < 0)
+		{
+			ap_x0[row] = 0;
+			ap_nx[row] = 0;
+			continue;
+		}
+		ap_x0[row] = (unsigned char) (AP_R - m);
+		ap_nx[row] = (unsigned char) (2 * m + 1);
+		xl8 = MULS (-m, lx) << 8;
+		for (x = -m; x <= m; x++, xl8 += lx8)
+		{
+			const unsigned short *q = gq + 3 * (x < 0 ? -x : x);
+			long dot = xl8 + y8ly + MULS (q[0], lz), diff;
+			unsigned len8 = q[1];
+			diff = len8 ? (dot <= 0 ? 0 : DIVS (dot, len8)) : 0;
+			if (diff < 1638)
+				diff = 1638;
+			diff = MULU (diff, q[2]) >> 8;
+			ap_lq[k] = (unsigned char) ((diff * 16 + 8192) >> 14);
+			ap_th[k] = bay[(x + AP_R) & 3];
+			k++;
+		}
+	}
+	if (k != cnt)
+		return 0;
+	ap_count = k;
+	{	/* the texel offsets */
+		short dt[256];
+		int c, r;
+		unsigned off = 0;
+		for (c = 0; c < 256; c++)
+			dt[c] = (short) (MULS (((c >> 4) ^ 8) - 8, tw)
+					+ ((c & 15) ^ 8) - 8);
+		k = 0;
+		for (r = 0; r < AP_D; r++)
+		{
+			int j = ap_nx[r];
+			if (!j)
+				continue;
+			if (t + 2 > e)
+				return 0;
+			off = (unsigned) MULU (t[1], tw) + t[0];
+			t += 2;
+			ap_off[k++] = (unsigned short) off;
+			while (--j > 0)
+			{
+				if (t >= e)
+					return 0;
+				c = *t++;
+				if (c == 0x88)
+				{
+					if (t + 2 > e)
+						return 0;
+					off = (unsigned) MULU (t[1], tw) + t[0];
+					t += 2;
+				}
+				else
+					off += dt[c];
+				ap_off[k++] = (unsigned short) off;
+			}
+		}
+	}
+	return t == e;
+}
+
 /* tex[] entry of a texel: palette index i, elevation light variance lvf
  * (plangen.c's light map, -128..127) */
 unsigned short
@@ -306,6 +457,80 @@ ap_pair (int r, int g, int b, int (*pen_of) (int r, int g, int b),
 	return bestk;
 }
 
+/* (stage 28) ap_pair with the pen pairs' differences, D2 and divisor
+ * shift made once per palette (ap_shade: 16 x 16 pairs; ~200 colours an
+ * orbit): the same results */
+typedef struct
+{
+	short ar, ag, ab, sh;	/* hw[p2] - hw[p1], the divisor's shift */
+	long den;		/* D2 (ar, ag, ab) */
+	unsigned short d2, dn6;	/* den >> sh, den >> 6 */
+} ApPairT;
+
+static void
+ap_pair_tab (ApPairT *t, const Color *hw)
+{
+	int p1, p2;
+	for (p1 = 0; p1 < 16; p1++)
+		for (p2 = 0; p2 < 16; p2++, t++)
+		{
+			long d2;
+			t->ar = hw[p2].r - hw[p1].r;
+			t->ag = hw[p2].g - hw[p1].g;
+			t->ab = hw[p2].b - hw[p1].b;
+			t->den = D2 (t->ar, t->ag, t->ab);
+			for (d2 = t->den, t->sh = 0; d2 > 32767; d2 >>= 1)
+				t->sh++;
+			t->d2 = (unsigned short) d2;
+			t->dn6 = (unsigned short) (t->den >> 6);
+		}
+}
+
+static int
+ap_pair_t (int r, int g, int b, int (*pen_of) (int r, int g, int b),
+		const Color *hw, const ApPairT *tab, int *pp1, int *pp2)
+{
+	int p1 = pen_of (r, g, b), p2, best2 = p1, bestk = 0;
+	int er = r - hw[p1].r, eg = g - hw[p1].g, eb = b - hw[p1].b;
+	long besterr = D2 (er, eg, eb);
+	const ApPairT *t = tab + p1 * 16;
+	for (p2 = 0; p2 < 16 && besterr > 0; p2++, t++)
+	{
+		int ar = t->ar, ag = t->ag, ab = t->ab, k;
+		long num, den, err;
+		if (p2 == p1)
+			continue;
+		num = 3 * MULS (er, ar) + 4 * MULS (eg, ag) + 2 * MULS (eb, ab);
+		if (num <= 0)
+			continue;
+		den = t->den;
+		if (num >= den)
+			k = 16;
+		else
+		{
+			long n2 = num >> t->sh;
+			k = DIVS ((n2 << 4) + (t->d2 >> 1), t->d2);
+		}
+		if (k == 0)
+			continue;
+		{
+			int mr = er - (MULS (ar, k) >> 4), mg = eg - (MULS (ag, k) >> 4),
+					mb = eb - (MULS (ab, k) >> 4);
+			err = D2 (mr, mg, mb) + (long) (MULU (t->dn6, MULU (k, 16 - k))
+					>> 3);
+		}
+		if (err < besterr)
+		{
+			besterr = err;
+			best2 = p2;
+			bestk = k;
+		}
+	}
+	*pp1 = p1;
+	*pp2 = best2;
+	return bestk;
+}
+
 /* (stage 27) the dark side lifted a little (f in 16ths: 0 -> 3, 8 -> 8):
  * 16 pens and an ordered dither lose the PC's dim shades there (its
  * 4-texel blend shows them), so a dark-coloured moon's night half came out
@@ -327,8 +552,11 @@ ap_shade (unsigned short *shade, const Color *pal, int n,
 		int (*pen_of) (int r, int g, int b), const Color *hw)
 {
 	static unsigned short memo[4096];
+	ApPairT *ptab = malloc (256 * sizeof (ApPairT));	/* (4 KB) */
 	int i, q;
 	memset (memo, 0, sizeof memo);
+	if (ptab)
+		ap_pair_tab (ptab, hw);
 	for (i = 0; i < n; i++)
 	{
 		unsigned short *e = shade + (long) i * AP_Q;
@@ -347,11 +575,12 @@ ap_shade (unsigned short *shade, const Color *pal, int n,
 			if (f < 0)
 				f = 0;
 			f = ap_lift (f);
-			r = r0 * f >> 4;
-			g = g0 * f >> 4;
-			b = b0 * f >> 4;
+			/* (stage 28: mulu.w - these were three __mulsi3 an entry) */
+			r = (int) (MULU (r0, f) >> 4);
+			g = (int) (MULU (g0, f) >> 4);
+			b = (int) (MULU (b0, f) >> 4);
 			if (shielded)	/* reflect + glow (at the light) */
-				r += (100 * (f > 16 ? 16 : f) >> 4) + 120;
+				r += (int) (MULU (100, f > 16 ? 16 : f) >> 4) + 120;
 			if (r > 255) r = 255;
 			if (g > 255) g = 255;
 			if (b > 255) b = 255;
@@ -367,7 +596,8 @@ ap_shade (unsigned short *shade, const Color *pal, int n,
 				}
 				else
 				{
-					ratio = ap_pair (r, g, b, pen_of, hw, &p1, &p2);
+					ratio = ptab ? ap_pair_t (r, g, b, pen_of, hw, ptab, &p1,
+							&p2) : ap_pair (r, g, b, pen_of, hw, &p1, &p2);
 					memo[key] = (unsigned short) ((p1 | (p2 << 4)
 							| (ratio << 8)) + 1);
 				}
@@ -375,6 +605,7 @@ ap_shade (unsigned short *shade, const Color *pal, int n,
 			e[q] = (unsigned short) (p1 | (p2 << 4) | (ratio << 8));
 		}
 	}
+	free (ptab);
 }
 
 /* one rotation frame: out = AP_D x AP_D indices (pens), transparent
@@ -1149,8 +1380,8 @@ ap_delta_topo (unsigned num_iterations, signed char *DepthArray, int width,
 		w1 = (unsigned short) rand_val;
 		w2 = (unsigned short) (rand_val >> 16);
 
-		L0.x_top = (w1 & 0xff) % width;
-		L0.x_bot = (w1 >> 8) % width;
+		L0.x_top = UMODW (w1 & 0xff, width);
+		L0.x_bot = UMODW (w1 >> 8, width);
 		L0.delta_x = (L0.x_bot - L0.x_top) << 1;
 		if (L0.delta_x >= 0)
 			L0.x_incr = 1;
@@ -1164,8 +1395,8 @@ ap_delta_topo (unsigned num_iterations, signed char *DepthArray, int width,
 		else
 			L0.error_term = -(delta_y >> 1);
 
-		L1.x_top = ((w2 & 0xff) % (width - 1)) + L0.x_top + 1;
-		L1.x_bot = ((w2 >> 8) % (width - 1)) + L0.x_bot + 1;
+		L1.x_top = UMODW (w2 & 0xff, width - 1) + L0.x_top + 1;
+		L1.x_bot = UMODW (w2 >> 8, width - 1) + L0.x_bot + 1;
 		L1.delta_x = (L1.x_bot - L1.x_top) << 1;
 		if (L1.delta_x >= 0)
 			L1.x_incr = 1;
@@ -1392,15 +1623,44 @@ ap_setup_planar (unsigned short *mask, int wpl, short *buf)
 			ri[2] &= ri[3];
 			ri[3] = 0xff;
 		}
-		for (x = b0 * 8; x < (b1 + 1) * 8; x++)
-		{
-			int in = x >= x0 && x < x0 + nx, j = in ? k + x - x0 : k;
-			ap_pw[n] = (short) (ap_off[j] * 2 - 32768);
-			ap_lw[n] = (short) (in ? ap_lq[j] * 4
-					+ ap_bayer2[row & 1][x & 1] : 0);
-			if (in)
-				mask[row * wpl + (x >> 4)] |= 0x8000 >> (x & 15);
-			n++;
+		{	/* (stage 28) the same entries, by runs: the bytes' padding
+			 * left and right of the row (texel of the row's first pixel,
+			 * no light), the row itself; the mask by words */
+			short *pw = ap_pw + n, *lw = ap_lw + n;
+			short pk = (short) (ap_off[k] * 2 - 32768);
+			const unsigned short *o = ap_off + k;
+			const unsigned char *l = ap_lq + k, *b2 = ap_bayer2[row & 1];
+			unsigned short *mr = mask + row * wpl;
+			int pad0 = x0 - b0 * 8, padn = (b1 + 1) * 8 - (x0 + nx), w0, w1;
+			for (x = 0; x < pad0; x++)
+			{
+				*pw++ = pk;
+				*lw++ = 0;
+			}
+			for (x = x0; x < x0 + nx; x++)
+			{
+				*pw++ = (short) (*o++ * 2 - 32768);
+				*lw++ = (short) (*l++ * 4 + b2[x & 1]);
+			}
+			for (x = 0; x < padn; x++)
+			{
+				*pw++ = pk;
+				*lw++ = 0;
+			}
+			n += (b1 - b0 + 1) * 8;
+			w0 = x0 >> 4;
+			w1 = (x0 + nx - 1) >> 4;
+			if (w0 == w1)
+				mr[w0] |= (unsigned short) ((0xffffu >> (x0 & 15))
+						& (0xffffu << (15 - ((x0 + nx - 1) & 15))));
+			else
+			{
+				mr[w0] |= (unsigned short) (0xffffu >> (x0 & 15));
+				for (x = w0 + 1; x < w1; x++)
+					mr[x] = 0xffff;
+				mr[w1] |= (unsigned short) (0xffffu
+						<< (15 - ((x0 + nx - 1) & 15)));
+			}
 		}
 		k += nx;
 	}
@@ -1539,11 +1799,13 @@ ap_orbit_palette (const Color *pal, const long *cnt, int n, int shielded,
 		for (k = 0; k < (int) sizeof lv; k++)
 		{
 			int r, g, b, key;
-			long ww = w * lw[k];
+			long ww = w < 65536L ? (long) MULU (w, lw[k]) : w * lw[k];
 			f = ap_lift (lv[k]);
-			r = r0 * f >> 4; g = g0 * f >> 4; b = b0 * f >> 4;
+			r = (int) (MULU (r0, f) >> 4);
+			g = (int) (MULU (g0, f) >> 4);
+			b = (int) (MULU (b0, f) >> 4);
 			if (shielded)
-				r += (100 * (f > 16 ? 16 : f) >> 4) + 120;
+				r += (int) (MULU (100, f > 16 ? 16 : f) >> 4) + 120;
 			if (r > 255) r = 255;
 			if (g > 255) g = 255;
 			if (b > 255) b = 255;
@@ -1609,9 +1871,9 @@ ap_orbit_palette (const Color *pal, const long *cnt, int n, int shielded,
 		long sr[16], sg[16], sb[16], sn[16];
 		/* per pen and 4-bit level the weighted squares: adds only below */
 		static unsigned short tr[16][16], tg[16][16], tb[16][16];
-		int moved = 0, v;
-		for (p = 0; p < 16; p++)
-			for (v = 0; v < 16; v++)
+		int moved = 0, v, k;
+		for (k = 0; k < (int) AP_NFREE; k++)	/* (only the free pens are read) */
+			for (p = ap_free_pens[k], v = 0; v < 16; v++)
 			{
 				int dr = v - pr[p], dg = v - pg[p], db = v - pb[p];
 				tr[v][p] = 3 * dr * dr;

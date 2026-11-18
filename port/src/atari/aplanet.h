@@ -8,6 +8,9 @@
 #define AP_Q 49			/* + the texel's variance runs -16..32 */
 extern int ap_count;
 void ap_setup (int locx, int locy, int tilt, int tw, int maph);
+void ap_geom (unsigned short *g);	/* (stage 28) (R + 1)^2 x 3 words */
+int ap_setup_fast (int locx, int locy, const unsigned short *geom, int tw,
+		const unsigned char *t, long n);
 unsigned short ap_texel (int i, int lvf);
 int ap_pair (int r, int g, int b, int (*pen_of) (int r, int g, int b),
 		const Color *hw, int *pp1, int *pp2);

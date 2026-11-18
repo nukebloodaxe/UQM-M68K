@@ -195,21 +195,28 @@ RenderTopography (FRAME DstFrame, SBYTE *pTopoData, int w, int h)
 	dst = atari_frame_make_idx (DstFrame, pal, n, -1, 0);
 	if (!dst)
 		return;
-	for (k = (long) w * h; --k >= 0; )
-	{
-		d = *pTopoData++;
-		if (AlgoType == GAS_GIANT_ALGO)
-			d &= 255;
-		else
+	{	/* (stage 28) the index is a function of the elevation byte
+		 * alone: a 256-entry table, then one table pass (axlat) */
+		extern void axlat (const void *src, void *dst, long n,
+				const BYTE *tab);
+		BYTE tab[256];
+		for (k = 0; k < 256; k++)
 		{
-			d += base;
-			if (d < 0)
-				d = 0;
-			else if (d > 255)
-				d = 255;
+			d = (SBYTE) k;
+			if (AlgoType == GAS_GIANT_ALGO)
+				d &= 255;
+			else
+			{
+				d += base;
+				if (d < 0)
+					d = 0;
+				else if (d > 255)
+					d = 255;
+			}
+			d = xlat_tab[d] - cbase[0];
+			tab[k] = (BYTE) (d < 0 ? 0 : d >= n ? n - 1 : d);
 		}
-		d = xlat_tab[d] - cbase[0];
-		*dst++ = (BYTE) (d < 0 ? 0 : d >= n ? n - 1 : d);
+		axlat (pTopoData, dst, (long) w * h, tab);
 	}
 	atari_frame_changed (DstFrame);
 }
@@ -1063,6 +1070,32 @@ DitherMap (SBYTE *DepthArray)
 	SBYTE *elev;
 	DWORD rand_val = 0;
 
+#ifdef __ATARI__
+	/* (stage 28) the same, four points a random value without the long
+	 * shifts (big-endian: the low byte first) */
+	(void) i; (void) rand_val;
+	{
+		union { DWORD l; BYTE b[4]; } u;
+		SBYTE *end = DepthArray + MAP_WIDTH * MAP_HEIGHT;
+		elev = DepthArray;
+		while (end - elev >= 4)
+		{
+			u.l = RandomContext_Random (SysGenRNG);
+			elev[0] += DITHER_VARIANCE / 2 - (u.b[3] & (DITHER_VARIANCE - 1));
+			elev[1] += DITHER_VARIANCE / 2 - (u.b[2] & (DITHER_VARIANCE - 1));
+			elev[2] += DITHER_VARIANCE / 2 - (u.b[1] & (DITHER_VARIANCE - 1));
+			elev[3] += DITHER_VARIANCE / 2 - (u.b[0] & (DITHER_VARIANCE - 1));
+			elev += 4;
+		}
+		if (elev < end)
+		{
+			int k;
+			u.l = RandomContext_Random (SysGenRNG);
+			for (k = 3; elev < end; k--)
+				*elev++ += DITHER_VARIANCE / 2 - (u.b[k] & (DITHER_VARIANCE - 1));
+		}
+	}
+#else
 	for (i = 0, elev = DepthArray; i < MAP_WIDTH * MAP_HEIGHT; ++i, ++elev)
 	{
 		// Use up the random value byte by byte
@@ -1074,6 +1107,7 @@ DitherMap (SBYTE *DepthArray)
 		// Bring the elevation point up or down
 		*elev += DITHER_VARIANCE / 2 - (rand_val & (DITHER_VARIANCE - 1));
 	}
+#endif
 }
 
 static void
@@ -1499,6 +1533,13 @@ ValidateMap (SBYTE *DepthArray)
 		last_byte = lb[0];
 	else
 		last_byte = lb[1];
+#ifdef __ATARI__
+	{	/* (stage 28) the same loop in assembler */
+		extern void avalid (SBYTE *p, long n, int last);
+		avalid (lpDst, (long) i, last_byte);
+		return;
+	}
+#endif
 	do
 	{
 		if (last_byte > *lpDst)
@@ -1555,6 +1596,10 @@ ste_sphere_texture (BOOLEAN shielded)
 	unsigned short *tex, *shade;
 	BYTE *shade4, cmap[256];
 	Color cpal[256];
+	unsigned short rawcnt[256];
+	extern void acount (const BYTE *s, long n, unsigned short *cnt);
+	extern void atexrow (const BYTE *s, const SBYTE *lv, unsigned short *t,
+			int n, const unsigned short *base, const unsigned short *lvt);
 
 	if (!idx)
 	{
@@ -1566,11 +1611,13 @@ ste_sphere_texture (BOOLEAN shielded)
 		n = 256;
 	/* the colours the map uses, numbered densely (Earth's map has a
 	 * 255-colour palette) */
-	memset (cmap, 0, sizeof cmap);
-	for (x = 0; x < MAP_WIDTH * MAP_HEIGHT; x++)
-		cmap[idx[x]] = 1;
+	/* (stage 28) one counting pass in assembler (acount: the map has
+	 * 14070 pixels, a count fits a word): the used colours and how much
+	 * of the map each has (for the orbit palette below) */
+	memset (rawcnt, 0, sizeof rawcnt);
+	acount (idx, MAP_WIDTH * MAP_HEIGHT, rawcnt);
 	for (x = 0, nc = 0; x < 256; x++)
-		if (cmap[x] && x < n)
+		if (rawcnt[x] && x < n)
 		{
 			cpal[nc] = pal[x];
 			cmap[x] = (BYTE) nc++;
@@ -1593,16 +1640,18 @@ ste_sphere_texture (BOOLEAN shielded)
 		return;
 	}
 	{	/* tex = ap_texel4 (i, lvf): a base per colour + (lvf >> 3) * 4 */
-		unsigned short basev[256];
+		unsigned short basev[256], lvt[256];
 		for (x = 0; x < 256; x++)
+		{
 			basev[x] = ap_texel4 (cmap[x], 0);
+			lvt[x] = (unsigned short) ((((SBYTE) x) >> 3) << 2);
+		}
 		for (y = 0; y < MAP_HEIGHT; y++)
 		{
 			const BYTE *s = idx + y * MAP_WIDTH;
 			const SBYTE *lv = Orbit->lpTopoData + y * MAP_WIDTH;
 			unsigned short *t = tex + y * TEX_W;
-			for (x = 0; x < MAP_WIDTH; x++)
-				t[x] = basev[s[x]] + ((lv[x] >> 3) << 2);
+			atexrow (s, lv, t, MAP_WIDTH, basev, lvt);
 			memcpy (t + MAP_WIDTH, t, AP_SPAN * sizeof *t);
 		}
 	}
@@ -1622,8 +1671,8 @@ ste_sphere_texture (BOOLEAN shielded)
 			long cnt[256];
 			Color op[16];
 			memset (cnt, 0, sizeof cnt);
-			for (x = 0; x < MAP_WIDTH * MAP_HEIGHT; x++)
-				cnt[cmap[idx[x]]]++;
+			for (x = 0; x < 256; x++)
+				cnt[cmap[x]] += rawcnt[x];
 			if (ap_orbit_palette (cpal, cnt, nc, shielded, atari_def_pal (),
 					op))
 			{
@@ -1675,6 +1724,111 @@ planet_orbit_init (void)
 #endif
 
 #ifdef __ATARI__
+/* (stage 28) the sphere's set-up: the geometry and the tilt's texels from
+ * UQM.PAK (tools/mksphere.py: _sphere/geom, _sphere/tNNN), the light half
+ * here (aplanet.c ap_setup_fast; ~1.2 s less than ap_setup on 8 MHz);
+ * without the tables, or a tilt they lack, ap_setup. NOSPHTAB.TST: always
+ * ap_setup; APSCHK.TST: both, compared ("sphere table check: same"), and
+ * once every table's cos / sin against the STE's own. */
+static void
+ste_ap_setup (int lx, int ly, int tilt)
+{
+	extern int atari_flag_present (const char *);
+	extern void *auio_load (uio_DirHandle *, const char *, long *);
+	static int nofast = -1, chk, chk_all;
+	enum { GN = 6 + 3 * (AP_R + 1) * (AP_R + 1) * 2 };
+	int ok = 0;
+	unsigned char *t = NULL;
+	long tn = 0;
+	if (nofast < 0)
+	{
+		nofast = atari_flag_present ("NOSPHTAB.TST");
+		chk = atari_flag_present ("APSCHK.TST");
+	}
+	if (!nofast && tilt >= -180 && tilt < 820)
+	{
+		long gn = 0;
+		unsigned char *g = auio_load (contentDir, "_sphere/geom", &gn);
+		char name[24];
+		sprintf (name, "_sphere/t%03d", tilt + 180);
+		if (g && gn == GN && !memcmp (g, "APSG", 4) && g[5] == AP_R)
+		{
+			t = auio_load (contentDir, name, &tn);
+			if (t)
+				ok = ap_setup_fast (lx, ly, (const unsigned short *) (g + 6),
+						TEX_W, t, tn);
+		}
+		HFree (g);
+		if (!ok && tlog_on > 0)
+			log_add (log_Info, "planet: no sphere table for tilt %d", tilt);
+	}
+	if (ok && chk)
+	{
+		unsigned short *o = HMalloc (AP_D * AP_D * 2);
+		unsigned char *l = HMalloc (AP_D * AP_D * 2);
+		extern unsigned short ap_off[];
+		extern unsigned char ap_lq[], ap_th[], ap_x0[], ap_nx[];
+		unsigned char x0[AP_D], nx[AP_D];
+		int cnt = ap_count, same = 0;
+		if (o && l)
+		{
+			memcpy (o, ap_off, cnt * 2);
+			memcpy (l, ap_lq, cnt);
+			memcpy (l + AP_D * AP_D, ap_th, cnt);
+			memcpy (x0, ap_x0, AP_D);
+			memcpy (nx, ap_nx, AP_D);
+			ap_setup (lx, ly, tilt, TEX_W, MAP_HEIGHT);
+			same = cnt == ap_count && !memcmp (o, ap_off, cnt * 2)
+					&& !memcmp (l, ap_lq, cnt)
+					&& !memcmp (l + AP_D * AP_D, ap_th, cnt)
+					&& !memcmp (x0, ap_x0, AP_D) && !memcmp (nx, ap_nx, AP_D);
+			{	/* the table's cos / sin as the STE makes them */
+				double a = tilt * (3.14159265358979323846 * 2.0 / 360.0);
+				long ct = (long) floor (cos (a) * 16384 + 0.5),
+						st = (long) floor (sin (a) * 16384 + 0.5);
+				if ((short) ((t[4] << 8) | t[5]) != ct
+						|| (short) ((t[6] << 8) | t[7]) != st)
+					same = 0;
+			}
+		}
+		log_add (log_Info, "sphere table check: tilt %d %s", tilt,
+				same ? "same" : "DIFFER");
+		HFree (o);
+		HFree (l);
+		if (!chk_all)
+		{	/* every table's cos / sin (a tilt's texels follow from them
+			 * by integer arithmetic, the same on the host) */
+			int k, bad = 0, seen = 0;
+			chk_all = 1;
+			for (k = -180; k < 820; k++)
+			{
+				char name[24];
+				long n = 0;
+				unsigned char *u;
+				sprintf (name, "_sphere/t%03d", k + 180);
+				u = auio_load (contentDir, name, &n);
+				if (!u)
+					continue;
+				seen++;
+				{
+					double a = k * (3.14159265358979323846 * 2.0 / 360.0);
+					long ct = (long) floor (cos (a) * 16384 + 0.5),
+							st = (long) floor (sin (a) * 16384 + 0.5);
+					if (n < 10 || (short) ((u[4] << 8) | u[5]) != ct
+							|| (short) ((u[6] << 8) | u[7]) != st)
+						bad++;
+				}
+				HFree (u);
+			}
+			log_add (log_Info, "sphere tables: %d tilts, %d with another "
+					"cos / sin than the STE's", seen, bad);
+		}
+	}
+	HFree (t);
+	if (!ok)
+		ap_setup (lx, ly, tilt, TEX_W, MAP_HEIGHT);
+}
+
 static unsigned frandom_seed = 0x12345678;
 unsigned
 ste_frandom_seed (int set, unsigned v)
@@ -3076,7 +3230,7 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 #ifdef __ATARI__
 	ste_sphere_texture (shielded);
 	TLOG ("texture");
-	ap_setup (loc.x, loc.y, PlanetInfo->AxialTilt, TEX_W, MAP_HEIGHT);
+	ste_ap_setup (loc.x, loc.y, PlanetInfo->AxialTilt);
 	{	/* the planar arrays and the (static) mask of both frames */
 		unsigned short *m0, *m1;
 		atari_frame_make_planar (SetAbsFrameIndex (Orbit->SphereFrame, 0),

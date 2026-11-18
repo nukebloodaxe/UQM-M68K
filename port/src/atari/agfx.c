@@ -481,6 +481,52 @@ build_lut_near_default (void)
 	return 1;
 }
 
+/* (stage 28) the orbit view's palette (aplanet.c ap_orbit_palette: only
+ * pens 7, 8, 10, 11, 13, 15 move) and Super Melee's (pen 13): the nearest
+ * of the ten pens that never move is a build-time table (mklut.py
+ * def_lut_fix), so an entry is that pen against the six free ones. All
+ * STE colours are multiples of 17 a gun: the distances / 289 fit a word
+ * (3 dr^2 + 4 dg^2 + 2 db^2 <= 2025 in 4-bit steps) with the same order;
+ * first best on ties as nearest (). Returns 0 if the palette is not such
+ * a one (another pen changed, or a gun that is not a multiple of 17). */
+static const unsigned char lut_free[6] = { 7, 8, 10, 11, 13, 15 };
+static int
+build_lut_free (void)
+{
+	static unsigned short wr[16][16], wg[16][16], wb[16][16]; /* [level][pen] */
+	int i, v;
+	for (i = 0; i < 16; i++)
+	{
+		int r = atari_pal[i].r, g = atari_pal[i].g, b = atari_pal[i].b;
+		if ((r >> 4) != (r & 15) || (g >> 4) != (g & 15)
+				|| (b >> 4) != (b & 15))
+			return 0;
+		if (!((1u << i) & 0xad80u)	/* not a free pen: must be the default */
+				&& (r != def_lut_pal[i * 3] || g != def_lut_pal[i * 3 + 1]
+				|| b != def_lut_pal[i * 3 + 2]))
+			return 0;
+	}
+	for (i = 0; i < 16; i++)
+	{
+		int pr = atari_pal[i].r & 15, pg = atari_pal[i].g & 15,
+				pb = atari_pal[i].b & 15;
+		for (v = 0; v < 16; v++)
+		{
+			short e;
+			e = v - pr; wr[v][i] = (unsigned short) MUL16 (e, e) * 3;
+			e = v - pg; wg[v][i] = (unsigned short) MUL16 (e, e) * 4;
+			e = v - pb; wb[v][i] = (unsigned short) MUL16 (e, e) * 2;
+		}
+	}
+	{	/* the loop in assembler (amisc.s; ~13x the C's speed) */
+		extern void alut_free (unsigned char *lut, const unsigned char *fix,
+				const unsigned short *wr, const unsigned short *wg,
+				const unsigned short *wb);
+		alut_free (lut, def_lut_fix, wr[0], wg[0], wb[0]);
+	}
+	return 1;
+}
+
 static void
 build_lut (void)
 {
@@ -618,6 +664,7 @@ push_palette (int fade)
 }
 
 static int pal_default;	/* atari_pal is apal.c's (the pack's PLN1 pens) */
+static int lut_nofree;	/* (stage 28) LUTFREE0.TST: no build_lut_free */
 
 void
 atari_set_palette (const Color *p)
@@ -638,8 +685,11 @@ atari_set_palette (const Color *p)
 		pal_default = k == 16;
 		if (k == 16)
 			memcpy (lut, def_lut, sizeof lut);
-		else if (!build_lut_near_default ())
-			build_lut ();
+		else if (lut_nofree || !build_lut_free ())
+		{
+			if (!build_lut_near_default ())
+				build_lut ();
+		}
 	}
 	{	/* (stage 26) a palette seen before gets its version back: the
 		 * caches made under the default palette stay good across Super
@@ -6608,6 +6658,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	}
 	for (i = 1; i < TFB_GFX_NUMSCREENS; i++)
 		screens[i] = new_planar (320, 240, 0);
+	lut_nofree = atari_flag_present ("LUTFREE0.TST");
 	atari_set_default_palette ();
 	if (atari_test_flag ("LUTCHK.TST"))
 	{	/* build_lut against the plain nearest () search, default + 20
@@ -6657,6 +6708,41 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 						bad2++;
 			}
 			log_add (log_Info, "lut near-default self-test: %d bad", bad2);
+		}
+		{	/* (stage 28) build_lut_free: the free pens moved (STE
+			 * colours), and refusals */
+			int bad3 = 0;
+			for (k = 0; k < 24; k++)
+			{
+				for (n = 0; n < 16; n++)
+				{
+					atari_pal[n].r = def_lut_pal[n * 3];
+					atari_pal[n].g = def_lut_pal[n * 3 + 1];
+					atari_pal[n].b = def_lut_pal[n * 3 + 2];
+				}
+				for (n = 0; n < 6; n++)
+				{
+					int pen = lut_free[n];
+					if (k % 3 == 2 && (n & 1))
+						continue;
+					q ^= q << 7; q ^= q >> 9; q ^= q << 8; atari_pal[pen].r = (q & 15) * 17;
+					q ^= q << 7; q ^= q >> 9; q ^= q << 8; atari_pal[pen].g = (k & 1) ? atari_pal[lut_free[(n + 1) % 6]].g : (q & 15) * 17;
+					q ^= q << 7; q ^= q >> 9; q ^= q << 8; atari_pal[pen].b = (q & 15) * 17;
+				}
+				if (!build_lut_free ())
+					bad3 += 1000;
+				for (n = 0; n < 4096; n++)
+					if (lut[n] != nearest ((n >> 8) * 17, ((n >> 4) & 15) * 17, (n & 15) * 17))
+						bad3++;
+			}
+			atari_pal[3].g ^= 0x11;	/* a fixed pen moved: refused */
+			if (build_lut_free ())
+				bad3 += 100000;
+			atari_pal[3].g ^= 0x11;
+			atari_pal[7].g ^= 0x01;	/* not an STE colour: refused */
+			if (build_lut_free ())
+				bad3 += 100000;
+			log_add (log_Info, "lut free-pens self-test: %d bad", bad3);
 		}
 		memcpy (atari_pal, keep, sizeof keep);
 		build_lut ();

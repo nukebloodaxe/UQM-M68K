@@ -414,3 +414,212 @@ apath_hash:
 	subq.l	#1,d0
 .ph_o:	movem.l	(sp)+,d2-d3/a2
 	rts
+
+; (stage 28) void axlat (const void *src, void *dst, long n,
+;                        const unsigned char *tab)
+;
+; dst[i] = tab[src[i]] for i < n (n < 4M): plangen.c RenderTopography
+; (the map's palette index is a function of the elevation byte alone).
+; 8 at a time, ~26 cycles a byte (the C loop was ~250).
+	xdef	axlat
+axlat:
+	move.l	a2,-(sp)
+	move.l	8(sp),a0
+	move.l	12(sp),a1
+	move.l	16(sp),d1
+	move.l	20(sp),a2
+	moveq	#0,d0
+	move.w	d1,-(sp)
+	lsr.l	#3,d1
+	beq.s	.ax_r
+	subq.l	#1,d1
+.ax_8:
+	rept	8
+	move.b	(a0)+,d0
+	move.b	(a2,d0.w),(a1)+
+	endr
+	dbra	d1,.ax_8
+	sub.l	#$10000,d1
+	bcc.s	.ax_8
+.ax_r:	move.w	(sp)+,d1
+	and.w	#7,d1
+	beq.s	.ax_o
+	subq.w	#1,d1
+.ax_1:	move.b	(a0)+,d0
+	move.b	(a2,d0.w),(a1)+
+	dbra	d1,.ax_1
+.ax_o:	move.l	(sp)+,a2
+	rts
+
+; (stage 28) void acount (const unsigned char *s, long n,
+;                         unsigned short *cnt)
+;
+; cnt[s[i]]++ for i < n (n < 4M; each count must stay below 65536):
+; plangen.c ste_sphere_texture (which map colours are used, how much).
+	xdef	acount
+acount:
+	move.l	d2,-(sp)
+	move.l	8(sp),a0
+	move.l	12(sp),d1
+	move.l	16(sp),a1
+	moveq	#0,d0
+	move.w	d1,-(sp)
+	lsr.l	#3,d1
+	beq.s	.ac_r
+	subq.l	#1,d1
+.ac_8:
+	rept	8
+	move.b	(a0)+,d0
+	move.w	d0,d2
+	add.w	d2,d2
+	addq.w	#1,(a1,d2.w)
+	endr
+	dbra	d1,.ac_8
+	sub.l	#$10000,d1
+	bcc.s	.ac_8
+.ac_r:	move.w	(sp)+,d1
+	and.w	#7,d1
+	beq.s	.ac_o
+	subq.w	#1,d1
+.ac_1:	move.b	(a0)+,d0
+	move.w	d0,d2
+	add.w	d2,d2
+	addq.w	#1,(a1,d2.w)
+	dbra	d1,.ac_1
+.ac_o:	move.l	(sp)+,d2
+	rts
+
+; (stage 28) void atexrow (const unsigned char *s, const signed char *lv,
+;              unsigned short *t, int n, const unsigned short *base,
+;              const unsigned short *lvt)
+;
+; t[x] = base[s[x]] + lvt[(unsigned char) lv[x]] for x < n (n <= 65536):
+; a row of the orbit sphere's texture (plangen.c ste_sphere_texture).
+	xdef	atexrow
+atexrow:
+	movem.l	d2-d4/a2-a4,-(sp)
+	movem.l	28(sp),a0-a2
+	move.l	40(sp),d1
+	move.l	44(sp),a3
+	move.l	48(sp),a4
+	moveq	#0,d0
+	moveq	#0,d2
+	subq.w	#1,d1
+	bmi.s	.at_o
+.at_1:	move.b	(a0)+,d0
+	move.w	d0,d3
+	add.w	d3,d3
+	move.b	(a1)+,d2
+	move.w	d2,d4
+	add.w	d4,d4
+	move.w	(a3,d3.w),d3
+	add.w	(a4,d4.w),d3
+	move.w	d3,(a2)+
+	dbra	d1,.at_1
+.at_o:	movem.l	(sp)+,d2-d4/a2-a4
+	rts
+
+; (stage 28) void avalid (signed char *p, long n, int last)
+;
+; plangen.c ValidateMap's second loop: an elevation more than 128 away
+; from the one before it takes that one's value. n >= 1.
+	xdef	avalid
+avalid:
+	movem.l	d2-d3,-(sp)
+	move.l	12(sp),a0
+	move.l	16(sp),d1
+	move.l	20(sp),d0
+	ext.w	d0
+	subq.l	#1,d1
+.av_l:	move.b	(a0)+,d2
+	ext.w	d2
+	move.w	d0,d3
+	sub.w	d2,d3
+	bpl.s	.av_p
+	neg.w	d3
+.av_p:	cmp.w	#128,d3
+	bgt.s	.av_f
+	move.w	d2,d0
+	dbra	d1,.av_l
+	sub.l	#$10000,d1
+	bcc.s	.av_l
+	movem.l	(sp)+,d2-d3
+	rts
+.av_f:	move.b	d0,-1(a0)
+	dbra	d1,.av_l
+	sub.l	#$10000,d1
+	bcc.s	.av_l
+	movem.l	(sp)+,d2-d3
+	rts
+
+; (stage 28) void alut_free (unsigned char *lut, const unsigned char *fix,
+;      const unsigned short *wr, const unsigned short *wg,
+;      const unsigned short *wb)
+;
+; agfx.c build_lut_free's loop: lut[c] for the 4096 4-bit colours c =
+; (r, g, b), wr / wg / wb = [level][pen] word distances: the first best
+; of the free pens 7, 8, 10, 11, 13, 15, then against fix[c] (the nearest
+; of the other ten) - the lower pen on a tie (the first best of all 16).
+FPEN	macro
+	move.w	\1*2(a0),d3
+	add.w	\1*2(a3),d3
+	cmp.w	d2,d3
+	bcc.s	.fp\@
+	move.w	d3,d2
+	moveq	#\1,d4
+.fp\@:
+	endm
+
+	xdef	alut_free
+alut_free:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	48(sp),a4
+	move.l	52(sp),a2
+	move.l	56(sp),a5
+	move.l	60(sp),a6
+	lea	-32(sp),sp
+	move.l	sp,a0
+	moveq	#15,d7
+.lf_r:	move.l	a6,a1
+	moveq	#15,d6
+.lf_g:	moveq	#30,d0
+.lf_s:	move.w	(a5,d0.w),d3
+	add.w	(a1,d0.w),d3
+	move.w	d3,(a0,d0.w)
+	subq.w	#2,d0
+	bpl.s	.lf_s
+	lea	32(a1),a1
+	move.l	96(sp),a3
+	moveq	#15,d1
+.lf_e:	move.w	14(a0),d2
+	add.w	14(a3),d2
+	moveq	#7,d4
+	FPEN	8
+	FPEN	10
+	FPEN	11
+	FPEN	13
+	FPEN	15
+	moveq	#0,d0
+	move.b	(a2)+,d0
+	move.w	d0,d5
+	add.w	d5,d5
+	move.w	(a0,d5.w),d3
+	add.w	(a3,d5.w),d3
+	cmp.w	d3,d2
+	bcs.s	.lf_fr
+	bne.s	.lf_fx
+	cmp.b	d0,d4
+	bcs.s	.lf_fr
+.lf_fx:	move.b	d0,(a4)+
+	lea	32(a3),a3
+	dbra	d1,.lf_e
+	bra.s	.lf_ge
+.lf_fr:	move.b	d4,(a4)+
+	lea	32(a3),a3
+	dbra	d1,.lf_e
+.lf_ge:	dbra	d6,.lf_g
+	lea	32(a5),a5
+	dbra	d7,.lf_r
+	lea	32(sp),sp
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
