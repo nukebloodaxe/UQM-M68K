@@ -1799,6 +1799,8 @@ cb_scan (void)
 	int y, x, b, changed = 0;
 	unsigned short m[CB_MAXB];
 	unsigned short gm[20];
+	unsigned char gx[20];
+	int ngx = 0;
 	memset (m, 0, sizeof m);
 	/* (stage 21) a 16-pixel group at a time: the pens present among the
 	 * group's pixels outside the window, found by plane logic (each round
@@ -1815,17 +1817,28 @@ cb_scan (void)
 					& (unsigned short) (0xffffu << (16 - hi)));
 		}
 		gm[x] = w;
+		if (w)
+			gx[ngx++] = (unsigned char) x;	/* (stage 30) groups to look at */
 	}
 	for (y = cb.wy; y < cb.wy + cb.ih && y < 240; y++)
 	{
-		const unsigned short *pl = mainc->pl + MUL16 (y, 80);
+		const unsigned short *pr = mainc->pl + MUL16 (y, 80);
 		unsigned short acc = 0;
+		int i;
 		b = (y - cb.wy) / cb.H;
-		for (x = 0; x < 20; x++, pl += 4)
+		for (i = 0; i < ngx; i++)
 		{
-			register unsigned short rem = gm[x];
+			const unsigned short *pl = pr + (gx[i] << 2);
+			register unsigned short rem = gm[gx[i]];
 			register unsigned short p0 = pl[0], p1 = pl[1], p2 = pl[2],
 					p3 = pl[3];
+			if ((unsigned short) (p0 + 1) <= 1 && (unsigned short) (p1 + 1) <= 1
+					&& (unsigned short) (p2 + 1) <= 1
+					&& (unsigned short) (p3 + 1) <= 1)
+			{	/* (stage 30) one pen in the whole group */
+				acc |= 1 << ((p0 & 1) | (p1 & 2) | (p2 & 4) | (p3 & 8));
+				continue;
+			}
 			while (rem)
 			{
 				register unsigned short bit = rem & -rem, s = rem;
@@ -5471,6 +5484,51 @@ atari_canvas_point (TFB_Canvas target, int x, int y, Color color,
 	return 1;
 }
 
+/* (stage 30) a run of points of one colour into an off-screen planar
+ * frame (DrawOval's orbits): atari_canvas_point's work once, then the
+ * plots - the same pixels (NOCPOINT.TST / NOPTRUN.TST: one at a time) */
+int atari_noptrun;
+int
+atari_canvas_points (TFB_Canvas target, const short *xy, int n, int ox,
+		int oy, Color color, DrawMode mode)
+{
+	Canvas *t = target;
+	int x0, y0, x1, y1, col, i;
+	unsigned short *pl, *mk;
+	int wpl;
+	if (!t || t->kind != CV_PLANAR || t == mainc || atari_nocpoint
+			|| atari_noptrun)
+		return 0;
+	KD (t);
+	if (mode_skips (mode))
+		return 1;
+	get_clip (t, &x0, &y0, &x1, &y1);
+	col = pen (color);
+	pl = t->pl;
+	mk = t->mask;
+	wpl = t->wpl;
+	for (i = 0; i < n; i++, xy += 2)
+	{
+		int x = xy[0] + ox, y = xy[1] + oy;
+		long o;
+		unsigned short b, nb, *p;
+		if (x < x0 || y < y0 || x >= x1 || y >= y1)
+			continue;
+		t->solid = -1;
+		o = MUL16 (y, wpl) + (x >> 4);
+		p = pl + o * 4;
+		b = 0x8000 >> (x & 15);
+		nb = ~b;
+		p[0] = (col & 1) ? (p[0] | b) : (p[0] & nb);
+		p[1] = (col & 2) ? (p[1] | b) : (p[1] & nb);
+		p[2] = (col & 4) ? (p[2] | b) : (p[2] & nb);
+		p[3] = (col & 8) ? (p[3] | b) : (p[3] & nb);
+		if (mk)
+			mk[o] |= b;
+	}
+	return 1;
+}
+
 /* battle stars: straight to the main screen, clipped to the context */
 void
 atari_point (int x, int y, Color c, DrawMode mode, const RECT *clip)
@@ -6936,6 +6994,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			extern int lm_noslide;
 			lm_noslide = atari_flag_present ("NOLMS.TST");
 			atari_nocpoint = atari_flag_present ("NOCPOINT.TST");
+			atari_noptrun = atari_flag_present ("NOPTRUN.TST");
 		}
 		{
 			extern int ste_no_narrow;

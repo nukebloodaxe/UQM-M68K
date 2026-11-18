@@ -34,6 +34,7 @@ static int oval_direct;
 static POINT oval_origin;
 static Color oval_color;
 static DrawMode oval_mode;
+#define NUM_QUADS_MAX 4
 
 static void
 oval_emit (PRIMITIVE *prim, COUNT start)
@@ -43,6 +44,26 @@ oval_emit (PRIMITIVE *prim, COUNT start)
 	{
 		DrawBatch (prim, start, 0);
 		return;
+	}
+	{	/* (stage 30) the run in one call (agfx.c atari_canvas_points) */
+		extern int atari_canvas_points (TFB_Canvas target, const short *xy,
+				int n, int ox, int oy, Color c, DrawMode mode);
+		short xy[2 * NUM_QUADS_MAX];
+		int n = 0;
+		TFB_Image *img = _CurFramePtr->image;
+		for (i = start; i != END_OF_LIST && n < NUM_QUADS_MAX;
+				i = GetSuccLink (GetPrimLinks (&prim[i])))
+		{
+			xy[2 * n] = prim[i].Object.Point.x;
+			xy[2 * n + 1] = prim[i].Object.Point.y;
+			n++;
+		}
+		if (i == END_OF_LIST && img && atari_canvas_points (img->NormalImg,
+				xy, n, oval_origin.x, oval_origin.y, oval_color, oval_mode))
+		{
+			img->dirty = TRUE;
+			return;
+		}
 	}
 	for (i = start; i != END_OF_LIST; i = GetSuccLink (GetPrimLinks (&prim[i])))
 		TFB_Prim_Point (&prim[i].Object.Point, oval_color, oval_mode,

@@ -181,6 +181,12 @@ while (--ac > 0)
 }
 #endif // CREATE_JOURNAL
 
+#ifdef __ATARI__
+	{	/* (stage 30) the publishing sigil, while the kernel loads */
+		extern void atari_sigil_start (void);
+		atari_sigil_start ();
+	}
+#endif
 	{
 		/* TODO: Put initAudio back in main where it belongs once threading
 		 *       is gone.
@@ -205,6 +211,9 @@ while (--ac > 0)
 	{ extern void atari_heap_log (const char *); atari_heap_log ("kernel loaded"); }
 #endif
 
+#ifdef __ATARI__
+	{ extern void atari_sigil_finish (void); atari_sigil_finish (); }
+#endif
 	GLOBAL (CurrentActivity) = 0;
 	// show splash and init the kernel in the meantime
 	SplashScreen (BackgroundInitKernel);

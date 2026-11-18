@@ -714,3 +714,32 @@ adither:
 	rept	32
 	dc.b	4,3,2,1,0,-1,-2,-3
 	endr
+
+; (stage 30) asigil_copy (src, dst, ng, nr): one frame rectangle of the
+; start-up sigil (asigil.c): nr rows of ng (1..10) 16-pixel groups, src
+; packed (8 bytes a group), dst rows 160 bytes apart. An unrolled row of
+; move.l entered by a jump: 5 cycles a byte (the C loop was ~8), ahead of
+; the beam from the VBL on.
+	xdef	asigil_copy
+asigil_copy:
+	movem.l	d2/a2,-(sp)
+	move.l	12(sp),a0
+	move.l	16(sp),a1
+	move.l	20(sp),d0
+	move.l	24(sp),d1
+	subq.w	#1,d1
+	bmi.s	.out
+	moveq	#10,d2
+	sub.w	d0,d2
+	add.w	d2,d2
+	add.w	d2,d2		; (10 - ng) x 4 bytes of code skipped
+.row:	move.l	a1,a2
+	jmp	.tab(pc,d2.w)
+.tab:
+	rept	20
+	move.l	(a0)+,(a2)+
+	endr
+	lea	160(a1),a1
+	dbra	d1,.row
+.out:	movem.l	(sp)+,d2/a2
+	rts

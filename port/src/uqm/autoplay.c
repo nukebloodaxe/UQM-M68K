@@ -1239,6 +1239,10 @@ autoplay_input (void)
 						ap_frames, ap_modal);
 				ap_modal = 0;
 				c_menu = 0;
+				/* (stage 30) an energy / bio pick-up with a report counts
+				 * (the Androsynth ruins' nodes stay on the map) */
+				if (c_arg != 0)
+					c_view--;
 			}
 			r = autoplay_land_steer (c_arg, &k, &lv);
 			if (r == 1 && c_level >= 0 && lv != c_level)
