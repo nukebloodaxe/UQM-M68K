@@ -1074,6 +1074,18 @@ DitherMap (SBYTE *DepthArray)
 	/* (stage 28) the same, four points a random value without the long
 	 * shifts (big-endian: the low byte first) */
 	(void) i; (void) rand_val;
+	{	/* (stage 29) amisc.s, the generator inline; DITHERC.TST: the C */
+		extern void adither (SBYTE *map, long n, DWORD *seed);
+		extern int atari_flag_present (const char *);
+		static int c = -1;
+		if (c < 0)
+			c = atari_flag_present ("DITHERC.TST");
+		if (!c)
+		{	/* (RandomContext: the seed is its only member) */
+			adither (DepthArray, MAP_WIDTH * MAP_HEIGHT, (DWORD *) SysGenRNG);
+			return;
+		}
+	}
 	{
 		union { DWORD l; BYTE b[4]; } u;
 		SBYTE *end = DepthArray + MAP_WIDTH * MAP_HEIGHT;
@@ -1664,6 +1676,15 @@ ste_sphere_texture (BOOLEAN shielded)
 			extern int ap_nolift;
 			off = atari_flag_present ("NOORBPAL.TST");
 			ap_nolift = atari_flag_present ("NODARKLIFT.TST");
+			{
+				extern int ap_shade_c, ap_shade_chk;
+				ap_shade_c = atari_flag_present ("SHADEC.TST");
+				ap_shade_chk = atari_flag_present ("SHADECHK.TST");
+				{
+					extern int ap_light_c;
+					ap_light_c = atari_flag_present ("LIGHTC.TST");
+				}
+			}
 		}
 		TLOG ("texture array");
 		if (!off)
@@ -1692,6 +1713,25 @@ ste_sphere_texture (BOOLEAN shielded)
 		}
 	}
 	ap_shade (shade, cpal, nc, NULL, shielded, atari_pen_of, atari_pal);
+	{	/* (stage 29) SHADECHK.TST: the C loop too, compared */
+		extern int ap_shade_c, ap_shade_chk;
+		if (ap_shade_chk && !ap_shade_c)
+		{
+			unsigned short *s2 = HMalloc ((long) nc * AP_Q * 2);
+			if (s2)
+			{
+				long k, bad = 0;
+				ap_shade_c = 1;
+				ap_shade (s2, cpal, nc, NULL, shielded, atari_pen_of, atari_pal);
+				ap_shade_c = 0;
+				for (k = 0; k < (long) nc * AP_Q; k++)
+					bad += s2[k] != shade[k];
+				log_add (log_Info, "shade table check: %ld of %ld differ", bad,
+						(long) nc * AP_Q);
+				HFree (s2);
+			}
+		}
+	}
 	TLOG ("shade table");
 	if (tlog_on > 0)
 		log_add (log_Info, "planet: %d colours, %d used", n, nc);
@@ -2850,6 +2890,37 @@ ste_surf_from_pack (PLANET_DESC *pPlanetDesc, const PlanetFrame *pd,
 			HFree (dst);
 		return 0;
 	}
+	if (crater & 2)
+	{	/* (stage 29) a gas giant: the bands before the dither; no
+		 * ValidateMap, no light map (MakeGasGiant) */
+		atari_surf_drop ();
+		if (chk)
+		{
+			DWORD after;
+			RECT r;
+			r.corner.x = r.corner.y = 0;
+			r.extent.width = MAP_WIDTH;
+			r.extent.height = MAP_HEIGHT;
+			memset (topo, 0, MAP_WIDTH * MAP_HEIGHT);
+			MakeGasGiant (pd->num_faults, topo, &r, pd->fault_depth);
+			after = RandomContext_GetSeed (SysGenRNG);
+			RandomContext_SeedRandom (SysGenRNG, rng0);
+			DitherMap (dst);
+			log_add (log_Info, "surface pack check: gas giant %08lx terrain %s, "
+					"rng %s", (unsigned long) pPlanetDesc->rand_seed,
+					memcmp (dst, topo, MAP_WIDTH * MAP_HEIGHT) ? "DIFFER" : "same",
+					after == rng1 && RandomContext_GetSeed (SysGenRNG) == rng1
+					? "same" : "DIFFER");
+			RandomContext_SeedRandom (SysGenRNG, after);
+			HFree (dst);
+			return 1;
+		}
+		RandomContext_SeedRandom (SysGenRNG, rng0);
+		DitherMap (topo);
+		RandomContext_SeedRandom (SysGenRNG, rng1);
+		TLOG ("gas giant from the surface pack");
+		return 1;
+	}
 	if (!chk)
 	{
 		if (crater)
@@ -3016,7 +3087,8 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 		 * dither, the dither and ValidateMap from the stored RNG state */
 		ste_surf_pack = 0;
 		if (PLANALGO (PlanDataPtr->Type) == TOPO_ALGO
-				|| PLANALGO (PlanDataPtr->Type) == CRATERED_ALGO)
+				|| PLANALGO (PlanDataPtr->Type) == CRATERED_ALGO
+				|| PLANALGO (PlanDataPtr->Type) == GAS_GIANT_ALGO)
 			ste_surf_pack = ste_surf_from_pack (pPlanetDesc, PlanDataPtr,
 					Orbit->lpTopoData);
 		if (!ste_surf_pack)

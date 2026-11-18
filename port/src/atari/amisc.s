@@ -623,3 +623,94 @@ alut_free:
 	lea	32(sp),sp
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
+
+; ---------------------------------------------------------------------------
+; (stage 29) void adither (signed char *map, long n, unsigned long *seed)
+; plangen.c DitherMap: one SysGenRNG number per 4 points, its low byte for
+; the first; each point += 4 - (byte & 7). The generator inline: exactly
+; RandomContext_Random (random2.c, the Atari version's mulu.w steps).
+	xdef	adither
+	macro	RNG			; d0 seed -> d0 next (d1-d3 used)
+	move.l	d0,d1
+	swap	d1
+	mulu.w	#33614,d1
+	clr.w	d1
+	swap	d1			; q
+	move.w	d1,d2
+	mulu.w	#62237,d2
+	move.l	d0,d3
+	sub.l	d2,d3
+	move.w	d1,d2
+	swap	d2
+	clr.w	d2
+	sub.l	d2,d3			; r
+.w\@:	cmp.l	#127773,d3
+	bcs.s	.k\@
+	sub.l	#127773,d3
+	addq.w	#1,d1
+	bra.s	.w\@
+.k\@:	move.w	d3,d0
+	mulu.w	#16807,d0
+	btst	#16,d3
+	beq.s	.n\@
+	add.l	#16807<<16,d0
+.n\@:	move.w	d1,d2
+	mulu.w	#2836,d2
+	sub.l	d2,d0
+	cmp.l	#$7fffffff,d0
+	bls.s	.l\@
+	sub.l	#$7fffffff,d0
+	bra.s	.d\@
+.l\@:	tst.l	d0
+	bne.s	.d\@
+	moveq	#1,d0
+.d\@:
+	endm
+
+adither:
+	movem.l	d2-d7/a2-a3,-(sp)
+	move.l	36(sp),a0
+	move.l	40(sp),d7
+	move.l	44(sp),a3
+	move.l	(a3),d0
+	lea	.dt(pc),a1
+	moveq	#0,d4
+	move.l	d7,d6
+	lsr.l	#2,d6
+	beq	.tail
+	subq.w	#1,d6
+.lp:	RNG
+	move.b	d0,d4
+	move.b	0(a1,d4.w),d5
+	add.b	d5,(a0)+
+	move.w	d0,d4
+	lsr.w	#8,d4
+	move.b	0(a1,d4.w),d5
+	add.b	d5,(a0)+
+	swap	d0
+	move.b	d0,d4
+	move.b	0(a1,d4.w),d5
+	add.b	d5,(a0)+
+	move.w	d0,d4
+	lsr.w	#8,d4
+	move.b	0(a1,d4.w),d5
+	add.b	d5,(a0)+
+	swap	d0
+	dbra	d6,.lp
+.tail:	and.w	#3,d7
+	beq.s	.out
+	RNG
+	move.l	d0,d6
+	subq.w	#1,d7
+.tl:	move.b	d6,d4
+	move.b	0(a1,d4.w),d5
+	add.b	d5,(a0)+
+	lsr.l	#8,d6
+	dbra	d7,.tl
+.out:	move.l	d0,(a3)
+	movem.l	(sp)+,d2-d7/a2-a3
+	rts
+.dt:
+	rept	32
+	dc.b	4,3,2,1,0,-1,-2,-3
+	endr

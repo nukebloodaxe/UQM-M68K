@@ -7067,6 +7067,13 @@ atari_pen_of (int r, int g, int b)
 	return lut[((r & 0xf0) << 4) | (g & 0xf0) | (b >> 4)];
 }
 
+/* (stage 29) the LUT itself (aplan.s ap_shade_row: atari_pen_of inline) */
+const unsigned char *
+atari_lut_ptr (void)
+{
+	return lut;
+}
+
 /* turn frame f into a planar canvas with a mask (written directly: the
  * planet sphere, aplan.s); returns the planes, *mask the mask */
 unsigned short *

@@ -30,6 +30,7 @@ static unsigned short surf_w, surf_h;
 static unsigned long surf_count;
 static long surf_hits, surf_miss;
 static int surf_cdec;	/* SURFC.TST: the C decoder (else asurf.s) */
+static int surf_fmt;	/* 2: SRF2 (MED residuals), 3: SRF3 (stage 29) */
 
 static unsigned long
 be32 (const unsigned char *p)
@@ -72,18 +73,20 @@ surf_open (void)
 		log_add (log_Info, "surface pack: none (%s)", name);
 		return 0;
 	}
-	if (Fread (fh, 12, hdr) != 12 || memcmp (hdr, "SRF2", 4))
+	if (Fread (fh, 12, hdr) != 12 || (memcmp (hdr, "SRF2", 4)
+			&& memcmp (hdr, "SRF3", 4)))
 	{
-		log_add (log_Warning, "surface pack: %s is not a SRF2 pack (tools/mksurf.py)", name);
+		log_add (log_Warning, "surface pack: %s is not a SRF2/SRF3 pack (tools/mksurf.py)", name);
 		Fclose (fh);
 		return 0;
 	}
 	surf_w = (hdr[4] << 8) | hdr[5];
 	surf_h = (hdr[6] << 8) | hdr[7];
 	surf_count = be32 (hdr + 8);
+	surf_fmt = hdr[3] - '0';
 	surf_fh = fh;
-	log_add (log_Info, "surface pack: %s, %lu worlds, %ux%u", name,
-			surf_count, surf_w, surf_h);
+	log_add (log_Info, "surface pack: %s (SRF%d), %lu worlds, %ux%u", name,
+			surf_fmt, surf_count, surf_w, surf_h);
 	return 1;
 }
 
@@ -146,14 +149,21 @@ void asurf_dec (const unsigned short *bits, const unsigned char *dlen,
 		signed char *out, const signed char *up0, long w, long h,
 		signed char *topo, const signed char *ltab, const unsigned char *dsym);
 
+/* (the codes in canonical order: build_tab keeps them) */
+static unsigned char c_len[256], c_sym[256];
+static int c_n;
+
 static const unsigned char *
 build_tab (const unsigned char *p)
 {
 	unsigned n = (p[0] << 8) | p[1], i, prev = 0;
 	unsigned code = 0;
 	p += 2;
+	c_n = (int) n;
 	if (n == 1)
 	{	/* one symbol, length 1: every index decodes it */
+		c_sym[0] = p[0];
+		c_len[0] = 1;
 		memset (dlen, 1, sizeof dlen);
 		memset (dsym, p[0], sizeof dsym);
 		return p + 2;
@@ -161,6 +171,8 @@ build_tab (const unsigned char *p)
 	for (i = 0; i < n; ++i, p += 2)
 	{
 		unsigned s = p[0], l = p[1], base, cnt;
+		c_sym[i] = (unsigned char) s;
+		c_len[i] = (unsigned char) l;
 		code <<= (l - prev);
 		prev = l;
 		base = code << (MAXLEN - l);
@@ -170,6 +182,157 @@ build_tab (const unsigned char *p)
 		code++;
 	}
 	return p;
+}
+
+/* (stage 29) SRF3: the multi-symbol table - per 11-bit index 8 bytes: the
+ * bits used, the symbols decoded (up to 4 whose codes fit in the 11 bits),
+ * the running sums after 1..4 of them (repeated past the last). asurf.s */
+long asurf_t3 (const unsigned short *bits, const unsigned char *tab8,
+		signed char *out, long n, long *state);
+long asurf_m3 (const unsigned short *bits, const unsigned char *tab8,
+		signed char *topo, long n, long *state, const signed char *lt2);
+static signed char lt2[256];
+
+
+/* fill t8[i] for the 2^(11 - bits) indices from i: d symbols decoded so
+ * far (sums in sum[0..d-1]) in `bits` bits. Canonical codes: the codes
+ * that fit (length <= 11 - bits) come first, in index order; the rest of
+ * the range decodes no further symbol. */
+static void
+fill3 (unsigned char *t8, unsigned i, unsigned bits, unsigned d,
+		const unsigned char *sum)
+{
+	unsigned end = i + (1u << (MAXLEN - bits)), k;
+	unsigned long ea[2];
+	unsigned char *e = (unsigned char *) ea, s2[4];
+	if (d < 4)
+	{
+		int c;
+		for (k = 0; k < d; k++)
+			s2[k] = sum[k];
+		for (c = 0; c < c_n && c_len[c] <= MAXLEN - bits; c++)
+		{
+			unsigned char base = d ? sum[d - 1] : 0;
+			s2[d] = (unsigned char) (base + c_sym[c]);
+			fill3 (t8, i, bits + c_len[c], d + 1, s2);
+			i += 1u << (MAXLEN - bits - c_len[c]);
+		}
+	}
+	if (i >= end)
+		return;
+	e[0] = (unsigned char) bits;
+	e[1] = (unsigned char) d;
+	for (k = 0; k < 4; k++)
+		e[2 + k] = sum[k < d ? k : d - 1];
+	e[6] = e[7] = 0;
+	{	/* (8-byte entries: two longs) */
+		unsigned long *q = (unsigned long *) (t8 + ((long) i << 3));
+		unsigned long a = ea[0], b = ea[1];
+		for (k = end - i; k; k--)
+		{
+			*q++ = a;
+			*q++ = b;
+		}
+	}
+}
+
+void asurf_tab3 (unsigned char *t8, const unsigned char *clen,
+		const unsigned char *csym, long ncodes);	/* asurf.s */
+static int tab3chk = -1;	/* TAB3CHK.TST: fill3 too, compare */
+
+static void
+build_tab3 (unsigned char *t)
+{
+	if (c_n == 1)
+	{	/* one symbol, length 1 (build_tab): 4 a lookup, 4 bits */
+		unsigned char s = c_sym[0];
+		unsigned i;
+		for (i = 0; i < (1u << MAXLEN); i++, t += 8)
+		{
+			t[0] = 4;
+			t[1] = 4;
+			t[2] = s;
+			t[3] = (unsigned char) (s + s);
+			t[4] = (unsigned char) (s * 3);
+			t[5] = (unsigned char) (s * 4);
+			t[6] = t[7] = 0;
+		}
+		return;
+	}
+	asurf_tab3 (t, c_len, c_sym, c_n);
+	if (tab3chk < 0)
+		tab3chk = atari_flag_present ("TAB3CHK.TST");
+	if (tab3chk)
+	{
+		static unsigned char z[4];
+		unsigned char *u = HMalloc (8L << MAXLEN);
+		if (u)
+		{
+			long k, bad = 0;
+			memset (u, 0, 8L << MAXLEN);
+			fill3 (u, 0, 0, 0, z);
+			for (k = 0; k < (8L << MAXLEN); k++)
+				bad += u[k] != t[k];
+			log_add (log_Info, "srf3 table check: %ld bytes differ", bad);
+			HFree (u);
+		}
+	}
+}
+
+/* one symbol through the single tables (the tail after asurf_t3/_m3, and
+ * SURFC.TST's whole stream); st = bit buffer (left-aligned), bits in it,
+ * stream pointer, running value */
+static int
+sym3 (long *st)
+{
+	unsigned long acc = (unsigned long) st[0];
+	int nb = (int) st[1], ix;
+	if (nb < MAXLEN)
+	{
+		const unsigned char *b = (const unsigned char *) st[2];
+		acc |= (unsigned long) ((b[0] << 8) | b[1]) << (16 - nb);
+		st[2] += 2;
+		nb += 16;
+	}
+	ix = (int) (acc >> (32 - MAXLEN));
+	acc <<= dlen[ix];
+	nb -= dlen[ix];
+	st[0] = (long) acc;
+	st[1] = nb;
+	st[3] = (signed char) (st[3] + dsym[ix]);
+	return (int) st[3];
+}
+
+static void
+dec_stream3 (const unsigned char *bits, signed char *out, long n, int light)
+{
+	long st[4], i = 0;
+	unsigned char *t8 = NULL;
+	st[0] = st[1] = st[3] = 0;
+	st[2] = (long) bits;
+	if (light)
+		for (i = 0; i < 256; ++i)
+			lt2[i] = lt_tab[i ^ 0x80];
+	i = 0;
+#ifdef __ATARI__
+	if (!surf_cdec)
+		t8 = HMalloc (8L << MAXLEN);	/* 16 KB, for this stream */
+	if (t8)
+	{
+		build_tab3 (t8);
+		i = light ? asurf_m3 ((const unsigned short *) bits, t8, out, n, st,
+				lt2) : asurf_t3 ((const unsigned short *) bits, t8, out, n, st);
+		HFree (t8);
+	}
+#endif
+	for (; i < n; ++i)
+	{
+		int v = sym3 (st);
+		if (light)
+			out[i] = (signed char) (lt2[(unsigned char) out[i]] - v);
+		else
+			out[i] = (signed char) v;
+	}
 }
 
 static int
@@ -196,6 +359,11 @@ dec_stream (const unsigned char *p, signed char *out, int w, int h,
 	nbytes = (p[0] << 8) | p[1];
 	bits = p + 2;
 	p = bits + nbytes;
+	if (surf_fmt == 3)
+	{	/* (stage 29) ring: the light map step on lt_topo */
+		dec_stream3 (bits, ring ? lt_topo : out, (long) w * h, ring);
+		return p;
+	}
 #ifdef __ATARI__
 	if (!surf_cdec)
 	{	/* asurf.s */
@@ -275,7 +443,7 @@ atari_surf_load (unsigned long seed, int type, signed char *terr, int w,
 	}
 	*rng0 = be32 (b);
 	*rng1 = be32 (b + 4);
-	*crater = b[10] & 1;
+	*crater = b[10] & 3;	/* (stage 29: bit 1 = a gas giant: stream T only) */
 	cur_crater = *crater;
 	cur_blob = b;
 	cur_len = len;

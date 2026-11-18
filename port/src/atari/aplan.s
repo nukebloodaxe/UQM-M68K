@@ -973,3 +973,268 @@ lms_pre:
 	dbra	d4,.pc
 .px:	movem.l	(sp)+,d2-d5
 	rts
+
+; ---------------------------------------------------------------------------
+; (stage 29) void ap_shade_row (unsigned short *e, const ApShadeArg *a)
+; One colour's 49 shade entries, as aplanet.c ap_shade + ap_pair_t (the
+; same integer arithmetic: the same table). ApShadeArg:
+;   0 r0, 2 g0, 4 b0 (words, after the shield filter), 6 pad,
+;   8 flift (49 bytes: the lifted light per level), 12 radd (49 words: the
+;   shield's red per level, or 0), 16 memo (4096 words: val + 1 or 0),
+;   20 lut (4096 bytes: the nearest pen per 12-bit colour), 24 hw (16
+;   Colors, 4 bytes each), 28 ptab (16 x 16 ApPairT: 16 bytes each:
+;   ar ag ab sh (words), den (long), d2 dn6 (words))
+	xdef	ap_shade_row
+ap_shade_row:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	48(sp),a2		; e
+	move.l	52(sp),a6		; the arguments
+	moveq	#48,d7
+	move.l	8(a6),a0		; flift
+	move.l	12(a6),a1		; radd
+.q:	moveq	#0,d0
+	move.b	(a0)+,d0		; f
+	move.w	(a6),d4
+	mulu.w	d0,d4
+	lsr.w	#4,d4
+	add.w	(a1)+,d4		; r
+	cmp.w	#255,d4
+	bls.s	.r1
+	move.w	#255,d4
+.r1:	move.w	2(a6),d5
+	mulu.w	d0,d5
+	lsr.w	#4,d5			; g
+	cmp.w	#255,d5
+	bls.s	.g1
+	move.w	#255,d5
+.g1:	move.w	4(a6),d6
+	mulu.w	d0,d6
+	lsr.w	#4,d6			; b
+	cmp.w	#255,d6
+	bls.s	.b1
+	move.w	#255,d6
+.b1:	move.w	d4,d1			; the 12-bit key
+	and.w	#$f0,d1
+	lsl.w	#4,d1
+	move.w	d5,d0
+	and.w	#$f0,d0
+	or.w	d0,d1
+	move.w	d6,d0
+	lsr.w	#4,d0
+	or.w	d0,d1
+	move.l	16(a6),a3
+	add.w	d1,d1
+	move.w	0(a3,d1.w),d0
+	beq.s	.srch
+	subq.w	#1,d0
+	move.w	d0,(a2)+
+	dbra	d7,.q
+	bra	.out
+.srch:	movem.l	d1/d7/a0-a3,-(sp)
+	lsr.w	#1,d1
+	move.l	20(a6),a3
+	moveq	#0,d3
+	move.b	0(a3,d1.w),d3		; p1
+	move.l	24(a6),a3
+	move.w	d3,d0
+	add.w	d0,d0
+	add.w	d0,d0
+	lea	0(a3,d0.w),a3		; hw[p1]
+	moveq	#0,d0
+	move.b	(a3)+,d0
+	sub.w	d0,d4			; er
+	move.b	(a3)+,d0
+	sub.w	d0,d5			; eg
+	move.b	(a3)+,d0
+	sub.w	d0,d6			; eb
+	move.w	d4,d0			; besterr = D2 (er, eg, eb)
+	muls.w	d0,d0
+	move.l	d0,d1
+	add.l	d1,d1
+	add.l	d1,d0
+	move.w	d5,d1
+	muls.w	d1,d1
+	add.l	d1,d1
+	add.l	d1,d1
+	add.l	d1,d0
+	move.w	d6,d1
+	muls.w	d1,d1
+	add.l	d1,d1
+	add.l	d1,d0
+	move.l	d0,d7			; besterr
+	move.w	d3,d2			; best2 = p1, bestk = 0
+	move.l	28(a6),a3		; ptab
+	move.w	d3,d0
+	lsl.w	#8,d0
+	lea	0(a3,d0.w),a1		; the p1 row (16 x 16 bytes)
+	move.l	a1,a3			; its start (p2 = (a1 - a3) / 16)
+	lea	256(a1),a5		; its end
+	move.w	d3,d0
+	lsl.w	#4,d0
+	lea	0(a1,d0.w),a0		; the p2 == p1 entry
+.lp:	tst.l	d7
+	ble	.done
+	cmpa.l	a0,a1
+	beq	.next
+	move.w	(a1),d0
+	muls.w	d4,d0
+	move.l	d0,d1
+	add.l	d1,d1
+	add.l	d1,d0			; 3 er ar
+	move.w	2(a1),d1
+	muls.w	d5,d1
+	add.l	d1,d1
+	add.l	d1,d1
+	add.l	d1,d0			; + 4 eg ag
+	move.w	4(a1),d1
+	muls.w	d6,d1
+	add.l	d1,d1
+	add.l	d1,d0			; + 2 eb ab = num
+	ble.s	.next
+	cmp.l	8(a1),d0
+	bge.s	.k16
+	move.w	6(a1),d1
+	asr.l	d1,d0			; n2
+	lsl.l	#4,d0
+	moveq	#0,d3
+	move.w	12(a1),d3		; d2
+	move.l	d3,d1
+	lsr.w	#1,d1
+	add.l	d1,d0
+	divu.w	d3,d0
+	move.w	d0,d3			; k
+	beq.s	.next
+	bra.s	.hk
+.k16:	moveq	#16,d3
+.hk:	move.w	(a1),d0			; mr = er - (ar k >> 4)
+	muls.w	d3,d0
+	asr.l	#4,d0
+	move.w	d4,d1
+	sub.w	d0,d1
+	muls.w	d1,d1
+	move.l	d1,d0
+	add.l	d1,d1
+	add.l	d0,d1
+	move.l	d1,a4			; 3 mr^2
+	move.w	2(a1),d0
+	muls.w	d3,d0
+	asr.l	#4,d0
+	move.w	d5,d1
+	sub.w	d0,d1
+	muls.w	d1,d1
+	add.l	d1,d1
+	add.l	d1,d1
+	add.l	d1,a4			; + 4 mg^2
+	move.w	4(a1),d0
+	muls.w	d3,d0
+	asr.l	#4,d0
+	move.w	d6,d1
+	sub.w	d0,d1
+	muls.w	d1,d1
+	add.l	d1,d1
+	add.l	d1,a4			; + 2 mb^2
+	moveq	#16,d0			; noise: dn6 k (16 - k) >> 3
+	sub.w	d3,d0
+	mulu.w	d3,d0
+	mulu.w	14(a1),d0
+	lsr.l	#3,d0
+	add.l	a4,d0			; err
+	cmp.l	d7,d0
+	bge.s	.next
+	move.l	d0,d7
+	move.l	a1,d0
+	sub.l	a3,d0
+	lsr.w	#4,d0
+	move.w	d3,d2
+	lsl.w	#8,d2
+	or.b	d0,d2			; p2 | k << 8
+.next:	lea	16(a1),a1
+	cmpa.l	a5,a1
+	blo	.lp
+.done:	movem.l	(sp)+,d1/d7/a0-a3	; d1 = key * 2
+	lsr.w	#1,d1
+	move.l	20(a6),a4
+	moveq	#0,d0
+	move.b	0(a4,d1.w),d0		; p1
+	moveq	#0,d3
+	move.b	d2,d3
+	lsl.w	#4,d3
+	or.w	d3,d0
+	clr.b	d2
+	or.w	d2,d0			; p1 | p2 << 4 | k << 8
+	move.w	d0,(a2)+
+	addq.w	#1,d0
+	add.w	d1,d1
+	move.w	d0,0(a3,d1.w)
+	dbra	d7,.q
+.out:	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+;---------------------------------------------------------------------------
+; (stage 29) void ap_light_row (const unsigned short *gq, const long *ext,
+;     long m, long xl8, long lx8, long y8ly, unsigned char *lq,
+;     unsigned char *th, const unsigned char *bay4)
+; ap_setup_fast's light half for one sphere row, x = -m..m (aplanet.c):
+; gq = the geometry row (|y|): per |x| z8, len8, rim (words); ext = per |x|
+; z8 * lz and 1638 * len8 (longs; $7fffffff where len8 = 0).
+; diff = dot / len8 (dot >= 1638 len8, else 1638), x rim / 256 (rim < 256),
+; level = (diff + 512) >> 10; th = bay4[(x + 37) & 3].
+	xdef	ap_light_row
+ap_light_row:
+	movem.l	d2-d7/a2-a6,-(sp)
+	movem.l	48(sp),a0-a1		; gq, ext
+	movem.l	56(sp),d7/a4/a5		; m, xl8, lx8
+	move.l	68(sp),d6		; y8ly
+	movem.l	72(sp),a2/a3/a6		; lq, th, bay4
+	add.l	d6,a4			; xl8 + y8ly (stepped by lx8)
+	moveq	#37,d5
+	sub.w	d7,d5
+	and.w	#3,d5			; the pattern's phase at x = -m
+	move.l	a0,d2			; |x| = 0
+	move.l	a1,d3
+	move.w	d7,d0
+	add.w	d0,d0
+	add.w	d7,d0
+	add.w	d0,d0			; 6 m
+	add.w	d0,a0			; |x| = m
+	move.w	d7,d0
+	lsl.w	#3,d0
+	add.w	d0,a1
+	move.w	d7,d4			; x = -m .. -1: m pixels, |x| falling
+	subq.w	#1,d4
+	bmi.s	.mid
+.l1:	bsr.s	.pix
+	subq.l	#6,a0
+	subq.l	#8,a1
+	dbra	d4,.l1
+.mid:	move.l	d2,a0
+	move.l	d3,a1
+	move.w	d7,d4			; x = 0 .. m: m + 1 pixels
+.l2:	bsr.s	.pix
+	addq.l	#6,a0
+	addq.l	#8,a1
+	dbra	d4,.l2
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+; one pixel at gq a0, ext a1; a4 = x lx8 + y8ly
+.pix:	move.l	a4,d0
+	add.l	(a1),d0			; dot
+	add.l	a5,a4			; next x
+	cmp.l	4(a1),d0
+	bge.s	.dv
+	move.w	#1638,d0
+	bra.s	.rim
+.dv:	divu.w	2(a0),d0		; (< 16385: no overflow)
+.rim:	move.w	4(a0),d1
+	cmp.w	#256,d1
+	beq.s	.lv
+	mulu.w	d1,d0
+	lsr.l	#8,d0
+.lv:	add.w	#512,d0
+	lsr.w	#8,d0
+	lsr.w	#2,d0
+	move.b	d0,(a2)+
+	move.b	0(a6,d5.w),(a3)+
+	addq.w	#1,d5
+	and.w	#3,d5
+	rts

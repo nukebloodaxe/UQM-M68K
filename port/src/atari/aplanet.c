@@ -298,6 +298,13 @@ ap_geom (unsigned short *g)
  * (nx, ny) and one byte a pixel: dny << 4 | dnx (4-bit, signed), or 0x88
  * and the next texel as (nx, ny)). Returns 0 if the table does not fit
  * (the caller then runs ap_setup). */
+#ifdef __ATARI__
+void ap_light_row (const unsigned short *gq, const long *ext, long m,
+		long xl8, long lx8, long y8ly, unsigned char *lq, unsigned char *th,
+		const unsigned char *bay4);	/* aplan.s */
+#endif
+int ap_light_c;	/* LIGHTC.TST: ap_setup_fast's light half in C */
+
 int
 ap_setup_fast (int locx, int locy, const unsigned short *geom, int tw,
 		const unsigned char *t, long n)
@@ -319,6 +326,44 @@ ap_setup_fast (int locx, int locy, const unsigned short *geom, int tw,
 		ly = (long) floor (vy / len * 16384 + 0.5);
 		lz = (long) floor (vz / len * 16384 + 0.5);
 	}
+#ifdef __ATARI__
+	{	/* (stage 29) per geometry entry z8 lz and 1638 len8: aplan.s */
+		long *ext = ap_light_c ? NULL : malloc (8L * (AP_R + 1) * (AP_R + 1));
+		if (ext)
+		{
+			int e;
+			for (e = 0; e < (AP_R + 1) * (AP_R + 1); e++)
+			{
+				ext[2 * e] = MULS (geom[3 * e], lz);
+				ext[2 * e + 1] = geom[3 * e + 1] ? (long) MULU (geom[3 * e + 1],
+						1638) : 0x7fffffffL;
+			}
+			for (y = -AP_R; y <= AP_R; y++)
+			{
+				int row = y + AP_R, ay = y < 0 ? -y : y, m;
+				const unsigned short *gq = geom + 3 * MULU (ay, AP_R + 1);
+				for (m = AP_R; m >= 0 && gq[3 * m + 2] == 0; m--)
+					;
+				if (m < 0)
+				{
+					ap_x0[row] = 0;
+					ap_nx[row] = 0;
+					continue;
+				}
+				ap_x0[row] = (unsigned char) (AP_R - m);
+				ap_nx[row] = (unsigned char) (2 * m + 1);
+				if (k + 2 * m + 1 > AP_D * AP_D)
+					break;
+				ap_light_row (gq, ext + 2 * MULU (ay, AP_R + 1), m,
+						MULS (-m, lx) << 8, lx << 8, MULS (y, ly) << 8,
+						ap_lq + k, ap_th + k, ap_bayer[row & 3]);
+				k += 2 * m + 1;
+			}
+			free (ext);
+			goto light_done;
+		}
+	}
+#endif
 	for (y = -AP_R; y <= AP_R; y++)
 	{
 		int row = y + AP_R, ay = y < 0 ? -y : y, m, x;
@@ -350,6 +395,9 @@ ap_setup_fast (int locx, int locy, const unsigned short *geom, int tw,
 			k++;
 		}
 	}
+#ifdef __ATARI__
+light_done:
+#endif
 	if (k != cnt)
 		return 0;
 	ap_count = k;
@@ -531,6 +579,24 @@ ap_pair_t (int r, int g, int b, int (*pen_of) (int r, int g, int b),
 	return bestk;
 }
 
+#ifdef __ATARI__
+typedef struct
+{
+	short r0, g0, b0, pad;
+	const unsigned char *flift;
+	const short *radd;
+	unsigned short *memo;
+	const unsigned char *lut;
+	const Color *hw;
+	const ApPairT *ptab;
+} ApShadeArg;
+void ap_shade_row (unsigned short *e, const ApShadeArg *a);	/* aplan.s */
+extern int atari_pen_of (int r, int g, int b);
+extern const unsigned char *atari_lut_ptr (void);
+int ap_shade_c;	/* SHADEC.TST: the C loop */
+int ap_shade_chk;	/* SHADECHK.TST: both, compared (plangen.c) */
+#endif
+
 /* (stage 27) the dark side lifted a little (f in 16ths: 0 -> 3, 8 -> 8):
  * 16 pens and an ordered dither lose the PC's dim shades there (its
  * 4-texel blend shows them), so a dark-coloured moon's night half came out
@@ -557,6 +623,46 @@ ap_shade (unsigned short *shade, const Color *pal, int n,
 	memset (memo, 0, sizeof memo);
 	if (ptab)
 		ap_pair_tab (ptab, hw);
+#ifdef __ATARI__
+	if (ptab && pen_of == atari_pen_of && !ap_shade_c)
+	{	/* (stage 29) aplan.s: the same table */
+		ApShadeArg a;
+		unsigned char fl[AP_Q];
+		short ra[AP_Q];
+		for (q = 0; q < AP_Q; q++)
+		{
+			int f = q - AP_QBIAS;
+			if (f < 0)
+				f = 0;
+			f = ap_lift (f);
+			fl[q] = (unsigned char) f;
+			ra[q] = shielded ? (short) ((MULU (100, f > 16 ? 16 : f) >> 4)
+					+ 120) : 0;
+		}
+		a.flift = fl;
+		a.radd = ra;
+		a.memo = memo;
+		a.lut = atari_lut_ptr ();
+		a.hw = hw;
+		a.ptab = ptab;
+		for (i = 0; i < n; i++)
+		{
+			if (used && !used[i])
+				continue;
+			a.r0 = pal[i].r;
+			a.g0 = pal[i].g;
+			a.b0 = pal[i].b;
+			if (shielded)
+			{
+				a.g0 = (a.g0 >> 1) + (a.g0 >> 2);
+				a.b0 = (a.b0 >> 1) + (a.b0 >> 2);
+			}
+			ap_shade_row (shade + (long) i * AP_Q, &a);
+		}
+		free (ptab);
+		return;
+	}
+#endif
 	for (i = 0; i < n; i++)
 	{
 		unsigned short *e = shade + (long) i * AP_Q;
