@@ -1,3 +1,4 @@
+/* Atari STE port (UQM-M68K): changed 2026 by Nuke Bloodaxe; see the git history. */
 /*
  *  Copyright 2006  Serge van den Boom <svdb@stack.nl>
  *

@@ -1,3 +1,4 @@
+# Atari STE port (UQM-M68K): changed 2026 by Nuke Bloodaxe; see the git history.
 uqm_SUBDIRS="comm planets ships supermelee"
 uqm_CFILES="battle.c battlecontrols.c border.c build.c cleanup.c clock.c
 		cnctdlg.c collide.c comm.c commanim.c commglue.c confirm.c credits.c

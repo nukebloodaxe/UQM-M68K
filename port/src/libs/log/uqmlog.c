@@ -1,3 +1,4 @@
+/* Atari STE port (UQM-M68K): changed 2026 by Nuke Bloodaxe; see the git history. */
 /*
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by

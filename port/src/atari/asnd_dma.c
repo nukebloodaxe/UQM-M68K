@@ -1,3 +1,17 @@
+/*
+ * UQM-M68K - The Ur-Quan Masters for the Atari STE
+ * Copyright (C) 2026 Nuke Bloodaxe
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ */
 /* asnd_dma.c - STE DMA-sound kernel.
  *
  * One 8-bit DMA stream at 12517 or 6258 Hz, mono or stereo (the sound pack

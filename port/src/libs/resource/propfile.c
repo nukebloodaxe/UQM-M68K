@@ -1,3 +1,4 @@
+/* Atari STE port (UQM-M68K): changed 2026 by Nuke Bloodaxe; see the git history. */
 /*  propfile.c, Copyright (c) 2008 Michael C. Martin */
 
 /*

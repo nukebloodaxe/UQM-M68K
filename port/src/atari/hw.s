@@ -1,3 +1,16 @@
+; UQM-M68K - The Ur-Quan Masters for the Atari STE
+; Copyright (C) 2026 Nuke Bloodaxe
+;
+; This program is free software; you can redistribute it and/or modify
+; it under the terms of the GNU General Public License as published by
+; the Free Software Foundation; either version 2 of the License, or
+; (at your option) any later version.
+;
+; This program is distributed in the hope that it will be useful,
+; but WITHOUT ANY WARRANTY; without even the implied warranty of
+; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+; GNU General Public License for more details.
+;
 ; hw.s - Atari STE hardware kernel for the UQM port (vasm, -Felf, mot syntax)
 ; C ABI (m68k SVR4 / gcc): args on the stack (4 bytes each), d0-d1/a0-a1
 ; scratch, results in d0 (pointers also in a0). Everything here runs in

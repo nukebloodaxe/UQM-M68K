@@ -1,4 +1,8 @@
 #!/bin/bash
+# UQM-M68K - The Ur-Quan Masters for the Atari STE
+# Copyright (C) 2026 Nuke Bloodaxe
+# This program is free software, under the GNU General Public License,
+# version 2 or (at your option) any later version; see COPYING.
 # build.sh - build UQM.PRG for the Atari STE
 # usage: ./build.sh [-j N]
 set -e
