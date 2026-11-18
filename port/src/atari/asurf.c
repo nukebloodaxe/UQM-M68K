@@ -72,9 +72,9 @@ surf_open (void)
 		log_add (log_Info, "surface pack: none (%s)", name);
 		return 0;
 	}
-	if (Fread (fh, 12, hdr) != 12 || memcmp (hdr, "SRF1", 4))
+	if (Fread (fh, 12, hdr) != 12 || memcmp (hdr, "SRF2", 4))
 	{
-		log_add (log_Warning, "surface pack: %s is not a SRF1 pack", name);
+		log_add (log_Warning, "surface pack: %s is not a SRF2 pack (tools/mksurf.py)", name);
 		Fclose (fh);
 		return 0;
 	}
