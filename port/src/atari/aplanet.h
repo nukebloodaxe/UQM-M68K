@@ -14,6 +14,8 @@ int ap_pair (int r, int g, int b, int (*pen_of) (int r, int g, int b),
 void ap_shade (unsigned short *shade, const Color *pal, int n,
 		const unsigned char *used, int shielded,
 		int (*pen_of) (int r, int g, int b), const Color *hw);
+int ap_orbit_palette (const Color *pal, const long *cnt, int n, int shielded,
+		const Color *def, Color *out);
 void ap_render (unsigned char *out, const unsigned short *tex, int offset,
 		const unsigned short *shade);
 void ap_light_map (signed char *topo, int w, int h);

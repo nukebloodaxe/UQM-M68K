@@ -403,6 +403,84 @@ nearest (int r, int g, int b)
 	return best;
 }
 
+/* (stage 27) a palette that is the default one with a few pens changed
+ * (the orbit view's): the default LUT's choice stands where it is an
+ * unchanged pen and no changed pen is nearer (ties: the lower pen, as
+ * build_lut); entries whose default choice changed get a full search.
+ * ~10x faster than build_lut. Returns 0 if too many pens changed. */
+static int
+build_lut_near_default (void)
+{
+	static unsigned long dr[16][16], dg[16][16], db[16][16]; /* [level][pen] */
+	unsigned char ch[16], isch[16];
+	int nch = 0, i, c;
+	for (i = 0; i < 16; i++)
+	{
+		isch[i] = atari_pal[i].r != def_lut_pal[i * 3]
+				|| atari_pal[i].g != def_lut_pal[i * 3 + 1]
+				|| atari_pal[i].b != def_lut_pal[i * 3 + 2];
+		if (isch[i])
+			ch[nch++] = i;
+	}
+	if (nch > 8)
+		return 0;
+	for (i = 0; i < 16; i++)
+	{
+		int v;
+		for (v = 0; v < 16; v++)
+		{
+			short x = v * 17, e;
+			e = x - atari_pal[i].r; dr[v][i] = (unsigned long) MUL16 (e, e) * 3;
+			e = x - atari_pal[i].g; dg[v][i] = (unsigned long) MUL16 (e, e) * 4;
+			e = x - atari_pal[i].b; db[v][i] = (unsigned long) MUL16 (e, e) * 2;
+		}
+	}
+	for (c = 0; c < 4096; c += 16)
+	{	/* r, g fixed: their part once, then b (as build_lut) */
+		unsigned long srg[16];
+		const unsigned long *a1 = dr[c >> 8], *a2 = dg[(c >> 4) & 15];
+		int bb;
+		for (i = 0; i < 16; i++)
+			srg[i] = a1[i] + a2[i];
+		for (bb = 0; bb < 16; bb++)
+		{
+			const unsigned long *a3 = db[bb];
+			int best = def_lut[c + bb], k;
+			unsigned long bd;
+			if (isch[best])
+			{	/* full search */
+				best = 0;
+				bd = srg[0] + a3[0];
+				for (k = 1; k < 16; k++)
+				{
+					unsigned long d = srg[k] + a3[k];
+					if (d < bd)
+					{
+						bd = d;
+						best = k;
+					}
+				}
+			}
+			else
+			{
+				bd = srg[best] + a3[best];
+				for (k = 0; k < nch; k++)
+				{
+					int p = ch[k];
+					unsigned long d = srg[p] + a3[p];
+					if (d < bd || (d == bd && p < best))
+					{
+						bd = d;
+						best = p;
+					}
+				}
+			}
+			lut[c + bb] = best;
+		}
+	}
+	return 1;
+}
+
 static void
 build_lut (void)
 {
@@ -557,11 +635,18 @@ atari_set_palette (const Color *p)
 			if (p[k].r != def_lut_pal[k * 3] || p[k].g != def_lut_pal[k * 3 + 1]
 					|| p[k].b != def_lut_pal[k * 3 + 2])
 				break;
+		long t0 = *(volatile long *) 0x4baL;
 		pal_default = k == 16;
 		if (k == 16)
 			memcpy (lut, def_lut, sizeof lut);
-		else
+		else if (!build_lut_near_default ())
 			build_lut ();
+		static int paltime = -1;
+		if (paltime < 0)
+			paltime = atari_flag_present ("PALTIME.TST");
+		if (paltime)
+			log_add (log_Info, "palette: lut in %ld ms",
+					(*(volatile long *) 0x4baL - t0) * 5);
 	}
 	{	/* (stage 26) a palette seen before gets its version back: the
 		 * caches made under the default palette stay good across Super
@@ -6553,6 +6638,32 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			for (n = 0; n < 4096; n++)
 				if (lut[n] != nearest ((n >> 8) * 17, ((n >> 4) & 15) * 17, (n & 15) * 17))
 					bad++;
+		}
+		{	/* (stage 27) the default palette with up to 7 pens changed */
+			int bad2 = 0;
+			for (k = 0; k < 12; k++)
+			{
+				for (n = 0; n < 16; n++)
+				{
+					atari_pal[n].r = def_lut_pal[n * 3];
+					atari_pal[n].g = def_lut_pal[n * 3 + 1];
+					atari_pal[n].b = def_lut_pal[n * 3 + 2];
+				}
+				for (n = 0; n < 1 + k % 7; n++)
+				{
+					int pen;
+					q ^= q << 7; q ^= q >> 9; q ^= q << 8; pen = q & 15;
+					q ^= q << 7; q ^= q >> 9; q ^= q << 8; atari_pal[pen].r = q & 0xf0;
+					q ^= q << 7; q ^= q >> 9; q ^= q << 8; atari_pal[pen].g = (k & 1) ? atari_pal[(pen + 1) & 15].g : q & 0xf0;
+					q ^= q << 7; q ^= q >> 9; q ^= q << 8; atari_pal[pen].b = q & 0xf0;
+				}
+				if (!build_lut_near_default ())
+					bad2 += 1000;
+				for (n = 0; n < 4096; n++)
+					if (lut[n] != nearest ((n >> 8) * 17, ((n >> 4) & 15) * 17, (n & 15) * 17))
+						bad2++;
+			}
+			log_add (log_Info, "lut near-default self-test: %d bad", bad2);
 		}
 		memcpy (atari_pal, keep, sizeof keep);
 		build_lut ();

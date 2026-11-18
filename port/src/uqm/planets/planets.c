@@ -310,6 +310,12 @@ FreePlanet (void)
 	UninitSphereRotation ();
 
 	StopMusic ();
+#ifdef __ATARI__
+	{	/* (stage 27) the orbit view's own pens end with the orbit */
+		extern void atari_set_default_palette (void);
+		atari_set_default_palette ();
+	}
+#endif
 
 	for (i = 0; i < sizeof (pSolarSysState->PlanetSideFrame)
 			/ sizeof (pSolarSysState->PlanetSideFrame[0]); ++i)

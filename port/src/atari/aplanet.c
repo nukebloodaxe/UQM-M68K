@@ -306,6 +306,19 @@ ap_pair (int r, int g, int b, int (*pen_of) (int r, int g, int b),
 	return bestk;
 }
 
+/* (stage 27) the dark side lifted a little (f in 16ths: 0 -> 3, 8 -> 8):
+ * 16 pens and an ordered dither lose the PC's dim shades there (its
+ * 4-texel blend shows them), so a dark-coloured moon's night half came out
+ * black. NODARKLIFT.TST: as before. */
+int ap_nolift;
+static int
+ap_lift (int f)
+{
+	if (f >= 8 || ap_nolift)
+		return f;
+	return 3 + ((f * 5) >> 3);
+}
+
 /* shade[] for palette pal[0..n-1] (entries not in used[] when used is
  * given are skipped); pens through pen_of with the hardware palette hw */
 void
@@ -333,6 +346,7 @@ ap_shade (unsigned short *shade, const Color *pal, int n,
 			int r, g, b, p1, p2, ratio;
 			if (f < 0)
 				f = 0;
+			f = ap_lift (f);
 			r = r0 * f >> 4;
 			g = g0 * f >> 4;
 			b = b0 * f >> 4;
@@ -1474,4 +1488,226 @@ ap_rend_c (unsigned char *planes, int wpl, const unsigned short *tex,
 			}
 		}
 	}
+}
+
+/* (stage 27) the orbit view's palette: some of the default pens moved to
+ * the planet's colours (its map colours under the sphere's light levels,
+ * weighted by how much of the map has each). The other pens stay (black,
+ * white, the greys, red, orange, yellow, the bar's blue and magenta): the
+ * UI keeps its colours, the free pens (green, dark green, light blue,
+ * cyan, brown, dark red) and whatever uses them take on the planet's light.
+ * A constrained k-means: samples go to their nearest pen (weights 3/4/2,
+ * as the LUT), a free pen moves to the mean of its samples plus its own
+ * default colour at a small weight (a pen nothing needs stays put).
+ * Returns 1 if out differs from def. */
+static const unsigned char ap_free_pens[] = { 7, 8, 10, 11, 13, 15 };
+#define AP_NFREE (sizeof ap_free_pens)
+#define ap_is_free(p) ((1u << (p)) & ((1u << 7) | (1u << 8) | (1u << 10) \
+		| (1u << 11) | (1u << 13) | (1u << 15)))
+int
+ap_orbit_palette (const Color *pal, const long *cnt, int n, int shielded,
+		const Color *def, Color *out)
+{
+	/* samples: 12-bit colours with weights (deduplicated) */
+	enum { MAXS = 768 };
+	static unsigned short skey[MAXS], sfd[MAXS], sdist[MAXS];
+	static unsigned char sfp[MAXS];
+	static long sw[MAXS];
+	static short hidx[4096];
+	int ns = 0, i, f, it, p;
+	long tot = 0;
+	int pr[16], pg[16], pb[16];
+	memset (hidx, 0xff, sizeof hidx);	/* -1: no sample */
+	for (i = 0; i < n; i++)
+	{
+		int r0 = pal[i].r, g0 = pal[i].g, b0 = pal[i].b;
+		long w = cnt[i];
+		if (w <= 0)
+			continue;
+		if (shielded)
+		{
+			g0 = (g0 >> 1) + (g0 >> 2);
+			b0 = (b0 >> 1) + (b0 >> 2);
+		}
+		/* the sphere's light levels (16 = 1.0) with rough shares: the
+		 * dark half is ambient 0.1 + the light map's variance (f 1..10),
+		 * the lit half up to 2.0; the map's own colour (f = 16, also the
+		 * scan map) more */
+		static const unsigned char lv[] = { 2, 4, 6, 8, 11, 16, 20, 24 };
+		static const unsigned char lw[] = { 3, 4, 4, 4, 3, 5, 2, 2 };
+		int k;
+		for (k = 0; k < (int) sizeof lv; k++)
+		{
+			int r, g, b, key;
+			long ww = w * lw[k];
+			f = ap_lift (lv[k]);
+			r = r0 * f >> 4; g = g0 * f >> 4; b = b0 * f >> 4;
+			if (shielded)
+				r += (100 * (f > 16 ? 16 : f) >> 4) + 120;
+			if (r > 255) r = 255;
+			if (g > 255) g = 255;
+			if (b > 255) b = 255;
+			key = ((r & 0xf0) << 4) | (g & 0xf0) | (b >> 4);
+			if (hidx[key] < 0)
+			{
+				if (ns >= MAXS)
+					continue;
+				hidx[key] = ns;
+				skey[ns] = key;
+				sw[ns++] = 0;
+			}
+			sw[hidx[key]] += ww;
+			tot += ww;
+		}
+	}
+	for (p = 0; p < 16; p++)
+	{
+		out[p] = def[p];
+		pr[p] = def[p].r >> 4;
+		pg[p] = def[p].g >> 4;
+		pb[p] = def[p].b >> 4;
+	}
+	if (ns == 0 || tot == 0)
+		return 0;
+	{	/* weights in 1/1024 of the total, so the sums fit in a long */
+		long sc = tot / 1024 + 1;
+		for (i = 0; i < ns; i++)
+			sw[i] = sw[i] / sc + (sw[i] ? 1 : 0);
+		tot = tot / sc + ns;
+	}
+	{	/* sample weights fit in a word from here on */
+		for (i = 0; i < ns; i++)
+			if (sw[i] > 30000)
+				sw[i] = 30000;
+	}
+	{	/* each sample's nearest fixed pen (they do not move) */
+		for (i = 0; i < ns; i++)
+		{
+			int r = skey[i] >> 8, g = (skey[i] >> 4) & 15, b = skey[i] & 15;
+			unsigned short bd = 0xffff;
+			int best = 0;
+			for (p = 0; p < 16; p++)
+			{
+				int dr, dg, db;
+				unsigned short d;
+				if (ap_is_free (p))
+					continue;
+				dr = r - pr[p]; dg = g - pg[p]; db = b - pb[p];
+				d = 3 * dr * dr + 4 * dg * dg + 2 * db * db;
+				if (d < bd)
+				{
+					bd = d;
+					best = p;
+				}
+			}
+			sfd[i] = bd;
+			sfp[i] = best;
+		}
+	}
+	for (it = 0; it < 6; it++)
+	{
+		long sr[16], sg[16], sb[16], sn[16];
+		/* per pen and 4-bit level the weighted squares: adds only below */
+		static unsigned short tr[16][16], tg[16][16], tb[16][16];
+		int moved = 0, v;
+		for (p = 0; p < 16; p++)
+			for (v = 0; v < 16; v++)
+			{
+				int dr = v - pr[p], dg = v - pg[p], db = v - pb[p];
+				tr[v][p] = 3 * dr * dr;
+				tg[v][p] = 4 * dg * dg;
+				tb[v][p] = 2 * db * db;
+			}
+		memset (sr, 0, sizeof sr);
+		memset (sg, 0, sizeof sg);
+		memset (sb, 0, sizeof sb);
+		memset (sn, 0, sizeof sn);
+		for (i = 0; i < ns; i++)
+		{
+			int r = skey[i] >> 8, g = (skey[i] >> 4) & 15, b = skey[i] & 15;
+			const unsigned short *a1 = tr[r], *a2 = tg[g], *a3 = tb[b];
+			int best = sfp[i], k;
+			unsigned short bd = sfd[i];
+			unsigned w = (unsigned) sw[i];
+			for (k = 0; k < (int) AP_NFREE; k++)
+			{
+				int q = ap_free_pens[k];
+				unsigned short d = a1[q] + a2[q] + a3[q];
+				if (d < bd || (d == bd && q < best))
+				{
+					bd = d;
+					best = q;
+				}
+			}
+			sdist[i] = bd;
+			sr[best] += MULU (r, w);
+			sg[best] += MULU (g, w);
+			sb[best] += MULU (b, w);
+			sn[best] += w;
+		}
+		{	/* a free pen no sample chose goes to the sample worst
+			 * served (weight x distance), if any is far from its pen */
+			for (i = 0; i < (int) AP_NFREE; i++)
+			{
+				int q = ap_free_pens[i], j, bj = -1;
+				long be = 0;
+				if (sn[q] || it >= 3)
+					continue;
+				for (j = 0; j < ns; j++)
+				{
+					unsigned short bd = sdist[j];
+					long e;
+					if (bd <= 24)	/* ~2 levels a gun: served */
+						continue;
+					e = MULU (bd, (unsigned) sw[j]);
+					if (e > be)
+					{
+						be = e;
+						bj = j;
+					}
+				}
+				if (bj >= 0)
+				{
+					pr[q] = skey[bj] >> 8;
+					pg[q] = (skey[bj] >> 4) & 15;
+					pb[q] = skey[bj] & 15;
+					sr[q] = MULU (pr[q], (unsigned) sw[bj]);
+					sg[q] = MULU (pg[q], (unsigned) sw[bj]);
+					sb[q] = MULU (pb[q], (unsigned) sw[bj]);
+					sn[q] = sw[bj];
+					sdist[bj] = 0;	/* served now */
+					/* (the table rows of q are stale for the next free
+					 * pen's search: a little worse, never wrong) */
+					moved = 1;
+				}
+			}
+		}
+		for (i = 0; i < (int) AP_NFREE; i++)
+		{
+			int q = ap_free_pens[i], nr, ng, nb;
+			/* the default colour's pull: 2% of all the weight */
+			long a = tot / 50 + 1, nn = sn[q] + a;
+			nr = (int) ((sr[q] + (long) (def[q].r >> 4) * a + nn / 2) / nn);
+			ng = (int) ((sg[q] + (long) (def[q].g >> 4) * a + nn / 2) / nn);
+			nb = (int) ((sb[q] + (long) (def[q].b >> 4) * a + nn / 2) / nn);
+			if (nr != pr[q] || ng != pg[q] || nb != pb[q])
+				moved = 1;
+			pr[q] = nr;
+			pg[q] = ng;
+			pb[q] = nb;
+		}
+		if (!moved)
+			break;
+	}
+	for (i = 0, p = 0; i < (int) AP_NFREE; i++)
+	{
+		int q = ap_free_pens[i];
+		out[q].r = (BYTE) (pr[q] * 0x11);
+		out[q].g = (BYTE) (pg[q] * 0x11);
+		out[q].b = (BYTE) (pb[q] * 0x11);
+		if (out[q].r != def[q].r || out[q].g != def[q].g
+				|| out[q].b != def[q].b)
+			p = 1;
+	}
+	return p;
 }

@@ -1606,6 +1606,42 @@ ste_sphere_texture (BOOLEAN shielded)
 			memcpy (t + MAP_WIDTH, t, AP_SPAN * sizeof *t);
 		}
 	}
+	{	/* (stage 27) the orbit view's own pens (NOORBPAL.TST: none) */
+		extern int atari_flag_present (const char *);
+		extern const Color *atari_def_pal (void);
+		static int off = -1;
+		if (off < 0)
+		{
+			extern int ap_nolift;
+			off = atari_flag_present ("NOORBPAL.TST");
+			ap_nolift = atari_flag_present ("NODARKLIFT.TST");
+		}
+		TLOG ("texture array");
+		if (!off)
+		{
+			long cnt[256];
+			Color op[16];
+			memset (cnt, 0, sizeof cnt);
+			for (x = 0; x < MAP_WIDTH * MAP_HEIGHT; x++)
+				cnt[cmap[idx[x]]]++;
+			if (ap_orbit_palette (cpal, cnt, nc, shielded, atari_def_pal (),
+					op))
+			{
+				TLOG ("orbit palette fit");
+				atari_set_palette (op);
+				if (tlog_on > 0)
+				{
+					int k;
+					char b[16 * 4 + 1];
+					for (k = 0; k < 16; k++)
+						sprintf (b + k * 4, "%x%x%x ", op[k].r >> 4,
+								op[k].g >> 4, op[k].b >> 4);
+					log_add (log_Info, "planet: orbit palette %s", b);
+				}
+			}
+			TLOG ("orbit palette");
+		}
+	}
 	ap_shade (shade, cpal, nc, NULL, shielded, atari_pen_of, atari_pal);
 	TLOG ("shade table");
 	if (tlog_on > 0)
@@ -2630,6 +2666,111 @@ ste_lander_free (void)
 }
 #endif
 
+#ifdef __ATARI__
+#include "atari/asurf.h"
+/* (stage 27) 1: this orbit's terrain came from SURF.PAK (the light map
+ * will too), 2: SURFCHK.TST - computed as before and compared */
+static int ste_surf_pack;
+static int
+ste_surf_from_pack (PLANET_DESC *pPlanetDesc, const PlanetFrame *pd,
+		SBYTE *topo)
+{
+	unsigned long rng0, rng1;
+	int crater;
+	static int chk = -1;
+	extern int atari_flag_present (const char *);
+	SBYTE *dst = topo;
+	if (chk < 0)
+		chk = atari_flag_present ("SURFCHK.TST");
+	if (chk)
+	{
+		dst = HMalloc (MAP_WIDTH * MAP_HEIGHT);
+		if (!dst)
+			return 0;
+	}
+	if (!atari_surf_load (pPlanetDesc->rand_seed,
+			pPlanetDesc->data_index & ~PLANET_SHIELDED, dst, MAP_WIDTH,
+			MAP_HEIGHT, &rng0, &rng1, &crater))
+	{
+		if (dst != topo)
+			HFree (dst);
+		return 0;
+	}
+	if (!chk)
+	{
+		if (crater)
+		{
+			RandomContext_SeedRandom (SysGenRNG, rng0);
+			DitherMap (topo);
+		}
+		ValidateMap (topo);
+		RandomContext_SeedRandom (SysGenRNG, rng1);
+		TLOG ("terrain from the surface pack");
+		return 1;
+	}
+	{	/* the world as before, then the pack's version next to it */
+		DWORD seed = RandomContext_GetSeed (SysGenRNG);
+		DWORD after;
+		RECT r;
+		COUNT i;
+		r.corner.x = r.corner.y = 0;
+		r.extent.width = MAP_WIDTH;
+		r.extent.height = MAP_HEIGHT;
+		(void) seed;
+		memset (topo, 0, MAP_WIDTH * MAP_HEIGHT);
+		if (pd->num_faults)
+			DeltaTopography (pd->num_faults, topo, &r, pd->fault_depth);
+		for (i = 0; i < pd->num_blemishes; ++i)
+		{
+			RECT crater_r;
+			UWORD loword;
+			loword = LOWORD (RandomContext_Random (SysGenRNG));
+			switch (HIBYTE (loword) & 31)
+			{
+				case 0:
+					crater_r.extent.width = (LOBYTE (loword)
+							% (MAP_HEIGHT >> 2)) + (MAP_HEIGHT >> 2);
+					break;
+				case 1: case 2: case 3: case 4:
+					crater_r.extent.width = (LOBYTE (loword)
+							% (MAP_HEIGHT >> 3)) + (MAP_HEIGHT >> 3);
+					break;
+				default:
+					crater_r.extent.width = (LOBYTE (loword)
+							% (MAP_HEIGHT >> 4)) + 4;
+					break;
+			}
+			loword = LOWORD (RandomContext_Random (SysGenRNG));
+			crater_r.extent.height = crater_r.extent.width;
+			crater_r.corner.x = HIBYTE (loword)
+					% (MAP_WIDTH - crater_r.extent.width);
+			crater_r.corner.y = LOBYTE (loword)
+					% (MAP_HEIGHT - crater_r.extent.height);
+			MakeCrater (&crater_r, topo, pd->fault_depth << 2,
+					-(pd->fault_depth << 2), FALSE);
+		}
+		if (PLANALGO (pd->Type) == CRATERED_ALGO)
+			DitherMap (topo);
+		ValidateMap (topo);
+		after = RandomContext_GetSeed (SysGenRNG);
+		/* the pack's: dither from rng0 */
+		if (crater)
+		{
+			RandomContext_SeedRandom (SysGenRNG, rng0);
+			DitherMap (dst);
+		}
+		ValidateMap (dst);
+		log_add (log_Info, "surface pack check: world %08lx terrain %s, "
+				"rng %s", (unsigned long) pPlanetDesc->rand_seed,
+				memcmp (dst, topo, MAP_WIDTH * MAP_HEIGHT) ? "DIFFER" : "same",
+				after == rng1 ? "same" : "DIFFER");
+		RandomContext_SeedRandom (SysGenRNG, after);
+		HFree (dst);
+	}
+	return 2;
+}
+#endif
+
 // Sets the SysGenRNG to the required state first.
 void
 GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
@@ -2651,6 +2792,11 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 	TLOG (NULL);
 	planet_orbit_init ();
 	TLOG ("init");
+#ifdef __ATARI__
+	ste_surf_pack = 0;
+	atari_surf_drop ();
+	atari_set_default_palette ();	/* (an orbit's own pens: see below) */
+#endif
 
 	PlanDataPtr = &PlanData[pPlanetDesc->data_index & ~PLANET_SHIELDED];
 
@@ -2711,6 +2857,16 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 		r.corner.x = r.corner.y = 0;
 		r.extent.width = MAP_WIDTH;
 		r.extent.height = MAP_HEIGHT;
+#ifdef __ATARI__
+		/* (stage 27) the optional surface pack: the terrain before the
+		 * dither, the dither and ValidateMap from the stored RNG state */
+		ste_surf_pack = 0;
+		if (PLANALGO (PlanDataPtr->Type) == TOPO_ALGO
+				|| PLANALGO (PlanDataPtr->Type) == CRATERED_ALGO)
+			ste_surf_pack = ste_surf_from_pack (pPlanetDesc, PlanDataPtr,
+					Orbit->lpTopoData);
+		if (!ste_surf_pack)
+#endif
 		{
 			memset (Orbit->lpTopoData, 0, MAP_WIDTH * MAP_HEIGHT);
 			switch (PLANALGO (PlanDataPtr->Type))
@@ -2869,7 +3025,25 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 					GenerateLightMap (ref, MAP_WIDTH, MAP_HEIGHT);
 				}
 			}
-			ap_light_map (Orbit->lpTopoData, MAP_WIDTH, MAP_HEIGHT);
+			if (ste_surf_pack == 2)
+			{	/* SURFCHK.TST: the pack's light map next to ap_light_map */
+				SBYTE *pk = HMalloc (MAP_WIDTH * MAP_HEIGHT);
+				if (pk)
+				{
+					memcpy (pk, Orbit->lpTopoData, MAP_WIDTH * MAP_HEIGHT);
+					atari_surf_light (pk, MAP_WIDTH, MAP_HEIGHT);
+				}
+				ap_light_map (Orbit->lpTopoData, MAP_WIDTH, MAP_HEIGHT);
+				log_add (log_Info, "surface pack check: light map %s",
+						!pk ? "not checked (memory)" : memcmp (pk,
+						Orbit->lpTopoData, MAP_WIDTH * MAP_HEIGHT)
+						? "DIFFER" : "same");
+				HFree (pk);
+			}
+			else if (!ste_surf_pack
+					|| !atari_surf_light (Orbit->lpTopoData, MAP_WIDTH,
+					MAP_HEIGHT))
+				ap_light_map (Orbit->lpTopoData, MAP_WIDTH, MAP_HEIGHT);
 			if (ref)
 			{
 				log_add (log_Info, "light map check: %s", memcmp (ref,
