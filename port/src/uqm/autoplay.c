@@ -245,6 +245,7 @@ ap_cheat (int nw, char **w)
 		CG (CLEAR_SPINDLE_ON_SHIP) CG (ULTRON_CONDITION)
 		CG (MOONBASE_ON_SHIP) CG (YEHAT_CIVIL_WAR) CG (AWARE_OF_SAMATRA)
 		CG (KNOW_ABOUT_SHATTERED) CG (CHMMR_UNLEASHED)
+		CG (ILWRATH_DECEIVED)	/* (stage 28: t_chmmr) */
 		else
 			out ("## cheat gs: no such state %s\n", w[2]);
 #undef CG
