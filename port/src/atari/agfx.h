@@ -19,6 +19,7 @@
 extern Color atari_pal[16];
 extern long atari_pal_version;
 void atari_set_palette (const Color *p);
+unsigned long atari_screen_sum (int g0, int ng, int y0, int h);
 void atari_set_default_palette (void);
 void atari_set_melee_palette (void);
 /* fast arena point plotting (agfx.c / frame.c) */

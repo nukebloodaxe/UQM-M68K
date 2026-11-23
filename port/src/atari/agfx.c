@@ -727,6 +727,26 @@ atari_set_palette (const Color *p)
 	push_palette (fade_last < 0 ? 255 : fade_last);
 }
 
+/* (stage 32) a sum of the main screen's 16-pixel groups g0..g0+ng-1 on
+ * rows y0..y0+h-1: has anything been drawn there since? (the status
+ * panel under an orbit's own pens, planets.c) */
+unsigned long
+atari_screen_sum (int g0, int ng, int y0, int h)
+{
+	unsigned long s = 0;
+	int y, k;
+	if (!mainc || g0 < 0 || ng <= 0 || g0 + ng > mainc->wpl || y0 < 0
+			|| h <= 0 || y0 + h > mainc->h)
+		return 0;
+	for (y = y0; y < y0 + h; y++)
+	{
+		const unsigned short *p = mainc->pl + (MUL16 (y, mainc->wpl) + g0) * 4;
+		for (k = ng * 4; k--; )
+			s = ((s << 1) | (s >> 31)) + *p++;
+	}
+	return s;
+}
+
 /* (stage 26) Super Melee's palette: the default one with its brown
  * (pen 13: a few pixels of some ship icons, which go to the nearest other
  * pen meanwhile) made navy. The PC's ship boxes (0,0,99) were an exact

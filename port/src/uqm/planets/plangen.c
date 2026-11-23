@@ -1699,7 +1699,10 @@ ste_sphere_texture (BOOLEAN shielded)
 					op))
 			{
 				TLOG ("orbit palette fit");
-				atari_set_palette (op);
+				{	/* (stage 32) through planets.c: the status panel */
+					extern void ste_orbit_palette_on (const Color *);
+					ste_orbit_palette_on (op);
+				}
 				if (tlog_on > 0)
 				{
 					int k;

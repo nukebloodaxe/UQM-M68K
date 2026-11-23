@@ -36,6 +36,77 @@
 #include "libs/graphics/gfx_common.h"
 #include "uqm/autoplay.h"
 
+#ifdef __ATARI__
+#include "atari/agfx.h"
+#include "../sis.h"
+#include "libs/log.h"
+/* (stage 32) An orbit's own pens (stage 27, plangen.c) and the status
+ * panel. What is drawn while they are on takes their LUT: the date box,
+ * the ship picture and gauges redrawn in orbit (the lander's crew, the
+ * cargo, a device) got pens that suit the planet's colours. Once the
+ * default palette is back those pens are green, cyan, brown... again -
+ * David (Steem): back from some moons the ship had green on its edge;
+ * the date box came back a solid green with its text gone (s01's Luna).
+ * So the palette goes back through here, and if the panel (above the
+ * menu) changed under the orbit's pens it is drawn again in the default
+ * ones. The Starmap from orbit gets the default pens, the orbit's come
+ * back with the orbit view. NOSTATFIX.TST: stage 31's way. */
+static Color ste_orb_pal[16];
+static signed char ste_orb_on, ste_orb_valid;
+static unsigned long ste_orb_sum;
+
+static unsigned long
+ste_status_sum (void)
+{	/* the status panel's groups (x 256..319) above the menu */
+	return atari_screen_sum ((SCREEN_WIDTH - STATUS_WIDTH) >> 4,
+			STATUS_WIDTH >> 4, 0, RADAR_Y);
+}
+
+static int
+ste_statfix_off (void)
+{
+	static signed char off = -1;
+	if (off < 0)
+	{
+		extern int atari_flag_present (const char *);
+		off = atari_flag_present ("NOSTATFIX.TST");
+	}
+	return off;
+}
+
+/* the orbit's pens on (plangen.c, at orbit entry; again after the
+ * Starmap) */
+void
+ste_orbit_palette_on (const Color *p)
+{
+	if (p)
+	{
+		memcpy (ste_orb_pal, p, sizeof ste_orb_pal);
+		ste_orb_valid = 1;
+	}
+	if (!ste_orb_valid)
+		return;
+	atari_set_palette (ste_orb_pal);
+	ste_orb_on = 1;
+	ste_orb_sum = ste_status_sum ();
+}
+
+/* back to the default pens; the panel again if it was drawn meanwhile */
+void
+ste_orbit_palette_off (void)
+{
+	atari_set_default_palette ();
+	if (!ste_orb_on)
+		return;
+	ste_orb_on = 0;
+	if (ste_statfix_off () || ste_status_sum () == ste_orb_sum)
+		return;
+	DeltaSISGauges (UNDEFINED_DELTA, UNDEFINED_DELTA, UNDEFINED_DELTA);
+	DrawStatusMessage (NULL);
+	log_add (log_Info, "orbit pens off: status panel drawn again");
+}
+#endif
+
 
 // PlanetOrbitMenu() items
 enum PlanetMenuItems
@@ -312,10 +383,9 @@ FreePlanet (void)
 
 	StopMusic ();
 #ifdef __ATARI__
-	{	/* (stage 27) the orbit view's own pens end with the orbit */
-		extern void atari_set_default_palette (void);
-		atari_set_default_palette ();
-	}
+	/* (stage 27) the orbit view's own pens end with the orbit */
+	ste_orbit_palette_off ();
+	ste_orb_valid = 0;
 #endif
 
 	for (i = 0; i < sizeof (pSolarSysState->PlanetSideFrame)
@@ -470,7 +540,18 @@ ste_ipl:
 
 			RepairSISBorder ();
 
+#ifdef __ATARI__
+			{	/* (stage 32) the Starmap in the default pens */
+				int had = ste_orb_on;
+				ste_orbit_palette_off ();
+				AutoPilotSet = StarMap ();
+				if (had && !AutoPilotSet
+						&& !(GLOBAL (CurrentActivity) & CHECK_ABORT))
+					ste_orbit_palette_on (NULL);
+			}
+#else
 			AutoPilotSet = StarMap ();
+#endif
 			if (GLOBAL (CurrentActivity) & CHECK_ABORT)
 				return FALSE;
 
@@ -550,5 +631,9 @@ PlanetOrbitMenu (void)
 	SetInputCallback (oldCallback);
 
 	SetFlashRect (NULL);
+#ifdef __ATARI__
+	/* (stage 32) the IP menu below in the default pens */
+	ste_orbit_palette_off ();
+#endif
 	DrawMenuStateStrings (PM_STARMAP, -NAVIGATION);
 }

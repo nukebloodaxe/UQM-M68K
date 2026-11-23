@@ -36,6 +36,33 @@
 #include "libs/mathlib.h"
 #include "libs/log.h"
 #include "uqm/autoplay.h"
+#ifdef __ATARI__
+#include "libs/graphics/tfb_draw.h"
+/* (stage 32) a box of the planet window, back from the transition screen */
+static void
+ste_launch_repair (const RECT *r, const RECT *win)
+{
+	RECT b = *r;
+	b.corner.x += win->corner.x;
+	b.corner.y += win->corner.y;
+	if (b.corner.x < win->corner.x)
+	{
+		b.extent.width -= win->corner.x - b.corner.x;
+		b.corner.x = win->corner.x;
+	}
+	if (b.corner.y < win->corner.y)
+	{
+		b.extent.height -= win->corner.y - b.corner.y;
+		b.corner.y = win->corner.y;
+	}
+	if (b.corner.x + b.extent.width > win->corner.x + win->extent.width)
+		b.extent.width = win->corner.x + win->extent.width - b.corner.x;
+	if (b.corner.y + b.extent.height > win->corner.y + win->extent.height)
+		b.extent.height = win->corner.y + win->extent.height - b.corner.y;
+	if ((SIZE) b.extent.width > 0 && (SIZE) b.extent.height > 0)
+		TFB_DrawScreen_Copy (&b, TFB_SCREEN_TRANSITION, TFB_SCREEN_MAIN);
+}
+#endif
 
 
 //define SPIN_ON_LAUNCH to let the planet spin while
@@ -1354,11 +1381,72 @@ AnimateLaunch (FRAME farray)
 	s.origin.y = 0;
 	s.frame = farray;
 
+#ifdef __ATARI__
+	{	/* (stage 32) The PC puts back the lander's last box from the extra
+		 * screen, draws the whole sphere again and then the lander, all in
+		 * one batch. Here those draws go to the screen on display, and the
+		 * sphere's CPU blit is most of a frame: the lander was on screen
+		 * only between its stamp and the next frame's repair - David
+		 * (Steem): "I almost don't see the lander going to it". The sphere
+		 * does not turn during the launch (no SPIN_ON_LAUNCH), so: draw it
+		 * once, keep the window (stars + sphere) in the transition screen
+		 * (free here: ScreenTransition is synchronous) and per frame only
+		 * put back the last box from it and stamp the next frame.
+		 * NOLAUNCHFIX.TST: the PC's way. */
+		extern int atari_flag_present (const char *);
+		static signed char off = -1;
+		RECT win;
+		long t0 = *(volatile long *) 0x4baL, tw = 0, ts = 0, tshown = 0;
+		COUNT n = 0;
+		if (off < 0)
+			off = atari_flag_present ("NOLAUNCHFIX.TST");
+		if (!off)
+		{
+			GetContextClipRect (&win);
+			DrawDefaultPlanetSphere ();
+			TFB_DrawScreen_Copy (&win, TFB_SCREEN_MAIN, TFB_SCREEN_TRANSITION);
+			for (num_frames = GetFrameCount (s.frame); num_frames;
+					--num_frames)
+			{
+				long tf;
+				NextTime = GetTimeCounter () + (ONE_SECOND / 22);
+				tf = *(volatile long *) 0x4baL;
+				if (r.extent.width)
+					ste_launch_repair (&r, &win);
+				DrawStamp (&s);
+				if (ts)
+					tshown += tf - ts;
+				ts = *(volatile long *) 0x4baL;
+				tw += ts - tf;
+				n++;
+				GetFrameRect (s.frame, &r);
+				s.frame = IncFrameIndex (s.frame);
+				SleepThreadUntil (NextTime);
+			}
+			tshown += *(volatile long *) 0x4baL - ts;
+			if (r.extent.width)
+				ste_launch_repair (&r, &win);
+			log_add (log_Info, "lander launch: %d frames in %ld ms (drawing "
+					"%ld ms), lander on screen %ld ms", n,
+					(*(volatile long *) 0x4baL - t0) * 5, tw * 5, tshown * 5);
+			return;
+		}
+	}
+#endif
+#ifdef __ATARI__
+	{	/* (stage 32) the PC's way, timed: how long the lander shows */
+	long t0 = *(volatile long *) 0x4baL, tshown = 0, tstamp = 0;
+	COUNT n = 0;
+#endif
 	for (num_frames = GetFrameCount (s.frame); num_frames; --num_frames)
 	{
 		NextTime = GetTimeCounter () + (ONE_SECOND / 22);
 
 		BatchGraphics ();
+#ifdef __ATARI__
+		if (tstamp)
+			tshown += *(volatile long *) 0x4baL - tstamp;
+#endif
 		RepairBackRect (&r);
 #ifdef SPIN_ON_LAUNCH
 		RotatePlanetSphere (FALSE);
@@ -1367,6 +1455,10 @@ AnimateLaunch (FRAME farray)
 #endif
 		DrawStamp (&s);
 		UnbatchGraphics ();
+#ifdef __ATARI__
+		tstamp = *(volatile long *) 0x4baL;
+		n++;
+#endif
 
 		GetFrameRect (s.frame, &r);
 		s.frame = IncFrameIndex (s.frame);
@@ -1374,7 +1466,16 @@ AnimateLaunch (FRAME farray)
 		SleepThreadUntil (NextTime);
 	}
 
+#ifdef __ATARI__
+	tshown += *(volatile long *) 0x4baL - tstamp;
+#endif
 	RepairBackRect (&r);
+#ifdef __ATARI__
+	log_add (log_Info, "lander launch (PC way): %d frames in %ld ms, "
+			"lander on screen %ld ms", n, (*(volatile long *) 0x4baL - t0) * 5,
+			tshown * 5);
+	}
+#endif
 }
 
 static void
