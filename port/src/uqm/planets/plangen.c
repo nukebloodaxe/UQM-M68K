@@ -2386,6 +2386,7 @@ var_calc (int factor)
 #define LS_LEVELS 1024		/* pm: (e >> LS_SHIFT) + 512, 16 phases each */
 #define LS_W 242		/* MAP_WIDTH (checked in ls_begin), MAP_HEIGHT 75 */
 #define LS_RLONGS ((3 + 16 * LS_W + 1) / 2)
+#define LS_RLONGS2 ((1 + 8 * LS_W + 1) / 2)	/* (stage 36: ls_cells2) */
 #define LS_STRIP (4 * 75 + 5 * (4 * LS_W + 1) + 8)
 typedef struct
 {	/* (alsurf.s reads this layout) */
@@ -2404,6 +2405,7 @@ typedef struct
 _Static_assert (sizeof (LsState) == 36, "LsState layout (alsurf.s)");
 #define LS_FTAB 4096		/* (alsurf.s FTAB) */
 extern void ls_cells (LsState *);
+extern void ls_cells2 (LsState *);
 extern void ls_rand (unsigned long *, int);
 extern void ls_wrap (unsigned char *);
 extern unsigned char *atari_surf_band (void *surf, int band, int *stride);
@@ -2414,7 +2416,10 @@ static struct
 {
 	void *surf;
 	short *strip;
-	unsigned long *rb;	/* 55 + LS_RLONGS */
+	unsigned long *rb;	/* 55 + rlongs */
+	unsigned long *T;	/* (v2) 512 levels x 16 phases: plane bits */
+	unsigned short *nz;	/* (v2) ftab2 (4096 words) + the noise rows */
+	int v2, rlongs;
 	BYTE *pm;
 	unsigned short *ftab;
 	BYTE *pens;		/* C path / check: 4 rows of pens */
@@ -2434,15 +2439,15 @@ ls_block (void)
 {
 	int i;
 	if (lj.use_asm)
-		ls_rand (lj.rb, LS_RLONGS);
+		ls_rand (lj.rb, lj.rlongs);
 	else
-		for (i = 0; i < LS_RLONGS; i++)
+		for (i = 0; i < lj.rlongs; i++)
 			lj.rb[55 + i] = lj.rb[i] + lj.rb[i + 31];
 }
 static void
 ls_block_done (void)
 {
-	memmove (lj.rb, lj.rb + LS_RLONGS, 55 * sizeof lj.rb[0]);
+	memmove (lj.rb, lj.rb + lj.rlongs, 55 * sizeof lj.rb[0]);
 }
 
 static inline unsigned short
@@ -2519,6 +2524,162 @@ ls_row_c (short *e, const short *nb, const unsigned short *r,
 	}
 }
 
+/* (stage 36) the cheaper version, ls_cells2's: a line's variance from a
+ * noise row picked by |st| (lj.nz: ftab2, then rows of pre-scaled uniform
+ * values a bucket each, 2^(1/8) apart) at a random even offset; points
+ * v + *p++. Pens from T by (e & $7fc0): elevations past +-256 levels
+ * wrap (they are clamped to +-128 anyway: the colours are the same up to
+ * there). One random word a line. */
+#define LS_TMASK 0x7fc0
+#define LS_NZROW 130		/* words a noise row (128 + reads past the start) */
+static inline const unsigned short *
+ls_line2 (short *e, int a, int b, int n, const int *pts, int np,
+		const unsigned short *r)
+{
+	short v = e[a], st;
+	unsigned short as;
+	const short *q;
+	int k;
+	st = (short) (((long) e[b] - v) / n);
+	as = st < 0 ? -st : st;
+	q = (const short *) ((const char *) lj.nz
+			+ (unsigned short) (lj.nz[(as & 0x1ffe) >> 1] + (*r++ & 0xfe)));
+	for (k = 0; k < np; k++)
+	{
+		v += st;
+		e[pts[k]] = (short) (v + *q++);
+	}
+	return r;
+}
+static inline const unsigned short *
+ls_lineX (short *e, int a, int b, int n, const int *pts, int np,
+		const unsigned short *r)
+{
+	if (lj.v2)
+		return ls_line2 (e, a, b, n, pts, np, r);
+	return ls_line (e, a, b, n, pts, np, r, lj.st.allow, lj.st.vmin);
+}
+/* the pen of elevation e at phase ph (T's wrap) */
+static inline int
+ls_pen2 (const BYTE *pm, short e, int ph)
+{
+	int lv = (e & LS_TMASK) >> 6;
+	if (lv >= 256)
+		lv -= 512;
+	return pm[(lv + 512) * 16 + ph] >> 2;
+}
+/* one row in C as ls_cells2 (the same points, randoms and pens); returns
+ * the randoms' end */
+static const unsigned short *
+ls_row_c2 (short *e, const short *nb, const unsigned short *r,
+		const BYTE *pm, BYTE *out)
+{
+	static const signed char cases[4][5][5] = {
+		{ {0, 2, 2, 0, 2}, {0, 3, 3, 0, 3}, {0, 4, 4, 0, 4},
+				{1, 4, 4, 1, 3}, {2, 4, 4, 2, 2} },
+		{ {0, 2, 2, 4, 2}, {0, 1, 3, 4, 3}, {0, 0, 4, 4, 4},
+				{1, 0, 4, 3, 3}, {2, 0, 4, 2, 2} },
+		{ {0, 1, 4, 1, 4}, {0, 2, 4, 2, 4}, {0, 3, 4, 3, 4},
+				{-1, 0, 0, 0, 0} },
+		{ {1, 0, 1, 4, 4}, {2, 0, 2, 4, 4}, {3, 0, 3, 4, 4},
+				{-1, 0, 0, 0, 0} } };
+	static const int bot[3] = { EI (1, 4), EI (2, 4), EI (3, 4) };
+	static const int rig[3] = { EI (4, 1), EI (4, 2), EI (4, 3) };
+	const int dpitch = MAP_WIDTH * 4;
+	int c, i;
+	for (c = 0; c < MAP_WIDTH; c++, e += 20, out += 4)
+	{
+		int cs, y2, x2;
+		e[EI (4, 4)] = *nb++;
+		r = ls_line2 (e, EI (0, 4), EI (4, 4), 3, bot, 3, r);
+		r = ls_line2 (e, EI (4, 0), EI (4, 4), 3, rig, 3, r);
+		cs = *r++ >> 14;
+		for (i = 0; i < 5 && cases[cs][i][0] >= 0; i++)
+		{
+			const signed char *l = cases[cs][i];
+			int n = l[4], dx = (l[2] - l[0]) / n, dy = (l[3] - l[1]) / n;
+			int pts[3], k;
+			for (k = 1; k < n; k++)
+				pts[k - 1] = EI (l[0] + dx * k, l[1] + dy * k);
+			r = ls_line2 (e, EI (l[0], l[1]), EI (l[2], l[3]), n, pts, n - 1,
+					r);
+		}
+		for (y2 = 0; y2 < 4; y2++)
+			for (x2 = 0; x2 < 4; x2++)
+				out[y2 * dpitch + x2] = ls_pen2 (pm, e[EI (x2, y2)],
+						y2 * 4 + x2);
+	}
+	return r;
+}
+
+/* (stage 36) the noise block: 4096 words of ftab2 (|st| >> 1 -> the byte
+ * offset of its row), then the rows from the bucket of vmin to that of
+ * the largest |st|. Bucket b: f = 64 * 2^(b / 8); f goes to the bucket
+ * nearest in ratio. Rows: one shuffle of 0..127, turned by 37 a row, as
+ * (2u + 1) * f >> 8 - f / 2 (uniform in -f/2 .. f - f/2 - 1, the old
+ * r * f >> 16 - f / 2) */
+static unsigned
+ls_f2 (int m)	/* 64 * 2^(m / 16) */
+{
+	static const unsigned short p16[16] = { 0, 2902, 5932, 9096, 12400,
+			15850, 19454, 23216, 27146, 31249, 35534, 40009, 44682, 49562,
+			54658, 59979 };	/* 65536 * (2^(k/16) - 1) */
+	return ((65536UL + p16[m & 15]) << (m >> 4)) >> 10;
+}
+static unsigned short *
+ls_noise_make (unsigned short allow, unsigned short vmin)
+{
+	unsigned short *nz;
+	unsigned char perm[128];
+	unsigned short xs = (unsigned short) (frandom16 () >> 16) | 1;
+	int j, b, b0, b1, k;
+	unsigned long fmax = vmin + ((8190UL * allow) >> 8);
+	if (fmax > 65535)
+		fmax = 65535;
+	for (b0 = 0; b0 < 80 && vmin >= ls_f2 (2 * b0 + 1); b0++)
+		;
+	for (b1 = b0; b1 < 80 && fmax >= ls_f2 (2 * b1 + 1); b1++)
+		;
+	nz = HMalloc (8192 + (b1 - b0 + 1) * LS_NZROW * 2);
+	if (!nz)
+		return NULL;
+	for (j = 0, b = b0; j < 4096; j++)
+	{
+		unsigned long f = vmin + ((2UL * j * allow) >> 8);
+		while (b < b1 && f >= ls_f2 (2 * b + 1))
+			b++;
+		nz[j] = (unsigned short) (8192 + (b - b0) * LS_NZROW * 2);
+	}
+	for (k = 0; k < 128; k++)
+		perm[k] = (unsigned char) k;
+	for (k = 127; k > 0; k--)
+	{
+		int i2;
+		unsigned char t;
+		xs ^= xs << 7;
+		xs ^= xs >> 9;
+		xs ^= xs << 8;
+		i2 = (int) (MULU16 (xs, k + 1) >> 16);
+		t = perm[k];
+		perm[k] = perm[i2];
+		perm[i2] = t;
+	}
+	for (b = b0; b <= b1; b++)
+	{
+		unsigned f = ls_f2 (2 * b);
+		short *row = (short *) (nz + 4096 + (b - b0) * LS_NZROW);
+		if (f > 65535)
+			f = 65535;
+		for (k = 0; k < LS_NZROW; k++)
+		{
+			unsigned u = perm[(k + 37 * b) & 127];
+			row[k] = (short) ((long) (MULU16 (2 * u + 1, f) >> 8)
+					- (long) (f >> 1));
+		}
+	}
+	return nz;
+}
+
 static void
 ls_free (void)
 {
@@ -2527,6 +2688,8 @@ ls_free (void)
 	HFree (lj.rb);
 	HFree (lj.pm);
 	HFree (lj.ftab);
+	HFree (lj.T);
+	HFree (lj.nz);
 	HFree (lj.pens);
 	HFree (lj.cstrip);
 	memset (&lj, 0, sizeof lj);
@@ -2577,6 +2740,8 @@ ls_begin (void)
 	xlat_tab = (const BYTE *) xlat_tab_d->xlat_tab;
 	cbase = GetColorMapAddress (pSolarSysState->OrbitalCMap);
 	lj.use_asm = !atari_flag_present ("NOLSASM.TST");
+	lj.v2 = !atari_flag_present ("LSOLD.TST");
+	lj.rlongs = lj.v2 ? LS_RLONGS2 : LS_RLONGS;
 	lj.chk = lj.use_asm && atari_flag_present ("LSCHK.TST");
 	{
 		int st;
@@ -2585,14 +2750,18 @@ ls_begin (void)
 			lj.use_asm = lj.chk = 0;	/* (alsurf.s's band layout) */
 	}
 	lj.strip = HMalloc (LS_STRIP * sizeof (short));
-	lj.rb = HMalloc ((55 + LS_RLONGS) * sizeof (unsigned long));
+	lj.rb = HMalloc ((55 + lj.rlongs) * sizeof (unsigned long));
 	lj.pm = HMalloc (LS_LEVELS * 16);
-	lj.ftab = HMalloc (LS_FTAB * sizeof (unsigned short));
+	if (!lj.v2)
+		lj.ftab = HMalloc (LS_FTAB * sizeof (unsigned short));
+	else
+		lj.T = HMalloc (512 * 16 * sizeof (unsigned long));
 	if (!lj.use_asm || lj.chk)
 		lj.pens = HMalloc (MAP_WIDTH * 4 * 4);
 	if (lj.chk)
 		lj.cstrip = HMalloc (LS_STRIP * sizeof (short));
-	if (!lj.surf || !lj.strip || !lj.rb || !lj.pm || !lj.ftab
+	if (!lj.surf || !lj.strip || !lj.rb || !lj.pm
+			|| (lj.v2 ? !lj.T : !lj.ftab)
 			|| ((!lj.use_asm || lj.chk) && !lj.pens)
 			|| (lj.chk && !lj.cstrip))
 	{
@@ -2636,15 +2805,49 @@ ls_begin (void)
 		}
 		for (i = 0; i < 128; i++)	/* [parity][x][pen] */
 			ls_pat[i] = pen4[i & 15] << (7 - (i >> 4));
+		if (lj.v2)
+		{	/* T[level (wrapped)][phase]: the pen's plane bits at the
+			 * pixel's place in the high nibble */
+			int lv;
+			for (lv = 0; lv < 512; lv++)
+			{
+				const BYTE *pp = lj.pm + ((lv < 256 ? lv : lv - 512) + 512)
+						* 16;
+				for (ph = 0; ph < 16; ph++)
+					lj.T[lv * 16 + ph] = pen4[pp[ph] >> 2] << (7 - (ph & 3));
+			}
+		}
 	}
 	/* the PC's (num_faults << 8) / 250 and fault_var << 8, in 1/64 */
 	lj.st.allow = (unsigned short) ((ste_faults << SCALE_SHIFT)
 			/ AVG_VARIANCE);
 	lj.st.vmin = (unsigned short) (ste_fvar << LS_SHIFT);
-	for (i = 0; i < LS_FTAB; i++)
-		lj.ftab[i] = ls_f ((short) i, lj.st.allow, lj.st.vmin);
-	lj.st.ftab = lj.ftab;
-	lj.st.pm = lj.pm + 512 * 16;
+	if (lj.v2)
+	{
+		lj.nz = ls_noise_make (lj.st.allow, lj.st.vmin);
+		if (!lj.nz)
+		{
+			log_add (log_Warning, "lander surface: out of memory");
+			ls_free ();
+			return 0;
+		}
+		lj.st.ftab = lj.nz;
+		lj.st.pm = (const unsigned char *) lj.T;
+		if (!lj.use_asm || lj.chk)
+			;	/* (pm kept: the C pens) */
+		else
+		{
+			HFree (lj.pm);
+			lj.pm = NULL;
+		}
+	}
+	else
+	{
+		for (i = 0; i < LS_FTAB; i++)
+			lj.ftab[i] = ls_f ((short) i, lj.st.allow, lj.st.vmin);
+		lj.st.ftab = lj.ftab;
+		lj.st.pm = lj.pm + 512 * 16;
+	}
 	lj.st.pat = ls_pat + 32;
 	xs = (unsigned short) (frandom16 () >> 16) | 1;
 	for (i = 0; i < 55 * 2; i++)
@@ -2666,7 +2869,7 @@ ls_begin (void)
 		for (i = 0; i < MAP_WIDTH; i++, e += 20)
 		{
 			e[20] = ((short) ste_elev[(i + 1) % MAP_WIDTH]) << LS_SHIFT;
-			r = ls_line (e, 0, 20, 3, tp, 3, r, lj.st.allow, lj.st.vmin);
+			r = ls_lineX (e, 0, 20, 3, tp, 3, r);
 		}
 		ls_block_done ();
 		lj.work += *(volatile long *) 0x4baL - t0;
@@ -2696,8 +2899,8 @@ ls_row_start (void)
 			lj.nb[x] = e[EI (4 * x + 4, 0)];
 		e[4] = e[0];
 	}
-	lj.st.rnd = ls_line (e, 0, 4, 3, lp, 3,
-			(const unsigned short *) (lj.rb + 55), lj.st.allow, lj.st.vmin);
+	lj.st.rnd = ls_lineX (e, 0, 4, 3, lp, 3,
+			(const unsigned short *) (lj.rb + 55));
 	lj.st.e = e;
 	lj.st.nb = lj.nb;
 	lj.st.dst = atari_surf_band (lj.surf, y, &st);
@@ -2715,20 +2918,29 @@ ls_row_end (void)
 	if (lj.chk)
 	{	/* the C version from the same start */
 		/* (rnd: the row's block, after the 3 left-edge words) */
-		ls_row_c (lj.cstrip + 4 * lj.y, lj.nb,
-				(const unsigned short *) (lj.rb + 55) + 3, lj.pm, lj.pens,
-				lj.st.allow, lj.st.vmin);
+		const unsigned short *rend = (const unsigned short *) (lj.rb + 55)
+				+ 3 + 16 * MAP_WIDTH;
+		if (lj.v2)
+			rend = ls_row_c2 (lj.cstrip + 4 * lj.y, lj.nb,
+					(const unsigned short *) (lj.rb + 55) + 1, lj.pm, lj.pens);
+		else
+			ls_row_c (lj.cstrip + 4 * lj.y, lj.nb,
+					(const unsigned short *) (lj.rb + 55) + 3, lj.pm, lj.pens,
+					lj.st.allow, lj.st.vmin);
 		int bp, bs, br, i;
 		lj.rows_chk++;
 		bp = atari_surf_cmp (lj.surf, lj.y * 4, lj.pens, 4);
 		for (bs = -1, i = 0; i < LS_STRIP; i++)
 			if (lj.cstrip[i] != lj.strip[i])
-			{
+			{	/* (v2: a cell's inside points are not kept) */
+				int o = i - 4 * lj.y, X = o / 5, yy = o % 5;
+				if (lj.v2 && o >= 0 && X <= 4 * MAP_WIDTH && (X & 3)
+						&& yy != 0 && yy != 4)
+					continue;
 				bs = i;
 				break;
 			}
-		br = lj.st.rnd != (const unsigned short *) (lj.rb + 55) + 3
-				+ 16 * MAP_WIDTH;
+		br = lj.st.rnd != rend;
 		if (bp || bs >= 0 || br)
 		{
 			if (lj.bad++ < 4)
@@ -2758,14 +2970,23 @@ ls_work (int ncells)
 			if (k > ncells)
 				k = ncells;
 			lj.st.n = (short) k;
-			ls_cells (&lj.st);
+			if (lj.v2)
+				ls_cells2 (&lj.st);
+			else
+				ls_cells (&lj.st);
 			ncells -= k;
 		}
 		else
 		{
-			ls_row_c (lj.st.e, lj.nb, lj.st.rnd, lj.pm, lj.pens,
-					lj.st.allow, lj.st.vmin);
-			lj.st.rnd += 16 * MAP_WIDTH;
+			if (lj.v2)
+				lj.st.rnd = ls_row_c2 (lj.st.e, lj.nb, lj.st.rnd, lj.pm,
+						lj.pens);
+			else
+			{
+				ls_row_c (lj.st.e, lj.nb, lj.st.rnd, lj.pm, lj.pens,
+						lj.st.allow, lj.st.vmin);
+				lj.st.rnd += 16 * MAP_WIDTH;
+			}
 			atari_surf_pens (lj.surf, lj.y * 4, lj.pens, 4);
 			lj.st.x = MAP_WIDTH;
 			ncells -= MAP_WIDTH;
