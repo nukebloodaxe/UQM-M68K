@@ -1404,6 +1404,12 @@ DoShipyard (MENU_STATE *pMS)
 			STAMP s;
 			RECT r, old_r;
 
+#ifdef __ATARI__
+			{	/* (stage 33) the hangar's teal (agfx.c) */
+				extern void atari_set_shipyard_palette (void);
+				atari_set_shipyard_palette ();
+			}
+#endif
 			pMS->ModuleFrame = CaptureDrawable (
 					LoadGraphic (SHIPYARD_PMAP_ANIM));
 
@@ -1463,6 +1469,12 @@ DoShipyard (MENU_STATE *pMS)
 	{
 ExitShipyard:
 		SetInputCallback (NULL);
+#ifdef __ATARI__
+		{
+			extern void atari_set_default_palette (void);
+			atari_set_default_palette ();
+		}
+#endif
 
 		DestroyDrawable (ReleaseDrawable (pMS->ModuleFrame));
 		pMS->ModuleFrame = 0;

@@ -167,9 +167,15 @@ atari_scan_ani (const char *l, char *name, int *a, int *b, int *c, int *d)
 		l++;
 	if (!*l)
 		return;
-	while (*l && !(*l == ' ' || (*l >= '\t' && *l <= '\r')))
-		*name++ = *l++;
-	*name = 0;
+	if (name)
+	{
+		while (*l && !(*l == ' ' || (*l >= '\t' && *l <= '\r')))
+			*name++ = *l++;
+		*name = 0;
+	}
+	else	/* (stage 33) the frame comes from a bundle: no copy */
+		while (*l && !(*l == ' ' || (*l >= '\t' && *l <= '\r')))
+			l++;
 	for (k = 0; k < 4; k++)
 	{
 		int neg = 0, nd = 0, x = 0;
@@ -308,6 +314,22 @@ _GetCelData (uio_Stream *fp, DWORD length)
 #endif
 	cel_total = 0;
 	uio_fseek (aniFile, opos, SEEK_SET);
+#ifdef __ATARI__
+	if (atxt && alen < (long) sizeof CurrentLine)
+	{	/* (stage 33) fgets' line count without the copies: the lines
+		 * are shorter than CurrentLine (the text is) */
+		const char *p = atxt, *e = atxt + alen, *nl;
+		while (p < e)
+		{
+			++cel_total;
+			nl = memchr (p, '\n', e - p);
+			if (!nl)
+				break;
+			p = nl + 1;
+		}
+	}
+	else
+#endif
 	while (ANI_GETS ())
 	{
 		++cel_total;
@@ -394,7 +416,8 @@ _GetCelData (uio_Stream *fp, DWORD length)
 	while (ANI_GETS () && cel_index < cel_total)
 	{
 #ifdef __ATARI__
-		atari_scan_ani (CurrentLine, &filename[n],
+		atari_scan_ani (CurrentLine, (bun || bstr >= 0) && !atari_noanib
+				&& cel_index >= atari_cel_stub_n ? NULL : &filename[n],
 			&ani[cel_index].transparent_color, &ani[cel_index].colormap_index, 
 			&ani[cel_index].hotspot_x, &ani[cel_index].hotspot_y);
 		if (cel_index < atari_cel_stub_n)
@@ -456,7 +479,9 @@ _GetCelData (uio_Stream *fp, DWORD length)
 			}
 			if (!img[cel_index])
 			{	/* (as below) file by file from here */
+				int dm;
 				bstr = -1;
+				atari_scan_ani (CurrentLine, &filename[n], &dm, &dm, &dm, &dm);
 				img[cel_index] = TFB_DrawCanvas_LoadFromFile (aniDir,
 						filename);
 			}
@@ -489,8 +514,10 @@ _GetCelData (uio_Stream *fp, DWORD length)
 			{	/* (stage 21) out of memory with the bundle held (a
 				 * fragmented heap: s08's solar system after a battle):
 				 * let it go, this frame and the rest file by file */
+				int dm;
 				free (bun);
 				bun = NULL;
+				atari_scan_ani (CurrentLine, &filename[n], &dm, &dm, &dm, &dm);
 				img[cel_index] = TFB_DrawCanvas_LoadFromFile (aniDir,
 						filename);
 			}

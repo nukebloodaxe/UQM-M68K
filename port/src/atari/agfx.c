@@ -769,6 +769,51 @@ atari_set_melee_palette (void)
 	atari_set_palette (p);
 }
 
+/* (stage 33) the shipyard's palette: the default one with its cyan (pen
+ * 11) made the hangar's teal and its dark red (pen 15) a dark navy. The
+ * PC's bays (0,64,96: 8800 pixels) came out black, its dark blues (0,0,93)
+ * too; cyan and dark red are a few dozen pixels there (to the nearest
+ * other pen meanwhile). Set at the shipyard's start, the default back
+ * when it is left (the starbase screen is drawn whole after it).
+ * NOYARDPAL.TST: no change. */
+void
+atari_set_shipyard_palette (void)
+{
+	extern const Color *atari_def_pal (void);
+	Color p[16];
+	if (atari_test_flag ("NOYARDPAL.TST"))
+		return;
+	memcpy (p, atari_def_pal (), sizeof p);
+	p[11].r = 0x00;
+	p[11].g = 0x44;
+	p[11].b = 0x66;
+	p[11].a = 0xff;
+	p[15].r = 0x00;
+	p[15].g = 0x00;
+	p[15].b = 0x66;
+	p[15].a = 0xff;
+	atari_set_palette (p);
+}
+
+/* (stage 33) the outfit screen's: its brown (pen 13, ~70 pixels there)
+ * made the ship's teal ((0,54,78)..(0,70,105) on the PC: ~2500 pixels that
+ * came out grey or black); cyan and dark red are used there. NOYARDPAL.TST:
+ * no change. */
+void
+atari_set_outfit_palette (void)
+{
+	extern const Color *atari_def_pal (void);
+	Color p[16];
+	if (atari_test_flag ("NOYARDPAL.TST"))
+		return;
+	memcpy (p, atari_def_pal (), sizeof p);
+	p[13].r = 0x00;
+	p[13].g = 0x44;
+	p[13].b = 0x66;
+	p[13].a = 0xff;
+	atari_set_palette (p);
+}
+
 /* ------------------------------------------------------------ screen palettes
  * A full-screen picture with its own 16 colours (title, main menu) is
  * stored as indices into them (tools/scrpal.py): it converts with pens =

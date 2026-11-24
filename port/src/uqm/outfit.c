@@ -620,6 +620,12 @@ DoOutfit (MENU_STATE *pMS)
 			COUNT num_frames;
 			STAMP s;
 
+#ifdef __ATARI__
+			{	/* (stage 33) the ship's teal (agfx.c) */
+				extern void atari_set_outfit_palette (void);
+				atari_set_outfit_palette ();
+			}
+#endif
 			pMS->CurFrame = CaptureDrawable (
 					LoadGraphic (MODULES_PMAP_ANIM));
 			pMS->hMusic = LoadMusic (OUTFIT_MUSIC);
@@ -722,6 +728,12 @@ DoOutfit (MENU_STATE *pMS)
 		else
 		{
 ExitOutfit:
+#ifdef __ATARI__
+		{
+			extern void atari_set_default_palette (void);
+			atari_set_default_palette ();
+		}
+#endif
 			DestroyDrawable (ReleaseDrawable (pMS->CurFrame));
 			pMS->CurFrame = 0;
 			DestroyDrawable (ReleaseDrawable (pMS->ModuleFrame));
