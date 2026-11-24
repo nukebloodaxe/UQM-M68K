@@ -1268,6 +1268,20 @@ autoplay_input (void)
 			if (!ap_modal++)
 				out ("## land: modal wait at frame %lu\n", ap_frames);
 			c_fly[0] = 0;
+			if (!strcmp (c_mshot, "release"))
+			{	/* (stage 34) land ... 0 release: the script ends here and
+				 * the real controls take over (keys sent to the emulator:
+				 * the input layer's own paths, held keys and all) */
+				out ("## land: controls released at frame %lu\n", ap_frames);
+				c_menu = 0;
+				c_fly[0] = c_fly[1] = 0;
+				set_controls ();
+				if (ap_in)
+					fclose (ap_in);
+				ap_in = NULL;
+				c_type = C_NONE;
+				return;
+			}
 			if (ap_modal <= c_mhold)
 			{	/* (stage 22) reading: nothing down */
 				if (ap_modal == c_mhold && c_mshot[0])
