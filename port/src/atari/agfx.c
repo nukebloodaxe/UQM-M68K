@@ -256,6 +256,11 @@ static void *prist_mem;
 static unsigned short *prist;	/* row y at prist + y * 80 (window rows only) */
 static int prist_ok;
 static long prist_key = -1;
+/* (stage 35) groups [prist_zg0, prist_zg1) of the pristine copy are black in
+ * every row (hyperspace's window): erased by clearing, not copying.
+ * PRISTCOPY.TST: always copied, as stage 34. */
+static short prist_zg0, prist_zg1;
+static int prist_nozero = -1;
 extern void acopy_rects (const void *list, long n, unsigned short *dst,
 		const unsigned short *src);
 extern void acopy_list (void **list, long n, long delta);
@@ -5364,7 +5369,13 @@ arena_erase (int x, int y, int w, int h, long key)
 			if (o < lo || o >= hi)
 				continue;
 			g = atari_umod16 (o, 160) >> 3;	/* (0 <= o < 38400) */
-			if (g >= g0 && g < g1)
+			if (g >= prist_zg0 && g < prist_zg1)
+			{	/* (stage 35) black there */
+				unsigned long *q = (unsigned long *) *sl;
+				q[0] = 0;
+				q[1] = 0;
+			}
+			else if (g >= g0 && g < g1)
 			{
 				unsigned long *q = (unsigned long *) *sl;
 				const unsigned long *p = (const unsigned long *)
@@ -5373,6 +5384,8 @@ arena_erase (int x, int y, int w, int h, long key)
 				q[1] = p[1];
 			}
 		}
+		int zg0 = prist_zg0, zg1 = prist_zg1, nz = 0;
+		static struct drect zl[RECT_MAX];
 		for (k = drect_n[back]; --k >= 0; d++)
 		{
 			struct drect c = *d;
@@ -5390,9 +5403,33 @@ arena_erase (int x, int y, int w, int h, long key)
 			}
 			if (c.y + c.h > aw_y1)
 				c.h = aw_y1 - c.y;
-			if (c.ng > 0 && c.h > 0)
+			if (c.ng <= 0 || c.h <= 0)
+				continue;
+			if (zg1 > zg0 && c.g0 < zg1 && c.g0 + c.ng > zg0)
+			{	/* (stage 35) the black groups cleared, the rest copied */
+				int e = c.g0 + c.ng;
+				int m0 = c.g0 > zg0 ? c.g0 : zg0, m1 = e < zg1 ? e : zg1;
+				struct drect q = c;
+				if (c.g0 < m0)
+				{
+					q.ng = m0 - c.g0;
+					acopy_rects (&q, 1, t->pl, prist);
+				}
+				if (e > m1)
+				{
+					q.g0 = m1;
+					q.ng = e - m1;
+					acopy_rects (&q, 1, t->pl, prist);
+				}
+				c.g0 = m0;
+				c.ng = m1 - m0;
+				zl[nz++] = c;
+			}
+			else
 				acopy_rects (&c, 1, t->pl, prist);
 		}
+		if (nz)
+			aerase_rects (zl, nz, t->pl, atari_blitter);
 	}
 	full_clear[back] = 0;
 	arena_lists_reset ();
@@ -5418,6 +5455,41 @@ arena_snapshot (long key)
 	acopy_rects (&d, 1, prist, mainc->pl);
 	prist_ok = 1;
 	prist_key = key;
+	/* (stage 35) the longest run of groups black in every row */
+	prist_zg0 = prist_zg1 = 0;
+	if (prist_nozero < 0)
+	{
+		extern int atari_flag_present (const char *);
+		prist_nozero = atari_flag_present ("PRISTCOPY.TST");
+	}
+	if (!prist_nozero)
+	{
+		int g, y, b0 = 0, b1 = 0, r0 = -1;
+		for (g = d.g0; g <= d.g0 + d.ng; g++)
+		{
+			int z = g < d.g0 + d.ng;
+			for (y = d.y; z && y < d.y + d.h; y++)
+			{
+				const unsigned long *p = (const unsigned long *)
+						(prist + (long) y * 80 + g * 4);
+				if (p[0] | p[1])
+					z = 0;
+			}
+			if (z && r0 < 0)
+				r0 = g;
+			else if (!z && r0 >= 0)
+			{
+				if (g - r0 > b1 - b0)
+				{
+					b0 = r0;
+					b1 = g;
+				}
+				r0 = -1;
+			}
+		}
+		prist_zg0 = (short) b0;
+		prist_zg1 = (short) b1;
+	}
 }
 
 /* A filled rectangle on the screen, called by TFB_Prim_FillRect before it
