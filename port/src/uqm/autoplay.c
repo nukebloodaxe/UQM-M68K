@@ -272,6 +272,8 @@ ap_cheat (int nw, char **w)
 		CG (BURV_BROADCASTERS_ON_SHIP)
 		/* (stage 31: t_pet) */
 		CG (UMGAH_ZOMBIE_BLOBBIES)
+		/* (stage 32: t_land_helix, t_land_maidens) */
+		CG (HELIX_UNPROTECTED) CG (ZEX_IS_DEAD)
 		else
 			out ("## cheat gs: no such state %s\n", w[2]);
 #undef CG
