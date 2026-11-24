@@ -2087,7 +2087,14 @@ CreateStarBackGround (void)
 			s.origin.x = LOWORD (rand_val) % SIS_SCREEN_WIDTH;
 			s.origin.y = HIWORD (rand_val) % SIS_SCREEN_HEIGHT;
 
+#ifdef __ATARI__
+			{
+				extern void atari_draw_stamp_off (STAMP *);
+				atari_draw_stamp_off (&s);	/* (stage 33) */
+			}
+#else
 			DrawStamp (&s);
+#endif
 		}
 		s.frame = IncFrameIndex (s.frame);
 	}
@@ -2101,7 +2108,14 @@ CreateStarBackGround (void)
 			s.origin.x = LOWORD (rand_val) % SIS_SCREEN_WIDTH;
 			s.origin.y = HIWORD (rand_val) % SIS_SCREEN_HEIGHT;
 
+#ifdef __ATARI__
+			{
+				extern void atari_draw_stamp_off (STAMP *);
+				atari_draw_stamp_off (&s);	/* (stage 33) */
+			}
+#else
 			DrawStamp (&s);
+#endif
 		}
 		s.frame = IncFrameIndex (s.frame);
 	}

@@ -4555,6 +4555,82 @@ stamp_canvas (TFB_Image *img)
 	return p;
 }
 
+/* (stage 33) frame.c atari_draw_stamp_off: frame f's image stamped at
+ * (x, y) into target's canvas (planar), as TFB_Prim_Stamp + draw_canvas
+ * would (the hot spot, the colormap's pens, the target's clip; its mask
+ * ORed). 0: not done here (the caller takes the general path). */
+int atari_nostampinto;	/* NOSTAMPINTO.TST */
+int
+atari_stamp_into (TFB_Image *target, FRAME f, int x, int y)
+{
+	TFB_Image *img = f->image;
+	Canvas *t, *p, *src;
+	int sx = 0, sy = 0, w, h;
+	if (atari_nostampinto || !img || !target)
+		return 0;
+	t = target->NormalImg;
+	src = img->NormalImg;
+	if (!t || t->kind != CV_PLANAR || t->pkey || !src || src->kind == CV_RGB)
+		return 0;
+	img->NormalHs = f->HotSpot;
+	p = stamp_canvas (img);
+	if (!p || p->kind != CV_PLANAR)
+		return 0;
+	x -= f->HotSpot.x;
+	y -= f->HotSpot.y;
+	w = p->w;
+	h = p->h;
+	atari_stat_img++;
+	if (!clip_rect (t, &x, &y, &w, &h, &sx, &sy))
+		return 1;
+	t->solid = -1;
+	if (!t->mask)
+	{
+		blit (t, x, y, p, sx, sy, w, h, 0, 0, NULL, 0);
+		return 1;
+	}
+	{	/* the planes by ablit_mask; the target's mask words ORed as
+		 * blit_core's loop does */
+		int dg0 = x >> 4, dg1 = (x + w - 1) >> 4, r, g;
+		long sbit0 = ((long) dg0 << 4) - x + sx;
+		int sg0 = (int) (sbit0 >> 4), sh = (int) (sbit0 & 15);
+		unsigned short lm = 0xffff >> (x & 15);
+		unsigned short rm = (0xffff << (15 - ((x + w - 1) & 15))) & 0xffff;
+		ablit_mask (t->pl + (MUL16 (y, t->wpl) + dg0) * 4,
+				p->pl + (MUL16 (sy, p->wpl) + sg0) * 4,
+				(p->mask && !p->mask_full) ? p->mask + MUL16 (sy, p->wpl) + sg0
+				: NULL, h, dg1 - dg0 + 1, sh, t->wpl * 8L, p->wpl * 8L,
+				p->wpl * 2L, lm, rm);
+		for (r = 0; r < h; r++)
+		{
+			unsigned short *dm = t->mask + MUL16 (y + r, t->wpl);
+			const unsigned short *mr = p->mask ? p->mask + MUL16 (sy + r, p->wpl)
+					: NULL;
+			for (g = dg0; g <= dg1; g++)
+			{
+				long sbit = ((long) g << 4) - x + sx;
+				int sg = (int) (sbit >> 4), s2 = (int) (sbit & 15);
+				unsigned short m;
+				if (mr)
+				{	/* (blit_core's FETCH) */
+					unsigned long a_ = (sg >= 0 && sg < p->wpl) ? mr[sg] : 0;
+					unsigned long b_ = (sg + 1 >= 0 && sg + 1 < p->wpl)
+							? mr[sg + 1] : 0;
+					m = (unsigned short) (((a_ << 16) | b_) >> (16 - s2));
+				}
+				else
+					m = 0xffff;
+				if (g == dg0)
+					m &= lm;
+				if (g == dg1)
+					m &= rm;
+				dm[g] |= m;
+			}
+		}
+	}
+	return 1;
+}
+
 /* for astamp: only in the arena phase */
 void *
 atari_stamp_canvas (TFB_Image *img)
@@ -7339,6 +7415,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	{ extern int atari_flag_present (const char *); atari_rectslow = atari_flag_present ("RECTSLOW.TST"); }
 	{ extern int atari_flag_present (const char *); extern short ablit_noosh; ablit_noosh = atari_flag_present ("NOOSH.TST"); }
 	dith_noasm = atari_flag_present ("NODITHASM.TST");
+	atari_nostampinto = atari_flag_present ("NOSTAMPINTO.TST");
 	dith_nomemo = atari_flag_present ("NODITHMEMO.TST");
 	atari_nopreconv = atari_test_flag ("NOPRECONV.TST");
 	atari_nopln1 = atari_test_flag ("NOPLN1.TST");

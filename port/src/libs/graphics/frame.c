@@ -1216,6 +1216,34 @@ DrawStamp (STAMP *stmp)
 	}
 }
 
+#ifdef __ATARI__
+/* (stage 33) DrawStamp into an off-screen frame (the solar system's star
+ * background: 280 small stamps, ~15k cycles each through the general
+ * path): straight to agfx.c when the draw is a plain unscaled replace,
+ * else DrawStamp */
+void
+atari_draw_stamp_off (STAMP *stmp)
+{
+	POINT origin;
+	extern int atari_stamp_into (TFB_Image *target, FRAME f, int x, int y);
+	DrawMode mode;
+	int sc = GetGraphicScale ();
+	if (memo_on || !GraphicsSystemActive ()
+			|| !GetContextValidRect (NULL, &origin))
+	{
+		DrawStamp (stmp);
+		return;
+	}
+	mode = _get_context_draw_mode ();
+	if (mode.kind != DRAW_REPLACE || (sc != 0 && sc != GSCALE_IDENTITY)
+			|| _CurFramePtr->Type == SCREEN_DRAWABLE || !_CurFramePtr->image
+			|| !stmp->frame
+			|| !atari_stamp_into (_CurFramePtr->image, stmp->frame,
+			stmp->origin.x + origin.x, stmp->origin.y + origin.y))
+		DrawStamp (stmp);
+}
+#endif
+
 void
 DrawFilledStamp (STAMP *stmp)
 {
