@@ -201,6 +201,80 @@ mangle83 (char *out, const char *comp)
 	*o = 0;
 }
 
+int auio_hostpath (char *out, int outsize, uio_DirHandle *dir,
+		const char *name);
+
+/* (stage 36) the names in one host directory, listed once (the saves':
+ * the load / save screen tries all 50 slots, each a Fsfirst and an fopen
+ * that fail on a hard disk - ~0.5 s at every opening). Dropped at any
+ * write, delete, rename or new directory. DIRCACHE0.TST: not used. */
+#define DC_MAX 128
+static struct
+{
+	char vdir[200];
+	short valid, n, full;
+	char name[DC_MAX][14];
+} dcache;
+static signed char dcache_off = -1;
+
+static void
+dcache_drop (void)
+{
+	dcache.valid = 0;
+}
+
+/* 1 if dir/name (a plain name) is certainly not there; 0 if it may be */
+static int
+dcache_absent (uio_DirHandle *dir, const char *name)
+{
+	char m[16];
+	int i;
+	if (dcache_off < 0)
+	{
+		extern int atari_flag_present (const char *);
+		dcache_off = atari_flag_present ("DIRCACHE0.TST");
+	}
+	if (dcache_off || strchr (name, '/') || !*name
+			|| strlen (dir->path) >= sizeof dcache.vdir)
+		return 0;
+	if (!dcache.valid || strcmp (dcache.vdir, dir->path))
+	{
+		char hp[220];
+		_DTA dta, *old = Fgetdta ();
+		int r, l;
+		strcpy (dcache.vdir, dir->path);
+		dcache.n = dcache.full = 0;
+		auio_hostpath (hp, 200, dir, "");
+		l = strlen (hp);
+		strcpy (hp + l, l ? "\\*.*" : "*.*");
+		Fsetdta (&dta);
+		for (r = Fsfirst (hp, 0x16); !r; r = Fsnext ())
+		{
+			if (dcache.n == DC_MAX)
+			{
+				dcache.full = 1;
+				break;
+			}
+			strncpy (dcache.name[dcache.n], dta.dta_name, 13);
+			dcache.name[dcache.n++][13] = 0;
+		}
+		Fsetdta (old);
+		dcache.valid = 1;
+	}
+	if (dcache.full)
+		return 0;
+	mangle83 (m, name);
+	for (i = 0; i < dcache.n; i++)
+	{
+		const char *a = dcache.name[i], *b = m;
+		while (*a && toupper ((unsigned char) *a) == *b)
+			a++, b++;
+		if (!*a && !*b)
+			return 0;
+	}
+	return 1;
+}
+
 int
 auio_hostpath (char *out, int outsize, uio_DirHandle *dir, const char *name)
 {
@@ -651,6 +725,13 @@ uio_fopen (uio_DirHandle *dir, const char *path, const char *mode)
 	{
 		char hp[200];
 		FILE *fp;
+		if (strchr (mode, 'w') || strchr (mode, 'a') || strchr (mode, '+'))
+			dcache_drop ();
+		else if (dcache_absent (dir, path))
+		{
+			errno = ENOENT;
+			return NULL;
+		}
 		auio_hostpath (hp, sizeof hp, dir, path);
 		fp = fopen (hp, mode);
 		if (!fp)
@@ -970,6 +1051,11 @@ uio_stat (uio_DirHandle *dir, const char *path, struct stat *st)
 		char hp[200];
 		_DTA dta, *old = Fgetdta ();
 		int r;
+		if (dcache_absent (dir, path))
+		{
+			errno = ENOENT;
+			return -1;
+		}
 		auio_hostpath (hp, sizeof hp, dir, path);
 		Fsetdta (&dta);
 		r = Fsfirst (hp, 0x10);
@@ -992,6 +1078,7 @@ uio_unlink (uio_DirHandle *dir, const char *path)
 	char hp[200];
 	if (!dir || dir->kind != K_HOST)
 		return -1;
+	dcache_drop ();
 	auio_hostpath (hp, sizeof hp, dir, path);
 	return Fdelete (hp) ? -1 : 0;
 }
@@ -1003,6 +1090,7 @@ uio_mkdir (uio_DirHandle *dir, const char *name, mode_t mode)
 	(void) mode;
 	if (!dir || dir->kind != K_HOST)
 		return -1;
+	dcache_drop ();
 	auio_hostpath (hp, sizeof hp, dir, name);
 	return Dcreate (hp) ? -1 : 0;
 }
