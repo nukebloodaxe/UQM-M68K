@@ -92,42 +92,57 @@ AB_OY	equ	ARG+14
 AB_STOP	equ	ARG+18
 abatch:
 	movem.l	d2-d7/a2-a6,-(sp)
-.bloop:	move.w	AB_IDX(sp),d0
-	cmp.w	AB_STOP(sp),d0
+	; (stage 36) the loop's state in registers: d3 index, d2 stop, a4 base,
+	; d6/d7 = ox/oy, the window x0/x1 in d5/d4, y0/y1 in a5/a6 (astamp_core
+	; uses every register: reloaded after each stamp drawn). ~450 -> ~190
+	; cycles a primitive looked at (hyperspace: ~90 a frame, ~70 culled)
+.breload:
+	move.w	AB_IDX(sp),d3
+	move.w	AB_STOP(sp),d2
+	move.l	AB_BASE(sp),a4
+	move.w	AB_OX(sp),d6
+	move.w	AB_OY(sp),d7
+	lea	ast_win,a0
+	move.w	(a0),d5			; x0
+	move.w	2(a0),a5		; y0
+	move.w	4(a0),d4		; x1
+	move.w	6(a0),a6		; y1
+.bloop:	cmp.w	d2,d3
 	beq	.bret
-	move.w	d0,AB_CUR(sp)
-	mulu	#24,d0
-	move.l	AB_BASE(sp),a1
-	add.l	d0,a1			; the primitive
+	move.w	d3,d0			; the primitive: base + 24 index
+	add.w	d0,d0
+	add.w	d3,d0
+	lsl.w	#3,d0
+	lea	0(a4,d0.w),a1
 	cmp.b	#1,P_TYPE(a1)		; STAMP_PRIM
 	bne	.bret
 	move.l	P_FRAME(a1),d1
 	beq	.bret
 	move.l	d1,a2
 	; outside the window: next (hyperspace: ~70 of 90 star stamps)
-	lea	ast_win,a0
 	move.w	P_ORG(a1),d0
-	add.w	AB_OX(sp),d0
+	add.w	d6,d0
 	sub.w	F_HOT(a2),d0		; left
-	cmp.w	4(a0),d0
+	cmp.w	d4,d0
 	bge.s	.bcull
 	add.w	F_BND(a2),d0		; right
-	cmp.w	(a0),d0
+	cmp.w	d5,d0
 	ble.s	.bcull
 	move.w	P_ORG+2(a1),d0
-	add.w	AB_OY(sp),d0
+	add.w	d7,d0
 	sub.w	F_HOT+2(a2),d0		; top
-	cmp.w	6(a0),d0
+	cmp.w	a6,d0
 	bge.s	.bcull
 	add.w	F_BND+2(a2),d0		; bottom
-	cmp.w	2(a0),d0
+	cmp.w	a5,d0
 	bgt.s	.bvis
-.bcull:	move.w	(a1),d0			; the next one (succ link)
-	move.w	d0,AB_IDX(sp)
-	cmp.w	#$ffff,d0
+.bcull:	move.w	(a1),d3			; the next one (succ link)
+	cmp.w	#$ffff,d3
 	bne	.bloop
 	bra	.bret
-.bvis:	move.l	F_IMAGE(a2),d1
+.bvis:	move.w	d3,AB_CUR(sp)
+	move.w	d3,AB_IDX(sp)
+	move.l	F_IMAGE(a2),d1
 	beq	.bret
 	move.l	d1,a3
 	move.l	(a3),a0			; NormalImg
@@ -144,10 +159,10 @@ abatch:
 	move.l	d1,a0
 .bhave:	move.l	F_HOT(a2),I_HS(a3)	; img->NormalHs = frame->HotSpot
 	move.w	P_ORG(a1),d0
-	add.w	AB_OX(sp),d0
+	add.w	d6,d0
 	sub.w	F_HOT(a2),d0
 	move.w	P_ORG+2(a1),d1
-	add.w	AB_OY(sp),d1
+	add.w	d7,d1
 	sub.w	F_HOT+2(a2),d1
 	move.w	(a1),AB_IDX(sp)		; the next one (succ link)
 	addq.l	#1,atari_stat_img
@@ -155,9 +170,14 @@ abatch:
 	tst.l	d0
 	beq	.bfull
 	cmp.w	#$ffff,AB_IDX(sp)
-	bne	.bloop
-.bret:	moveq	#0,d0
+	bne	.breload
+	moveq	#0,d0
 	move.w	AB_IDX(sp),d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+.bret:	move.w	d3,AB_IDX(sp)
+	moveq	#0,d0
+	move.w	d3,d0
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
 .bfull:	moveq	#0,d0			; rectangle list full: C draws it
