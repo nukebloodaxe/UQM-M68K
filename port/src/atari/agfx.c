@@ -1089,6 +1089,7 @@ blob_release (const void *data)
 static void
 set_pal (struct Canvas *c, const Color *pal, int n);
 
+
 static Canvas *
 new_planar (int w, int h, int withmask)
 {
@@ -7142,10 +7143,15 @@ atari_canvas_from_pack (unsigned long off, long size, int same_pal,
 			return c;
 		}
 	}
-	f = malloc (size);
-	if (f && auio_pack_read (off, f, size) == size)
-		c = atari_canvas_from_aimg (f, size, fileName);
-	free (f);
+	{	/* (stage 36) a small file into a buffer kept for it (a malloc
+		 * and a free a file: ~12k cycles in a fragmented heap) */
+		static unsigned char small[4096];
+		f = size <= (long) sizeof small ? small : malloc (size);
+		if (f && auio_pack_read (off, f, size) == size)
+			c = atari_canvas_from_aimg (f, size, fileName);
+		if (f != small)
+			free (f);
+	}
 	atari_aimg_same_pal = 0;
 	return c;
 }
