@@ -336,6 +336,21 @@ GetLastCharacter (void)
 	return lastchar;
 }	
 
+/* (stage 33, autoplay "type") characters into the queue, as typed */
+void
+TFB_AutoplayChars (const char *s)
+{
+	for (; *s; s++)
+	{
+		int newtail = (kbdtail + 1) & (KBDBUFSIZE - 1);
+		if (newtail == kbdhead)
+			break;
+		kbdbuf[kbdtail] = (unsigned char) *s;
+		lastchar = (unsigned char) *s;
+		kbdtail = newtail;
+	}
+}
+
 volatile int MouseButtonDown = 0;
 
 static void

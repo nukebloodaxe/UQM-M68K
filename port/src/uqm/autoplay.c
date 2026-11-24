@@ -113,7 +113,11 @@ static long vswitches;	/* TaskSwitch calls since the last sleep */
 
 /* the running command */
 enum { C_NONE, C_KEYS, C_UNTIL, C_UNTILNOT, C_IPGO, C_TALK, C_LAND,
-		C_FIGHT, C_HSGO };
+		C_FIGHT, C_HSGO, C_TYPE };
+/* (stage 33) "type WORD...": characters for a text entry (the input
+ * layer's character queue; '_' = a space), in one frame */
+static char c_text[64];
+extern void TFB_AutoplayChars (const char *s);
 extern int autoplay_land_steer (int scan, unsigned *keys, int *level);
 static int c_level;
 extern int autoplay_ip_steer (int idx, unsigned *keys, int *view);
@@ -805,6 +809,22 @@ next_command (void)
 			c_release = 0;
 			return;
 		}
+		else if (!strcmp (w[0], "type") && nw > 1)
+		{
+			char *q;
+			c_text[0] = 0;
+			for (i = 1; i < nw; i++)
+			{
+				if (i > 1)
+					strncat (c_text, "_", sizeof c_text - strlen (c_text) - 1);
+				strncat (c_text, w[i], sizeof c_text - strlen (c_text) - 1);
+			}
+			for (q = c_text; *q; q++)
+				if (*q == '_')
+					*q = ' ';
+			c_type = C_TYPE;
+			return;
+		}
 		else if (!strcmp (w[0], "press") || !strcmp (w[0], "fly")
 				|| !strcmp (w[0], "fly2"))
 		{
@@ -1404,6 +1424,14 @@ autoplay_input (void)
 					c_left -= 1;
 				}
 			}
+			break;
+		}
+		if (c_type == C_TYPE)
+		{
+			TFB_AutoplayChars (c_text);
+			c_menu = 0;
+			c_fly[0] = c_fly[1] = 0;
+			c_type = C_NONE;
 			break;
 		}
 		/* C_KEYS */
