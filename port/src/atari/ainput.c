@@ -387,6 +387,21 @@ GetNextCharacter (void)
 
 UniChar GetLastCharacter (void) { return lastchar; }
 
+/* (stage 33, autoplay "type") characters into the queue, as typed */
+void
+TFB_AutoplayChars (const char *s)
+{
+	for (; *s; s++)
+	{
+		int n = (ch_tail + 1) & 31;
+		if (n == ch_head)
+			break;
+		charbuf[ch_tail] = (unsigned char) *s;
+		lastchar = (unsigned char) *s;
+		ch_tail = n;
+	}
+}
+
 /* Key re-binding is not offered on the Atari (fixed templates). */
 void
 InterrogateInputState (int templat, int control, int index, char *buffer,
