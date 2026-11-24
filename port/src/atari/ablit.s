@@ -56,6 +56,10 @@ ablit_mask:
 	move.w	d0,rows
 	tst.w	d7
 	beq	.aligned		; (stage 19) no shift: whole longs
+	cmp.w	#0,a4
+	bne.s	.row
+	tst.w	ablit_noosh
+	beq	.osh			; (stage 33) opaque and shifted
 
 .row:	move.l	a2,a0
 	move.l	a3,a1
@@ -231,8 +235,114 @@ ablit_mask:
 	dbra	d2,.aoprow
 	bra	.out
 
+
+; ---- (stage 33) an opaque source at another alignment (sh = 1..15): the
+; SIS window starts 7 pixels into its group, so every picture drawn
+; there whole (the orbit's star background and "entering orbit" panel,
+; 242 pixels wide) came through the generic loop above (~410 cycles a
+; group). Here each plane is a long (this group : next group) kept in
+; d0-d3: per plane a swap, a word read and one shift - left by sh then
+; swap for sh <= 8, else right by 16 - sh (the low word); ~170 cycles a
+; middle group. Edges: d7 = ~m : m.
+OSH_P	macro				; \1 plane reg, \2: l (lsl) or r (lsr)
+	swap	\1
+	move.w	(a1)+,\1
+	move.l	\1,d4
+	ifc	"\2","l"
+	lsl.l	d5,d4
+	swap	d4
+	else
+	lsr.l	d5,d4
+	endif
+	endm
+OSH_E	macro				; one edge group, \1 = l or r
+	OSH_P	d0,\1
+	and.w	d7,d4
+	swap	d7
+	and.w	d7,(a0)
+	or.w	d4,(a0)+
+	swap	d7
+	OSH_P	d1,\1
+	and.w	d7,d4
+	swap	d7
+	and.w	d7,(a0)
+	or.w	d4,(a0)+
+	swap	d7
+	OSH_P	d2,\1
+	and.w	d7,d4
+	swap	d7
+	and.w	d7,(a0)
+	or.w	d4,(a0)+
+	swap	d7
+	OSH_P	d3,\1
+	and.w	d7,d4
+	swap	d7
+	and.w	d7,(a0)
+	or.w	d4,(a0)+
+	swap	d7
+	endm
+OSH_M	macro				; one middle group
+	OSH_P	d0,\1
+	move.w	d4,(a0)+
+	OSH_P	d1,\1
+	move.w	d4,(a0)+
+	OSH_P	d2,\1
+	move.w	d4,(a0)+
+	OSH_P	d3,\1
+	move.w	d4,(a0)+
+	endm
+OSH_ROW	macro				; \1 = l or r
+.or\1:	move.l	a2,a0
+	move.l	a3,a1
+	move.w	(a1)+,d0		; source group 0 into the low words
+	move.w	(a1)+,d1
+	move.w	(a1)+,d2
+	move.w	(a1)+,d3
+	move.w	A_LM+2(sp),d7
+	tst.w	osh_ng
+	bne.s	.oa\1
+	and.w	A_RM+2(sp),d7
+.oa\1:	move.w	d7,d4
+	not.w	d4
+	swap	d7
+	move.w	d4,d7
+	swap	d7			; d7 = ~m : m
+	OSH_E	\1
+	move.w	osh_ng,d6
+	beq	.oe\1			; one group
+	subq.w	#2,d6
+	bmi	.ol\1			; two: no middle
+.om\1:	OSH_M	\1
+	dbra	d6,.om\1
+.ol\1:	move.w	A_RM+2(sp),d7
+	move.w	d7,d4
+	not.w	d4
+	swap	d7
+	move.w	d4,d7
+	swap	d7
+	OSH_E	\1
+.oe\1:	add.l	A_DST(sp),a2
+	add.l	A_SST(sp),a3
+	subq.w	#1,rows
+	bpl	.or\1
+	bra	.out
+	endm
+.osh:	move.l	A_NG(sp),d6
+	subq.w	#1,d6
+	move.w	d6,osh_ng		; groups - 1
+	cmp.w	#8,d7
+	bhi	.oshr
+	move.w	d7,d5			; left by sh, then swap
+	OSH_ROW	l
+.oshr:	moveq	#16,d5
+	sub.w	d7,d5			; right by 16 - sh
+	OSH_ROW	r
+
+	xdef	ablit_noosh
 	section	.bss,bss
 rows:	ds.w	1
+osh_ng:	ds.w	1
+ablit_noosh:	ds.w	1		; NOOSH.TST: the generic loop
 
 ; void afill(uint16 *d, long h, long ngroups, long dstride, long lmask,
 ;            long rmask, long col)

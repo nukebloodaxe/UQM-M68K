@@ -3268,6 +3268,56 @@ ablit0_selftest (int n)
 	return bad;
 }
 
+/* (stage 33) ablit_mask's opaque shifted path (no mask, sh 1..15) against
+ * the formula of its generic loop: dest group g, plane k = (S[g] << sh |
+ * S[g+1] >> (16 - sh)) through the edge masks. Returns the bad cases. */
+static int
+aosh_selftest (int n)
+{
+	unsigned short *sp = malloc ((9 * 4 * 3 + 2 * 12 * 4 * 4) * 2);
+	unsigned short *da = sp + 9 * 4 * 3, *db = da + 12 * 4 * 4;
+	unsigned short r = 4321;
+	int i, bad = 0;
+	if (!sp)
+		return -1;
+#define RND() (r ^= r << 7, r ^= r >> 9, r ^= r << 8, (int) (r & 0x7fff))
+	for (i = 0; i < n; i++)
+	{
+		int ng = 1 + i % 8, h = 1 + RND () % 3, g0 = RND () % (12 - ng + 1);
+		int sh = 1 + (i / 8) % 15, k, y, g, pl;
+		unsigned short lm = 0xffff >> (RND () & 15);
+		unsigned short rm = 0xffff << (RND () & 15);
+		if ((i & 3) == 0)
+			lm = rm = 0xffff;
+		for (k = 0; k < 9 * 4 * 3; k++)
+			sp[k] = RND () ^ (r << 1);
+		for (k = 0; k < 12 * 4 * 4; k++)
+			da[k] = db[k] = RND () ^ (r << 1);
+		for (y = 0; y < h; y++)
+			for (g = 0; g < ng; g++)
+			{
+				unsigned short m = 0xffff;
+				if (g == 0) m &= lm;
+				if (g == ng - 1) m &= rm;
+				for (pl = 0; pl < 4; pl++)
+				{
+					unsigned long t = ((unsigned long) sp[(y * 9 + g) * 4 + pl]
+							<< 16) | sp[(y * 9 + g + 1) * 4 + pl];
+					unsigned short v = (unsigned short) (t >> (16 - sh));
+					unsigned short *d = &da[((y + 1) * 12 + g0 + g) * 4 + pl];
+					*d = (*d & ~m) | (v & m);
+				}
+			}
+		ablit_mask (db + (12 + g0) * 4, sp, NULL, h, ng, sh, 96, 72, 0,
+				lm, rm);
+		if (memcmp (da, db, 12 * 4 * 4 * 2))
+			bad++;
+	}
+#undef RND
+	free (sp);
+	return bad;
+}
+
 /* Blitter self-test: random masked blits, hardware vs the CPU routine.
  * Returns the number of mismatching cases (0 = good). */
 static int
@@ -7090,6 +7140,9 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		int bad = ablit0_selftest (atari_selftest_full () ? 280 : 14);	/* (stage 24: 56 cases were 0.85 s of the start-up) */
 		if (bad)
 			log_add (log_Warning, "aligned blit self-test FAILED (%d)", bad);
+		bad = aosh_selftest (atari_selftest_full () ? 960 : 120);
+		log_add (bad ? log_Warning : log_Info, "opaque shifted blit self-test:"
+				" %d bad", bad);
 	}
 	st_t3 = *(volatile long *) 0x4baL;
 	{	/* STE BLiTTER: XBIOS Blitmode(-1) bit 1 = present. (Stage 31) its
@@ -7113,6 +7166,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	  isect_mode = atari_flag_present ("NOISECT.TST") ? 1
 			: atari_flag_present ("ISECTCHK.TST") ? 2 : 0; }
 	{ extern int atari_flag_present (const char *); atari_rectslow = atari_flag_present ("RECTSLOW.TST"); }
+	{ extern int atari_flag_present (const char *); extern short ablit_noosh; ablit_noosh = atari_flag_present ("NOOSH.TST"); }
 	atari_nopreconv = atari_test_flag ("NOPRECONV.TST");
 	atari_nopln1 = atari_test_flag ("NOPLN1.TST");
 	atari_plnchk = atari_test_flag ("PLNCHK.TST");
