@@ -1970,6 +1970,9 @@ FreeLanderData (void)
 		OrbitMusic[i] = 0;
 	}
 
+#ifdef __ATARI__
+	if (LanderSounds)	/* (stage 35) not with the picture alone */
+#endif
 	DestroySound (ReleaseSound (LanderSounds));
 	LanderSounds = 0;
 
@@ -2002,9 +2005,15 @@ LoadLanderData (void)
 	}
 	if (!ste_lander_now && !ste_nolazy ())
 		return;
-#endif
+	/* (stage 35) the lander's own picture may be here already
+	 * (ste_lander_picture: the site picker's radar, a save summary) */
+	if (LanderFrame[5] != 0)
+		return;
+	if (LanderFrame[0] == 0)
+#else
 	if (LanderFrame[0] != 0)
 		return;
+#endif
 
 	LanderFrame[0] =
 			CaptureDrawable (LoadGraphic (LANDER_MASK_PMAP_ANIM));
@@ -2354,6 +2363,29 @@ void
 InitLander (BYTE LanderFlags)
 {
 	RECT r;
+#ifdef __ATARI__
+	/* (stage 35) since stage 33 the lander's graphics come at PlanetSide,
+	 * but the site picker (scan.c PickPlanetSide) draws the powered-down
+	 * lander here first: with no frame the radar stayed black at the
+	 * first landing of a system but for what PlanetSide drew over it
+	 * (David's Steem find: "a serious amount of missing colours"). And the
+	 * save summary (gameopt.c) outside an orbit (stage 24: not loaded in
+	 * interplanetary space or hyperspace). Only the picture is loaded:
+	 * PlanetSide loads the rest; a summary's is freed again.
+	 * NOLANDPIC.TST: as stage 34. */
+	extern int atari_flag_present (const char *);
+	static int ste_nolandpic = -1;
+	FRAME ste_pic = 0;
+	if (ste_nolandpic < 0)
+		ste_nolandpic = atari_flag_present ("NOLANDPIC.TST") ? 1 : 0;
+	if (!LanderFrame[0] && !ste_nolandpic)
+	{
+		LanderFrame[0] =
+				CaptureDrawable (LoadGraphic (LANDER_MASK_PMAP_ANIM));
+		if (LanderFlags)
+			ste_pic = LanderFrame[0];
+	}
+#endif
 
 	SetContext (RadarContext);
 	BatchGraphics ();
@@ -2442,4 +2474,11 @@ InitLander (BYTE LanderFlags)
 	}
 
 	UnbatchGraphics ();
+#ifdef __ATARI__
+	if (ste_pic && !LanderFrame[5])
+	{	/* (a summary's picture: nothing else of the lander is loaded) */
+		DestroyDrawable (ReleaseDrawable (LanderFrame[0]));
+		LanderFrame[0] = 0;
+	}
+#endif
 }
