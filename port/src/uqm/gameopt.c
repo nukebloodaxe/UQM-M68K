@@ -1170,6 +1170,12 @@ PickGame (BOOLEAN saving, BOOLEAN fromMainMenu)
 	memset (&pickState, 0, sizeof pickState);
 	pickState.saving = saving;
 	pickState.SummaryFrame = SetAbsFrameIndex (PlayFrame, 39);
+#ifdef __ATARI__
+	{	/* (stage 35) a summary's lander picture: loaded once for the screen */
+		extern int ste_pic_hold;
+		ste_pic_hold = 1;
+	}
+#endif
 
 	memset (&MenuState, 0, sizeof MenuState);
 	MenuState.privData = &pickState;
@@ -1271,6 +1277,14 @@ PickGame (BOOLEAN saving, BOOLEAN fromMainMenu)
 	// Reactivate any background drawing, like planet rotation
 	SetInputCallback (oldCallback);
 
+#ifdef __ATARI__
+	{
+		extern int ste_pic_hold;
+		extern void ste_lander_pic_release (void);
+		ste_pic_hold = 0;
+		ste_lander_pic_release ();
+	}
+#endif
 	return pickState.success;
 }
 

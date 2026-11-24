@@ -1986,6 +1986,9 @@ FreeLanderData (void)
 
 #ifdef __ATARI__
 static int ste_lander_now;	/* (stage 33) PlanetSide asks for the lot */
+static FRAME ste_pic_temp;	/* (stage 35) a save summary's lander picture */
+int ste_pic_hold;	/* (stage 35) gameopt.c PickGame: keep it meanwhile */
+void ste_lander_pic_release (void);
 #endif
 
 void
@@ -2009,6 +2012,7 @@ LoadLanderData (void)
 	 * (ste_lander_picture: the site picker's radar, a save summary) */
 	if (LanderFrame[5] != 0)
 		return;
+	ste_pic_temp = 0;	/* (the picture is the lander's own now) */
 	if (LanderFrame[0] == 0)
 #else
 	if (LanderFrame[0] != 0)
@@ -2375,7 +2379,6 @@ InitLander (BYTE LanderFlags)
 	 * NOLANDPIC.TST: as stage 34. */
 	extern int atari_flag_present (const char *);
 	static int ste_nolandpic = -1;
-	FRAME ste_pic = 0;
 	if (ste_nolandpic < 0)
 		ste_nolandpic = atari_flag_present ("NOLANDPIC.TST") ? 1 : 0;
 	if (!LanderFrame[0] && !ste_nolandpic)
@@ -2383,7 +2386,7 @@ InitLander (BYTE LanderFlags)
 		LanderFrame[0] =
 				CaptureDrawable (LoadGraphic (LANDER_MASK_PMAP_ANIM));
 		if (LanderFlags)
-			ste_pic = LanderFrame[0];
+			ste_pic_temp = LanderFrame[0];
 	}
 #endif
 
@@ -2475,10 +2478,23 @@ InitLander (BYTE LanderFlags)
 
 	UnbatchGraphics ();
 #ifdef __ATARI__
-	if (ste_pic && !LanderFrame[5])
-	{	/* (a summary's picture: nothing else of the lander is loaded) */
+	if (!ste_pic_hold)
+		ste_lander_pic_release ();
+#endif
+}
+
+#ifdef __ATARI__
+/* (stage 35) a save summary's lander picture, loaded by InitLander when
+ * nothing of the lander was: kept while the save / load screen is up
+ * (gameopt.c PickGame: each slot's summary draws it), freed after */
+void
+ste_lander_pic_release (void)
+{
+	if (ste_pic_temp && LanderFrame[0] == ste_pic_temp && !LanderFrame[5])
+	{
 		DestroyDrawable (ReleaseDrawable (LanderFrame[0]));
 		LanderFrame[0] = 0;
 	}
-#endif
+	ste_pic_temp = 0;
 }
+#endif
