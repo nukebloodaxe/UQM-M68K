@@ -1412,6 +1412,11 @@ pkey_canvas (Canvas *c)
 	return o;
 }
 
+extern void adither_c2p (const unsigned char *src, unsigned short *pl,
+		long groups, const unsigned long *ptab, const unsigned char *t4);
+int dith_noasm;		/* (stage 33) NODITHASM.TST: the C loop */
+int dith_nomemo;	/* NODITHMEMO.TST: the pairs searched every time */
+
 static Canvas *
 planar_of (Canvas *c, TFB_ColorMap *cmap)
 {
@@ -1617,18 +1622,94 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 			tmp = malloc (ng * 16);
 			if (!tmp)
 				goto plain;
-			for (i = 0; i < c->ncolors && i < 256; i++)
-			{
-				int a, b2;
-				Color col = c->pal[i];
-				dk[i] = (unsigned char) ap_pair (col.r, col.g, col.b,
-						atari_pen_of, atari_pal, &a, &b2);
-				dp1[i] = (unsigned char) a;
-				dp2[i] = (unsigned char) b2;
+			{	/* (stage 33) the pairs of the last palette drawn (the
+				 * orbit's map is drawn again and again in one palette;
+				 * 128 searches were ~0.3 s each time) */
+				static Color mpal[256];
+				static unsigned char mp1[256], mp2[256], mk[256];
+				static int mn = -1;
+				static long mver;
+				int nc = c->ncolors < 256 ? c->ncolors : 256;
+				if (nc == mn && mver == atari_pal_version && !dith_nomemo
+						&& !memcmp (mpal, c->pal, nc * sizeof (Color)))
+				{
+					memcpy (dk, mk, 256);
+					memcpy (dp1, mp1, 256);
+					memcpy (dp2, mp2, 256);
+					i = 256;
+				}
+				else
+				{
+					if (!dith_noasm)
+					{	/* (the same pairs, one pair table: aplanet.c) */
+						extern void ap_pair_n (const Color *, int,
+								int (*) (int, int, int), const Color *,
+								unsigned char *, unsigned char *,
+								unsigned char *);
+						ap_pair_n (c->pal, nc, atari_pen_of, atari_pal, dk,
+								dp1, dp2);
+						i = nc;
+					}
+					else
+					for (i = 0; i < nc; i++)
+					{
+						int a, b2;
+						Color col = c->pal[i];
+						dk[i] = (unsigned char) ap_pair (col.r, col.g, col.b,
+								atari_pen_of, atari_pal, &a, &b2);
+						dp1[i] = (unsigned char) a;
+						dp2[i] = (unsigned char) b2;
+					}
+					for (; i < 256; i++)
+						dp1[i] = dp2[i] = dk[i] = 0;
+					memcpy (mpal, c->pal, nc * sizeof (Color));
+					memcpy (mk, dk, 256);
+					memcpy (mp1, dp1, 256);
+					memcpy (mp2, dp2, 256);
+					mn = nc;
+					mver = atari_pal_version;
+				}
 			}
-			for (; i < 256; i++)
-				dp1[i] = dp2[i] = dk[i] = 0;
 			memset (tmp, 0, ng * 16);
+			if (c->trans < 0 && !dith_noasm)
+			{	/* (stage 33) the dither in the c2p (astamp.s
+				 * adither_c2p): per row its 4 column phases' tables */
+				unsigned char *t16 = malloc (16 * 256);
+				if (t16)
+				{
+					int ph, v;
+					for (ph = 0; ph < 16; ph++)
+					{
+						unsigned char lim = bay[ph >> 2][ph & 3];
+						unsigned char *t = t16 + ph * 256;
+						for (v = 0; v < 256; v++)
+							t[v] = (unsigned char) ((lim < dk[v] ? dp2[v]
+									: dp1[v]) << 2);
+					}
+					for (y = 0; y < c->h; y++)
+					{
+						const unsigned char *s = c->idx + MUL16 (y, c->w);
+						unsigned short *d = p->pl + MUL16 (y, p->wpl) * 4;
+						unsigned short *m = p->mask + MUL16 (y, p->wpl);
+						if (rem && y == c->h - 1)
+						{	/* (the last row: not past the image's end) */
+							memcpy (tmp, s, c->w);
+							s = tmp;
+						}
+						adither_c2p (s, d, ng, c2p_ptab, t16 + (y & 3) * 1024);
+						memset (m, 0xff, ng * 2);
+						d += (ng - 1) * 4;
+						m[ng - 1] &= keep;
+						d[0] &= keep;
+						d[1] &= keep;
+						d[2] &= keep;
+						d[3] &= keep;
+					}
+					free (t16);
+					free (tmp);
+					goto dith_done;
+				}
+			}
 			for (y = 0; y < c->h; y++)
 			{
 				const unsigned char *s = c->idx + MUL16 (y, c->w),
@@ -1659,6 +1740,8 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 				d[3] &= keep;
 			}
 			free (tmp);
+		dith_done:
+			;
 		}
 		else
 	plain:
@@ -7167,6 +7250,8 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			: atari_flag_present ("ISECTCHK.TST") ? 2 : 0; }
 	{ extern int atari_flag_present (const char *); atari_rectslow = atari_flag_present ("RECTSLOW.TST"); }
 	{ extern int atari_flag_present (const char *); extern short ablit_noosh; ablit_noosh = atari_flag_present ("NOOSH.TST"); }
+	dith_noasm = atari_flag_present ("NODITHASM.TST");
+	dith_nomemo = atari_flag_present ("NODITHMEMO.TST");
 	atari_nopreconv = atari_test_flag ("NOPRECONV.TST");
 	atari_nopln1 = atari_test_flag ("NOPLN1.TST");
 	atari_plnchk = atari_test_flag ("PLNCHK.TST");

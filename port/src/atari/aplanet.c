@@ -593,6 +593,28 @@ ap_pair_t (int r, int g, int b, int (*pen_of) (int r, int g, int b),
 	return bestk;
 }
 
+/* (stage 33) ap_pair for n colours with one pair table (agfx.c's
+ * dithered planet maps: 128 colours; ~19k cycles each through ap_pair) */
+void
+ap_pair_n (const Color *col, int n, int (*pen_of) (int r, int g, int b),
+		const Color *hw, unsigned char *k, unsigned char *p1,
+		unsigned char *p2)
+{
+	ApPairT *ptab = malloc (256 * sizeof (ApPairT));
+	int i, a, b;
+	if (ptab)
+		ap_pair_tab (ptab, hw);
+	for (i = 0; i < n; i++)
+	{
+		k[i] = (unsigned char) (ptab ? ap_pair_t (col[i].r, col[i].g, col[i].b,
+				pen_of, hw, ptab, &a, &b) : ap_pair (col[i].r, col[i].g,
+				col[i].b, pen_of, hw, &a, &b));
+		p1[i] = (unsigned char) a;
+		p2[i] = (unsigned char) b;
+	}
+	free (ptab);
+}
+
 #ifdef __ATARI__
 typedef struct
 {

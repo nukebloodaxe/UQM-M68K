@@ -553,3 +553,51 @@ c2p_row_op:
 	dbf	d1,.og
 .oout:	movem.l	(sp)+,d2/d4/a3
 	rts
+
+;-------------------------------------------------------------------------
+; (stage 33) void adither_c2p(const uint8 *src, uint16 *pl, long groups,
+;                             const uint32 *ptab, const uint8 *t4)
+; c2p_row_op for an ordered-dither canvas (planet maps): each pixel's
+; index goes through the table of its column phase (t4 = 4 x 256 bytes,
+; this row's phases 0..3, entries pen * 4) before the pen's plane bits;
+; was a C loop to a row buffer (~80 cycles a pixel) and c2p_row_op on it.
+ADX	macro
+	move.b	(a0)+,d0
+	move.b	(\2,d0.w),d0
+	add.l	\1,\1
+	or.l	(a1,d0.w),\1
+	endm
+	xdef	adither_c2p
+adither_c2p:
+	movem.l	d2-d4/a2-a6,-(sp)
+	move.l	36(sp),a0
+	move.l	40(sp),a3
+	move.l	44(sp),d1
+	move.l	48(sp),a1
+	move.l	52(sp),a4
+	lea	256(a4),a5
+	lea	512(a4),a6
+	lea	768(a4),a2
+	moveq	#0,d0
+	subq.w	#1,d1
+	bmi	.dout
+.dg:	moveq	#0,d2
+	moveq	#0,d4
+	rept	2
+	ADX	d2,a4
+	ADX	d2,a5
+	ADX	d2,a6
+	ADX	d2,a2
+	endr
+	rept	2
+	ADX	d4,a4
+	ADX	d4,a5
+	ADX	d4,a6
+	ADX	d4,a2
+	endr
+	movep.l	d2,0(a3)
+	movep.l	d4,1(a3)
+	addq.l	#8,a3
+	dbf	d1,.dg
+.dout:	movem.l	(sp)+,d2-d4/a2-a6
+	rts
