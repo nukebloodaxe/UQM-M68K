@@ -2788,10 +2788,143 @@ ste_surf_idle (DWORD until)
 		ls_work (lj.use_asm ? 8 : MAP_WIDTH);
 }
 
+/* (stage 32) The surface depends on the planet's map only, not on the
+ * site, so it is made in the spare time of every sleep while the orbit
+ * menu runs (the sphere's frames, the scan menu and the scans' line
+ * waits, the site picker, the lander's warm-up and launch), not only
+ * while the site is picked: a quick pick waited ~10 s at landing. Not
+ * in the Starmap (other pens: the surface's pm comes from the orbit's
+ * LUT), not while the lander is down (it has the surface). Under the
+ * autoplay's virtual clock a fixed 32 cells a sleep (machine time only:
+ * the surface is visual, frandom is its own). NOLSBG.TST: the picker
+ * only, as stage 31. */
+static signed char ls_bg;	/* 1 on (the orbit menu), 0 off, -1 failed */
+static signed char ls_taken;	/* the lander has the surface */
+static signed char ls_in_begin;	/* (its allocations: no squeeze of lj) */
+static long ls_bg_work;
+static signed char ls_noslice;	/* LSNOSLICE.TST: spare time only */
+
+static void ls_bg_job_ (TimeCount until, int vt);
+static void
+ls_bg_job (TimeCount until, int vt)
+{
+	int was = lj.surf && lj.y < MAP_HEIGHT;
+	ls_bg_job_ (until, vt);
+	if (was && lj.y >= MAP_HEIGHT)
+		log_add (log_Info, "lander surface ready in the orbit's spare time "
+				"(%ld ms of work, %ld ms since started)", lj.work * 5,
+				(*(volatile long *) 0x4baL - lj.t_begin) * 5);
+}
+
+static void
+ls_bg_job_ (TimeCount until, int vt)
+{
+	extern int ste_orbit_view_pens (void);
+	extern void atari_pump (void);
+	if (ls_bg <= 0 || ls_taken || ls_kept || (lj.surf && lj.y >= MAP_HEIGHT)
+			|| !ste_orbit_view_pens ())
+		return;
+	if (!lj.surf)
+	{
+		int ok;
+		ls_in_begin = 1;
+		ok = ls_begin ();
+		ls_in_begin = 0;
+		if (!ok)
+		{
+			ls_bg = -1;	/* (no memory, or no surface here: not again) */
+			return;
+		}
+	}
+	if (!until && !vt)
+	{	/* TaskSwitch (the menus' input loops spin there): one slice, and
+		 * while the loop is busy (the sphere's frames) enough slices for
+		 * a quarter of the time since the last call (LSNOSLICE.TST: one
+		 * slice only) */
+		static long last;
+		long now = *(volatile long *) 0x4baL, owed = 0;
+		if (last && now - last < 200 / 4 && !ls_noslice)
+			owed = (now - last) / 3;	/* (200 Hz ticks: 1/4 of all) */
+		last = now;
+		do
+		{
+			long t0 = lj.work;
+			ls_work (lj.use_asm ? 8 : MAP_WIDTH);
+			ls_bg_work += lj.work - t0;
+			owed -= lj.work - t0;
+		} while (owed > 0 && lj.y < MAP_HEIGHT);
+		last = *(volatile long *) 0x4baL;
+		return;
+	}
+	if (vt)
+	{
+		long t0 = lj.work;
+		ls_work (lj.use_asm ? 32 : MAP_WIDTH);
+		ls_bg_work += lj.work - t0;
+		return;
+	}
+	{	/* the sleep's spare time; and when there is (almost) none - the
+		 * sphere's frame is ~70 of its ~83 ms - a 12 ms slice at most
+		 * once every ~70 ms (the sphere turns by the time that went by:
+		 * the same speed, ~10 frames a second instead of ~12) */
+		static TimeCount last_forced;
+		TimeCount now = GetTimeCounter ();
+		TimeCount end = until - 4;
+		if ((long) (end - now) < ONE_SECOND / 80
+				&& (long) (now - last_forced) >= ONE_SECOND / 12 - 10
+				&& !ls_noslice)
+		{
+			end = now + ONE_SECOND / 80;
+			last_forced = now;
+		}
+		while (lj.y < MAP_HEIGHT && (long) (end - GetTimeCounter ()) > 0)
+		{
+			long t0 = lj.work;
+			ls_work (lj.use_asm ? 8 : MAP_WIDTH);
+			ls_bg_work += lj.work - t0;
+			atari_pump ();
+		}
+	}
+}
+
+/* a world the lander can go down to (not a gas giant, no shield) */
+int
+ste_surf_landable (void)
+{
+	const PLANET_DESC *d = pSolarSysState->pOrbitalDesc;
+	if (!d || !pSolarSysState->TopoFrame || (d->data_index & PLANET_SHIELDED))
+		return 0;
+	return PLANALGO (PlanData[d->data_index & ~PLANET_SHIELDED].Type)
+			!= GAS_GIANT_ALGO;
+}
+
+/* planets.c PlanetOrbitMenu: on while its input loop runs */
+void
+ste_surf_bg (int on)
+{
+	extern void (*atari_sleep_job) (TimeCount, int);
+	static signed char off = -1;
+	if (off < 0)
+	{
+		extern int atari_flag_present (const char *);
+		off = atari_flag_present ("NOLSBG.TST");
+		ls_noslice = atari_flag_present ("LSNOSLICE.TST");
+	}
+	if (off)
+		return;
+	atari_sleep_job = ls_bg_job;
+	if (on && ls_bg == 0)
+		ls_bg = 1;
+	else if (!on && ls_bg > 0)
+		ls_bg = 0;
+}
+
 /* the player did not land after all */
 void
 ste_surf_abort (void)
 {
+	if (ls_bg > 0)
+		return;	/* (stage 32: kept going for a later landing) */
 	if (lj.surf)
 	{
 		ls_finish_log ("dropped");
@@ -2810,6 +2943,7 @@ ste_lander_surface (void)
 	{	/* the same orbit's surface again (the PC makes it once an orbit) */
 		surf = ls_kept;
 		ls_kept = NULL;
+		ls_taken = 1;
 		log_add (log_Info, "lander surface: the last landing's");
 		return surf;
 	}
@@ -2821,8 +2955,10 @@ ste_lander_surface (void)
 		atari_pump ();
 	}
 	ls_finish_log ("made");
-	log_add (log_Info, "lander surface: waited %ld ms at landing",
-			(*(volatile long *) 0x4baL - t0) * 5);
+	log_add (log_Info, "lander surface: waited %ld ms at landing (%ld ms "
+			"made in the orbit's spare time)",
+			(*(volatile long *) 0x4baL - t0) * 5, ls_bg_work * 5);
+	ls_taken = 1;
 	surf = lj.surf;
 	lj.surf = NULL;
 	ls_free ();
@@ -2835,6 +2971,7 @@ ste_lander_surface (void)
 void
 ste_surf_keep (void *surf)
 {
+	ls_taken = 0;
 	if (ls_kept && ls_kept != surf)
 		atari_surf_free (ls_kept);
 	ls_kept = surf;
@@ -2845,6 +2982,14 @@ ste_surf_keep (void *surf)
 int
 ste_surf_squeeze (void)
 {
+	if (!ls_kept && lj.surf && !ls_taken && ls_bg != 0 && !ls_in_begin)
+	{	/* (stage 32) a surface being made in the background */
+		ls_free ();
+		ls_bg = -1;
+		log_add (log_Info, "memory low: the lander surface being made is "
+				"dropped");
+		return 1;
+	}
 	if (!ls_kept)
 		return 0;
 	atari_surf_free (ls_kept);
@@ -2856,6 +3001,10 @@ ste_surf_squeeze (void)
 void
 ste_lander_free (void)
 {
+	if (ls_bg)
+		ls_bg = 0;	/* (the next orbit starts again) */
+	ls_taken = 0;
+	ls_bg_work = 0;
 	ste_surf_abort ();
 	atari_surf_free (ls_kept);
 	ls_kept = NULL;

@@ -96,11 +96,28 @@ void FinishThread (Thread t) { (void) t; }
 void ProcessThreadLifecycles (void) { }
 void PrintThreadsStats (void) { }
 
-void TaskSwitch (void) { if (autoplay_vtime) autoplay_taskswitch (); atari_pump (); }
+void (*atari_sleep_job) (TimeCount until, int vt);
+
+/* (stage 32) the input loops spin here (DoInput: the orbit and scan menus
+ * do not sleep): one slice of the sleep job each time (until = 0) */
+void
+TaskSwitch (void)
+{
+	if (autoplay_vtime)
+		autoplay_taskswitch ();
+	else if (atari_sleep_job)
+		atari_sleep_job (0, 0);
+	atari_pump ();
+}
+
+/* (stage 32) work for a sleep's spare time (plangen.c: the lander's
+ * surface while in orbit); vt: under the autoplay's virtual clock */
 
 void
 SleepThreadUntil (TimeCount wakeTime)
 {
+	if (atari_sleep_job)
+		atari_sleep_job (wakeTime, autoplay_vtime);
 	if (autoplay_vtime && autoplay_sleep (wakeTime))
 	{	/* virtual time: no waiting */
 		atari_pump ();

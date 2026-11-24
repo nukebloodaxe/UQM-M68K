@@ -52,7 +52,15 @@
  * ones. The Starmap from orbit gets the default pens, the orbit's come
  * back with the orbit view. NOSTATFIX.TST: stage 31's way. */
 static Color ste_orb_pal[16];
-static signed char ste_orb_on, ste_orb_valid;
+static signed char ste_orb_on, ste_orb_valid, ste_in_starmap;
+
+/* (stage 32) the orbit view's pens are what is on (not the Starmap's):
+ * the lander surface's background job (plangen.c) */
+int
+ste_orbit_view_pens (void)
+{
+	return !ste_in_starmap;
+}
 static unsigned long ste_orb_sum;
 
 static unsigned long
@@ -544,7 +552,9 @@ ste_ipl:
 			{	/* (stage 32) the Starmap in the default pens */
 				int had = ste_orb_on;
 				ste_orbit_palette_off ();
+				ste_in_starmap = 1;
 				AutoPilotSet = StarMap ();
+				ste_in_starmap = 0;
 				if (had && !AutoPilotSet
 						&& !(GLOBAL (CurrentActivity) & CHECK_ABORT))
 					ste_orbit_palette_on (NULL);
@@ -626,7 +636,17 @@ PlanetOrbitMenu (void)
 #endif
 
 	MenuState.InputFunc = DoPlanetOrbit; AP_NAME (DoPlanetOrbit);
+#ifdef __ATARI__
+	{	/* (stage 32) the lander's surface in the menu's spare time */
+		extern void ste_surf_bg (int);
+		extern int ste_surf_landable (void);
+		ste_surf_bg (ste_surf_landable ());
+		DoInput (&MenuState, TRUE);
+		ste_surf_bg (0);
+	}
+#else
 	DoInput (&MenuState, TRUE);
+#endif
 
 	SetInputCallback (oldCallback);
 

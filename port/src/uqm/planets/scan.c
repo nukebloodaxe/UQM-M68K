@@ -1089,6 +1089,12 @@ ScanPlanet (COUNT scanType)
 
 		// Draw the scan slowly line by line
 		TimeOut = GetTimeCounter ();
+#ifdef __ATARI__
+		{	/* (stage 32) the scan's own time (the PC's: SCAN_DURATION) */
+			static long st0;
+			st0 = *(volatile long *) 0x4baL;
+#define STE_SCAN_T0 st0
+#endif
 		for (i = 0; i < SCAN_LINES; i++)
 		{
 			TimeOut += SCAN_LINE_WAIT;
@@ -1104,6 +1110,12 @@ ScanPlanet (COUNT scanType)
 #endif
 		}
 
+#ifdef __ATARI__
+			log_add (log_Info, "scan %d: %ld ms (%d lines)", scan,
+					(*(volatile long *) 0x4baL - STE_SCAN_T0) * 5, i);
+		}
+#undef STE_SCAN_T0
+#endif
 		if (i < SCAN_LINES)
 		{	// Aborted by a keypress; draw in finished state
 			BatchGraphics ();
