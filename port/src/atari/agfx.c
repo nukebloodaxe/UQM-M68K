@@ -8072,16 +8072,15 @@ atari_surf_new (int w, int h, const Color *pal, int n)
 		}
 	}
 	for (i = 0; i < 256; i++)
-	{
 		s->ptab[i] = pen4[i & 15];
-		if (i < n)
-		{
-			int a, b;
-			s->dk[i] = (unsigned char) ap_pair (pal[i].r, pal[i].g, pal[i].b,
-					atari_pen_of, atari_pal, &a, &b);
-			s->dp1[i] = (unsigned char) a;
-			s->dp2[i] = (unsigned char) b;
-		}
+	{	/* (stage 36) the same pairs as ap_pair, with one pair table
+		 * (~12k cycles a colour, was ~20k: ~0.13 s of the surface's
+		 * set-up in the orbit menu's first frame) */
+		extern void ap_pair_n (const Color *, int, int (*) (int, int, int),
+				const Color *, unsigned char *, unsigned char *,
+				unsigned char *);
+		ap_pair_n (pal, n < 256 ? n : 256, atari_pen_of, atari_pal, s->dk,
+				s->dp1, s->dp2);
 	}
 	return s;
 }

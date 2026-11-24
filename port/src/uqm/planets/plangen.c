@@ -2643,12 +2643,15 @@ ls_noise_make (unsigned short allow, unsigned short vmin)
 	nz = HMalloc (8192 + (b1 - b0 + 1) * LS_NZROW * 2);
 	if (!nz)
 		return NULL;
-	for (j = 0, b = b0; j < 4096; j++)
-	{
-		unsigned long f = vmin + ((2UL * j * allow) >> 8);
-		while (b < b1 && f >= ls_f2 (2 * b + 1))
-			b++;
-		nz[j] = (unsigned short) (8192 + (b - b0) * LS_NZROW * 2);
+	{	/* (f by adds; the buckets' bounds once) */
+		unsigned long acc = 0, thr = ls_f2 (2 * b0 + 1);
+		for (j = 0, b = b0; j < 4096; j++, acc += 2UL * allow)
+		{
+			unsigned long f = vmin + (acc >> 8);
+			while (b < b1 && f >= thr)
+				thr = ls_f2 (2 * ++b + 1);
+			nz[j] = (unsigned short) (8192 + (b - b0) * LS_NZROW * 2);
+		}
 	}
 	for (k = 0; k < 128; k++)
 		perm[k] = (unsigned char) k;
@@ -2668,14 +2671,16 @@ ls_noise_make (unsigned short allow, unsigned short vmin)
 	{
 		unsigned f = ls_f2 (2 * b);
 		short *row = (short *) (nz + 4096 + (b - b0) * LS_NZROW);
+		short val[128];
+		unsigned long acc;
+		int u;
 		if (f > 65535)
 			f = 65535;
+		/* (2u + 1) f >> 8 - f / 2 for u = 0..127, by adds */
+		for (u = 0, acc = f; u < 128; u++, acc += 2UL * f)
+			val[u] = (short) ((long) (acc >> 8) - (long) (f >> 1));
 		for (k = 0; k < LS_NZROW; k++)
-		{
-			unsigned u = perm[(k + 37 * b) & 127];
-			row[k] = (short) ((long) (MULU16 (2 * u + 1, f) >> 8)
-					- (long) (f >> 1));
-		}
+			row[k] = val[perm[(k + 37 * b) & 127]];
 	}
 	return nz;
 }
@@ -2801,7 +2806,11 @@ ls_begin (void)
 					pens[ph] = (BYTE) ((bay[ph] < k ? p2 : p1) << 2);
 				lastc = c;
 			}
-			memcpy (lj.pm + e * 16, pens, 16);
+			{	/* (stage 36: 4 longs, not memcpy's call) */
+				unsigned long *d = (unsigned long *) (lj.pm + e * 16);
+				const unsigned long *q = (const unsigned long *) pens;
+				d[0] = q[0]; d[1] = q[1]; d[2] = q[2]; d[3] = q[3];
+			}
 		}
 		for (i = 0; i < 128; i++)	/* [parity][x][pen] */
 			ls_pat[i] = pen4[i & 15] << (7 - (i >> 4));
@@ -2809,12 +2818,23 @@ ls_begin (void)
 		{	/* T[level (wrapped)][phase]: the pen's plane bits at the
 			 * pixel's place in the high nibble */
 			int lv;
+			const BYTE *last = NULL;
 			for (lv = 0; lv < 512; lv++)
 			{
 				const BYTE *pp = lj.pm + ((lv < 256 ? lv : lv - 512) + 512)
 						* 16;
-				for (ph = 0; ph < 16; ph++)
-					lj.T[lv * 16 + ph] = pen4[pp[ph] >> 2] << (7 - (ph & 3));
+				unsigned long *t = lj.T + lv * 16;
+				if (last && !memcmp (pp, last, 16))
+				{	/* the level before's pens (most levels) */
+					const unsigned long *u = t - 16;
+					int k;
+					for (k = 0; k < 16; k++)
+						t[k] = u[k];
+				}
+				else
+					for (ph = 0; ph < 16; ph++)
+						t[ph] = pen4[pp[ph] >> 2] << (7 - (ph & 3));
+				last = pp;
 			}
 		}
 	}
@@ -2868,7 +2888,8 @@ ls_begin (void)
 		e[0] = ((short) ste_elev[0]) << LS_SHIFT;
 		for (i = 0; i < MAP_WIDTH; i++, e += 20)
 		{
-			e[20] = ((short) ste_elev[(i + 1) % MAP_WIDTH]) << LS_SHIFT;
+			e[20] = ((short) ste_elev[i + 1 < MAP_WIDTH ? i + 1 : 0])
+					<< LS_SHIFT;
 			r = ls_lineX (e, 0, 20, 3, tp, 3, r);
 		}
 		ls_block_done ();
