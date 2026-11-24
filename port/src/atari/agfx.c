@@ -393,6 +393,7 @@ mark (int x, int y, int w, int h)
 /* ------------------------------------------------------------ palette */
 Color atari_pal[16];
 static unsigned char lut[4096];
+static int lut_lazy;	/* (stage 34) see atari_lut_fill */
 #include "atari/alut_def.h"
 long atari_pal_version = 1;
 static int fade_last = -1;
@@ -425,6 +426,7 @@ nearest (int r, int g, int b)
 static int
 build_lut_near_default (void)
 {
+	lut_lazy = 0;
 	static unsigned long dr[16][16], dg[16][16], db[16][16]; /* [level][pen] */
 	unsigned char ch[16], isch[16];
 	int nch = 0, i, c;
@@ -504,10 +506,60 @@ build_lut_near_default (void)
  * first best on ties as nearest (). Returns 0 if the palette is not such
  * a one (another pen changed, or a gun that is not a multiple of 17). */
 static const unsigned char lut_free[6] = { 7, 8, 10, 11, 13, 15 };
+static unsigned short wr[16][16], wg[16][16], wb[16][16]; /* [level][pen] */
+/* (stage 34) the free-pens LUT made on demand: build_lut_free fills it
+ * with 0xff and an entry is worked out at its first use (atari_lut_fill,
+ * alut_free's choice for one colour). An orbit entry looked at a few
+ * hundred of the 4096 colours, and the whole table was ~1.8M cycles.
+ * Readers: lutv () in C; ap_shade_row's search (aplan.s) calls
+ * atari_lut_fill itself; the whole table (lut_complete) before anything
+ * that reads it blind (apoints, the star plotter, the self-tests).
+ * LUTLAZY0.TST: the whole table at once (stage 28). */
+static signed char lut_nolazy = -1;
+int atari_lut_fills;	/* entries made on demand (UQM.LOG at orbit end) */
+
+int
+atari_lut_fill (long n)
+{
+	const unsigned short *R = wr[(n >> 8) & 15], *G = wg[(n >> 4) & 15],
+			*B = wb[n & 15];
+	int f = def_lut_fix[n], best = 7;
+	unsigned short d, bd = R[7] + G[7] + B[7];
+#define LF(q) d = R[q] + G[q] + B[q]; if (d < bd) { bd = d; best = q; }
+	LF (8) LF (10) LF (11) LF (13) LF (15)
+#undef LF
+	d = R[f] + G[f] + B[f];
+	if (d < bd || (d == bd && f < best))
+		best = f;
+	lut[n] = best;
+	atari_lut_fills++;
+	return best;
+}
+
+static inline int
+lutv (int n)
+{
+	int v = lut[n];
+	return v != 0xff ? v : atari_lut_fill (n);
+}
+
+/* every entry made (before a reader that does not check) */
+void
+atari_lut_complete (void)
+{
+	if (lut_lazy)
+	{
+		extern void alut_free (unsigned char *lut, const unsigned char *fix,
+				const unsigned short *wr, const unsigned short *wg,
+				const unsigned short *wb);
+		alut_free (lut, def_lut_fix, wr[0], wg[0], wb[0]);
+		lut_lazy = 0;
+	}
+}
+
 static int
 build_lut_free (void)
 {
-	static unsigned short wr[16][16], wg[16][16], wb[16][16]; /* [level][pen] */
 	int i, v;
 	for (i = 0; i < 16; i++)
 	{
@@ -536,7 +588,18 @@ build_lut_free (void)
 		extern void alut_free (unsigned char *lut, const unsigned char *fix,
 				const unsigned short *wr, const unsigned short *wg,
 				const unsigned short *wb);
-		alut_free (lut, def_lut_fix, wr[0], wg[0], wb[0]);
+		if (lut_nolazy < 0)
+			lut_nolazy = atari_test_flag ("LUTLAZY0.TST");
+		if (lut_nolazy)
+		{
+			alut_free (lut, def_lut_fix, wr[0], wg[0], wb[0]);
+			lut_lazy = 0;
+		}
+		else
+		{
+			memset (lut, 0xff, sizeof lut);
+			lut_lazy = 1;
+		}
 	}
 	return 1;
 }
@@ -544,6 +607,7 @@ build_lut_free (void)
 static void
 build_lut (void)
 {
+	lut_lazy = 0;
 	/* the same choice as nearest (r * 17, g * 17, b * 17) for every
 	 * 4-bit r, g, b, from per-gun distance tables: adds only (with three
 	 * __mulsi3 per test it was 196608 calls, ~7 s, per palette change) */
@@ -606,7 +670,7 @@ build_lut (void)
 static inline int
 pen (Color c)
 {
-	return lut[((c.r & 0xf0) << 4) | (c.g & 0xf0) | (c.b >> 4)];
+	return lutv (((c.r & 0xf0) << 4) | (c.g & 0xf0) | (c.b >> 4));
 }
 
 static unsigned short
@@ -697,6 +761,7 @@ atari_set_palette (const Color *p)
 					|| p[k].b != def_lut_pal[k * 3 + 2])
 				break;
 		pal_default = k == 16;
+		lut_lazy = 0;
 		if (k == 16)
 			memcpy (lut, def_lut, sizeof lut);
 		else if (lut_nofree || !build_lut_free ())
@@ -3720,7 +3785,7 @@ disp_nearest (int r, int g, int b, int y)
 	long bd = 0x7fffffffL;
 	const Color *sc;
 	if (!spal_on)
-		return lut[((r & 0xf0) << 4) | (g & 0xf0) | (b >> 4)];
+		return lutv (((r & 0xf0) << 4) | (g & 0xf0) | (b >> 4));
 	sc = spal_row (y);
 	for (i = 0; i < 16; i++)
 	{
@@ -5869,6 +5934,7 @@ atari_points_prepare (const RECT *clip, DrawMode mode)
 	}
 	atari_pt.pl = mainc->pl;
 	atari_pt.rows = mark_rows;
+	atari_lut_complete ();	/* (stage 34) apoints reads it blind */
 	atari_pt.lut = lut;
 	ast_win[0] = atari_pt.x0;
 	ast_win[1] = atari_pt.y0;
@@ -5962,7 +6028,7 @@ atari_point (int x, int y, Color c, DrawMode mode, const RECT *clip)
 	}
 	if ((unsigned) x >= 320 || (unsigned) y >= 240)
 		return;
-	col = lut[((c.r & 0xf0) << 4) | (c.g & 0xf0) | (c.b >> 4)];
+	col = lutv (((c.r & 0xf0) << 4) | (c.g & 0xf0) | (c.b >> 4));
 	p = mainc->pl + y * 80 + ((x >> 4) << 2);
 	b = 0x8000 >> (x & 15);
 	nb = ~b;
@@ -7309,8 +7375,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 				}
 				if (!build_lut_free ())
 					bad3 += 1000;
+				if (!(k & 2))
+					atari_lut_complete ();	/* (stage 34) both ways */
 				for (n = 0; n < 4096; n++)
-					if (lut[n] != nearest ((n >> 8) * 17, ((n >> 4) & 15) * 17, (n & 15) * 17))
+					if (lutv (n) != nearest ((n >> 8) * 17, ((n >> 4) & 15) * 17, (n & 15) * 17))
 						bad3++;
 			}
 			atari_pal[3].g ^= 0x11;	/* a fixed pen moved: refused */
@@ -7683,7 +7751,7 @@ atari_frame_set_pal (FRAME f, const Color *pal, int n)
 int
 atari_pen_of (int r, int g, int b)
 {
-	return lut[((r & 0xf0) << 4) | (g & 0xf0) | (b >> 4)];
+	return lutv (((r & 0xf0) << 4) | (g & 0xf0) | (b >> 4));
 }
 
 /* (stage 29) the LUT itself (aplan.s ap_shade_row: atari_pen_of inline) */

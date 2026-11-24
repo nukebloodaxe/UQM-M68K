@@ -998,6 +998,7 @@ lms_pre:
 ;   Colors, 4 bytes each), 28 ptab (16 x 16 ApPairT: 16 bytes each:
 ;   ar ag ab sh (words), den (long), d2 dn6 (words))
 	xdef	ap_shade_row
+	xref	atari_lut_fill
 ap_shade_row:
 	movem.l	d2-d7/a2-a6,-(sp)
 	move.l	48(sp),a2		; e
@@ -1048,6 +1049,16 @@ ap_shade_row:
 	move.l	20(a6),a3
 	moveq	#0,d3
 	move.b	0(a3,d1.w),d3		; p1
+	cmp.b	#$ff,d3			; (stage 34) not made yet: agfx.c makes it
+	bne.s	.lok
+	movem.l	d0-d1/a0-a1,-(sp)
+	ext.l	d1
+	move.l	d1,-(sp)
+	jsr	atari_lut_fill
+	addq.l	#4,sp
+	move.l	d0,d3
+	movem.l	(sp)+,d0-d1/a0-a1
+.lok:
 	move.l	24(a6),a3
 	move.w	d3,d0
 	add.w	d0,d0
@@ -1251,3 +1262,4 @@ ap_light_row:
 	addq.w	#1,d5
 	and.w	#3,d5
 	rts
+
