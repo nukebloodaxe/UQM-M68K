@@ -5019,7 +5019,10 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
  * each glyph then only needs its mask and atext. Glyphs clipped on the
  * left or right, gradient backings and other draw modes take the usual
  * route through TFB_DrawCanvas_FontChar. */
-static struct { int pen, x0, y0, x1, y1, bw, bh; Canvas *t; } txt;
+static struct { int pen, x0, y0, x1, y1, bw, bh; Canvas *t;
+		short rowmode; signed char rp[64]; } txt;
+int atari_norowtxt;	/* NOROWTXT.TST: gradient strings glyph by glyph
+			 * through TFB_DrawCanvas_FontChar (stage 35's way) */
 int atari_notext;	/* test hook NOTEXT.TST */
 int atari_notextoff;	/* NOTXTOFF.TST: off-screen text glyph by glyph
 			 * through TFB_DrawCanvas_FontChar (stage 18) */
@@ -5039,8 +5042,52 @@ atari_text_begin_on (TFB_Canvas target, TFB_Image *backing, DrawMode mode,
 			|| t->mask || !backing || (t != mainc && atari_notextoff))
 		return 0;
 	bk = planar_of (backing->NormalImg, NULL);
-	if (!bk || bk->solid < 0)
+	if (!bk)
 		return 0;
+	txt.rowmode = 0;
+	if (bk->solid < 0)
+	{	/* (stage 36) a gradient backing - the status panel's and the
+		 * menus' effect fonts: every row one pen? Then each glyph is
+		 * TFB_DrawCanvas_FontChar's row-pen path (the same pixels)
+		 * without its per-glyph scans and draw command (~23k cycles a
+		 * glyph): atari_text_char by runs of rows */
+		int j, g, k, ok = bk->h <= 64 && bk->kind == CV_PLANAR
+				&& !atari_norowpen && !atari_norowtxt && !atari_text_trace;
+		const unsigned short *row = bk->pl;
+		unsigned short last = 0xffff << ((16 - (bk->w & 15)) & 15);
+		for (j = 0; j < bk->h && ok; j++, row += bk->wpl * 4)
+		{
+			int pen = 0;
+			for (k = 0; k < 4 && ok; k++)
+			{
+				unsigned short a = 0, o = 0;
+				for (g = 0; g < bk->wpl; g++)
+				{
+					unsigned short v = row[g * 4 + k], m = g == bk->wpl - 1
+							? last : 0xffff;
+					a |= (unsigned short) (~v & m);
+					o |= (unsigned short) (v & m);
+				}
+				if (a && o)
+					ok = 0;
+				else if (o)
+					pen |= 1 << k;
+			}
+			txt.rp[j] = (signed char) pen;
+		}
+		if (!ok)
+			return 0;
+		txt.rowmode = 1;
+		txt.pen = -1;
+		txt.t = t;
+		atari_text_box.extent.width = 0;
+		txt.bw = bk->w;
+		txt.bh = bk->h;
+		get_clip (t, &txt.x0, &txt.y0, &txt.x1, &txt.y1);
+		if (y + 40 <= txt.y0 || y - 40 >= txt.y1)
+			return 2;
+		return 1;
+	}
 	txt.pen = bk->solid;
 	txt.t = t;
 	if (spal_on && t == mainc)
@@ -5226,7 +5273,8 @@ atari_text_char (TFB_Char *fc, TFB_Image *backing, int x, int y, DrawMode mode)
 	int w = fc->extent.width, h = fc->extent.height, wpl, sy = 0;
 	int gx = x - fc->HotSpot.x, gy = y - fc->HotSpot.y;
 	const unsigned short *m;
-	PROBE (t, 3, x, y, (long) fc, txt.pen, gy, gy + h, return)
+	PROBE (t, 3, x, y, (long) fc, txt.rowmode ? (long) backing : txt.pen, gy,
+			gy + h, return)
 	if (w > txt.bw)
 		w = txt.bw;
 	if (h > txt.bh)
@@ -5256,6 +5304,36 @@ atari_text_char (TFB_Char *fc, TFB_Image *backing, int x, int y, DrawMode mode)
 	if (t == mainc && mark_rows)
 		mark (gx, gy, w, h);
 	t->solid = -1;
+	if (txt.rowmode)
+	{	/* (stage 36) as TFB_DrawCanvas_FontChar's row-pen path: a row
+		 * without glyph pixels takes the next row's pen (or none), then
+		 * one atext per run of rows of one pen */
+		signed char rp[64];
+		int j, j0, pen = -1, g;
+		unsigned short *d0 = t->pl + (MUL16 (gy, t->wpl) + (gx >> 4)) * 4;
+		long ds = t->wpl * 8L;
+		for (j = sy + h - 1; j >= sy; j--)
+		{
+			const unsigned short *mr = m + MUL16 (j, wpl);
+			unsigned short allm = 0;
+			for (g = 0; g < wpl; g++)
+				allm |= mr[g];
+			if (!allm)
+				rp[j] = (signed char) pen;
+			else
+				rp[j] = (signed char) (pen = txt.rp[j]);
+		}
+		for (j = sy; j < sy + h; j = j0)
+		{
+			pen = rp[j];
+			for (j0 = j + 1; j0 < sy + h && rp[j0] == pen; j0++)
+				;
+			if (pen >= 0)
+				atext ((unsigned short *) ((char *) d0 + (j - sy) * ds),
+						m + MUL16 (j, wpl), j0 - j, wpl, gx & 15, ds, pen);
+		}
+		return;
+	}
 	atext (t->pl + (MUL16 (gy, t->wpl) + (gx >> 4)) * 4, m + MUL16 (sy, wpl),
 			h, wpl, gx & 15, t->wpl * 8L, txt.pen);
 }
@@ -7573,6 +7651,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		cb_c2pmask = atari_flag_present ("NOCBOP.TST");
 		atari_notextoff = atari_flag_present ("NOTXTOFF.TST");
 		atari_norowpen = atari_flag_present ("NOROWPEN.TST");
+		atari_norowtxt = atari_flag_present ("NOROWTXT.TST");
 		atari_cm_ste_off = atari_flag_present ("NOCMSTE.TST");
 		atari_fliptst = atari_flag_present ("FLIPTST.TST");
 		{
