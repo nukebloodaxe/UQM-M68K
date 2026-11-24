@@ -1003,11 +1003,16 @@ ap_shade_row:
 	movem.l	d2-d7/a2-a6,-(sp)
 	move.l	48(sp),a2		; e
 	move.l	52(sp),a6		; the arguments
-	moveq	#48,d7
+	move.l	#$ffff0030,d7		; 49 levels; (stage 35) high word: the last f
 	move.l	8(a6),a0		; flift
 	move.l	12(a6),a1		; radd
 .q:	moveq	#0,d0
 	move.b	(a0)+,d0		; f
+	swap	d7
+	cmp.w	d0,d7
+	beq	.dup			; (the dark levels are all f = 3: 19 of 49)
+	move.w	d0,d7
+	swap	d7
 	move.w	(a6),d4
 	mulu.w	d0,d4
 	lsr.w	#4,d4
@@ -1190,6 +1195,11 @@ ap_shade_row:
 	addq.w	#1,d0
 	add.w	d1,d1
 	move.w	d0,0(a3,d1.w)
+	dbra	d7,.q
+	bra.s	.out
+.dup:	swap	d7			; (stage 35) the same f (and radd): the same entry
+	addq.l	#2,a1
+	move.w	-2(a2),(a2)+
 	dbra	d7,.q
 .out:	movem.l	(sp)+,d2-d7/a2-a6
 	rts
