@@ -3401,6 +3401,47 @@ aosh_selftest (int n)
 	return bad;
 }
 
+/* (stage 33) afill (its middle groups by a jump into predecrement movems)
+ * against a C loop: 1..20 groups, edge masks, pens. Returns the bad cases. */
+static int
+afill_selftest (int n)
+{
+	unsigned short *a = malloc (2 * 20 * 4 * 6 * 2);
+	unsigned short *b = a + 20 * 4 * 6;
+	unsigned short r = 777;
+	int i, bad = 0;
+	if (!a)
+		return -1;
+#define RND() (r ^= r << 7, r ^= r >> 9, r ^= r << 8, (int) (r & 0x7fff))
+	for (i = 0; i < n; i++)
+	{
+		int ng = 1 + i % 20, h = 1 + RND () % 4, g0 = RND () % (20 - ng + 1);
+		int col = RND () & 15, k, y, g, pl;
+		unsigned short lm = 0xffff >> (RND () & 15);
+		unsigned short rm = 0xffff << (RND () & 15);
+		for (k = 0; k < 20 * 4 * 6; k++)
+			a[k] = b[k] = RND () ^ (r << 1);
+		for (y = 0; y < h; y++)
+			for (g = 0; g < ng; g++)
+			{
+				unsigned short m = 0xffff;
+				if (g == 0) m &= lm;
+				if (g == ng - 1) m &= rm;
+				for (pl = 0; pl < 4; pl++)
+				{
+					unsigned short *d = &a[((y + 1) * 20 + g0 + g) * 4 + pl];
+					*d = (*d & ~m) | (((col >> pl) & 1) ? m : 0);
+				}
+			}
+		afill (b + (20 + g0) * 4, h, ng, 160, lm, rm, col);
+		if (memcmp (a, b, 20 * 4 * 6 * 2))
+			bad++;
+	}
+#undef RND
+	free (a);
+	return bad;
+}
+
 /* Blitter self-test: random masked blits, hardware vs the CPU routine.
  * Returns the number of mismatching cases (0 = good). */
 static int
@@ -7226,6 +7267,8 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		bad = aosh_selftest (atari_selftest_full () ? 960 : 120);
 		log_add (bad ? log_Warning : log_Info, "opaque shifted blit self-test:"
 				" %d bad", bad);
+		bad = afill_selftest (atari_selftest_full () ? 800 : 200);
+		log_add (bad ? log_Warning : log_Info, "fill self-test: %d bad", bad);
 	}
 	st_t3 = *(volatile long *) 0x4baL;
 	{	/* STE BLiTTER: XBIOS Blitmode(-1) bit 1 = present. (Stage 31) its

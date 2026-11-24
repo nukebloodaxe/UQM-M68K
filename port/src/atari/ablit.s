@@ -406,6 +406,29 @@ afill:
 	and.l	d0,d7			; right O, planes 2/3
 	move.l	d0,d5
 	not.l	d5			; right A
+	; (stage 33) the middle groups by predecrement movems (2 groups for
+	; 40 cycles, no loop: a jump into the run): d1 = their bytes (0: two
+	; groups, -1: one), a1 = the entry
+	move.w	a1,d1
+	bmi.s	.fone
+	beq.s	.fsetd
+	move.w	d1,d0
+	lsr.w	#1,d0			; middle pairs
+	bcs.s	.fodd
+	add.w	d0,d0
+	add.w	d0,d0
+	lea	.mevn(pc),a1
+	sub.w	d0,a1
+	bra.s	.fsb
+.fodd:	add.w	d0,d0
+	add.w	d0,d0
+	lea	.modd(pc),a1
+	sub.w	d0,a1
+.fsb:	lsl.w	#3,d1			; middle bytes
+	bra.s	.frow
+.fone:	moveq	#-1,d1
+	bra.s	.frow
+.fsetd:	moveq	#0,d1
 .frow:	move.l	a2,a0
 	move.l	(a0),d0
 	and.l	d2,d0
@@ -415,18 +438,22 @@ afill:
 	and.l	d2,d0
 	or.l	d4,d0
 	move.l	d0,(a0)+
-	move.w	a1,d0			; middle groups
-	bmi.s	.fnext
-	beq.s	.flast
-.fm2:	subq.w	#2,d0
-	bcs.s	.fm1
-	movem.l	a3-a6,(a0)		; 2 groups at once
-	lea	16(a0),a0
-	bra.s	.fm2
-.fm1:	addq.w	#2,d0
-	beq.s	.flast
-	move.l	a3,(a0)+
-	move.l	a4,(a0)+
+	tst.w	d1
+	bmi.s	.fnext			; one group
+	beq.s	.flast			; two
+	add.w	d1,a0			; the middles' end
+	jmp	(a1)
+	rept	10
+	movem.l	a3-a6,-(a0)
+	endr
+.mevn:	lea	8(a2,d1.w),a0		; the right edge
+	bra.s	.flast
+	rept	10
+	movem.l	a3-a6,-(a0)
+	endr
+.modd:	move.l	a4,-(a0)
+	move.l	a3,-(a0)
+	lea	8(a2,d1.w),a0
 .flast:	move.l	(a0),d0
 	and.l	d5,d0
 	or.l	d6,d0
@@ -437,7 +464,7 @@ afill:
 	move.l	d0,(a0)
 .fnext:	add.l	F_DST(sp),a2
 	subq.l	#1,F_H(sp)
-	bne.s	.frow
+	bne	.frow
 .fout:	movem.l	(sp)+,d2-d7/a2-a6
 	rts
 
