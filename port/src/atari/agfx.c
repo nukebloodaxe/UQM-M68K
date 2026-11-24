@@ -1854,12 +1854,16 @@ cb_scan (void)
 		if (w)
 			gx[ngx++] = (unsigned char) x;	/* (stage 30) groups to look at */
 	}
+	b = 0;
+	x = 0;	/* (stage 33) the row in its band: no divide a row */
 	for (y = cb.wy; y < cb.wy + cb.ih && y < 240; y++)
 	{
 		const unsigned short *pr = mainc->pl + MUL16 (y, 80);
 		unsigned short acc = 0;
 		int i;
-		b = (y - cb.wy) / cb.H;
+		if (x == cb.H)
+			b++, x = 0;
+		x++;
 		for (i = 0; i < ngx; i++)
 		{
 			const unsigned short *pl = pr + (gx[i] << 2);
@@ -1925,10 +1929,9 @@ rd16 (const unsigned char *p)
 
 /* pens of every member of every band from the fit, for the free pens */
 static void
-cb_pens (void)
+cb_pens_c (void)
 {
 	int b, i, k;
-	memset (cb.pm, 0xff, (long) cb.nb * 256 * cb.ncm);
 	for (b = 0; b < cb.nb; b++)
 	{
 		const unsigned char *q = cb.band[b];
@@ -1975,6 +1978,66 @@ cb_pens (void)
 				cb.pm[((long) cm * cb.nb + b) * 256 + (v & 255)] = pen[i];
 		}
 	}
+}
+
+static void
+cb_pens (void)
+{
+	int b, i, k;
+	memset (cb.pm, 0xff, (long) cb.nb * 256 * cb.ncm);
+	for (b = 0; b < cb.nb; b++)
+		if ((unsigned long) cb.band[b] & 1)
+			break;
+	if (b < cb.nb || atari_flag_present ("CBPENSC.TST"))
+	{
+		cb_pens_c ();
+		goto done;
+	}
+	/* (stage 33) the same with word reads (the bands are even: mkpack's
+	 * file, walked in atari_comm_begin) and only the reps that get a
+	 * free pen walked; was ~0.08 s of Hayes' start through rd16 */
+	for (b = 0; b < cb.nb; b++)
+	{
+		const unsigned char *q = cb.band[b];
+		int M = *(const unsigned short *) q, nrep, nf = 0;
+		const unsigned short *mem = (const unsigned short *) (q + 2), *r;
+		const unsigned char *init = q + 2 + M * 2;
+		unsigned char pen[512], fp[16];
+		unsigned char *pm0 = cb.pm + (long) b * 256;
+		unsigned char *pm1 = cb.pm + ((long) cb.nb + b) * 256;
+		unsigned short taken = cb.resv[b] | cb.tpens;
+		for (i = 0; i < cb.nS; i++)
+			taken |= 1 << cb.S[i];
+		for (i = 0; i < 16; i++)
+		{
+			cb.rep[b][i] = 0xffff;
+			if (!(taken & (1 << i)))
+				fp[nf++] = i;
+		}
+		if (M > 512)
+			M = 512;
+		memcpy (pen, init, M);
+		r = (const unsigned short *) (init + M + (M & 1));
+		nrep = *r++;
+		for (k = 0; k < nrep && k < nf; k++)
+		{
+			unsigned short nm = r[1], f = fp[k];
+			const unsigned short *e = r + 2 + nm;
+			cb.rep[b][f] = mem[r[0]];
+			for (r += 2; r < e; r++)
+				if (*r < (unsigned short) M)
+					pen[*r] = (unsigned char) f;
+		}
+		for (i = 0; i < M; i++)
+		{
+			unsigned short v = mem[i];
+			if (!(v & 0x100))
+				pm0[v & 255] = pen[i];
+			else if (cb.ncm > 1)
+				pm1[v & 255] = pen[i];
+		}
+	}
+done:
 	cb.ser = cb_ser_next++;
 	cb.col_ok = 0;
 }
@@ -6562,6 +6625,54 @@ atari_canvas_from_pack (unsigned long off, long size, int same_pal,
 		c = atari_canvas_from_aimg (f, size, fileName);
 	free (f);
 	atari_aimg_same_pal = 0;
+	return c;
+}
+
+/* (stage 33) the next frame of an "AANP" bundle (mkpack.py: base/comm's
+ * .ani, the palette left out where it is the previous frame's - bit 31 of
+ * the length): the header and any palette into a small buffer, which
+ * keeps the last palette for the frames without one, the indices read
+ * straight into the canvas (no lookup, no file buffer, no 768-byte
+ * palette copy and compare: ~25k cycles a frame of an alien's 50-170) */
+TFB_Canvas
+atari_canvas_from_aanp (long *at, long end, int prev_ok, const char *fileName)
+{
+	extern long auio_pack_read (unsigned long, void *, long);
+	static unsigned char hd[12 + 768];
+	static int hd_n = -1;	/* the colours in hd's palette, -1: none */
+	unsigned char l16[16];
+	long off = *at, len, n, w, h;
+	int same;
+	TFB_Canvas c;
+	if (off < 0 || off + 16 > end
+			|| auio_pack_read ((unsigned long) off, l16, 16) != 16
+			|| memcmp (l16 + 4, "AIMG", 4))
+		return NULL;
+	len = ((long) (l16[0] & 0x7f) << 24) | ((long) l16[1] << 16)
+			| ((long) l16[2] << 8) | l16[3];
+	same = l16[0] >> 7;
+	w = (l16[8] << 8) | l16[9];
+	h = (l16[10] << 8) | l16[11];
+	n = (l16[14] << 8) | l16[15];
+	if (n > 256 || off + 4 + len > end
+			|| len != 12 + (same ? 0 : n * 3) + MUL16 (w, h)
+			|| (same && hd_n != n))
+		return NULL;
+	memcpy (hd, l16 + 4, 12);
+	if (!same)
+	{
+		hd_n = -1;
+		if (n && auio_pack_read ((unsigned long) off + 16, hd + 12, n * 3)
+				!= n * 3)
+			return NULL;
+		hd_n = (int) n;
+	}
+	aimg_stream_at = off + 4 - (same ? n * 3 : 0);
+	atari_aimg_same_pal = same && prev_ok;
+	c = atari_canvas_from_aimg (hd, 12 + n * 3 + MUL16 (w, h), fileName);
+	atari_aimg_same_pal = 0;
+	aimg_stream_at = -1;
+	*at = off + 4 + len + (len & 1);
 	return c;
 }
 

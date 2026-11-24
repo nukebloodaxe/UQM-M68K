@@ -337,6 +337,9 @@ _GetCelData (uio_Stream *fp, DWORD length)
 	long bstr = -1, bend = 0;	/* (stage 29) a big bundle, streamed: the
 					 * pack offset of its next frame */
 	int bprev_ok = 0;	/* the line before made an image */
+	int bpal = 0;	/* (stage 33) the streamed bundle is an "AANP" */
+	extern TFB_Canvas atari_canvas_from_aanp (long *, long, int,
+			const char *);
 	extern long auio_pack_locate (void *, const char *, unsigned long *);
 	extern long auio_pack_read (unsigned long, void *, long);
 	extern TFB_Canvas atari_canvas_from_pack (unsigned long, long, int,
@@ -350,6 +353,19 @@ _GetCelData (uio_Stream *fp, DWORD length)
 		strcpy (bn, "_bundle/");
 		strncat (bn, _cur_resfile_name, sizeof bn - 9);
 		bn_sz = auio_pack_locate (contentDir, bn, &boff);
+		if (bn_sz >= 6)
+		{	/* (stage 33) "AANP": the alien's frames, the palette only
+			 * where it changes, always read frame by frame */
+			unsigned char h6[6];
+			if (auio_pack_read (boff, h6, 6) == 6 && !memcmp (h6, "AANP", 4)
+					&& ((h6[4] << 8) | h6[5]) == cel_total)
+			{
+				bstr = (long) boff + 6;
+				bend = (long) boff + bn_sz;
+				bpal = 1;
+				bn_sz = 0;
+			}
+		}
 		if (bn_sz > 65536L)
 		{	/* (mkpack: base/nav's big ones) read frame by frame */
 			unsigned char h6[6];
@@ -412,7 +428,17 @@ _GetCelData (uio_Stream *fp, DWORD length)
 		{	/* (stage 29) the streamed bundle's next frame */
 			unsigned char l4[4];
 			img[cel_index] = NULL;
-			if (bstr + 4 <= bend
+			if (bpal)
+			{
+				img[cel_index] = atari_canvas_from_aanp (&bstr, bend,
+						bprev_ok, filename);
+				bprev_ok = img[cel_index] != NULL;
+				{
+					extern void asnd_poll (void);
+					asnd_poll ();
+				}
+			}
+			else if (bstr + 4 <= bend
 					&& auio_pack_read ((unsigned long) bstr, l4, 4) == 4)
 			{
 				long len = ((long) (l4[0] & 0x7f) << 24) | ((long) l4[1] << 16)
