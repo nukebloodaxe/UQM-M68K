@@ -1532,6 +1532,29 @@ extern void adither_c2p (const unsigned char *src, unsigned short *pl,
 int dith_noasm;		/* (stage 33) NODITHASM.TST: the C loop */
 int dith_nomemo;	/* NODITHMEMO.TST: the pairs searched every time */
 
+/* the indices an IDX image actually uses (c->used, c->nused), listed once */
+static int pal_nokeep;	/* PALKEEP0.TST */
+long atari_stat_palkeep;
+static void
+canvas_list_used (Canvas *c)
+{
+	unsigned char seen[256];
+	long k, n = MUL16 (c->w, c->h);
+	int i;
+	memset (seen, 0, sizeof seen);
+	for (k = 0; k < n; k++)
+		seen[c->idx[k]] = 1;
+	if (c->trans >= 0)
+		seen[c->trans & 255] = 0;
+	c->nused = 0;
+	for (i = 0; i < 256; i++)
+		if (seen[i])
+			seen[c->nused++] = i;	/* (i >= nused: in place) */
+	c->used = malloc (c->nused ? c->nused : 1);
+	if (c->used)
+		memcpy (c->used, seen, c->nused);
+}
+
 static Canvas *
 planar_of (Canvas *c, TFB_ColorMap *cmap)
 {
@@ -1555,6 +1578,45 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		{
 			c->cache_cmap = cmv;
 			return p;
+		}
+	}
+	if (p && c->kind == CV_IDX && c->cache_pal != atari_pal_version
+			&& c->cache_pens && !c->dither && !c->spal && !c->penidx
+			&& !c->bc_ser && p->w == c->w && c->cache_cmap == cmv
+			&& (!cmap || c->cache_cmapidx == cmap->index) && !pal_nokeep)
+	{	/* (stage 36) another palette (the outfit's, the shipyard's,
+		 * Super Melee's, an orbit's: one to six pens differ): the image's
+		 * pens under it the same as its cache's? Then the cache is good
+		 * (it was converted again on every switch, both ways: ~0.5-1 s
+		 * at the starbase's screens). PALKEEP0.TST: as before. */
+		const unsigned char *u;
+		unsigned char cpens[256];
+		const unsigned char *pens = cmap ? cmap_pens (cmap) : NULL;
+		int i, same = 1;
+		if (!c->used)
+			canvas_list_used (c);
+		if (c->used)
+		{
+			if (!pens)
+			{
+				for (i = c->nused, u = c->used; --i >= 0; u++)
+					cpens[*u] = (unsigned char) pen (c->pal[*u]);
+				pens = cpens;
+			}
+			for (i = c->nused, u = c->used; --i >= 0; u++)
+				if (pens[*u] != c->cache_pens[*u])
+				{
+					same = 0;
+					break;
+				}
+			if (same)
+			{
+				c->cache_pal = atari_pal_version;
+				if (cmap)
+					c->cache_pserial = cmp_cache[cmap->index & 255].pserial;
+				atari_stat_palkeep++;
+				return p;
+			}
 		}
 	}
 	if (p && p->w != c->w)
@@ -1587,22 +1649,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 			}
 		}
 		if (pens && !c->used)
-		{	/* list the indices the image actually uses (once) */
-			unsigned char seen[256];
-			long k, n = MUL16 (c->w, c->h);
-			memset (seen, 0, sizeof seen);
-			for (k = 0; k < n; k++)
-				seen[c->idx[k]] = 1;
-			if (c->trans >= 0)
-				seen[c->trans & 255] = 0;
-			c->nused = 0;
-			for (i = 0; i < 256; i++)
-				if (seen[i])
-					seen[c->nused++] = i;	/* (i >= nused: in place) */
-			c->used = malloc (c->nused ? c->nused : 1);
-			if (c->used)
-				memcpy (c->used, seen, c->nused);
-		}
+			canvas_list_used (c);	/* (once) */
 		if (pens && c->used)
 		{
 			const unsigned char *u = c->used;
@@ -7652,6 +7699,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		atari_notextoff = atari_flag_present ("NOTXTOFF.TST");
 		atari_norowpen = atari_flag_present ("NOROWPEN.TST");
 		atari_norowtxt = atari_flag_present ("NOROWTXT.TST");
+		pal_nokeep = atari_flag_present ("PALKEEP0.TST");
 		atari_cm_ste_off = atari_flag_present ("NOCMSTE.TST");
 		atari_fliptst = atari_flag_present ("FLIPTST.TST");
 		{
