@@ -3279,7 +3279,10 @@ ste_surf_from_pack (PLANET_DESC *pPlanetDesc, const PlanetFrame *pd,
 			MakeGasGiant (pd->num_faults, topo, &r, pd->fault_depth);
 			after = RandomContext_GetSeed (SysGenRNG);
 			RandomContext_SeedRandom (SysGenRNG, rng0);
-			DitherMap (dst);
+			if (!(crater & 4))
+				DitherMap (dst);
+			else	/* (as MakeGasGiant + DitherMap leave it) */
+				RandomContext_SeedRandom (SysGenRNG, rng1);
 			log_add (log_Info, "surface pack check: gas giant %08lx terrain %s, "
 					"rng %s", (unsigned long) pPlanetDesc->rand_seed,
 					memcmp (dst, topo, MAP_WIDTH * MAP_HEIGHT) ? "DIFFER" : "same",
@@ -3289,20 +3292,28 @@ ste_surf_from_pack (PLANET_DESC *pPlanetDesc, const PlanetFrame *pd,
 			HFree (dst);
 			return 1;
 		}
-		RandomContext_SeedRandom (SysGenRNG, rng0);
-		DitherMap (topo);
+		if (!(crater & 4))
+		{	/* (stage 36: a final terrain needs no dither) */
+			RandomContext_SeedRandom (SysGenRNG, rng0);
+			DitherMap (topo);
+		}
 		RandomContext_SeedRandom (SysGenRNG, rng1);
 		TLOG ("gas giant from the surface pack");
 		return 1;
 	}
 	if (!chk)
 	{
-		if (crater)
+		if (crater & 4)
+			;	/* (stage 36) the final terrain: nothing to replay */
+		else
 		{
-			RandomContext_SeedRandom (SysGenRNG, rng0);
-			DitherMap (topo);
+			if (crater & 1)
+			{
+				RandomContext_SeedRandom (SysGenRNG, rng0);
+				DitherMap (topo);
+			}
+			ValidateMap (topo);
 		}
-		ValidateMap (topo);
 		RandomContext_SeedRandom (SysGenRNG, rng1);
 		TLOG ("terrain from the surface pack");
 		return 1;
@@ -3352,13 +3363,16 @@ ste_surf_from_pack (PLANET_DESC *pPlanetDesc, const PlanetFrame *pd,
 			DitherMap (topo);
 		ValidateMap (topo);
 		after = RandomContext_GetSeed (SysGenRNG);
-		/* the pack's: dither from rng0 */
-		if (crater)
+		/* the pack's: dither from rng0 (stage 36: unless final) */
+		if (!(crater & 4))
 		{
-			RandomContext_SeedRandom (SysGenRNG, rng0);
-			DitherMap (dst);
+			if (crater & 1)
+			{
+				RandomContext_SeedRandom (SysGenRNG, rng0);
+				DitherMap (dst);
+			}
+			ValidateMap (dst);
 		}
-		ValidateMap (dst);
 		log_add (log_Info, "surface pack check: world %08lx terrain %s, "
 				"rng %s", (unsigned long) pPlanetDesc->rand_seed,
 				memcmp (dst, topo, MAP_WIDTH * MAP_HEIGHT) ? "DIFFER" : "same",

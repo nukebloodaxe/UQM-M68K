@@ -457,7 +457,9 @@ atari_surf_load (unsigned long seed, int type, signed char *terr, int w,
 	}
 	*rng0 = be32 (b);
 	*rng1 = be32 (b + 4);
-	*crater = b[10] & 3;	/* (stage 29: bit 1 = a gas giant: stream T only) */
+	*crater = b[10] & 7;	/* (stage 29: bit 1 = a gas giant: stream T only;
+				 * stage 36: bit 2 = the final terrain - no dither,
+				 * no ValidateMap: mksurf.py FINAL=1) */
 	cur_crater = *crater;
 	cur_blob = b;
 	cur_len = len;
