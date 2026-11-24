@@ -1952,6 +1952,15 @@ FreeLanderData (void)
 	COUNT i;
 	COUNT landerFrameCount;
 
+#ifdef __ATARI__
+	/* (stage 33) the music without the rest (an orbit without a landing) */
+	if (OrbitMusic[0])
+		for (i = 0; i < NUM_ORBIT_THEMES; ++i)
+		{
+			DestroyMusic (OrbitMusic[i]);
+			OrbitMusic[i] = 0;
+		}
+#endif
 	if (LanderFrame[0] == NULL)
 		return;
 
@@ -1972,9 +1981,28 @@ FreeLanderData (void)
 	}
 }
 
+#ifdef __ATARI__
+static int ste_lander_now;	/* (stage 33) PlanetSide asks for the lot */
+#endif
+
 void
 LoadLanderData (void)
 {
+#ifdef __ATARI__
+	/* (stage 33) at an orbit only its music; the lander's graphics and
+	 * sounds (~0.6 s of an orbit entry) at the first landing of the system
+	 * (PlanetSide): most orbits end without one. NOLAZY.TST: all at once,
+	 * as the PC. */
+	extern int ste_nolazy (void);
+	if (!OrbitMusic[0])
+	{
+		COUNT i;
+		for (i = 0; i < NUM_ORBIT_THEMES; ++i)
+			OrbitMusic[i] = load_orbit_theme (i);
+	}
+	if (!ste_lander_now && !ste_nolazy ())
+		return;
+#endif
 	if (LanderFrame[0] != 0)
 		return;
 
@@ -2000,12 +2028,14 @@ LoadLanderData (void)
 	
 	LanderSounds = CaptureSound (LoadSound (LANDER_SOUNDS));
 
+#ifndef __ATARI__
 	{
 		COUNT i;
 
 		for (i = 0; i < NUM_ORBIT_THEMES; ++i)
 			OrbitMusic[i] = load_orbit_theme (i);
 	}
+#endif
 }
 
 void
@@ -2174,6 +2204,11 @@ PlanetSide (POINT planetLoc)
 	LanderInputState landerInputState;
 	PLANETSIDE_DESC PSD;
 
+#ifdef __ATARI__
+	ste_lander_now = 1;
+	LoadLanderData ();	/* (stage 33: here, not at the orbit's entry) */
+	ste_lander_now = 0;
+#endif
 	memset (&PSD, 0, sizeof (PSD));
 	PSD.InTransit = TRUE;
 
