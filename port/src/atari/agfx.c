@@ -747,6 +747,17 @@ push_palette (int fade)
 }
 
 static int pal_default;	/* atari_pal is apal.c's (the pack's PLN1 pens) */
+/* (stage 36) atari_pal is these 16 colours (r, g, b bytes: a "PLNP") */
+static int
+pal_is (const unsigned char *rgb)
+{
+	int i;
+	for (i = 0; i < 16; i++, rgb += 3)
+		if (atari_pal[i].r != rgb[0] || atari_pal[i].g != rgb[1]
+				|| atari_pal[i].b != rgb[2])
+			return 0;
+	return 1;
+}
 static int lut_nofree;	/* (stage 28) LUTFREE0.TST: no build_lut_free */
 
 void
@@ -7325,9 +7336,14 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 		}
 		/* battle graphics' planar version for the default palette
 		 * (mkpack.py planar_def): no c2p at a ship's load (~0.75 s) */
-		else if (!c->spal && pal_default && !atari_nopln1
+		else if (!c->spal && !atari_nopln1 && ((pal_default
 				&& size >= at + 4 + pb + pb / 4 && !memcmp (f + at, "PLN1", 4))
-		{
+				|| (size >= at + 52 + pb + pb / 4
+				&& !memcmp (f + at, "PLNP", 4) && pal_is (f + at + 4))))
+		{	/* (stage 36: "PLNP" = made for the palette stored with it,
+			 * mkpack.py planar_pal: the outfit's and shipyard's pictures) */
+			if (f[at + 3] == 'P')
+				at += 48;
 			Canvas *p = new_planar (w, h, 1);
 			if (p && p->pl && p->mask)
 			{
@@ -7356,8 +7372,11 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 					 * the same pens for the indices used */
 					static const Color *pp;	/* (both referenced here) */
 					static const void *pt;
-					if (c->pal != pp || !pt || c->pal == (Color *) zero_pal)
+					static long pv;
+					if (c->pal != pp || !pt || c->pal == (Color *) zero_pal
+							|| pv != atari_pal_version)
 					{
+						pv = atari_pal_version;
 						unsigned char pens[256];
 						memset (pens, 0, 256);
 						for (k = 0; k < c->ncolors; k++)
