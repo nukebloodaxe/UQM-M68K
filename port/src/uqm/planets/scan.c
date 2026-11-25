@@ -555,6 +555,16 @@ flashPlanetLocation (void)
 
 #ifdef __ATARI__
 extern int atari_test_flag (const char *name);
+extern int atari_memo_drew_over (const RECT *r);
+/* (stage 37) the lander's cursor as last drawn by RedrawSurfaceScan (valid:
+ * nothing but the memo has drawn on the map since) */
+static POINT ste_cur_at;
+static RECT ste_cur_box;	/* (its box, in the context) */
+static int ste_cur_ok, ste_memo_clean;
+extern int atari_memo_dirty (RECT *r);
+extern void atari_memo_clean (void);
+extern void atari_memo_touch (const RECT *r);
+static signed char ste_cur_off = -1;	/* CURALWAYS.TST: drawn every frame */
 #endif
 void
 RedrawSurfaceScan (const POINT *newLoc)
@@ -571,11 +581,23 @@ RedrawSurfaceScan (const POINT *newLoc)
 		extern void atari_memo_begin (void);
 		extern int atari_memo_end (const RECT *r);
 		RECT mr;
+		if (ste_cur_off < 0)
+			ste_cur_off = atari_test_flag ("CURALWAYS.TST");
 		atari_memo_begin ();
 		DrawPlanet (0, BLACK_COLOR);
 		DrawScannedObjects (TRUE);
 		GetContextClipRect (&mr);
-		atari_memo_end (&mr);
+		if (ste_cur_ok && (!newLoc
+				|| (newLoc->x >> MAG_SHIFT) != ste_cur_at.x
+				|| (newLoc->y >> MAG_SHIFT) != ste_cur_at.y))
+		{	/* the cursor leaves its place: the memo puts it right */
+			RECT b = ste_cur_box;
+			b.corner.x += mr.corner.x;
+			b.corner.y += mr.corner.y;
+			atari_memo_touch (&b);
+			ste_cur_ok = 0;
+		}
+		ste_memo_clean = atari_memo_end (&mr);
 	}
 #else
 	DrawPlanet (0, BLACK_COLOR);
@@ -604,8 +626,53 @@ RedrawSurfaceScan (const POINT *newLoc)
 		else
 #endif
 		setPlanetLoc (*newLoc, FALSE);
+#ifdef __ATARI__
+		if (!ste_cur_off)
+		{	/* (stage 37) the cursor drawn again at the same place every
+			 * frame made the memo replay its box at the next one (~30k
+			 * cycles a lander frame, most frames): it is now drawn when it
+			 * moves or the memo drew over it, and its own draw does not
+			 * count as drawn over the panel; its old place is put right by
+			 * the memo (atari_memo_touch above, before the memo's end) */
+			RECT cr;
+			if (ste_cur_ok && ste_memo_clean
+					&& ste_cur_at.x == cursorRect.corner.x
+					&& ste_cur_at.y == cursorRect.corner.y
+					&& !atari_memo_drew_over (&ste_cur_box))
+				goto cur_done;
+			{
+				FRAME cf = SetAbsFrameIndex (MiscDataFrame, FLASH_INDEX);
+				HOT_SPOT hs = GetFrameHot (cf);
+				cr.corner.x = cursorRect.corner.x - hs.x;
+				cr.corner.y = cursorRect.corner.y - hs.y;
+				cr.extent = cursorRect.extent;
+			}
+			{
+				RECT d;
+				int clean = !atari_memo_dirty (&d);
+				drawPlanetCursor (FALSE);
+				if (clean && ste_memo_clean)
+				{
+					atari_memo_clean ();
+					ste_cur_at = cursorRect.corner;
+					ste_cur_box = cr;
+					ste_cur_ok = 1;
+				}
+				else
+					ste_cur_ok = 0;
+			}
+			goto cur_done;
+		}
+#endif
 	 	drawPlanetCursor (FALSE);
+#ifdef __ATARI__
+	cur_done: ;
+#endif
 	}
+#ifdef __ATARI__
+	else
+		ste_cur_ok = 0;
+#endif
 	UnbatchGraphics ();
 
 	SetContext (OldContext);

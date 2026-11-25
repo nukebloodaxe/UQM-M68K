@@ -950,6 +950,45 @@ memo_add (int type, int x, int y, int w, int h, Color c, FRAME f)
 	return 1;
 }
 
+/* (stage 37) what the last atari_memo_end drew, in the context's
+ * coordinates ((0, 0) at its clip's corner): one box round all of it
+ * (w = 0: nothing; the whole panel after a full draw) */
+static RECT memo_drew;
+static void
+memo_drew_add (int x, int y, int w, int h)
+{
+	int x1, y1;
+	if (w <= 0 || h <= 0)
+		return;
+	if (!memo_drew.extent.width)
+	{
+		memo_drew.corner.x = x; memo_drew.corner.y = y;
+		memo_drew.extent.width = w; memo_drew.extent.height = h;
+		return;
+	}
+	x1 = memo_drew.corner.x + memo_drew.extent.width;
+	y1 = memo_drew.corner.y + memo_drew.extent.height;
+	if (x + w > x1) x1 = x + w;
+	if (y + h > y1) y1 = y + h;
+	if (x < memo_drew.corner.x) memo_drew.corner.x = x;
+	if (y < memo_drew.corner.y) memo_drew.corner.y = y;
+	memo_drew.extent.width = x1 - memo_drew.corner.x;
+	memo_drew.extent.height = y1 - memo_drew.corner.y;
+}
+
+/* 1 = the last atari_memo_end drew over (a part of) r (context coords) */
+int
+atari_memo_drew_over (const RECT *r)
+{
+	const RECT *d = &memo_drew;
+	if (!d->extent.width)
+		return 0;
+	return r->corner.x < d->corner.x + d->extent.width
+			&& d->corner.x < r->corner.x + r->extent.width
+			&& r->corner.y < d->corner.y + d->extent.height
+			&& d->corner.y < r->corner.y + r->extent.height;
+}
+
 /* (stage 22) The list has its old length but some entries moved (the
  * lander's scan map: creatures crawl a pixel at a time - every such frame
  * drew the whole map and every blip again, ~220k cycles): when the list
@@ -1048,6 +1087,8 @@ memo_boxes (const RECT *r)
 			sc.corner.y += save.corner.y;
 			SetContextClipRect (&sc);
 			memo_play_at (c.corner.x, c.corner.y);
+			memo_drew_add (c.corner.x, c.corner.y, c.extent.width,
+					c.extent.height);
 		}
 	}
 	SetContextClipRect (&save);
@@ -1071,9 +1112,11 @@ atari_memo_end (const RECT *r)
 	if (!memo_on)
 		return 0;
 	memo_on = 0;
+	memo_drew.extent.width = 0;
 	if (memo_ovf)
 	{
 		memo_n_last = -1;
+		memo_drew_add (-16384, -16384, 32767, 32767);
 		return 0;
 	}
 	if (atari_memo_valid && memo_n == memo_n_last
@@ -1089,13 +1132,24 @@ atari_memo_end (const RECT *r)
 			if (c.corner.x < save.corner.x || c.corner.y < save.corner.y)
 			{	/* (cannot happen: the box is clipped to r = save) */
 				memo_play ();
+				memo_drew_add (-16384, -16384, 32767, 32767);
 				atari_memo_watch (r);
 				atari_memo_draws++;
 				return 0;
 			}
 			SetContextClipRect (&c);
+			{	/* (stage 37) the boxes once, not per entry */
+				int i;
+				for (i = 0; i < memo_n; i++)
+					memo_box (&memo_cur[i], &memo_bx[i]);
+				memo_bx_ok = 1;
+			}
 			memo_play_at (c.corner.x - save.corner.x,
 					c.corner.y - save.corner.y);
+			memo_bx_ok = 0;
+			memo_drew_add (c.corner.x - save.corner.x,
+					c.corner.y - save.corner.y, c.extent.width,
+					c.extent.height);
 			SetContextClipRect (&save);
 			atari_memo_watch (r);
 			atari_memo_parts++;
@@ -1112,6 +1166,7 @@ atari_memo_end (const RECT *r)
 		return 1;
 	}
 	memo_play ();
+	memo_drew_add (-16384, -16384, 32767, 32767);
 	memcpy (memo_last, memo_cur, memo_n * sizeof memo_cur[0]);
 	memo_n_last = memo_n;
 	atari_memo_watch (r);

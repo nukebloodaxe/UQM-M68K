@@ -304,6 +304,23 @@ memo_touch (int x, int y, int w, int h)
 	if (y1 > md_y1) md_y1 = y1;
 }
 
+/* (stage 37) the dirty box made clean again, or one box (screen) added
+ * to it: the lander's cursor (scan.c), drawn over the memo's panel and put
+ * right by it only when it moves */
+void
+atari_memo_clean (void)
+{
+	md_x0 = md_y0 = md_x1 = md_y1 = 0;
+}
+
+void
+atari_memo_touch (const RECT *r)
+{
+	if (atari_memo_valid)
+		memo_touch (r->corner.x, r->corner.y, r->extent.width,
+				r->extent.height);
+}
+
 /* the dirty box (screen): 0 = clean */
 int
 atari_memo_dirty (RECT *r)
