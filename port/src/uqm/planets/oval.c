@@ -289,6 +289,54 @@ DrawOval (RECT *pRect, BYTE num_off_pixels)
 #endif
 }
 
+#ifdef __ATARI__
+/* (stage 37) a filled oval's two rows, without those wholly outside the
+ * context's clip (the Starmap's fuel range: most of a big circle's rows,
+ * each a DrawBatch, ~0.4 s at 16000 fuel). NOOVALCLIP.TST: all drawn. */
+static int
+ste_row_visible (const PRIMITIVE *p, const RECT *cr)
+{
+	const RECT *r = &p->Object.Rect;
+	return r->corner.y >= 0 && r->corner.y < cr->extent.height
+			&& r->corner.x < cr->extent.width
+			&& r->corner.x + r->extent.width > 0;
+}
+
+static void
+ste_oval_rows (PRIMITIVE *prim, COUNT start)
+{
+	static signed char off = -1;
+	RECT cr;
+	int v0, v1;
+	if (off < 0)
+	{
+		extern int atari_test_flag (const char *name);
+		off = atari_test_flag ("NOOVALCLIP.TST");
+	}
+	GetContextClipRect (&cr);
+	if (off || start != 1 || !cr.extent.width || !cr.extent.height)
+	{
+		DrawBatch (prim, start, 0);
+		return;
+	}
+	v0 = ste_row_visible (&prim[0], &cr);
+	v1 = ste_row_visible (&prim[1], &cr);
+	if (v0 && v1)
+		DrawBatch (prim, 1, 0);
+	else if (v1)
+	{
+		SetPrimNextLink (&prim[1], END_OF_LIST);
+		DrawBatch (prim, 1, 0);
+		SetPrimNextLink (&prim[1], 0);
+	}
+	else if (v0)
+		DrawBatch (prim, 0, 0);
+}
+#	define FOVAL_BATCH(p, s) ste_oval_rows (p, s)
+#else
+#	define FOVAL_BATCH(p, s) DrawBatch (p, s, 0)
+#endif
+
 void
 DrawFilledOval (RECT *pRect)
 {
@@ -361,7 +409,7 @@ DrawFilledOval (RECT *pRect)
 			prim[0].Object.Rect.corner.y = B - y;
 			prim[1].Object.Rect.corner.y = B + y;
 
-			OVAL_BATCH (prim, StartPrim);
+			FOVAL_BATCH (prim, StartPrim);
 
 			--y;
 			dy -= TwoAsquared;
@@ -384,7 +432,7 @@ DrawFilledOval (RECT *pRect)
 		prim[0].Object.Rect.corner.y = B - y;
 		prim[1].Object.Rect.corner.y = B + y;
 
-		DrawBatch (prim, StartPrim, 0);
+		FOVAL_BATCH (prim, StartPrim);
 
 		if (d < 0)
 		{

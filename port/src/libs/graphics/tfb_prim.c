@@ -192,6 +192,22 @@ TFB_Prim_Stamp (STAMP *stmp, DrawMode mode, POINT ctxOrigin)
 	}
 #endif
 
+#ifdef __ATARI__
+	if (_CurFramePtr->Type == SCREEN_DRAWABLE)
+	{	/* (stage 37) the lean path (agfx.c) */
+		extern int atari_stamp_lean (TFB_Image *img, int x, int y,
+				DrawMode mode, const RECT *clip);
+		int sc = GetGraphicScale ();
+		if (sc == 0 || sc == GSCALE_IDENTITY)
+		{
+			img->NormalHs = SrcFramePtr->HotSpot;
+			if (atari_stamp_lean (img, stmp->origin.x + ctxOrigin.x,
+					stmp->origin.y + ctxOrigin.y, mode,
+					_pCurContext ? &_pCurContext->ClipRect : NULL))
+				return;
+		}
+	}
+#endif
 	LockMutex (img->mutex);
 
 	img->NormalHs = SrcFramePtr->HotSpot;

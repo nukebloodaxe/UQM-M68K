@@ -4484,6 +4484,89 @@ out:
 		TFB_ReturnColorMap (cmap);
 }
 
+/* (stage 37) TFB_Prim_Stamp onto the screen outside the arena phase (the
+ * Starmap's ~500 stars, the lander's scan map replays, menus): a plain
+ * unscaled replace without the probe, comm bands, subtitle overlay, a
+ * picture's palette or the sparse path - the same clip, planar cache,
+ * marking and blit as atari_stamp, without the colormap's reference and
+ * mutex. 0 = not taken (the caller goes the usual way). NOLEANSTAMP.TST:
+ * never taken. */
+extern TFB_ColorMap *atari_peek_colormap (int index);
+static signed char lean_off = -1;
+int
+atari_stamp_lean (TFB_Image *img, int x, int y, DrawMode mode,
+		const RECT *clip)
+{
+	Canvas *src = img->NormalImg, *p;
+	TFB_ColorMap *cmap = NULL;
+	int sx = 0, sy = 0, w, h, x0 = 0, y0 = 0, x1 = 320, y1 = 240;
+	if (lean_off)
+	{
+		if (lean_off > 0)
+			return 0;
+		lean_off = atari_test_flag ("NOLEANSTAMP.TST") ? 1 : 0;
+		if (lean_off)
+			return 0;
+	}
+	if (mode.kind != DRAW_REPLACE || arena_rec || atari_probe || cb.draw
+			|| ovl_cap || ovl_on || mainc->mask)
+		return 0;
+	if (src->kind == CV_IDX)
+	{
+		if (src->w >= 288 && src->h >= 180)
+			return 0;	/* (a picture: pic_palette) */
+		if (img->colormap_index != -1)
+		{
+			cmap = atari_peek_colormap (img->colormap_index);
+			if (!cmap)
+				return 0;
+			if (src->sp_state != 2 && (src->sp_state == 1 || (src->cache
+					&& src->cache_cmap != cmap->ste_serial))
+					&& src->trans >= 0 && !src->spal)
+				return 0;	/* (the sparse path may take it) */
+		}
+	}
+	else if (src->kind != CV_PLANAR)
+		return 0;
+	atari_stat_img++;
+	x -= img->NormalHs.x;
+	y -= img->NormalHs.y;
+	w = src->w;
+	h = src->h;
+	if (clip && clip->extent.width)
+	{
+		if (clip->corner.x > 0) x0 = clip->corner.x;
+		if (clip->corner.y > 0) y0 = clip->corner.y;
+		if (clip->corner.x + clip->extent.width < 320)
+			x1 = clip->corner.x + clip->extent.width;
+		if (clip->corner.y + clip->extent.height < 240)
+			y1 = clip->corner.y + clip->extent.height;
+	}
+	if (band_y0 > y0) y0 = band_y0;
+	if (band_y1 < y1) y1 = band_y1;
+	if (x < x0) { sx = x0 - x; w -= sx; x = x0; }
+	if (y < y0) { sy = y0 - y; h -= sy; y = y0; }
+	if (x + w > x1) w = x1 - x;
+	if (y + h > y1) h = y1 - y;
+	if (w <= 0 || h <= 0)
+		return 1;
+	if (src->kind == CV_PLANAR)
+		p = src;
+	else
+	{
+		p = src->cache;
+		if (!p || src->cache_pal != atari_pal_version
+				|| src->cache_cmap != (cmap ? cmap->ste_serial : -1)
+				|| (cmap && src->cache_cmapidx != cmap->index))
+			p = planar_of (src, cmap);
+		if (!p)
+			return 1;
+	}
+	blit (mainc, x, y, p, sx, sy, w, h, 0, 0, NULL, 0);
+	pal_push ();
+	return 1;
+}
+
 /* TFB_Prim_StampFill straight onto the main screen (unscaled): the
  * sprite's shape in one colour, clipped to the current context. The
  * planar version (for its mask) is the one the stamps use, so filled and
