@@ -57,8 +57,11 @@ atari_shutdown (void)
 		}
 		{	/* (stage 38) parked planar versions taken back (agfx.c) */
 			extern long atari_park_hits, atari_park_puts;
+			extern long atari_c2p1_n, atari_c2p1_bad;
 			log_add (log_Info, "park: %ld planar versions parked, %ld taken back",
 					atari_park_puts, atari_park_hits);
+			log_add (log_Info, "c2p: %ld pictures in one call (%ld differ from"
+					" the row loop: C2P1CHK.TST)", atari_c2p1_n, atari_c2p1_bad);
 		}
 		{	/* (stage 38) raster band splits over the whole run */
 			extern volatile long hw_cb_splits, hw_cb_late;

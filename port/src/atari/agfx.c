@@ -1616,6 +1616,116 @@ extern void adither_c2p (const unsigned char *src, unsigned short *pl,
 int dith_noasm;		/* (stage 33) NODITHASM.TST: the C loop */
 int dith_nomemo;	/* NODITHMEMO.TST: the pairs searched every time */
 
+/* (stage 38) An IDX picture's conversion in one c2p call: its rows,
+ * padded to whole 16-pixel groups (with the transparent index, or 0 for
+ * an opaque picture: those bits cleared after), are the planar canvas's
+ * groups in order (row 0's, row 1's ...) - c2p_row's output for h x wpl
+ * groups. A width of whole groups needs no copy. The per-row loop cost a
+ * c2p call and two __mulsi3 a row (~3k cycles a row of a small picture:
+ * hyperspace's 343 star frames at each entry, explosions, planets).
+ * Pictures up to 4 KB padded; else the loop. NOC2P1.TST: always the loop;
+ * C2P1CHK.TST: the loop too, compared (UQM.LOG at exit). */
+static unsigned char c2p1_buf[4096];
+int c2p1_off, c2p1_chk;
+long atari_c2p1_n, atari_c2p1_bad;
+
+static int
+c2p_whole (Canvas *c, Canvas *p)
+{
+	int rem = c->w & 15, wpl = p->wpl, h = c->h, y, op;
+	long gb = (long) wpl << 4, ng = MUL16 (h, wpl);
+	const unsigned char *src = c->idx;
+	unsigned short keep = (unsigned short) (0xffff << (16 - rem));
+	op = c->trans < 0 && !atari_noastamp;
+	if (!src || ng <= 0 || c->trans >= 256)
+		return 0;	/* (an index past 255 cannot pad: the loop) */
+	if (rem)
+	{
+		unsigned char *d = c2p1_buf, pad;
+		int w = c->w, x;
+		if (gb * h > (long) sizeof c2p1_buf)
+			return 0;
+		pad = c->trans >= 0 ? (unsigned char) c->trans : 0;
+		for (y = h; --y >= 0; )
+		{
+			for (x = w; --x >= 0; )
+				*d++ = *src++;
+			for (x = (int) gb - w; --x >= 0; )
+				*d++ = pad;
+		}
+		src = c2p1_buf;
+	}
+	if (op)
+	{
+		c2p_row_op (src, p->pl, ng, c2p_ptab);
+		memset (p->mask, 0xff, ng * 2);
+		if (rem)
+		{	/* the padding's bits (opaque: pen 0 there) */
+			unsigned short *d = p->pl + (wpl - 1) * 4, *m = p->mask + wpl - 1;
+			for (y = h; --y >= 0; d += wpl * 4, m += wpl)
+			{
+				d[0] &= keep;
+				d[1] &= keep;
+				d[2] &= keep;
+				d[3] &= keep;
+				*m = keep;
+			}
+		}
+	}
+	else
+		c2p_row (src, p->pl, p->mask, ng, c2p_ptab, c2p_mtab);
+	atari_c2p1_n++;
+	return 1;
+}
+
+/* C2P1CHK.TST: the same picture by the per-row loop, compared */
+static void
+c2p1_check (Canvas *c, Canvas *p)
+{
+	int full = c->w >> 4, rem = c->w & 15, y;
+	unsigned short keep = 0xffff << (16 - rem);
+	int op = c->trans < 0 && !atari_noastamp;
+	long n = MUL16 (p->h, p->wpl);
+	unsigned short *pl = malloc (n * 8), *mk = malloc (n * 2);
+	if (!pl || !mk)
+	{
+		free (pl);
+		free (mk);
+		return;
+	}
+	for (y = 0; y < c->h; y++)
+	{
+		const unsigned char *s = c->idx + MUL16 (y, c->w);
+		unsigned short *d = pl + MUL16 (y, p->wpl) * 4;
+		unsigned short *m = mk + MUL16 (y, p->wpl);
+		if (full && op)
+		{
+			c2p_row_op (s, d, full, c2p_ptab);
+			memset (m, 0xff, full * 2);
+		}
+		else if (full)
+			c2p_row (s, d, m, full, c2p_ptab, c2p_mtab);
+		if (rem)
+		{
+			unsigned char t[16];
+			memcpy (t, s + (full << 4), rem);
+			memset (t + rem, 0, 16 - rem);
+			d += full * 4;
+			m += full;
+			c2p_row (t, d, m, 1, c2p_ptab, c2p_mtab);
+			d[0] &= keep;
+			d[1] &= keep;
+			d[2] &= keep;
+			d[3] &= keep;
+			m[0] &= keep;
+		}
+	}
+	if (memcmp (pl, p->pl, n * 8) || memcmp (mk, p->mask, n * 2))
+		atari_c2p1_bad++;
+	free (pl);
+	free (mk);
+}
+
 static Canvas *
 planar_of (Canvas *c, TFB_ColorMap *cmap)
 {
@@ -2003,6 +2113,12 @@ again:
 		}
 		else
 	plain:
+		if (!c2p1_off && c2p_whole (c, p))
+		{	/* (stage 38) whole picture in one c2p call */
+			if (c2p1_chk)
+				c2p1_check (c, p);
+		}
+		else
 		{
 			int full = c->w >> 4, rem = c->w & 15;
 			unsigned short keep = 0xffff << (16 - rem);
@@ -7881,7 +7997,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_plnchk = atari_test_flag ("PLNCHK.TST");
 	atari_memlog = atari_flag_present ("MEMMAP.TST");
 	{ extern int atari_noanib; atari_noanib = atari_test_flag ("NOANIB.TST"); }
-	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); atari_nopark = atari_flag_present ("NOPARK.TST"); }
+	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); atari_nopark = atari_flag_present ("NOPARK.TST"); c2p1_off = atari_flag_present ("NOC2P1.TST"); c2p1_chk = atari_flag_present ("C2P1CHK.TST"); }
 	{	/* stage 12 test flags, read once (a GEMDOS call each) */
 		extern int pb_noflag, cb_logflag, cb_bltflag;
 		pb_noflag = atari_flag_present ("NOPBANDS.TST");
