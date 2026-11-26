@@ -66,6 +66,8 @@
  *   fight [MAX]     battle: player 1's ship kites the enemy ship (faces
  *                   it and fires, runs when it is close) until DoBattle
  *                   is left (ship picker, battle over) - MAX frames
+ *                   (stage 38: "fight MAX soft" - at MAX the script goes
+ *                   on, the battle with it)
  *   sleeplog [0|1]  every sleep (frame, virtual clock, wake time) in the
  *                   output: where the builds' clocks part
  *   cyborg [0|1]    the game's Cyborg option: the AI flies the flagship
@@ -128,6 +130,7 @@ static int picks[MAX_PICKS], n_picks, i_pick;	/* talk K1,K2,... */
 static int hs_tx, hs_ty;	/* hsgo: universe target */
 static int c_type;
 static long c_left;		/* frames left */
+static int c_soft;		/* (stage 38) fight MAX soft: at MAX just stop */
 static unsigned long c_menu;	/* menu keys down */
 static unsigned c_fly[2];	/* flight keys down per player */
 static int c_release;		/* a release frame follows */
@@ -921,6 +924,7 @@ next_command (void)
 			 * DoBattle runs, MAX frames */
 			c_type = C_FIGHT;
 			c_left = nw > 1 ? atol (w[1]) : 40000;
+			c_soft = nw > 2 && !strcmp (w[2], "soft");
 			c_view = 0;
 			c_menu = 0;
 			c_fly[0] = c_fly[1] = 0;
@@ -1387,7 +1391,14 @@ autoplay_input (void)
 				c_fly[0] = 0;
 				continue;
 			}
-			if (c_left-- <= 0)
+			if (c_left-- <= 0 && c_soft)
+			{	/* (stage 38) the battle goes on, the script with it */
+				out ("## fight stopped at frame %lu (soft limit)\n", ap_frames);
+				c_type = C_NONE;
+				c_fly[0] = 0;
+				continue;
+			}
+			if (c_left < 0)
 			{
 				out ("== FAIL: fight\n");
 				dump ("fail");
