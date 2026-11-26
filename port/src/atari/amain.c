@@ -55,6 +55,11 @@ atari_shutdown (void)
 					" lines, at VBL %ld), %ld VBLs 8+ lines late",
 					hw_vbl_lmax, hw_vbl_lmax / 160, hw_vbl_lwhen, hw_vbl_lcnt);
 		}
+		{	/* (stage 38) parked planar versions taken back (agfx.c) */
+			extern long atari_park_hits, atari_park_puts;
+			log_add (log_Info, "park: %ld planar versions parked, %ld taken back",
+					atari_park_puts, atari_park_hits);
+		}
 		{	/* (stage 38) raster band splits over the whole run */
 			extern volatile long hw_cb_splits, hw_cb_late;
 			log_add (log_Info, "bands: %ld splits, %ld late", hw_cb_splits,
@@ -99,7 +104,9 @@ atari_squeeze (void)
 	extern int ste_surf_squeeze (void);
 	extern int atari_pre_squeeze (void);
 	extern int ste_stars_squeeze (void);	/* (stage 29) solarsys.c */
-	return ste_stars_squeeze () || ste_surf_squeeze () || atari_pre_squeeze ();
+	extern int atari_park_squeeze (void);	/* (stage 38) agfx.c */
+	return atari_park_squeeze () || ste_stars_squeeze () || ste_surf_squeeze ()
+			|| atari_pre_squeeze ();
 }
 
 void

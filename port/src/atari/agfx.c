@@ -1302,6 +1302,59 @@ make_pre (Canvas *p)
 	(void) k;
 }
 
+/* (stage 38) A second planar version for big pictures across a palette
+ * change. The orbit's own pens, the shipyard's, Super Melee's: the status
+ * panel's flagship picture (63 x 137, colormapped) and the like were
+ * converted again at every switch, ~0.17 s each way (an orbit, the Starmap
+ * from an orbit and back). planar_of parks the version of the palette it
+ * leaves (with its pens, colormap serial, pen serial) and takes it back
+ * when that palette version returns (palette versions: atari_set_palette).
+ * IDX pictures of 4096+ pixels without comm bands, dither, picture palette
+ * or pre-shifted copies; 4 slots; only with 150 KB of heap free; dropped
+ * when the canvas changes (invalidate) or goes (free_canvas), and all of
+ * them first when memory runs out (atari_park_squeeze). NOPARK.TST: off. */
+#define NPARK 4
+static struct
+{
+	struct Canvas *c, *p;
+	long pal, cmap, pserial;
+	short cmapidx;
+	unsigned char *pens;
+} park[NPARK];
+static int park_next;
+int atari_nopark;
+long atari_park_hits, atari_park_puts;
+static void free_canvas (Canvas *c);
+
+static void
+park_drop (Canvas *c)
+{
+	int k;
+	for (k = 0; k < NPARK; k++)
+		if (park[k].c == c)
+		{
+			Canvas *p = park[k].p;
+			park[k].c = NULL;
+			park[k].p = NULL;
+			blob_release (park[k].pens);
+			park[k].pens = NULL;
+			free_canvas (p);
+		}
+}
+
+int
+atari_park_squeeze (void)
+{
+	int k, any = 0;
+	for (k = 0; k < NPARK; k++)
+		if (park[k].c)
+		{
+			park_drop (park[k].c);
+			any = 1;
+		}
+	return any;
+}
+
 static void
 free_canvas (Canvas *c)
 {
@@ -1309,6 +1362,8 @@ free_canvas (Canvas *c)
 		drop_pre (c);
 	if (!c)
 		return;
+	if (c->kind == CV_IDX)
+		park_drop (c);
 	if (c->own_mem)
 		free (c->pl);
 	free (c->mask);
@@ -1570,6 +1625,7 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 
 	if (c->kind == CV_PLANAR)
 		return c->pkey ? pkey_canvas (c) : c;
+again:
 	p = c->cache;
 	if (p && c->preplanar && !cmap && c->spal)
 		return p;	/* pens = indices: whatever the palette */
@@ -1592,6 +1648,64 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 		p = c->cache = NULL;
 		c->bc_ser = 0;
 		c->bc_xo = 0;
+	}
+	if (p && c->kind == CV_IDX && c->cache_pal != atari_pal_version
+			&& c->cache_pal != -1 && !atari_nopark && !c->bc_ser && !p->pre
+			&& !c->spal && !c->dither && !c->penidx && !c->preplanar
+			&& MUL16 (c->w, c->h) >= 4096)
+	{	/* (stage 38) another palette: its version parked, or park this */
+		int k;
+		for (k = 0; k < NPARK && park[k].c != c; k++)
+			;
+		if (k < NPARK && park[k].pal == atari_pal_version)
+		{	/* the palette came back: swap the two versions */
+			Canvas *q = park[k].p;
+			long pl = park[k].pal, cm = park[k].cmap, ps = park[k].pserial;
+			short ci = park[k].cmapidx;
+			unsigned char *pn = park[k].pens;
+			park[k].p = p;
+			park[k].pal = c->cache_pal;
+			park[k].cmap = c->cache_cmap;
+			park[k].pserial = c->cache_pserial;
+			park[k].cmapidx = c->cache_cmapidx;
+			park[k].pens = c->cache_pens;
+			c->cache = q;
+			c->cache_pal = pl;
+			c->cache_cmap = cm;
+			c->cache_pserial = ps;
+			c->cache_cmapidx = ci;
+			c->cache_pens = pn;
+			c->ok_serial = 0;
+			atari_park_hits++;
+			goto again;
+		}
+		if (atari_heap_free (NULL) >= 150 * 1024L)
+		{
+			if (k == NPARK)
+			{
+				k = park_next;
+				park_next = (park_next + 1) & (NPARK - 1);
+				if (park[k].c)
+					park_drop (park[k].c);
+			}
+			else
+			{	/* (a third palette: the older version goes) */
+				free_canvas (park[k].p);
+				blob_release (park[k].pens);
+			}
+			park[k].c = c;
+			park[k].p = p;
+			park[k].pal = c->cache_pal;
+			park[k].cmap = c->cache_cmap;
+			park[k].pserial = c->cache_pserial;
+			park[k].cmapidx = c->cache_cmapidx;
+			park[k].pens = c->cache_pens;
+			c->cache = NULL;
+			c->cache_pens = NULL;
+			c->ok_serial = 0;
+			p = NULL;
+			atari_park_puts++;
+		}
 	}
 	if (!p)
 	{
@@ -1986,6 +2100,8 @@ planar_of (Canvas *c, TFB_ColorMap *cmap)
 static void
 invalidate (Canvas *c)
 {
+	if (c->kind == CV_IDX)
+		park_drop (c);
 	c->preplanar = 0;
 	if (c->cache)
 		c->cache_pal = -1;
@@ -7765,7 +7881,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_plnchk = atari_test_flag ("PLNCHK.TST");
 	atari_memlog = atari_flag_present ("MEMMAP.TST");
 	{ extern int atari_noanib; atari_noanib = atari_test_flag ("NOANIB.TST"); }
-	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); }
+	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); atari_nopark = atari_flag_present ("NOPARK.TST"); }
 	{	/* stage 12 test flags, read once (a GEMDOS call each) */
 		extern int pb_noflag, cb_logflag, cb_bltflag;
 		pb_noflag = atari_flag_present ("NOPBANDS.TST");
