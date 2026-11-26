@@ -2973,6 +2973,62 @@ atari_comm_suspend (int on)
 		cb.draw = 1;	/* hardware again once the background is drawn */
 }
 
+/* (stage 39) the conversation is over: every band's alien pens black (the
+ * plain ones - the panel's - keep their colours), and drawing from now on
+ * with the plain pens, so comm.c can paint the window black with
+ * "Communications terminated" in red before atari_comm_end hands the
+ * screen to the plain palette: the frozen picture in the wrong colours
+ * while the next screen loads is not seen. 1 = the bands were showing. */
+int
+atari_comm_blackout (void)
+{
+	static const Color black;
+	Color (*bc)[16];
+	short line[CB_MAXB];
+	int b, p;
+	if (!cb.loaded || !cb.hw || !cb.rep || !cb.col
+			|| atari_flag_present ("NOCOMMEND.TST"))
+		return 0;
+	cb_col_make ();
+	bc = malloc ((long) cb.nb * sizeof *bc);
+	if (!bc)
+		return 0;
+	for (b = 0; b < cb.nb; b++)
+	{
+		line[b] = cb.wy + b * cb.H;
+		for (p = 0; p < 16; p++)
+			bc[b][p] = cb.rep[b][p] == 0xffff ? cb.col[b][p] : black;
+	}
+	hwb_push (1, cb.nb, line, bc, cb.fade, cb.wy + cb.ih, NULL);
+	free (bc);
+	cb.draw = 0;
+	return 1;
+}
+
+/* (stage 39) the message stays half a second (not under autoplay: its
+ * clock is virtual, the wait would only slow the runs) */
+void
+atari_comm_hold (void)
+{
+	extern int autoplay_on;
+	extern volatile long hw_vbl_count;
+	long v = hw_vbl_count;
+	if (autoplay_on)
+	{	/* COMMSHOT.TST: a shot of it (ENDnn.SHT) */
+		extern void autoplay_platform_shot (const char *);
+		static int n;
+		char nm[8];
+		if (atari_flag_present ("COMMSHOT.TST"))
+		{
+			sprintf (nm, "END%02d", n++ % 100);
+			autoplay_platform_shot (nm);
+		}
+		return;
+	}
+	while (hw_vbl_count - v < 25)
+		;
+}
+
 void
 atari_comm_end (void)
 {

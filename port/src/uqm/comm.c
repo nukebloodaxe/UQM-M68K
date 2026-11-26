@@ -1106,6 +1106,48 @@ SelectResponse (ENCOUNTER_STATE *pES)
 			(pES->response_list[pES->cur_response].response_ref);
 }
 
+#ifdef __ATARI__
+/* (stage 39) the alien window black (and msg in red at its centre) while
+ * the raster bands still show, the alien pens already black (agfx.c
+ * atari_comm_blackout): a banded picture is never seen in the plain
+ * palette - at the conversation's end, the summary's start */
+static void
+ste_comm_black (const char *msg, FONT font)
+{
+	extern int atari_comm_blackout (void);
+	extern void atari_comm_hold (void);
+	CONTEXT ctx, old;
+	RECT r = CommWndRect;
+	if (!atari_comm_blackout ())
+		return;
+	ctx = CreateContext ("CommEndContext");
+	old = SetContext (ctx);
+	SetContextFGFrame (Screen);
+	SetContextClipRect (&r);
+	r.corner.x = r.corner.y = 0;
+	SetContextForeGroundColor (BLACK_COLOR);
+	DrawFilledRectangle (&r);
+	if (msg)
+	{
+		TEXT t;
+		SetContextFont (font);
+		SetContextForeGroundColor (
+				BUILD_COLOR (MAKE_RGB15 (0x1F, 0x00, 0x00), 0x00));
+		t.baseline.x = r.extent.width >> 1;
+		t.baseline.y = (r.extent.height >> 1) + 3;
+		t.align = ALIGN_CENTER;
+		t.pStr = msg;
+		t.CharCount = (COUNT)~0;
+		font_DrawText (&t);
+	}
+	FlushGraphics ();
+	SetContext (old);
+	DestroyContext (ctx);
+	if (msg)
+		atari_comm_hold ();
+}
+#endif
+
 // Called when the player presses the cancel button in comm.
 static void
 SelectConversationSummary (ENCOUNTER_STATE *pES)
@@ -1119,6 +1161,7 @@ SelectConversationSummary (ENCOUNTER_STATE *pES)
 #ifdef __ATARI__
 	{	/* the summary's text over the window: no bands meanwhile */
 		extern void atari_comm_suspend (int on);
+		ste_comm_black (NULL, 0);	/* (stage 39) */
 		atari_comm_suspend (1);
 		DoConvSummary (&SummaryState);
 		atari_comm_suspend (0);	/* (on again with the full redraw) */
@@ -1470,6 +1513,13 @@ HailAlien (void)
 		(*CommData.post_encounter_func) ();
 	(*CommData.uninit_encounter_func) ();
 
+#ifdef __ATARI__
+	/* (stage 39) the bands' window black with "Communications
+	 * terminated" in red, before the plain palette takes the screen */
+	if (!(GLOBAL (CurrentActivity) & (CHECK_ABORT | CHECK_LOAD))
+			&& LOBYTE (GLOBAL (CurrentActivity)) != WON_LAST_BATTLE)
+		ste_comm_black ("Communications terminated", PlayerFont);
+#endif
 	SetContext (SpaceContext);
 	SetContextFont (OldFont);
 #ifdef __ATARI__
