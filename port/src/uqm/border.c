@@ -49,6 +49,12 @@ DrawSISFrame (void)
 	RECT r;
 
 	SetContext (ScreenContext);
+#ifdef __ATARI__
+	{	/* (stage 39) the title box is drawn again: sis.c */
+		extern int ste_title_gen;
+		ste_title_gen++;
+	}
+#endif
 
 	BatchGraphics ();
 	{

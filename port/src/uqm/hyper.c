@@ -346,6 +346,10 @@ LoadHyperspace (void)
 #ifdef __ATARI__
 	ste_coord_shown.x = ste_coord_shown.y = -1;
 	ste_coord_lag = 255;
+	{
+		extern int ste_title_gen;
+		ste_title_gen++;
+	}
 #endif
 	hyper_dx = 0;
 	hyper_dy = 0;
@@ -1692,7 +1696,10 @@ SeedUniverse (void)
 		{
 			ste_coord_lag = 0;
 			ste_coord_shown = universe;
-			DrawHyperCoords (universe);
+			{	/* (stage 39) the changed characters only: sis.c */
+				extern void ste_DrawHyperCoords (POINT);
+				ste_DrawHyperCoords (universe);
+			}
 		}
 	}
 #else

@@ -122,6 +122,12 @@ ClearSISRect (BYTE ClearFlags)
 // Draw the SIS title. This is the field at the top of the screen, on the
 // right hand side, containing the coordinates in HyperSpace, or the planet
 // name in IP.
+#ifdef __ATARI__
+/* (stage 39) bumped by every full draw of the title box (and the SIS
+ * frame's): ste_DrawHyperCoords may then redraw only what changed */
+int ste_title_gen;
+#endif
+
 void
 DrawSISTitle (UNICODE *pStr)
 {
@@ -144,6 +150,9 @@ DrawSISTitle (UNICODE *pStr)
 	SetContextClipRect (&r);
 	SetContextFont (TinyFont);
 
+#ifdef __ATARI__
+	ste_title_gen++;
+#endif
 	BatchGraphics ();
 
 	// Background color
@@ -160,6 +169,151 @@ DrawSISTitle (UNICODE *pStr)
 
 	SetContext (OldContext);
 }
+
+#ifdef __ATARI__
+/* (stage 39) hyperspace's coordinates in flight (hyper.c, 4 times a
+ * second): a full title draw was ~145k cycles (the string's snprintf
+ * 22k of it). The string is made by hand; when the box still shows the
+ * last one (no other title or SIS frame drawn since) and every character
+ * has its advance known from a full draw (TinyFont's digits: one each,
+ * the cells are the glyphs), only the runs of changed characters are
+ * cleared over their cells and drawn again. NOHCFAST.TST: always the
+ * full draw. */
+static void
+ste_coord_str (UNICODE *o, unsigned v)
+{
+	unsigned w = v / 10;
+	o[0] = '0' + (w / 100) % 10;
+	o[1] = '0' + (w / 10) % 10;
+	o[2] = '0' + w % 10;
+	o[3] = '.';
+	o[4] = '0' + v % 10;
+}
+
+void
+ste_DrawHyperCoords (POINT universe)
+{
+	static UNICODE last[16];
+	static int last_gen = -1, nofast = -1;
+	static COORD last_x0;
+	static BYTE adv[128];	/* a character's advance, 0 = unknown */
+	UNICODE buf[16];
+	BYTE d[16];
+	TEXT t;
+	CONTEXT OldContext;
+	RECT r;
+	int i, j, k, x0, x1, n = 13;
+
+	if (universe.x < 0 || universe.y < 0 || universe.x > 9999
+			|| universe.y > 9999)
+	{
+		DrawHyperCoords (universe);
+		last_gen = -1;
+		return;
+	}
+	ste_coord_str (buf, universe.x);
+	buf[5] = ' ';
+	buf[6] = ':';
+	buf[7] = ' ';
+	ste_coord_str (buf + 8, universe.y);
+	buf[13] = 0;
+	if (nofast < 0)
+	{
+		extern int atari_flag_present (const char *);
+		nofast = atari_flag_present ("NOHCFAST.TST");
+	}
+	if (nofast || last_gen != ste_title_gen)
+		goto full;
+	for (i = 0; i < n && buf[i] == last[i]; i++)
+		;
+	if (i == n)
+		return;
+	for (j = n - 1; buf[j] == last[j]; j--)
+		;
+	for (k = 0; k < n; k++)
+	{
+		BYTE a = adv[buf[k] & 127];
+		if (!a || a != adv[last[k] & 127])
+			goto full;	/* (the same width: the same start) */
+		d[k] = a;
+	}
+
+	OldContext = SetContext (OffScreenContext);
+	r.corner.x = SIS_ORG_X + SIS_SCREEN_WIDTH - SIS_TITLE_BOX_WIDTH + 1;
+	r.corner.y = SIS_ORG_Y - SIS_TITLE_HEIGHT;
+	r.extent.width = SIS_TITLE_WIDTH;
+	r.extent.height = SIS_TITLE_HEIGHT - 1;
+	SetContextFont (TinyFont);
+	SetContextFGFrame (Screen);
+	BatchGraphics ();
+	SetContextBackGroundColor (SIS_TITLE_BACKGROUND_COLOR);
+	SetContextForeGroundColor (SIS_TITLE_TEXT_COLOR);
+	t.baseline.y = SIS_TITLE_HEIGHT - 2;
+	t.align = ALIGN_LEFT;
+	while (i <= j)
+	{	/* a run (closer than 3 unchanged characters: one run) */
+		RECT c = r;
+		int e = i, g;
+		for (k = i + 1; k <= j; k++)
+			if (buf[k] != last[k])
+			{
+				if (k - e > 3)
+					break;
+				e = k;
+			}
+		x0 = last_x0;
+		for (k = 0; k < i; k++)
+			x0 += d[k];
+		x1 = x0;
+		for (k = i; k <= e; k++)
+			x1 += d[k];
+		if (x0 < 0)
+			x0 = 0;
+		if (x1 > SIS_TITLE_WIDTH)
+			x1 = SIS_TITLE_WIDTH;
+		c.corner.x += x0;
+		c.extent.width = x1 - x0;
+		SetContextClipRect (&c);
+		ClearDrawable ();
+		t.baseline.x = 0;
+		t.pStr = buf + i;
+		t.CharCount = e - i + 1;
+		font_DrawText (&t);
+		for (g = e + 1; g <= j && buf[g] == last[g]; g++)
+			;
+		i = g;
+	}
+	UnbatchGraphics ();
+	SetContextClipRect (NULL);
+	SetContext (OldContext);
+	memcpy (last, buf, sizeof last);
+	return;
+
+full:
+	DrawSISTitle (buf);
+	memcpy (last, buf, sizeof last);
+	last_gen = ste_title_gen;
+	OldContext = SetContext (OffScreenContext);
+	SetContextFont (TinyFont);
+	t.baseline.x = SIS_TITLE_WIDTH >> 1;
+	t.baseline.y = SIS_TITLE_HEIGHT - 2;
+	t.align = ALIGN_CENTER;
+	t.pStr = buf;
+	t.CharCount = (COUNT)~0;
+	if (TextRect (&t, &r, d) && t.CharCount == (COUNT) n)
+	{	/* (TextRect takes the spacing off the last advance) */
+		last_x0 = r.corner.x;
+		for (k = 0; k < n - 1; k++)
+			if (!adv[buf[k] & 127])
+				adv[buf[k] & 127] = d[k];
+			else if (adv[buf[k] & 127] != d[k])
+				last_gen = -1;	/* (not one advance a character) */
+	}
+	else
+		last_gen = -1;
+	SetContext (OldContext);
+}
+#endif
 
 void
 DrawHyperCoords (POINT universe)
