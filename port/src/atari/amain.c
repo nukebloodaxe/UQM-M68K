@@ -44,10 +44,11 @@ atari_shutdown (void)
 		{	/* (stage 20) where the switch itself landed */
 			extern volatile short hw_tb_pmin, hw_tb_pmax;
 			extern volatile long hw_tb_pslow, hw_tb_bhalt;
+			extern volatile long hw_tb_rearm;
 			log_add (log_Info, "border: switch %d-%d bytes past the sync "
 					"point, %ld late by 24+ bytes; %ld with a blit halted "
-					"around it", hw_tb_pmin, hw_tb_pmax, hw_tb_pslow,
-					hw_tb_bhalt);
+					"around it; %ld early, counted again", hw_tb_pmin,
+					hw_tb_pmax, hw_tb_pslow, hw_tb_bhalt, hw_tb_rearm);
 		}
 		{
 			extern volatile long hw_vbl_lmax, hw_vbl_lwhen, hw_vbl_lcnt;

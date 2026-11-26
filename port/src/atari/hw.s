@@ -40,7 +40,7 @@
 	xdef	hw_tb_ltgt,hw_tb_larm,hw_tb_lvbl,hw_tb_slack,hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last,hw_tb_smax,hw_tb_wrong,hw_tb_wlast,hw_tb_wtgt
 	xdef	hw_tb_pmin,hw_tb_pmax,hw_tb_pslow,hw_tb_bhalt,hw_bh_off,hw_blt_hw
 	xdef	hw_cb_pend,hw_cb_late,hw_cb_splits,hw_cb_active,hw_cb_lhist,hw_cb_ld
-	xdef	hw_border_on,hw_hdsim
+	xdef	hw_border_on,hw_hdsim,hw_tb_rearm,hw_rearm_off
 
 PAL	equ	$ffff8240
 VBASEH	equ	$ffff8201
@@ -468,7 +468,7 @@ timer_b_border:
 	move.l	d2,d1			; slack: bytes before the sync point
 	sub.l	d0,d1
 	cmp.l	#TB_SLACK_MAX,d1	; (stage 17) the counter is not near
-	bhi	.wrong			; line 199 of the target: another screen
+	bhi	.early			; line 199 of the target: another screen
 	cmp.l	hw_tb_slack,d1
 	bhs.s	.ns
 	move.l	d1,hw_tb_slack
@@ -505,6 +505,24 @@ timer_b_border:
 	addq.l	#1,hw_tb_pslow
 .pm3:	addq.l	#1,hw_tb_ok
 	bra.s	.late
+	; (stage 38) more than 8 lines early but in this screen, above line
+	; 199: a Timer B request left pending by an interrupt held off (a hard
+	; disk driver under a band chain - SLOWHD.TST): count again to line
+	; 196 and come back, instead of losing this frame's border
+.early:	cmp.l	#196*160,d1
+	bhi.s	.wrong			; (not in this screen's lines 0-198)
+	tst.b	hw_rearm_off		; (NOREARM.TST: stage 37's way)
+	bne.s	.wrong
+	sub.l	#SYNC_OFS+3*160,d1	; lines from now to the end of line 196
+	divu	#160,d1
+	tst.w	d1
+	bgt.s	.ea
+	moveq	#1,d1
+.ea:	move.b	d1,TBDR.w
+	move.b	#8,TBCR.w
+	st	cb_tob			; (the next Timer B is the border's)
+	addq.l	#1,hw_tb_rearm
+	bra	.nob
 .wrong:	addq.l	#1,hw_tb_wrong		; no switch: one frame without
 	move.l	d0,hw_tb_wlast		; the bottom border, not a wrong one
 	move.l	d2,hw_tb_wtgt
@@ -728,6 +746,9 @@ hw_tb_lvbl:	ds.l	1
 hw_tb_smax:	ds.l	1		; largest slack seen (bytes)
 hw_tb_wrong:	ds.l	1		; target in a screen not on display
 hw_tb_pmax:	ds.w	1		; (stage 20) switch: bytes past the sync point, most
+hw_tb_rearm:	ds.l	1		; (stage 38) border Timer B early: counted again
+hw_rearm_off:	ds.b	1
+	even
 hw_tb_pslow:	ds.l	1		; switches 24+ bytes later than the least
 hw_tb_bhalt:	ds.l	1		; borders with a blit halted around them
 hw_bh_off:	ds.w	1		; NOBHALT.TST

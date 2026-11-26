@@ -8015,6 +8015,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			extern volatile char hw_flip_nofix, hw_bh_off;
 			hw_flip_nofix = atari_flag_present ("NOFLIPFX.TST");
 			hw_bh_off = atari_flag_present ("NOBHALT.TST");
+			{	/* (stage 38) hw.s: an early border Timer B counted again */
+				extern volatile char hw_rearm_off;
+				hw_rearm_off = atari_flag_present ("NOREARM.TST");
+			}
 			vis_blt = atari_flag_present ("VISBLT.TST");
 		}
 		{
