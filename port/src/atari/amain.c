@@ -34,6 +34,13 @@ atari_shutdown (void)
 	if (!started)
 		return;
 	started = 0;
+	{
+		extern int __malloc_check;
+		extern long __malloc_check_bad, __malloc_check_n;
+		if (__malloc_check)
+			log_add (log_Info, "malloc: %ld large requests checked, %ld"
+					" differ", __malloc_check_n, __malloc_check_bad);
+	}
 	{	/* (stage 17) the bottom border over the whole run */
 		extern volatile long hw_tb_ok, hw_tb_late, hw_tb_smax, hw_tb_wrong,
 				hw_tb_wlast, hw_tb_wtgt;
@@ -119,6 +126,10 @@ atari_startup (void)
 	long free_mem;
 	/* one big arena for malloc: TOS 1.x can only track a few dozen
 	 * Malloc blocks; keep 64 KB for GEMDOS buffers and the stack */
+	{	/* (stage 39) MALLOCCHK.TST: malloc's size bins against the walk */
+		extern int __malloc_check;
+		__malloc_check = atari_flag_present ("MALLOCCHK.TST");
+	}
 	free_mem = (long) Malloc (-1L);
 	if (free_mem > 128 * 1024L)
 		__mallocChunkSize (free_mem - 64 * 1024L);
