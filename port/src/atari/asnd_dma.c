@@ -953,12 +953,14 @@ rd_model_us (long n)
 }
 
 /* lines a read of n bytes is expected to take, with the poll's margin;
- * 0 = under 2 ms: a fast drive (an emulator's), never worth a wait */
+ * 0 = under 3 ms: a fast drive (an emulator's: Hatari's reads make the
+ * factor ~0.1-0.3, a 4 KB read ~2 ms at most; the real STE's took 6.5),
+ * never worth a wait */
 static int
 rd_need (long n)
 {
 	unsigned long us = (rd_model_us (n) >> 4) * rd_slow >> 4;
-	if (us < 2000)
+	if (us < 3000)
 		return 0;
 	if (us > 60000)
 		us = 60000;
