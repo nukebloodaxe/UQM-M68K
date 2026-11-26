@@ -70,6 +70,18 @@ extern void asnd_dma_off (void);
 extern int atari_test_flag (const char *name);
 
 #define TICKS_200 (*(volatile unsigned long *) 0x4baL)
+/* (stage 38) disk reads and the raster timing: see "disk reads" below */
+extern volatile unsigned long hw_shown, hw_cb_active;
+extern volatile unsigned char hw_border_on;
+extern void hw_hdsim (long bytes);
+int atari_slowhd;		/* SLOWHD.TST */
+static unsigned char rd_nogate;	/* NORDGATE.TST */
+static unsigned char rd_log;	/* RDLOG.TST: a line per stream read */
+static int rd_last_d, rd_last_best;
+unsigned long asnd_rd_n, asnd_rd_wait, asnd_rd_forced;
+static unsigned long rd_slow;		/* 1/256 ("disk reads") */
+static unsigned long rd_longest;	/* 26 us units */
+unsigned long asnd_pk_n, asnd_pk_wait;	/* UQM.PAK reads (auio.c) */
 int asnd_spk_any (void);
 void asnd_spk_volume (int v);
 static int sp_read (void);
@@ -545,6 +557,10 @@ asnd_init (void)
 		}
 	}
 	nosfx = atari_test_flag ("NOSFX.TST");
+	rd_nogate = atari_test_flag ("NORDGATE.TST");
+	rd_log = atari_test_flag ("RDLOG.TST");
+	atari_slowhd = atari_test_flag ("SLOWHD.TST") ? 3	/* every read */
+			: atari_test_flag ("SLOWSTR.TST") ? 1 : 0;	/* the streams' */
 	if (atari_test_flag ("NOSOUND.TST"))
 	{
 		log_add (log_Info, "sound: off (NOSOUND.TST)");
@@ -817,6 +833,14 @@ asnd_exit (void)
 		cap_write ();
 	log_add (log_Info, "sound: %lu bytes played, %lu resyncs, %lu starved"
 			" fills", asnd_filled, asnd_resyncs, asnd_starved);
+	log_add (log_Info, "disk: reads %lu ms at most, %lu.%02lu x the real STE's"
+			" (Iron Seed's HWCHECK) at the end", rd_longest * 26 / 1000,
+			rd_slow >> 8, (rd_slow & 255) * 100 >> 8);
+	log_add (log_Info, "disk: %lu UQM.PAK reads (%lu waited for a safe moment);"
+			" sound: %lu stream reads, %lu polls waited, %lu read at once (ring"
+			" at half)%s%s", asnd_pk_n, asnd_pk_wait, asnd_rd_n,
+			asnd_rd_wait, asnd_rd_forced, rd_nogate ? " (NORDGATE)" : "",
+			atari_slowhd ? (atari_slowhd & 2 ? " (SLOWHD: reads hold the interrupts)" : " (SLOWSTR: stream reads hold the interrupts)") : "");
 }
 
 void
@@ -885,9 +909,221 @@ asnd_tune_find (const char *path)
 	return t ? ((long) k << 16) + (t - pack[k].t) + 1 : 0;
 }
 
-/* read the next chunk of the tune into the ring; 0 = nothing done */
+/* ------------------------------------------------------------ disk reads
+ * (stage 38) and the raster timing. On a real STE a hard disk read holds
+ * the interrupt mask for up to ~5 lines at a time (Iron Seed's HWCHECK,
+ * Project ref-hwcheck-measurements.md: 80-98 % of Timer B interrupts late
+ * while a read runs) - the bottom border's Timer B has ~2.7 lines of
+ * slack, a raster band split less. Hatari's and Steem's GEMDOS drives are
+ * instant, so this never shows there; SLOWHD.TST makes Hatari hold the
+ * mask after each read as such a driver would (hw.s hw_hdsim).
+ * The streams (music, speech: 4 KB chunks from main code's polls, several
+ * times a frame) therefore start a read only when the next border switch
+ * and band split are far enough away (rd_need) - unless their ring is
+ * down to half (then at once: never a gap in the sound for this).
+ * Loading (UQM.PAK reads) is not held back: the screen is not changing
+ * much then and loading time counts more. NORDGATE.TST: reads at once. */
+#define FRAME_LINES 313		/* PAL */
+
+/* How long a read takes is measured (rd_clock: 26 us units) and kept as
+ * a factor of the model below - the real STE's reads in Iron Seed's
+ * HWCHECK: 16 KB in 15 ms, 64 KB in 50 ms = 3.5 ms + 0.72 us a byte. 256
+ * = as that disk; up at once to the slowest read seen, down 1/32 a read.
+ * Hatari's and Steem's GEMDOS drives take next to nothing: the factor
+ * stays near 0 there, the margin is the 16 lines of the poll itself, and
+ * nothing waits. */
+
+static unsigned long
+rd_clock (void)
+{	/* Timer C counts 192 .. 1 per 200 Hz tick (TOS's set-up, also ours) */
+	unsigned long t;
+	unsigned char c;
+	do
+	{
+		t = TICKS_200;
+		c = *(volatile unsigned char *) 0xfffffa23L;
+	} while (t != TICKS_200);
+	return t * 192 + (192 - c);
+}
+
+static unsigned long
+rd_model_us (long n)
+{
+	return 3500 + ((unsigned long) n >> 8) * 185;
+}
+
+/* lines a read of n bytes is expected to take, with the poll's margin;
+ * 0 = under 2 ms: a fast drive (an emulator's), never worth a wait */
 static int
-st_read (void)
+rd_need (long n)
+{
+	unsigned long us = (rd_model_us (n) >> 4) * rd_slow >> 4;
+	if (us < 2000)
+		return 0;
+	if (us > 60000)
+		us = 60000;
+	return (int) (us >> 6) + 16;
+}
+
+static void
+rd_learn (unsigned long t0, long n)
+{
+	unsigned long d = rd_clock () - t0, s;
+	if (d > 200 * 192)
+		return;		/* (a second or more: the clock was held) */
+	if (d > rd_longest)
+		rd_longest = d;
+	s = (d * 26 << 4) / (rd_model_us (n) >> 4);	/* 1/256 */
+	if (s > 2048)
+		s = 2048;
+	if (s > rd_slow)
+		rd_slow = s;
+	else
+		rd_slow -= rd_slow >> 5;
+}
+
+/* lines from display line d to the next start of display line x */
+static int
+rd_gap (int d, int x)
+{
+	int g = x - d;
+	return g < 0 ? g + FRAME_LINES : g;
+}
+
+/* 1 = a read started now, of need lines, ends before the next timing-
+ * critical interrupt - or, where no stretch of the frame between two of
+ * them is that long (raster bands), now is the start of the longest one
+ * (the read then runs over the fewest splits: just after the border, the
+ * next frame's first bands) */
+static int
+rd_safe (int need)
+{
+	unsigned long c;
+	long off;
+	int d, best = 999, n = 0, k, x[48], gmax;
+	const unsigned char *t;
+	if (rd_nogate || !need)
+		return 1;
+	c = ((unsigned long) *(volatile unsigned char *) 0xffff8205L << 16)
+			| ((unsigned) *(volatile unsigned char *) 0xffff8207L << 8)
+			| *(volatile unsigned char *) 0xffff8209L;
+	off = (long) (c - hw_shown);
+	if (off < 0 || off > 240L * 160)
+		return 0;	/* (a flip's reload in progress: ask again later) */
+	if (off == 0)
+		d = -1;		/* the top border: display line 0 is next */
+	else if (off >= 240L * 160)
+		d = 249;	/* after the display: assume the top border is near */
+	else
+		d = (int) ((unsigned long) off / 160u);
+	t = (const unsigned char *) hw_cb_active;
+	if (t)
+	{	/* raster bands: each split's Timer B fires at line L - 2 (the
+		 * table is in line order) */
+		int m = *(const unsigned short *) t;
+		for (t += 2, k = 0; k < m && n < 46; k++, t += 40)
+		{
+			int l = *(const short *) (t + 4) - 2;
+			if (hw_border_on && l > 196 && (!n || x[n - 1] < 196))
+				x[n++] = 196;
+			x[n++] = l;
+		}
+	}
+	if (hw_border_on && (!n || x[n - 1] < 196))
+		x[n++] = 196;	/* Timer B for the border (hw.s) */
+	if (!n)
+		return 1;
+	gmax = x[0] + FRAME_LINES - x[n - 1];
+	for (k = 0; k < n; k++)
+	{
+		int g = rd_gap (d, x[k]);
+		if (g < best)
+			best = g;
+		if (k && x[k] - x[k - 1] > gmax)
+			gmax = x[k] - x[k - 1];
+	}
+	if (need > gmax - 16)
+		need = gmax - 16 > 8 ? gmax - 16 : 8;
+	rd_last_d = d;
+	rd_last_best = best;
+	return best >= need;
+}
+
+/* a stream may read now? (held is the bytes its ring still has to play) */
+static int
+rd_may (long held, long ring, long n)
+{
+	if (rd_safe (rd_need (n)))
+		return 1;
+	if (held >= ring / 2)
+	{
+		asnd_rd_wait++;
+		return 0;
+	}
+	asnd_rd_forced++;
+	return 1;
+}
+
+/* wait (spinning, ~20 ms at most) for a moment rd_safe likes: the reads
+ * at a tune's or a speech clip's start, which cannot wait for a poll */
+static int
+rd_wait (long n)
+{
+	unsigned long t0 = TICKS_200;
+	int need = rd_need (n), w = 0;
+	if (rd_nogate || !need)
+		return 0;	/* (a fast drive: no reason to wait) */
+	while (!rd_safe (need) && TICKS_200 - t0 < 4)
+		w = 1;
+	return w;
+}
+
+/* (auio.c) a read of UQM.PAK: waits as the streams' first reads do, while
+ * the measured reads are slow enough to matter (never on emulators); the
+ * time it takes teaches rd_slow. Reads over 16 KB just go (they cannot
+ * fit between two borders on a real disk anyway). */
+unsigned long
+atari_rd_begin (long n)
+{
+	asnd_pk_n++;
+	if (n <= 16384L && rd_wait (n))
+		asnd_pk_wait++;
+	return rd_clock ();
+}
+void
+atari_rd_end (unsigned long t0, long n)
+{
+	if (atari_slowhd & 2)
+		hw_hdsim (n);
+	rd_learn (t0, n);
+}
+
+static long
+rd_fread (long fh, long n, void *buf)
+{
+	long r;
+	unsigned long t0;
+	if (rd_log)
+	{	/* (a log line is a GEMDOS write: it disturbs the timing itself) */
+		extern volatile long hw_vbl_count;
+		int ok = rd_safe (rd_need (n));
+		log_add (log_Info, "rd: VBL %ld line %d next %d need %d%s",
+				hw_vbl_count, rd_last_d, rd_last_best, rd_need (n),
+				ok ? "" : " (not safe)");
+	}
+	t0 = rd_clock ();
+	r = Fread ((short) fh, n, buf);
+	asnd_rd_n++;
+	if (atari_slowhd & 1)
+		hw_hdsim (n);
+	rd_learn (t0, n);
+	return r;
+}
+
+/* read the next chunk of the tune into the ring; 0 = nothing done. gated:
+ * a poll (rd_may decides), else at once (a tune's start fills the ring) */
+static int
+st_read_g (int gated)
 {
 	long used, n, w, r;
 	if (!st_on || st_eof)
@@ -897,6 +1133,8 @@ st_read (void)
 	if (SRING - 4 - used < CHUNK)
 		return 0;
 	n = CHUNK;
+	if (gated && !rd_may (used, SRING, n))
+		return 0;
 	if (n > st_end - st_pos)
 		n = st_end - st_pos;
 	if (n > SRING - w)
@@ -905,7 +1143,7 @@ st_read (void)
 	{
 		if (st_fpos != (long) (st_base + st_pos))
 			Fseek (st_base + st_pos, mus_fh, 0);
-		r = Fread (mus_fh, n, sring + w);
+		r = rd_fread (mus_fh, n, sring + w);
 		if (r != n)
 		{	/* read error: end the tune */
 			st_fpos = -1;
@@ -925,6 +1163,7 @@ st_read (void)
 	}
 	return 1;
 }
+static int st_read (void) { return st_read_g (0); }
 
 /* ------------------------------------------------------------ speech */
 
@@ -1110,9 +1349,10 @@ asnd_spk_clip (const char *path, unsigned long *off, unsigned long *bytes)
 	return 0;
 }
 
-/* the next chunk of speech into its ring; 0 = nothing done */
+/* the next chunk of speech into its ring; 0 = nothing done (gated: as
+ * st_read_g) */
 static int
-sp_read (void)
+sp_read_g (int gated)
 {
 	long used, n, w;
 	const struct spk_seg *s;
@@ -1142,9 +1382,11 @@ sp_read (void)
 	else
 	{
 		long at = s->off + sp_segpos;
+		if (gated && !rd_may (used, VRING, n))
+			return 0;
 		if (sp_fpos != at)
 			Fseek (at, sp_fh, 0);
-		if (Fread (sp_fh, n, vring + w) != n)
+		if (rd_fread (sp_fh, n, vring + w) != n)
 		{	/* read error: the rest is silence */
 			sp_fpos = -1;
 			memset (vring + w, 0, n);
@@ -1156,6 +1398,7 @@ sp_read (void)
 	sp_w = (w + n) & (VRING - 1);
 	return 1;
 }
+static int sp_read (void) { return sp_read_g (0); }
 
 /* play segments first.. of s[0..n-1] (s stays the caller's until
  * asnd_spk_stop), skipping the first skip bytes of s[first] */
@@ -1180,10 +1423,18 @@ asnd_spk_play (const struct spk_seg *s, int n, int first, unsigned long skip)
 	cap_go = 1;
 	sp_on = 1;
 	(void) k;
-	/* the ring full to start with (2.5 s at 12517 Hz): the comm loop
+	/* the ring full to start with (2.5 s at 12517 Hz) - on a slow drive
+	 * (stage 38) half, each read waiting for a safe moment: the comm loop
 	 * polls unevenly - 8 KB starved once */
-	while (sp_read ())
-		;
+	for (;;)
+	{
+		long used = (unsigned short) (sp_w - sp_r) & (VRING - 1);
+		if (!rd_nogate && rd_need (CHUNK) && used >= VRING / 2)
+			break;
+		rd_wait (CHUNK);
+		if (!sp_read ())
+			break;
+	}
 }
 
 void asnd_spk_pause (int on) { sp_pause = on; }
@@ -1241,12 +1492,12 @@ asnd_poll (void)
 		}
 		poll_last = t;
 		poll_prev = __builtin_return_address (0);
-		st_read ();
+		st_read_g (1);
 	}
 	else
 		poll_last = 0;
 	if (sp_on && !sp_eof)
-		sp_read ();
+		sp_read_g (1);	/* (after a music read: only if still safe) */
 	if (cap && cap_n > cap_max - RING)
 		cap_write ();	/* (SNDCAP.TST: the buffer is full) */
 }
@@ -1282,8 +1533,34 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 		st_looping = 0;
 	cap_go = 1;
 	st_on = 1;	/* (the ring is empty: the VBL plays silence) */
-	while (st_read ())	/* fill the read-ahead ring: the game may not */
-		;		/* poll for a while (battle start: ~0.65 s) */
+	if (rd_log)
+	{
+		extern volatile long hw_vbl_count;
+		log_add (log_Info, "rd: tune %ld (pack %d) starts at VBL %ld, loop %d",
+				i, k, hw_vbl_count, loop);
+	}
+	{	/* the read-ahead ring filled for ~1 s of the tune: the game may
+		 * not poll for a while (battle start: ~0.65 s). (Stage 38) Each
+		 * read waits for a moment that is safe for the raster timing (on a
+		 * real hard disk: the whole ring was 8 reads, ~50 ms, two borders);
+		 * the polls fill the rest. A fast drive (emulators) or
+		 * NORDGATE.TST: the whole ring at once, as before. */
+		long want = (long) (snd_rate * (snd_st ? 2 : 1));	/* 1 s */
+		want = (want + CHUNK - 1) & ~(CHUNK - 1);
+		if (want < 2 * CHUNK)
+			want = 2 * CHUNK;
+		if (rd_nogate || !rd_need (CHUNK) || want > SRING - CHUNK)
+			want = SRING;	/* (a fast drive: the whole ring, as before) */
+		for (;;)
+		{
+			long used = (unsigned short) (st_w - st_r) & (SRING - 1);
+			if (used >= want)
+				break;
+			rd_wait (CHUNK);
+			if (!st_read ())
+				break;
+		}
+	}
 	mend = 0;
 }
 

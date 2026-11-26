@@ -655,9 +655,29 @@ tprof_frame (void)
 				ap_frames, cur_func ? cur_func : "?");
 }
 
+/* (stage 38) late raster band splits per input function */
+static struct { const char *name; long n; } ap_band[16];
+static void
+ap_band_add (const char *f, long n)
+{
+	int i;
+	for (i = 0; i < 16 && ap_band[i].name && ap_band[i].name != f; i++)
+		;
+	if (i == 16)
+		return;
+	ap_band[i].name = f;
+	ap_band[i].n += n;
+}
+
 static void
 tprof_log (void)
 {
+	{
+		int k;
+		for (k = 0; k < 16 && ap_band[k].name; k++)
+			log_add (log_Info, "bands: %ld late in %s", ap_band[k].n,
+					ap_band[k].name);
+	}
 	int i;
 	for (i = 0; i < n_tprof; i++)
 	{
@@ -1483,6 +1503,16 @@ autoplay_input (void)
 					cur_func, hw_vbl_count);
 			late0 = hw_tb_late;
 			wrong0 = hw_tb_wrong;
+		}
+		{	/* (stage 38) late raster band splits, by input function
+			 * (logged at quit: ap_band_log) */
+			extern volatile long hw_cb_late;
+			static long cbl0;
+			if (hw_cb_late != cbl0)
+			{
+				ap_band_add (cur_func, hw_cb_late - cbl0);
+				cbl0 = hw_cb_late;
+			}
 		}
 		{	/* (stage 20) a switch that landed late (see hw.s) */
 			extern volatile long hw_tb_pslow, hw_tb_bhalt;

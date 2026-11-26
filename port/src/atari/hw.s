@@ -40,6 +40,7 @@
 	xdef	hw_tb_ltgt,hw_tb_larm,hw_tb_lvbl,hw_tb_slack,hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last,hw_tb_smax,hw_tb_wrong,hw_tb_wlast,hw_tb_wtgt
 	xdef	hw_tb_pmin,hw_tb_pmax,hw_tb_pslow,hw_tb_bhalt,hw_bh_off,hw_blt_hw
 	xdef	hw_cb_pend,hw_cb_late,hw_cb_splits,hw_cb_active,hw_cb_lhist,hw_cb_ld
+	xdef	hw_border_on,hw_hdsim
 
 PAL	equ	$ffff8240
 VBASEH	equ	$ffff8201
@@ -248,6 +249,32 @@ hw_flip:
 hw_border:
 	tst.l	4(sp)
 	sne	border_on
+	rts
+
+; (stage 38) void hw_hdsim(long bytes) - SLOWHD.TST: what a real hard disk
+; read does to interrupts. Iron Seed's HWCHECK on a real STE and Mega STE
+; (Project ref-hwcheck-measurements.md): while a hard disk read runs, 80-98 %
+; of Timer B interrupts arrive late, by up to ~5 lines - the driver holds
+; the interrupt mask. Hatari's and Steem's GEMDOS drives never do. After
+; each read the caller makes here: as long as the real STE's reads took
+; (3.5 ms + 0.72 us a byte: 16 KB 15 ms, 64 KB 50 ms) the mask at 7 in
+; 300 us bursts (4.7 lines) with 20 us open between them.
+hw_hdsim:
+	move.l	4(sp),d0
+	lsr.l	#8,d0
+	mulu	#185,d0			; 0.72 us a byte
+	add.l	#3500,d0		; microseconds
+	divu	#320,d0			; bursts (bytes < 16 MB)
+	move.w	sr,-(sp)
+.b:	move.w	#$2700,sr
+	move.w	#239,d1			; 240 x 10 cycles = 300 us at 8 MHz
+.l:	dbf	d1,.l
+	move.w	(sp),sr
+	moveq	#15,d1			; 20 us open
+.l2:	dbf	d1,.l2
+	subq.w	#1,d0
+	bne.s	.b
+	move.w	(sp)+,sr
 	rts
 
 ; ---------------------------------------------------------------- VBL
@@ -731,7 +758,8 @@ hw_cb_lhist:	ds.w	72
 hw_pal_dirty:	ds.b	1
 hw_lean:	ds.b	1
 vbl_div:	ds.b	1
-border_on:	ds.b	1
+border_on:
+hw_border_on:	ds.b	1
 	even
 border_target:	ds.l	1
 pkt_left:	ds.b	1

@@ -406,7 +406,14 @@ pack_read_raw (unsigned long off, void *buf, long n)
 		Fseek (off, pack_fh, 0);
 		pack_pos = off;
 	}
-	r = Fread (pack_fh, n, buf);
+	{	/* (stage 38) timed, and on a slow disk started where the raster
+		 * timing allows (asnd_dma.c "disk reads") */
+		extern unsigned long atari_rd_begin (long);
+		extern void atari_rd_end (unsigned long, long);
+		unsigned long t0 = atari_rd_begin (n);
+		r = Fread (pack_fh, n, buf);
+		atari_rd_end (t0, n);
+	}
 	if (r > 0)
 		pack_pos += r;
 	else

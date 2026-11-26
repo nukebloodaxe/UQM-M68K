@@ -55,6 +55,11 @@ atari_shutdown (void)
 					" lines, at VBL %ld), %ld VBLs 8+ lines late",
 					hw_vbl_lmax, hw_vbl_lmax / 160, hw_vbl_lwhen, hw_vbl_lcnt);
 		}
+		{	/* (stage 38) raster band splits over the whole run */
+			extern volatile long hw_cb_splits, hw_cb_late;
+			log_add (log_Info, "bands: %ld splits, %ld late", hw_cb_splits,
+					hw_cb_late);
+		}
 		{	/* (stage 19) what the VBL handler itself took at most */
 			extern volatile long hw_vbl_smax, hw_vbl_swhen, hw_vbl_hmax,
 					hw_vbl_hwhen;
