@@ -1516,9 +1516,10 @@ HailAlien (void)
 #ifdef __ATARI__
 	/* (stage 39) the bands' window black with "Communications
 	 * terminated" in red, before the plain palette takes the screen */
-	if (!(GLOBAL (CurrentActivity) & (CHECK_ABORT | CHECK_LOAD))
-			&& LOBYTE (GLOBAL (CurrentActivity)) != WON_LAST_BATTLE)
-		ste_comm_black ("Communications terminated", PlayerFont);
+	if (!(GLOBAL (CurrentActivity) & (CHECK_ABORT | CHECK_LOAD)))
+		ste_comm_black (LOBYTE (GLOBAL (CurrentActivity))
+				== WON_LAST_BATTLE ? NULL	/* (the ending: black only) */
+				: "Communications terminated", PlayerFont);
 #endif
 	SetContext (SpaceContext);
 	SetContextFont (OldFont);
