@@ -110,6 +110,12 @@ DoRestart (MENU_STATE *pMS)
 
 	/* Cancel any presses of the Pause key. */
 	GamePaused = FALSE;
+#ifdef __ATARI__
+	{	/* (stage 40) 60 Hz: the main menu's picture, 8 off each end */
+		extern void atari_view60_base (int);
+		atari_view60_base (8);
+	}
+#endif
 
 	if (pMS->Initialized)
 		Flash_process(pMS->flashContext);

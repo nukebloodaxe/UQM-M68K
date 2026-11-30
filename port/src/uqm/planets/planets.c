@@ -324,11 +324,22 @@ DrawOrbitalDisplay (DRAW_ORBITAL_MODE Mode)
 // also after in-orbit comm and after defeating planet guards in combat.
 // SurfDefFrame contains surface definition images when a planet comes
 // with its own bitmap (currently only for Earth)
+#ifdef __ATARI__
+static int v60_orbit;	/* (stage 40) the orbit pushed its 60 Hz view */
+#endif
+
 void
 LoadPlanet (FRAME SurfDefFrame)
 {
 	bool WaitMode = !(LastActivity & CHECK_LOAD);
 	PLANET_DESC *pPlanetDesc;
+#ifdef __ATARI__
+	if (!v60_orbit)
+	{	/* 60 Hz: the scan readouts and lander icons at the bottom */
+		v60_orbit = 1;
+		atari_view60_push (V60_ORBIT);
+	}
+#endif
 
 #ifdef DEBUG
 	if (disableInteractivity)
@@ -386,6 +397,13 @@ FreePlanet (void)
 {
 	COUNT i;
 	PLANET_ORBIT *Orbit = &pSolarSysState->Orbit;
+#ifdef __ATARI__
+	if (v60_orbit)
+	{
+		v60_orbit = 0;
+		atari_view60_pop ();
+	}
+#endif
 
 	UninitSphereRotation ();
 

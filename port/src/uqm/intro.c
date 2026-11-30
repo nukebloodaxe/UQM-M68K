@@ -932,8 +932,27 @@ ShowLegacyVideo (LEGACY_VIDEO vid)
 	return TRUE;
 }
 
+#ifdef __ATARI__
+static BOOLEAN ShowPresentation_ (RESOURCE res);
+
+/* (stage 40) 60 Hz: the slides lose 8 lines off each end */
 BOOLEAN
 ShowPresentation (RESOURCE res)
+{
+	extern void atari_view60_push (int), atari_view60_pop (void);
+	BOOLEAN r;
+	atari_view60_push (8);
+	r = ShowPresentation_ (res);
+	atari_view60_pop ();
+	return r;
+}
+
+static BOOLEAN
+ShowPresentation_ (RESOURCE res)
+#else
+BOOLEAN
+ShowPresentation (RESOURCE res)
+#endif
 {
 	const char *resType = res_GetResourceType (res);
 	if (!resType)

@@ -22,7 +22,11 @@
 ;   hw_vbl_count               long, incremented every VBL
 ;   hw_pal_shadow[16]          words, copied to the palette at VBL when
 ;   hw_pal_dirty               byte != 0
-;   hw_border(on)              open the bottom border (240 lines, 50 Hz)
+;   hw_border(on)              open the bottom border (240 lines, 50 Hz;
+;                              (stage 40) 224 lines at 60 Hz)
+;   hw_set_hz(hz60)            (stage 40) 50 or 60 Hz frames
+;   hw_set_vofs(bytes)         (stage 40) which 160-byte line of a buffer
+;                              is display line 0 (60 Hz: 16 lines spare)
 ;   kbd_state[128]             bytes, 1 = key down (IKBD scancodes)
 ;   kbd_fifo / kbd_head/tail   make codes (bit 7 clear) for text input
 ;   joy_state[2]               bytes: bit0 up 1 down 2 left 3 right 7 fire
@@ -41,6 +45,7 @@
 	xdef	hw_tb_pmin,hw_tb_pmax,hw_tb_pslow,hw_tb_bhalt,hw_bh_off,hw_blt_hw
 	xdef	hw_cb_pend,hw_cb_late,hw_cb_splits,hw_cb_active,hw_cb_lhist,hw_cb_ld
 	xdef	hw_border_on,hw_hdsim,hw_tb_rearm,hw_rearm_off
+	xdef	hw_hz60,hw_vofs,hw_set_hz,hw_set_vofs,hw_vis_lines
 
 PAL	equ	$ffff8240
 VBASEH	equ	$ffff8201
@@ -156,13 +161,22 @@ hw_set_screen:
 	move.w	#$2700,sr
 	move.l	d0,hw_shown
 	clr.l	hw_flip_addr		; (a flip still pending is superseded)
+	add.l	hw_vofs,d0		; (stage 40) display line 0 of the buffer
 	move.l	d0,flip_armed
 	move.w	(sp)+,sr
-	move.b	d0,VBASEL.w
-	lsr.l	#8,d0
+	; (stage 40) mid, high, then low: on the STE a write to the high or
+	; mid byte clears the low one (a view offset is not 256-aligned), so
+	; low comes last; mid first, so that a base the counter's reload
+	; (lines 310-312 / 260-262) catches half written differs from both
+	; screens in its middle byte - what hw_flip's torn check looks for
+	; (high first: a mix 64 KB from the old base, taken for a carry)
+	ror.w	#8,d0
 	move.b	d0,VBASEM.w
-	lsr.l	#8,d0
+	rol.w	#8,d0
+	swap	d0
 	move.b	d0,VBASEH.w
+	swap	d0
+	move.b	d0,VBASEL.w
 	rts
 
 ; void hw_flip(void *addr): show addr from the next VBL on (hw_flip_addr
@@ -175,6 +189,7 @@ hw_flip:
 					; apart; Timer B waits at most ~250 cycles,
 					; its handlers allow for 1300+)
 	move.l	d0,hw_flip_addr
+	add.l	hw_vofs,d0		; (stage 40) the base the counter starts at
 	; while the video counter is well inside the displayed lines, the
 	; next base latch (at the frame's end) is far away: write the base
 	; now, so the flip completes at the next VBL. Otherwise (near the
@@ -184,14 +199,23 @@ hw_flip:
 	movep.l	0(a0),d1
 	and.l	#$00ffffff,d1
 	sub.l	hw_shown,d1
-	cmp.l	#236*160,d1
+	sub.l	hw_vofs,d1
+	cmp.l	flip_lim,d1		; 236 lines (50 Hz), 216 (60 Hz: 224 shown)
 	bhs	.defer
 	move.l	d0,flip_armed
-	move.b	d0,VBASEL.w
-	lsr.l	#8,d0
+	; (stage 40) mid, high, then low: on the STE a write to the high or
+	; mid byte clears the low one (a view offset is not 256-aligned), so
+	; low comes last; mid first, so that a base the counter's reload
+	; (lines 310-312 / 260-262) catches half written differs from both
+	; screens in its middle byte - what hw_flip's torn check looks for
+	; (high first: a mix 64 KB from the old base, taken for a carry)
+	ror.w	#8,d0
 	move.b	d0,VBASEM.w
-	lsr.l	#8,d0
+	rol.w	#8,d0
+	swap	d0
 	move.b	d0,VBASEH.w
+	swap	d0
+	move.b	d0,VBASEL.w
 	; (stage 19) The rare frame without the bottom border, found: on
 	; the STE the video counter is reloaded from the base registers all
 	; through the frame's last three lines (310-312), so a base written
@@ -214,6 +238,7 @@ hw_flip:
 	beq.s	.defer			; reloaded with the new base, whole
 	move.l	d1,-(sp)
 	sub.l	hw_shown,d1
+	sub.l	hw_vofs,d1
 	sub.l	d0,d1			; how far it moved since the first read
 	; As it was, or the display moving on: fine. A read while the counter
 	; counts can be 256 or 65536 off (its three bytes are read one after
@@ -249,6 +274,58 @@ hw_flip:
 hw_border:
 	tst.l	4(sp)
 	sne	border_on
+	rts
+
+; (stage 40) void hw_set_hz(int hz60): 50 or 60 Hz frames from now on.
+; The GLUE compares its line counter with each rate's values (end of the
+; display, end of the frame) for equality: a rate written past the new
+; rate's end-of-frame line (a 60 Hz write on lines 263-312) would miss it
+; and run the counter round once - a frame of ~770 lines. Written while
+; the display is well inside its first 150 lines, the frame just ends at
+; the new rate's lines (one short or long frame, no roll). Waits up to two
+; frames for that; returns at once when the rate is already set.
+hw_set_hz:
+	tst.l	4(sp)
+	sne	d1
+	cmp.b	hw_hz60,d1
+	beq	.x
+	movem.l	d2-d3/a0,-(sp)
+	lea	$ffff8205.w,a0
+	move.l	$4ba.w,d3
+	add.l	#10,d3			; (50 ms: not our screen - write anyway)
+.w:	move.w	sr,-(sp)
+	move.w	#$2700,sr
+	movep.l	-2(a0),d0		; $ffff8203..9: counter high/mid/low
+	and.l	#$00ffffff,d0
+	move.l	border_target,d2
+	sub.l	#199*160,d2		; display base
+	sub.l	d2,d0
+	sub.l	#40*160,d0
+	cmp.l	#100*160,d0		; display lines 40-140
+	blo.s	.go
+	move.w	(sp)+,sr
+	cmp.l	$4ba.w,d3
+	bhi.s	.w
+	move.w	sr,-(sp)
+	move.w	#$2700,sr
+.go:	move.b	d1,hw_hz60
+	beq.s	.h50
+	clr.b	SYNC.w			; 60 Hz
+	move.l	#216*160,flip_lim
+	move.w	#224,hw_vis_lines
+	bra.s	.hd
+.h50:	move.b	#2,SYNC.w		; 50 Hz
+	move.l	#236*160,flip_lim
+	move.w	#240,hw_vis_lines
+.hd:	move.w	(sp)+,sr
+	movem.l	(sp)+,d2-d3/a0
+.x:	rts
+
+; (stage 40) void hw_set_vofs(long bytes): display line 0 shows the
+; buffer's byte 'bytes' (a multiple of 160) from the next flip or
+; hw_set_screen on; hw_shown stays the buffer's address for C.
+hw_set_vofs:
+	move.l	4(sp),hw_vofs
 	rts
 
 ; (stage 38) void hw_hdsim(long bytes) - SLOWHD.TST: what a real hard disk
@@ -323,19 +400,30 @@ vbl:
 	bhs.s	.nf			; not latched yet: next VBL
 	add.l	#199*160,d0
 	move.l	d0,border_target
-	move.l	flip_armed,hw_shown
+	move.l	flip_armed,d0
+	sub.l	hw_vofs,d0		; (stage 40) C sees the buffer
+	move.l	d0,hw_shown
 	clr.l	flip_armed
 	clr.l	hw_flip_addr		; done: the new screen is on display
 	addq.l	#1,hw_flip_count
 	bra.s	.nf
 .na:	move.l	hw_flip_addr,d0
 	beq.s	.nf
+	add.l	hw_vofs,d0
 	move.l	d0,flip_armed
-	move.b	d0,VBASEL.w
-	lsr.l	#8,d0
+	; (stage 40) mid, high, then low: on the STE a write to the high or
+	; mid byte clears the low one (a view offset is not 256-aligned), so
+	; low comes last; mid first, so that a base the counter's reload
+	; (lines 310-312 / 260-262) catches half written differs from both
+	; screens in its middle byte - what hw_flip's torn check looks for
+	; (high first: a mix 64 KB from the old base, taken for a carry)
+	ror.w	#8,d0
 	move.b	d0,VBASEM.w
-	lsr.l	#8,d0
+	rol.w	#8,d0
+	swap	d0
 	move.b	d0,VBASEH.w
+	swap	d0
+	move.b	d0,VBASEL.w
 .nf:
 	tst.l	hw_cb_active		; bands: the top's colours every frame
 	bne.s	.wp
@@ -360,7 +448,21 @@ vbl:
 	move.l	d0,a0
 	move.w	(a0)+,cb_left		; splits this frame
 	beq.s	.nocb
-	move.l	a0,cb_ptr
+	; (stage 40) entries at line 0: above the display (a view offset):
+	; their colours are the top's
+.top:	tst.w	CB_LINE(a0)
+	bgt.s	.tp1
+	lea	CB_COL(a0),a1
+	tst.l	(a0)
+	bpl.s	.tp0
+	lea	hw_pal_shadow,a1
+.tp0:	movem.l	(a1),d0-d7
+	movem.l	d0-d7,PAL.w
+	lea	CB_SIZE(a0),a0
+	subq.w	#1,cb_left
+	beq.s	.nocb
+	bra.s	.top
+.tp1:	move.l	a0,cb_ptr
 	move.l	border_target,d0	; base of the buffer on display
 	sub.l	#199*160,d0
 	move.l	d0,cb_base
@@ -476,6 +578,8 @@ timer_b_border:
 	bls.s	.ns2
 	move.l	d1,hw_tb_smax
 .ns2:	addq.l	#4,a0			; $ffff8207: counter mid/low
+	tst.b	hw_hz60
+	bne	.b60
 .w1:	movep.w	0(a0),d0		; wait for the sync point...
 	sub.w	d2,d0
 	bmi.s	.w1
@@ -490,7 +594,7 @@ timer_b_border:
 	clr.b	SYNC.w			; 60 Hz across the bottom check (~cycle 502)
 	dcb.w	HOLD_NOPS,$4e71
 	move.b	#2,SYNC.w		; 50 Hz before line 200's display starts
-	movep.w	0(a0),d0		; (stage 20) how far past the sync point
+.bsw:	movep.w	0(a0),d0		; (stage 20) how far past the sync point
 	sub.w	d2,d0			; the switch landed: a constant unless
 	cmp.w	hw_tb_pmin,d0		; something took the bus in between
 	bhs.s	.pm1
@@ -549,6 +653,31 @@ timer_b_border:
 .nob2:	movem.l	(sp)+,d0-d3/a0-a1
 	bclr	#0,ISRA.w
 	rte
+
+	; (stage 40) A 60 Hz frame: its display ends where the GLUE's line
+	; counter equals 234 at 60 Hz (display line 199 + 1), checked at
+	; cycle ~500 of line 233 - the same place in the last display line
+	; as the 50 Hz check (263, line 262). The same switch with the rates
+	; the other way round: 50 Hz across the check, so 234 is missed, and
+	; 60 Hz again before line 234's display starts (cycle 52) and its
+	; length is set (56). The display then runs until the 60 Hz frame's
+	; vertical blank at line 258: 224 lines (Hatari: lines 258-259 still
+	; have DE under the blank). A 60 Hz line is 508 cycles, its DE starts
+	; at 52 not 56: the same bytes past the sync point are 4 cycles
+	; earlier in the line - the switch at ~468, back at ~16 of line 234.
+.b60:	movep.w	0(a0),d0
+	sub.w	d2,d0
+	bmi.s	.b60
+	moveq	#MAXJ,d1
+	sub.w	d0,d1
+	bpl.s	.pos6
+	moveq	#0,d1
+.pos6:	lsl.l	d1,d3
+	dcb.w	BORDER_NOPS,$4e71
+	move.b	#2,SYNC.w		; 50 Hz across the 60 Hz bottom check
+	dcb.w	HOLD_NOPS,$4e71
+	clr.b	SYNC.w			; 60 Hz before line 234's display starts
+	bra	.bsw
 
 MAXJ	equ	40
 TB_SLACK_MAX	equ	160*8		; normal: under 3 lines (band hand-over)
@@ -726,6 +855,8 @@ acia:
 hw_tb_pmin:	dc.w	$7fff		; (stage 20) switch: bytes past the sync point, least
 	even
 hw_border_line:	dc.w	196		; Timer B 3 lines early: slack for IRQ latency
+flip_lim:	dc.l	236*160		; (stage 40) hw_flip writes the base now below
+hw_vis_lines:	dc.w	240		; (stage 40) lines on display: 240, 224 at 60 Hz
 	section	.bss,bss
 	even
 hw_vbl_count:	ds.l	1
@@ -748,7 +879,9 @@ hw_tb_wrong:	ds.l	1		; target in a screen not on display
 hw_tb_pmax:	ds.w	1		; (stage 20) switch: bytes past the sync point, most
 hw_tb_rearm:	ds.l	1		; (stage 38) border Timer B early: counted again
 hw_rearm_off:	ds.b	1
+hw_hz60:	ds.b	1		; (stage 40) 60 Hz frames
 	even
+hw_vofs:	ds.l	1		; (stage 40) display line 0's byte in a buffer
 hw_tb_pslow:	ds.l	1		; switches 24+ bytes later than the least
 hw_tb_bhalt:	ds.l	1		; borders with a blit halted around them
 hw_bh_off:	ds.w	1		; NOBHALT.TST

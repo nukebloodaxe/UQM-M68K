@@ -2673,6 +2673,13 @@ static short hwb_bmin_keep;
 /* n bands from line[b] with colours col[b] (faded here); restore >= 0:
  * from that line on the shadow's colours again. No split may fall on
  * lines 196-202 (the bottom border's Timer B). */
+int atari_vofs_lines;	/* (stage 40) buffer line shown on display line 0 */
+static int v60_comm;	/* (stage 40) a conversation pushed its 60 Hz view */
+int atari_hz60;		/* (stage 40) 60 Hz frames (224 lines) */
+int atari_view60 = -1;	/* (stage 40) 60 Hz: buffer lines left out above
+			 * (0-16; -1: by screen, atari_view60_push) */
+void atari_set_hz60 (int on);
+
 static void
 hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
 		int restore, unsigned short (*words)[16])
@@ -2736,10 +2743,17 @@ hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
 					&& a[7] == q[7])
 				continue;
 		}
-		e->line = line[b];
-		if (e->line >= 196 && e->line <= 202)	/* (the border's lines) */
+		e->line = line[b] - atari_vofs_lines;	/* (stage 40) display lines */
+		if (e->line < 2)
+		{	/* above display line 2 (a view offset): the top's colours
+			 * (hw.s VBL: entries at line 0) - the last such one */
+			e->line = 0;
+			if (prev && prev->line == 0)
+				e = prev, cnt--;
+		}
+		else if (e->line >= 196 && e->line <= 202)	/* (the border's lines) */
 			e->line = e->line < 200 ? 195 : 203;
-		if (prev && e->line <= prev->line)
+		if (prev && e->line && e->line <= prev->line)
 			continue;
 		e->off = MUL16 (e->line, 160);
 		{
@@ -2753,6 +2767,11 @@ hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
 	}
 	if (restore >= 0)
 	{
+		restore -= atari_vofs_lines;
+		if (restore < 2)
+			restore = 0;	/* (hmm: the shadow's colours from the top) */
+		else if (restore >= 196 && restore <= 202)
+			restore = restore < 200 ? 195 : 203;
 		e->line = restore;
 		e->off = ((long) restore * 160) | 0x80000000L;	/* the shadow */
 		memset (e->col, 0, sizeof e->col);
@@ -2885,6 +2904,11 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 	char name[64];
 	const char *a, *z;
 	const unsigned char *q;
+	if (!v60_comm)
+	{	/* (stage 40) 60 Hz: the conversation's lines (before any bands) */
+		v60_comm = 1;
+		atari_view60_push (V60_COMM);
+	}
 	int b, i;
 	atari_comm_end ();
 	if (atari_flag_present ("NOCBANDS.TST"))
@@ -3025,8 +3049,11 @@ atari_comm_hold (void)
 		}
 		return;
 	}
-	while (hw_vbl_count - v < 25)
-		;
+	{
+		extern volatile unsigned char hw_hz60;
+		while (hw_vbl_count - v < (hw_hz60 ? 30 : 25))
+			;
+	}
 }
 
 void
@@ -3081,6 +3108,12 @@ atari_comm_end (void)
 	cb.rep = NULL;
 	cb.col = NULL;
 	cb.ser = 0;
+	if (v60_comm)
+	{	/* (stage 40) 60 Hz: the screen before it again (the window is
+		 * black, the bands off) */
+		v60_comm = 0;
+		atari_view60_pop ();
+	}
 }
 
 /* nearest of a band's colours (members the fit never saw there) */
@@ -6308,9 +6341,10 @@ atari_arena_end (void)
 		long t0 = *(volatile long *) 0x4baL;
 		unsigned i;
 #define VCNT() (((long) v[0] << 16) | ((long) v[2] << 8) | v[4])
-		while (VCNT () == (long) hw_shown && *(volatile long *) 0x4baL - t0 < 8)
+		extern volatile long hw_vofs;
+		while (VCNT () == (long) hw_shown + hw_vofs && *(volatile long *) 0x4baL - t0 < 8)
 			;
-		while (VCNT () != (long) hw_shown && *(volatile long *) 0x4baL - t0 < 8)
+		while (VCNT () != (long) hw_shown + hw_vofs && *(volatile long *) 0x4baL - t0 < 8)
 			;
 #undef VCNT
 		for (i = spin; i--; )
@@ -8107,8 +8141,114 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	if (atari_test_flag ("ASTCHK.TST"))
 		log_add (log_Info, "astamp self-test: %d bad", astamp_selftest (240));
 	hw_border (1);
+	{	/* (stage 40) 60 Hz frames: UQM.CFG atari_hz60 (the setup menu's
+		 * Display option) or 60HZ.TST; atari_view60 = the buffer lines
+		 * left out above the 224 shown (0-16, default 8) */
+		extern BOOLEAN res_IsBoolean (const char *), res_GetBoolean (const char *);
+		extern BOOLEAN res_IsInteger (const char *);
+		extern int res_GetInteger (const char *);
+		if (res_IsInteger ("config.atari_view60"))
+			atari_view60 = res_GetInteger ("config.atari_view60");
+		if (res_IsBoolean ("config.atari_hz60"))
+			atari_hz60 = res_GetBoolean ("config.atari_hz60");
+		if (atari_flag_present ("60HZ.TST"))
+			atari_hz60 = 1;
+		atari_set_hz60 (atari_hz60);
+	}
 	TFB_DrawCanvas_Initialize ();
 	return 0;
+}
+
+/* (stage 40) 50 Hz: 240 lines. 60 Hz: the GLUE's 60 Hz frame (263 lines,
+ * display from line 34, vertical blank from 258) has room for 224 lines
+ * with the bottom border open (hw.s) - atari_view60 of the buffer's 240
+ * lines are left out above them, 16 - atari_view60 below. */
+extern void hw_set_hz (int), hw_set_vofs (long);
+
+static int v60_cur = V60_FULL;	/* the screen's choice */
+static signed char v60_stack[8];
+static int v60_sp;
+
+static void
+atari_set_view60 (int lines)
+{
+	extern volatile unsigned char hw_hz60;
+	extern volatile long hw_vofs;
+	if (atari_view60 >= 0)
+		lines = atari_view60;	/* UQM.CFG: one for every screen */
+	if (lines < 0)
+		lines = 0;
+	if (lines > 16)
+		lines = 16;
+	if (!hw_hz60)
+		lines = 0;
+	if ((long) lines * 160 == hw_vofs)
+		return;
+	while (hw_flip_addr)	/* (a flip in flight: let it land first) */
+		;
+	atari_vofs_lines = lines;
+	hw_set_vofs ((long) lines * 160);
+	if (hw_shown)
+		hw_flip ((void *) hw_shown);	/* the same buffer, the new line 0 */
+}
+
+void
+atari_set_hz60 (int on)
+{
+	static int logged = -1;
+	atari_hz60 = on != 0;
+	hw_set_hz (atari_hz60);
+	atari_set_view60 (v60_cur);
+	if (logged != atari_hz60)
+		log_add (log_Info, "display: %d Hz, %d lines%s", atari_hz60 ? 60 : 50,
+				atari_hz60 ? 224 : 240,
+				atari_hz60 ? " (60 Hz: 16 of the 240 not shown)" : "");
+	logged = atari_hz60;
+}
+
+/* (stage 40) Which 224 of the 240 lines a 60 Hz frame shows, by screen
+ * (agfx.h V60_*): the SIS screens keep their title bar and the status
+ * panel's menu (it ends at line 223), conversations their subtitles and
+ * the responses' area, orbit and the lander the scan readouts and lander
+ * icons at the bottom; full-screen pictures, menus and melee lose 8 lines
+ * at each end. A screen pushes its choice and pops it when it is left;
+ * DrawSISFrame sets the SIS one when nothing is pushed. */
+void
+atari_view60_base (int lines)
+{
+	v60_sp = 0;
+	v60_cur = lines;
+	atari_set_view60 (lines);
+}
+
+void
+atari_view60_push (int lines)
+{
+	if (v60_sp < (int) sizeof v60_stack)
+		v60_stack[v60_sp] = (signed char) v60_cur;
+	v60_sp++;
+	v60_cur = lines;
+	atari_set_view60 (lines);
+}
+
+void
+atari_view60_pop (void)
+{
+	if (!v60_sp)
+		return;
+	if (--v60_sp < (int) sizeof v60_stack)
+		v60_cur = v60_stack[v60_sp];
+	atari_set_view60 (v60_cur);
+}
+
+void
+atari_view60_sis (void)
+{
+	if (!v60_sp && v60_cur != V60_SIS)
+	{
+		v60_cur = V60_SIS;
+		atari_set_view60 (V60_SIS);
+	}
 }
 
 /* (stage 31) the BLiTTER's self-test and switch-on, called by starcon.c

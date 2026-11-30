@@ -2104,6 +2104,12 @@ err:
 void
 Melee (void)
 {
+#ifdef __ATARI__
+	{	/* (stage 40) 60 Hz: 8 lines off each end */
+		extern void atari_view60_base (int);
+		atari_view60_base (8);
+	}
+#endif
 	InitGlobData ();
 	{
 		MELEE_STATE MenuState;

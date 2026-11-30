@@ -69,4 +69,15 @@ void atari_surf_draw (void *surf, int x, int y, const RECT *clip);
 void atari_surf_pens (void *surf, int y, const unsigned char *pens, int n);
 void atari_surf_pair (void *surf, int i, int *p1, int *p2, int *k);
 void atari_surf_free (void *surf);
+/* (stage 40) 60 Hz frames show 224 of the 240 lines: which ones, by
+ * screen (the buffer lines left out above) */
+#define V60_SIS   0	/* title bar to the status panel's menu */
+#define V60_FULL  8	/* pictures, menus, melee: 8 off each end */
+#define V60_COMM 10	/* subtitles to the responses' last line */
+#define V60_ORBIT 16	/* the scan readouts and lander icons */
+extern void atari_view60_base (int lines);
+extern void atari_view60_push (int lines);
+extern void atari_view60_pop (void);
+extern void atari_view60_sis (void);
+
 #endif

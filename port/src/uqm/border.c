@@ -51,6 +51,10 @@ DrawSISFrame (void)
 
 	SetContext (ScreenContext);
 #ifdef __ATARI__
+	{	/* (stage 40) 60 Hz: the title bar to the status panel's menu */
+		extern void atari_view60_sis (void);
+		atari_view60_sis ();
+	}
 	{	/* (stage 39) the title box is drawn again: sis.c */
 		extern int ste_title_gen;
 		ste_title_gen++;

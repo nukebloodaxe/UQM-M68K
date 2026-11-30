@@ -671,6 +671,12 @@ Battle (BattleFrameCallback *callback)
 {
 	SIZE num_ships;
 
+#ifdef __ATARI__
+	{	/* (stage 40) 60 Hz: 8 lines off each end of the arena */
+		extern void atari_view60_push (int);
+		atari_view60_push (8);
+	}
+#endif
 
 #if !(DEMO_MODE || CREATE_JOURNAL)
 	if (LOBYTE (GLOBAL (CurrentActivity)) != SUPER_MELEE) {
@@ -842,6 +848,12 @@ AbortBattle:
 	FreeBattleSong ();
 
 	
+#ifdef __ATARI__
+	{
+		extern void atari_view60_pop (void);
+		atari_view60_pop ();
+	}
+#endif
 	return (BOOLEAN) (num_ships < 0);
 }
 

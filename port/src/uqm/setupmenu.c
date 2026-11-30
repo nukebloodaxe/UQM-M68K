@@ -78,7 +78,9 @@ static void clear_control (WIDGET_CONTROLENTRY *widget);
 #define ATARI_RT_CHOICE    CHOICE_COUNT
 /* (stage 27) Lander speed, Smooth (default) / Real Time - its own choice */
 #define ATARI_LRT_CHOICE   (CHOICE_COUNT + 1)
-#define CHOICE_SLOTS       (CHOICE_COUNT + 2)
+/* (stage 40) Display, 50 Hz (240 lines) / 60 Hz (224 lines) */
+#define ATARI_HZ_CHOICE    (CHOICE_COUNT + 2)
+#define CHOICE_SLOTS       (CHOICE_COUNT + 3)
 #else
 #define CHOICE_SLOTS       CHOICE_COUNT
 #endif
@@ -106,7 +108,7 @@ static int choice_widths[CHOICE_SLOTS] = {
 	2, 2, 3, 2, 2, 3, 3, 2,	3, 3, 
 	3, 2, 2, 2
 #ifdef __ATARI__
-	, 2, 2
+	, 2, 2, 2
 #endif
 	};
 
@@ -176,6 +178,7 @@ static WIDGET *engine_widgets[] = {
 #ifdef __ATARI__
 	(WIDGET *)(&choices[ATARI_RT_CHOICE]),
 	(WIDGET *)(&choices[ATARI_LRT_CHOICE]),
+	(WIDGET *)(&choices[ATARI_HZ_CHOICE]),
 #endif
 	(WIDGET *)(&buttons[1]),
 	NULL };
@@ -462,6 +465,7 @@ SetDefaults (void)
 #ifdef __ATARI__
 	choices[ATARI_RT_CHOICE].selected = opts.atari_realtime;
 	choices[ATARI_LRT_CHOICE].selected = opts.atari_landerrt;
+	choices[ATARI_HZ_CHOICE].selected = opts.atari_hz60;
 #endif
 
 	sliders[0].value = opts.musicvol;
@@ -500,6 +504,7 @@ PropagateResults (void)
 #ifdef __ATARI__
 	opts.atari_realtime = choices[ATARI_RT_CHOICE].selected;
 	opts.atari_landerrt = choices[ATARI_LRT_CHOICE].selected;
+	opts.atari_hz60 = choices[ATARI_HZ_CHOICE].selected;
 #endif
 
 	opts.musicvol = sliders[0].value;
@@ -1045,6 +1050,21 @@ init_widgets (void)
 		c->options = lrt_opts;
 		c->maxcolumns = choice_widths[ATARI_LRT_CHOICE];
 	}
+	{
+		static CHOICE_OPTION hz_opts[2] = {
+			{ "50 Hz", { "All 240 lines are shown.",
+					"Needs a monitor or TV that",
+					"takes 50 Hz (PAL)." } },
+			{ "60 Hz", { "For 60 Hz-only displays: the",
+					"STE shows 224 of the 240 lines;",
+					"each screen keeps its key ones." } },
+		};
+		WIDGET_CHOICE *c = &choices[ATARI_HZ_CHOICE];
+		*c = choices[ATARI_RT_CHOICE];
+		c->category = "Display";
+		c->options = hz_opts;
+		c->maxcolumns = choice_widths[ATARI_HZ_CHOICE];
+	}
 #endif
 
 	/* The first choice is resolution, and is handled specially */
@@ -1427,6 +1447,10 @@ GetGlobalOptions (GLOBALOPTS *opts)
 		extern int atari_lander_rt;
 		opts->atari_realtime = atari_realtime ? 1 : 0;
 		opts->atari_landerrt = atari_lander_rt ? 1 : 0;
+		{
+			extern int atari_hz60;
+			opts->atari_hz60 = atari_hz60 ? 1 : 0;
+		}
 	}
 #endif
 	switch (snddriver) {
@@ -1731,6 +1755,14 @@ SetGlobalOptions (GLOBALOPTS *opts)
 			extern int atari_lander_rt;
 			atari_lander_rt = opts->atari_landerrt != 0;
 			res_PutBoolean ("config.atari_landerrt", atari_lander_rt);
+		}
+		{	/* (stage 40) at once: the next frame is 50 or 60 Hz */
+			extern int atari_hz60, atari_view60;
+			extern void atari_set_hz60 (int);
+			if ((opts->atari_hz60 != 0) != atari_hz60)
+				atari_set_hz60 (opts->atari_hz60 != 0);
+			res_PutBoolean ("config.atari_hz60", atari_hz60);
+			res_PutInteger ("config.atari_view60", atari_view60);
 		}
 	}
 #endif

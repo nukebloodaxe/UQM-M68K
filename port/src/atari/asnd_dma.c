@@ -923,7 +923,10 @@ asnd_tune_find (const char *path)
  * down to half (then at once: never a gap in the sound for this).
  * Loading (UQM.PAK reads) is not held back: the screen is not changing
  * much then and loading time counts more. NORDGATE.TST: reads at once. */
-#define FRAME_LINES 313		/* PAL */
+extern volatile unsigned char hw_hz60;	/* (stage 40) 60 Hz frames */
+extern volatile long hw_vofs;
+extern volatile short hw_vis_lines;
+#define FRAME_LINES (hw_hz60 ? 263 : 313)	/* 50 Hz (PAL) / 60 Hz lines */
 
 /* How long a read takes is measured (rd_clock: 26 us units) and kept as
  * a factor of the model below - the real STE's reads in Iron Seed's
@@ -1009,13 +1012,13 @@ rd_safe (int need)
 	c = ((unsigned long) *(volatile unsigned char *) 0xffff8205L << 16)
 			| ((unsigned) *(volatile unsigned char *) 0xffff8207L << 8)
 			| *(volatile unsigned char *) 0xffff8209L;
-	off = (long) (c - hw_shown);
+	off = (long) (c - hw_shown - hw_vofs);
 	if (off < 0 || off > 240L * 160)
 		return 0;	/* (a flip's reload in progress: ask again later) */
 	if (off == 0)
 		d = -1;		/* the top border: display line 0 is next */
-	else if (off >= 240L * 160)
-		d = 249;	/* after the display: assume the top border is near */
+	else if (off >= hw_vis_lines * 160L)
+		d = hw_vis_lines + 9;	/* after the display: the top border is near */
 	else
 		d = (int) ((unsigned long) off / 160u);
 	t = (const unsigned char *) hw_cb_active;
