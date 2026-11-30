@@ -1499,6 +1499,10 @@ HailAlien (void)
 	{	/* stage 12: the alien window in raster bands (agfx.c) */
 		extern void atari_comm_begin (const char *res, Color f, Color b,
 				int wx, int wy, int ww);
+		extern void atari_view60_push (int);
+		/* (stage 40) 60 Hz: the subtitles to the responses' last line
+		 * (agfx.h V60_COMM), before the bands are made */
+		atari_view60_push (10);
 		atari_comm_begin (CommData.AlienFrameRes, CommData.AlienTextFColor,
 				CommData.AlienTextBColor, CommWndRect.corner.x,
 				CommWndRect.corner.y, CommWndRect.extent.width);
@@ -1526,7 +1530,9 @@ HailAlien (void)
 #ifdef __ATARI__
 	{
 		extern void atari_comm_end (void);
+		extern void atari_view60_pop (void);
 		atari_comm_end ();
+		atari_view60_pop ();	/* (stage 40) the window is black, bands off */
 		{ extern void asnd_spk_close (void); asnd_spk_close (); }
 	}
 #endif

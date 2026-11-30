@@ -2674,7 +2674,6 @@ static short hwb_bmin_keep;
  * from that line on the shadow's colours again. No split may fall on
  * lines 196-202 (the bottom border's Timer B). */
 int atari_vofs_lines;	/* (stage 40) buffer line shown on display line 0 */
-static int v60_comm;	/* (stage 40) a conversation pushed its 60 Hz view */
 int atari_hz60;		/* (stage 40) 60 Hz frames (224 lines) */
 int atari_view60 = -1;	/* (stage 40) 60 Hz: buffer lines left out above
 			 * (0-16; -1: by screen, atari_view60_push) */
@@ -2904,11 +2903,6 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 	char name[64];
 	const char *a, *z;
 	const unsigned char *q;
-	if (!v60_comm)
-	{	/* (stage 40) 60 Hz: the conversation's lines (before any bands) */
-		v60_comm = 1;
-		atari_view60_push (V60_COMM);
-	}
 	int b, i;
 	atari_comm_end ();
 	if (atari_flag_present ("NOCBANDS.TST"))
@@ -3108,12 +3102,6 @@ atari_comm_end (void)
 	cb.rep = NULL;
 	cb.col = NULL;
 	cb.ser = 0;
-	if (v60_comm)
-	{	/* (stage 40) 60 Hz: the screen before it again (the window is
-		 * black, the bands off) */
-		v60_comm = 0;
-		atari_view60_pop ();
-	}
 }
 
 /* nearest of a band's colours (members the fit never saw there) */
@@ -8166,6 +8154,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 extern void hw_set_hz (int), hw_set_vofs (long);
 
 static int v60_cur = V60_FULL;	/* the screen's choice */
+static int v60_log = 1;		/* (stage 40) log each change of view (60 Hz) */
 static signed char v60_stack[8];
 static int v60_sp;
 
@@ -8186,6 +8175,9 @@ atari_set_view60 (int lines)
 		return;
 	while (hw_flip_addr)	/* (a flip in flight: let it land first) */
 		;
+	if (v60_log)
+		log_add (log_Info, "display: 60 Hz view from line %d (stack %d)",
+				lines, v60_sp);
 	atari_vofs_lines = lines;
 	hw_set_vofs ((long) lines * 160);
 	if (hw_shown)
