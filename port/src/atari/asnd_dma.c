@@ -167,7 +167,7 @@ volatile unsigned long asnd_spk_starved;
 /* statistics / tests */
 volatile unsigned long asnd_resyncs, asnd_starved, asnd_filled;
 static signed char *cap;
-static long cap_n, cap_max;
+static long cap_n, cap_max, cap_skip;
 static volatile unsigned char cap_go;	/* armed by the first tune */
 static unsigned long poll_last, poll_gap;	/* longest stretch without */
 static void *poll_gap_at, *poll_gap_from, *poll_prev; /* asnd_poll while streaming */
@@ -351,7 +351,9 @@ fill (signed char *d, long n)
 				asnd_spk_starved++;
 		}
 	}
-	if (cap_go && cap && cap_n + n <= cap_max)
+	if (cap_go && cap && cap_skip > 0)
+		cap_skip -= n;	/* (CAPLATE.TST: the first 125 s not kept) */
+	else if (cap_go && cap && cap_n + n <= cap_max)
 	{
 		memcpy (cap + cap_n, d, n);
 		cap_n += n;
@@ -623,6 +625,10 @@ asnd_init (void)
 	{	/* test: keep what goes to the DMA ring, written at exit */
 		cap_max = 400000L;
 		cap = malloc (cap_max);
+		/* (stage 41) CAPLATE.TST: the capture starts 125 s after the
+		 * first tune (the intro's tune ran out at 138 s) */
+		if (atari_test_flag ("CAPLATE.TST"))
+			cap_skip = 125L * snd_rate * (snd_st ? 2 : 1);
 	}
 	(void) i;
 }
@@ -899,14 +905,36 @@ asnd_forget_data (const signed char *data, unsigned long len)
 }
 
 /* ------------------------------------------------------------ music */
-/* tune handle for a content path ("base/battle/battle.mod"): index + 1,
- * 0 = not in MUSIC.PAK */
+/* (stage 41) MODs that loop by themselves: the order list ends with a
+ * backward position jump (Bxx). The PC's MikMod decoder is opened with
+ * loop = 1 (modaud.c), so such a tune never ends, even played "once"
+ * (PlayMusic (..., FALSE, ...)): the slideshows play their tune that way.
+ * The pack's "once" end (libopenmpt's first pass) stopped the intro's
+ * tune 138 s in, at the "skeleton of one starship" slide. Of the tunes
+ * played once only these two loop by themselves (tools/modflow.py lists
+ * every MOD's end; the comm tunes in its list are played looped anyway). */
+static const char *const self_loop[] = {
+	"base/cutscene/intro/introx.mod",
+	"base/cutscene/ending/victoryf.mod",
+};
+#define TUNE_SELFLOOP 0x01000000L	/* handle bit: plays looped always */
+
+/* tune handle for a content path ("base/battle/battle.mod"): pack << 16 +
+ * index + 1 (+ TUNE_SELFLOOP), 0 = not in MUSIC.PAK */
 long
 asnd_tune_find (const char *path)
 {
 	int k;
+	unsigned i;
+	long h;
 	struct tune *t = pack_find (path, 0, &k);
-	return t ? ((long) k << 16) + (t - pack[k].t) + 1 : 0;
+	if (!t)
+		return 0;
+	h = ((long) k << 16) + (t - pack[k].t) + 1;
+	for (i = 0; i < sizeof self_loop / sizeof self_loop[0]; i++)
+		if (!strcmp (path, self_loop[i]))
+			h |= TUNE_SELFLOOP;
+	return h;
 }
 
 /* ------------------------------------------------------------ disk reads
@@ -1511,11 +1539,13 @@ void
 asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 {
 	long h = (long) l;	/* tune handle (asound.c) */
-	int k = h >> 16;
+	int k = (h >> 16) & 0xff;
 	long i = (h & 0xffff) - 1;
 	struct tune *t;
 	(void) m;
 	st_on = 0;
+	if (h & TUNE_SELFLOOP)
+		loop = 1;	/* (as MikMod: the MOD's own jump back) */
 	mplay = 1;
 	mloop = loop;
 	mend = TICKS_200 + 3 * 200;

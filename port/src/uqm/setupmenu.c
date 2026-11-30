@@ -18,6 +18,7 @@
  */
 
 #include "setupmenu.h"
+#include <string.h>
 
 #include "controls.h"
 #include "options.h"
@@ -928,6 +929,14 @@ init_widgets (void)
 		menus[i].width = Widget_WidthFullScreen;
 		menus[i].title = title;
 		menus[i].subtitle = buffer[i];
+#ifdef __ATARI__
+		/* (stage 41) the engine page holds the STE's own options (Battle
+		 * Speed, Lander Speed, Display) with the 3DO/PC ones: named for
+		 * the STE here, so that only UQM.PRG changes (the text is in
+		 * UQM.PAK's setupmenu.txt) */
+		if (!strcasecmp (buffer[i], "3do/PC Options"))
+			menus[i].subtitle = "Atari STE Options";
+#endif
 		menus[i].bgStamp.origin.x = 0;
 		menus[i].bgStamp.origin.y = 0;
 		menus[i].bgStamp.frame = SetAbsFrameIndex (setup_frame, menu_defs[i].bgIndex);
@@ -1164,6 +1173,10 @@ init_widgets (void)
 		buttons[i].height = Widget_HeightOneLine;
 		buttons[i].width = Widget_WidthFullScreen;
 		buttons[i].name = buffer[i];
+#ifdef __ATARI__
+		if (!strcasecmp (buffer[i], "PC/3do Compatibility Options"))
+			buttons[i].name = "Atari STE Options";	/* (stage 41) */
+#endif
 		buttons[i].tooltip[0] = "";
 		buttons[i].tooltip[1] = "";
 		buttons[i].tooltip[2] = "";
@@ -1188,6 +1201,14 @@ init_widgets (void)
 		{
 			buttons[i].tooltip[j] = buffer[j];
 		}
+#ifdef __ATARI__
+		if (button_handlers[i] == do_engine)
+		{	/* (stage 41) */
+			buttons[i].tooltip[0] = "Battle Speed, Lander Speed, Display,";
+			buttons[i].tooltip[1] = "and the choices between the PC";
+			buttons[i].tooltip[2] = "and 3do versions' behaviour.";
+		}
+#endif
 	}
 
 	/* Labels */
