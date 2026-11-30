@@ -1,0 +1,12 @@
+# rt_intro (stage 41): New Game -> the whole intro slideshow on the real
+# clock, for SNDCAP.TST + CAPLATE.TST (the capture from 125 s after the
+# tune's start: the intro's tune ran out at 138.5 s, "skeleton of one
+# starship"; now it loops from 57.9 s as on the PC). MUSIC.PAK must hold
+# base/cutscene/intro/introx.mod (mkmusic.py --only base/cutscene/intro/).
+until DoRestart
+seed 5
+press select
+until DoPresentation
+until DoIpFlight 100000
+wait 30
+quit

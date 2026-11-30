@@ -1,0 +1,33 @@
+# t_shofixti (stage 30): Tanaka at Delta Gorno (2908,269), from s03's save
+# (SAVES), by cheat pos + hsgo: his ship in planet 5's system (ipgo 5,
+# ipgo ship): his conversation at once (first responses), the battle
+# (won by cheat), back in IP flight.
+until DoRestart
+seed 3232
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 2901 262
+wait 5
+hsgo 2908 269
+ipgo 5
+ipgo ship
+until DoTalkSegue 3000
+wait 300
+shot tanaka
+cheat win
+talk 80
+dump tanaka
+until DoIpFlight 6000
+dump won
+wait 40
+shot after
+quit

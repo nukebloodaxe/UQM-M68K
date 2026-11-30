@@ -1,0 +1,42 @@
+# s01_luna: New Game -> Sol (the Ur-Quan probe's message) -> Earth's starbase
+# (Hayes, first visit, first responses) -> Luna: orbit, autoscan, lander fills
+# its hold with minerals, back to orbit. Oracle and STE identical (stage 14).
+until DoRestart
+seed 12345
+vtime
+trace
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+ipgo 0
+until DoLastReplay
+until DoIpFlight
+ipgo 0
+until DoTalkSegue
+until DoCommunication
+talk
+until DoIpFlight
+ipgo 1
+until DoPlanetOrbit
+dump luna
+press select
+until DoScan
+press select
+wait 900
+dump autoscan
+shot as1
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+shot land1
+land minerals 30 6000
+shot land2
+dump landed
+fly special 2
+until DoScan
+shot back
+dump back
+quit

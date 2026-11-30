@@ -1,0 +1,42 @@
+# t_hyper (stage 22): s04 into hyperspace, radar shots on the way to Alpha
+# Centauri (the draw memo replays changed boxes)
+until DoRestart
+seed 4242
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+dump loaded
+ipgo out
+ipgo out
+until DoBattle
+dump hyper
+shot hyper
+fly up left 20
+fly up 60
+shot h0
+fly up left 22
+fly up 67
+shot h1
+fly up left 24
+fly up 74
+shot h2
+fly up left 27
+fly up 81
+shot h3
+fly up left 29
+fly up 88
+shot h4
+fly up left 31
+fly up 95
+shot h5
+fly up left 34
+fly up 102
+shot h6
+fly up left 36
+fly up 109
+shot h7
+quit

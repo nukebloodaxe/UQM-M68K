@@ -1,0 +1,54 @@
+# t_chmmr (stage 28): the Chmmr story world and a device used in orbit,
+# from s03's save: the Sun Device on board and the Ilwrath deceived (by
+# cheat), Procyon by cheat pos + hsgo, orbit of planet II, Manifest ->
+# Devices -> the Sun Device: the Chmmr emerge and talk; orbit again: their
+# second conversation. SAVES = s03's save.
+until DoRestart
+seed 2828
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+cheat gs SUN_DEVICE_ON_SHIP 1
+cheat gs ILWRATH_DECEIVED 1
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 735 2261
+wait 5
+hsgo 742 2268
+ipgo 1
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot orbit
+dump orbit
+press down
+press down
+press select
+wait 20
+press down
+press select
+wait 20
+shot devices
+press select
+until DoTalkSegue 3000
+wait 300
+shot chmmr
+talk 60 last
+dump chmmr
+wait 20
+ipgo -1
+until DoCommunication 3000
+wait 300
+shot chmmr2
+talk 60 last
+dump chmmr2
+wait 40
+shot ip2
+dump ip2
+quit

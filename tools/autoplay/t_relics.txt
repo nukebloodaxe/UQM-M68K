@@ -1,0 +1,75 @@
+# t_relics (stage 30): story worlds with a discovery for the lander, from
+# s03's save (SAVES), by cheat pos + hsgo: the Androsynth ruins (3587,2566,
+# planet 1; t_burv: the Burvixese world): orbit, autoscan,
+# the lander to the nearest energy node (the report types out, HOLD frames
+# up, then a shot), take-off. A shot and a dump in each orbit; leaving the
+# Androsynth system the Orz meet the ship (a conversation, as the oracle
+# found it), a battle won by cheat, a second Orz group's conversation and
+# its battle's ship picker.
+until DoRestart
+seed 3030
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+cheat landers 6
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 3580 2559
+wait 5
+hsgo 3587 2566
+ipgo 1
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot andro
+dump andro
+press select
+until DoScan
+press select
+wait 900
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+land energy 1 8000 200 andro_rep
+dump andro_land
+wait 200
+fly special 2
+until DoScan
+shot andro_back
+press cancel
+until DoPlanetOrbit
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo out
+until DoSelectAction 3000
+shot orz
+press select
+until DoTalkSegue 3000
+wait 300
+shot orz2
+cheat win
+talk 60
+dump orz
+until DoIpFlight 6000
+dump won
+ipgo out
+until DoSelectAction 3000
+shot orz3
+press select
+until DoTalkSegue 3000
+talk 60
+dump orz2
+wait 2
+shot pick
+quit

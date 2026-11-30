@@ -1,0 +1,156 @@
+# s13_allies (stage 24): from s03's save, allies by cheat: the shipyard
+# with ships for sale (buy five kinds, the ship's spin), then the outfit
+# screen's module list.
+until DoRestart
+seed 1313
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat ru 60000
+cheat ally 0
+cheat ally 1
+cheat ally 3
+cheat ally 4
+cheat ally 6
+cheat ally 7
+cheat ally 9
+cheat ally 11
+cheat ally 19
+dump loaded
+ipgo 0
+until DoStarBase
+press down
+press down
+press select
+until DoShipyard
+press select
+until DoModifyShips
+wait 10
+shot yard0
+press down
+press right
+wait 5
+press select
+wait 10
+wait 5
+shot yardadd0
+press select
+wait 10
+press up
+press up
+press up
+press up
+press up
+press up
+press select
+wait 10
+dump buy0
+press right
+wait 5
+press select
+wait 10
+press right
+press right
+wait 5
+press select
+wait 10
+press up
+press up
+press up
+press up
+press up
+press up
+press select
+wait 10
+dump buy1
+press right
+wait 5
+press select
+wait 10
+press right
+press right
+press right
+wait 5
+shot yardadd2
+press select
+wait 10
+press up
+press up
+press up
+press up
+press up
+press up
+press select
+wait 10
+dump buy2
+press right
+wait 5
+press select
+wait 10
+press right
+press right
+press right
+press right
+press right
+wait 5
+press select
+wait 10
+press up
+press up
+press up
+press up
+press up
+press up
+press select
+wait 10
+dump buy3
+press right
+wait 5
+press select
+wait 10
+press right
+wait 5
+press select
+wait 10
+press up
+press up
+press up
+press up
+press up
+press up
+press select
+wait 10
+dump buy4
+shot yard5
+press cancel
+until DoShipyard
+dump yardend
+press down
+press down
+press select
+until DoStarBase
+press up
+press select
+until DoOutfit
+wait 10
+shot outfit0
+press down
+press select
+wait 10
+shot outmod
+press select
+wait 10
+shot outmod1
+press down
+press down
+wait 5
+shot outmod2
+press select
+wait 10
+dump outfit
+shot outmod3
+quit

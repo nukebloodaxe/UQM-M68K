@@ -1,0 +1,10 @@
+wait 40
+ff off
+key 28 0.15
+wait 5
+key 28 0.15
+wait 25
+shot /tmp/bench1.png
+wait 25
+shot /tmp/bench2.png
+wait 25

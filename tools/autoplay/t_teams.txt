@@ -1,0 +1,46 @@
+# t_teams (stage 25): Super Melee team files. Save the top team (Balanced
+# Team 1) and the bottom one (Balanced Team 2), then the bottom's load
+# list: the two files after the 15 prebuilt teams; the first file loaded
+# into the bottom. meleedump = both teams and the number of team files.
+until DoRestart
+seed 41
+vtime
+trace
+press down
+press down
+press select
+until DoMelee
+wait 10
+meleedump
+press up
+press up
+press select
+wait 30
+meleedump
+press down
+press down
+press down
+press down
+press select
+wait 30
+meleedump
+press up
+press select
+wait 10
+shot tlist
+meleedump
+press up
+press select
+wait 10
+meleedump
+shot tload
+press up
+press select
+wait 10
+press up
+press up
+press select
+wait 10
+meleedump
+shot tload2
+quit

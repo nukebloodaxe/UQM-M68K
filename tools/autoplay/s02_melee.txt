@@ -1,0 +1,27 @@
+# s02_melee: Super Melee, default teams, both sides Weak Cyborg, seed 777,
+# 18000 frames from the first battle frame (six kills, next-ship picks),
+# a dump every 500 frames.
+until DoRestart
+seed 777
+vtime
+trace
+press down
+press down
+press select
+until DoMelee
+press down
+press down
+press down
+press select
+wait 5
+press up
+press up
+press up
+press select
+until DoBattle
+every 500
+wait 18000
+every 0
+dump end
+shot end
+quit

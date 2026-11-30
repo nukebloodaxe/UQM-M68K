@@ -1,0 +1,87 @@
+# s08_autopilot: load s03's save (SAVES=dir). Venus: the lander burns up
+# with its crew (lander deaths), a second dispatch without a lander; the
+# starmap: cursor moved, autopilot set -> the ship leaves Sol by itself ->
+# hyperspace -> a Slylandro probe: conversation, battle - the cruiser (6
+# crew, "fight") dies, the flagship warps out (emergency escape) -> out
+# of fuel -> the Melnorme rescue (first responses: fuel) -> the autopilot
+# reaches its target. Stage 16.
+until DoRestart
+seed 8080
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+ipgo out
+dump outer
+ipgo 1
+ipgo -1
+until DoPlanetOrbit
+dump venus
+press select
+until DoScan
+press select
+wait 900
+dump autoscan
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+every 200
+untilnot DoPlanetSide 6000
+every 0
+dump dead
+press select
+wait 60
+dump nolander
+press cancel
+until DoPlanetOrbit
+press down
+press select
+until DoMoveCursor
+shot map0
+press right 40
+press up 25
+wait 5
+shot map1
+press select
+wait 5
+dump apset
+press cancel
+until DoIpFlight
+until DoBattle
+dump hyper
+until DoSelectAction
+dump enc
+press select
+until DoCommunication
+talk 30 last
+dump talked
+until DoPickBattleShip
+press left
+press left
+press left
+press select
+until DoBattle
+every 500
+fight 30000
+every 0
+dump b1
+until DoPickBattleShip
+press select
+until DoBattle
+wait 30
+fly escape 3
+untilnot DoBattle 3000
+dump fled
+until DoCommunication
+dump stranded
+talk 40
+dump rescued
+every 1000
+wait 4000
+every 0
+dump end
+quit

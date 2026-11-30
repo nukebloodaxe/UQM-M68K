@@ -1,0 +1,92 @@
+# s12_victory (stage 23): from s03's save, by cheats: the bomb fitted, the
+# Talking Pet aboard, the Ur-Quan messed up; the flagship set next to the
+# Sa-Matra's star, into the system, to planet 5's moon: the Ur-Quan's last
+# words, their remnants beaten at once (cheat win), the last battle won at once too:
+# the victory slides, the credits with the outtakes, back to the main menu.
+until DoRestart
+seed 4711
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat equip
+cheat fuel 16000
+cheat crew 200
+cheat gs UTWIG_BOMB_ON_SHIP 1
+cheat gs CHMMR_BOMB_STATE 3
+cheat gs TALKING_PET_ON_SHIP 1
+cheat gs URQUAN_MESSED_UP 1
+dump loaded
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 6190 5925
+wait 5
+hsgo 6200 5935
+dump samsys
+shot samsys
+ipgo 4
+ipgo out
+ipgo 4
+dump inner
+shot saminner
+ipgo 0
+until DoSelectAction
+shot guard
+press select
+until DoTalkSegue
+until DoCommunication
+shot urquan
+cheat win
+cheat nonpc
+talk 40 0
+dump talked
+until DoSelectAction
+wait 20
+shot samenc
+dump lastbat0
+press select
+until DoTalkSegue
+wait 100
+shot samcomm
+talk 40 0
+until DoPresentation
+dump victory
+wait 300
+shot vic1
+wait 1500
+shot vic2
+wait 3000
+shot vic3
+dump vic3
+until DoTalkSegue 100000
+wait 300
+shot outtake
+until DoCreditsInput 100000
+dump credits
+wait 3000
+shot credits
+press down
+press down
+press down
+press down
+press down
+press down
+press down
+press down
+press down
+press down
+press down
+press down
+press down
+press down
+wait 20000
+shot credend
+press select
+until DoRestart 60000
+dump menu
+shot menu
+quit

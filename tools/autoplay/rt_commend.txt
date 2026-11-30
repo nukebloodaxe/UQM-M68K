@@ -1,0 +1,19 @@
+# rt_commend (stage 39): New Game -> the Ur-Quan probe on the real clock;
+# `dump pre` before the flight that meets it (the comm's start), `dump talk`
+# in the talk, `dump replay` at its last replay (the end: "Communications terminated")
+until DoRestart
+seed 12345
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+dump pre
+ipgo 0
+until DoTalkSegue
+dump talk
+until DoLastReplay
+dump replay
+until DoIpFlight
+wait 200
+quit

@@ -1,0 +1,66 @@
+# s11_samatra (stage 23): from s03's save, by cheats: the bomb fitted, the
+# Talking Pet aboard, the Ur-Quan messed up; the flagship set next to the
+# Sa-Matra's star, into the system, to planet 5's moon: the Ur-Quan's last
+# words, their remnants gone (cheat nonpc), then THE LAST BATTLE for
+# 2500 frames (the flagship flown by "fight").
+until DoRestart
+seed 4711
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat equip
+cheat fuel 16000
+cheat crew 200
+cheat gs UTWIG_BOMB_ON_SHIP 1
+cheat gs CHMMR_BOMB_STATE 3
+cheat gs TALKING_PET_ON_SHIP 1
+cheat gs URQUAN_MESSED_UP 1
+dump loaded
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 6190 5925
+wait 5
+hsgo 6200 5935
+dump samsys
+shot samsys
+ipgo 4
+ipgo out
+ipgo 4
+dump inner
+shot saminner
+ipgo 0
+until DoSelectAction
+shot guard
+press select
+until DoTalkSegue
+until DoCommunication
+shot urquan
+cheat nonpc
+talk 40 0
+dump talked
+until DoSelectAction
+wait 20
+shot samenc
+dump lastbat0
+press select
+until DoTalkSegue
+wait 100
+shot samcomm
+talk 40 0
+until DoPickBattleShip
+wait 10
+shot lbpick
+press select
+until DoBattle 3000
+wait 200
+shot lastbat1
+dump lastbat1
+fight 2500
+dump lastbat2
+shot lastbat2
+quit

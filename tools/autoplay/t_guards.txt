@@ -1,0 +1,60 @@
+# t_guards (stage 38): the Sa-Matra's guards, not messed up (s11 without
+# URQUAN_MESSED_UP): from s03's save, by cheats the bomb fitted and the
+# Talking Pet aboard, the flagship next to the Sa-Matra's star; into the
+# system - the Ur-Quan guards (14 Dreadnoughts) meet it: their words, a
+# real battle (1500 frames flown by "fight", cheat god 1), then the
+# flagship idle until it is lost: game over, the main menu.
+until DoRestart
+seed 4711
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat equip
+cheat fuel 16000
+cheat crew 200
+cheat gs UTWIG_BOMB_ON_SHIP 1
+cheat gs CHMMR_BOMB_STATE 3
+cheat gs TALKING_PET_ON_SHIP 1
+dump loaded
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 6190 5925
+wait 5
+hsgo 6200 5935
+dump samsys
+shot samsys
+ipgo 4
+ipgo out
+ipgo 4
+until DoSelectAction
+dump guard1
+shot guard1
+press select
+until DoTalkSegue
+wait 200
+shot gcomm1
+cheat god 1
+until DoPickBattleShip
+dump gpick1
+shot gpick1
+press select
+until DoBattle 3000
+wait 100
+dump gbat1
+shot gbat1
+fight 1500 soft
+dump gbat2
+shot gbat2
+untilnot DoBattle 6000
+dump lost
+shot lost
+until DoRestart 3000
+wait 20
+dump menu
+shot menu
+quit

@@ -1,0 +1,14 @@
+# rt_probe (stage 20): New Game -> the Ur-Quan probe on the real clock (no vtime);
+# `dump probe` marks the talk for rtburst.sh
+until DoRestart
+seed 12345
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+ipgo 0
+until DoTalkSegue
+dump probe
+wait 4000
+quit

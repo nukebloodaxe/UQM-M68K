@@ -1,0 +1,68 @@
+# t_vault (stage 31): the Syreen vault (5937,3937: planet 0's moon) from
+# s03's save (SAVES): orbit, autoscan, the lander to the vault (energy
+# node: its report; the vault stays), take-off; then with the Syreen
+# shuttle on board (cheat) out of orbit and back ('ipgo 0 6000 direct':
+# the moon is close to its planet), a second landing: the other report,
+# the lander called back at once, the vault unlocked (SHIP_VAULT_UNLOCKED).
+until DoRestart
+seed 3434
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 5930 3930
+wait 5
+hsgo 5937 3937
+ipgo 0
+ipgo 0 6000 direct
+until DoPlanetOrbit 6000
+wait 40
+shot vault
+dump vault
+press select
+until DoScan
+press select
+wait 900
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+land energy 1 8000 200 vrep1
+dump vault_land
+wait 200
+fly special 2
+until DoScan
+dump vault_back
+cheat gs SYREEN_SHUTTLE_ON_SHIP 1
+press cancel
+until DoPlanetOrbit
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo 0 6000 direct
+until DoPlanetOrbit 6000
+wait 40
+shot vault2
+press select
+until DoScan
+press select
+wait 900
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+land energy 1 8000 200 vrep2
+until DoScan 3000
+shot vopen
+dump vault_open
+quit

@@ -1,0 +1,71 @@
+# t_ships (stage 38): Super Melee with the five ship types the default
+# teams leave out (s02 flies the other 20): the top team's first five slots
+# made 6, 9, 14, 19, 22 in the ship picker (it opens on the slot's ship, 5
+# a row; the cursor goes on to the next slot), both sides Weak Cyborg as
+# in s02, 24000 battle frames, a dump every 500.
+until DoRestart
+seed 2525
+vtime
+trace
+press down
+press down
+press select
+until DoMelee
+wait 10
+meleedump
+press cancel
+wait 5
+press select
+wait 10
+press down
+press right
+press select
+wait 10
+press select
+wait 10
+press down
+press right
+press select
+wait 10
+press select
+wait 10
+press down
+press down
+press select
+wait 10
+press select
+wait 10
+press up
+press left
+press select
+wait 10
+press select
+wait 10
+press down
+press down
+press down
+press left
+shot tspick
+press select
+wait 10
+meleedump
+press cancel
+wait 10
+meleedump
+shot tsmenu
+press down
+press down
+press down
+press select
+wait 5
+press up
+press up
+press up
+press select
+until DoBattle
+every 500
+wait 24000
+every 0
+dump end
+shot end
+quit

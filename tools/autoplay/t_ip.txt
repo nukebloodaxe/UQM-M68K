@@ -1,0 +1,18 @@
+# t_ip (stage 21): solar-system views for pixel compares (shotcmp.py):
+# Sol's outer view, Earth's inner system (orbits, moons), out again.
+until DoRestart
+seed 12345
+vtime
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+wait 20
+shot ip1
+ipgo 2
+wait 20
+shot ip2
+ipgo out
+wait 40
+shot ip3
+quit

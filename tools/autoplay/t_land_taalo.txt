@@ -1,0 +1,48 @@
+# t_land_taalo (stage 32 (after the guards the game goes straight into orbit), tools/autoplay/mkland.sh): taalo - 3721,2619, planet 1, moon 2, from
+# s03's save (SAVES): orbit, autoscan, the lander to the nearest energy
+# node (its report / pick-up), take-off, dumps.
+until DoRestart
+seed 3913
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+cheat landers 6
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 3714 2612
+wait 5
+hsgo 3721 2619
+ipgo 1
+ipgo 2 6000 direct
+until DoSelectAction 6000
+shot taalo_g
+cheat win
+press down
+press select
+until DoPlanetOrbit 9000
+dump taalo_won
+wait 40
+shot taalo_o
+dump taalo_orbit
+press select
+until DoScan
+press select
+wait 900
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+land energy 1 8000 200 taalo_r
+dump taalo_land
+wait 200
+fly special 2
+until DoScan 3000
+shot taalo_b
+dump taalo_back
+quit

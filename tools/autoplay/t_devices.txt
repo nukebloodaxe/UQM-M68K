@@ -1,0 +1,112 @@
+# t_devices (stage 30): every device on board by cheat (the broken Ultron,
+# its three parts, the Talking Pet, the Shofixti maidens, the egg cases,
+# ...), from s03's save (SAVES) in Sol's IP flight: the IP menu ->
+# Manifest -> Devices, the list paged through (shots), then the Rosy
+# Sphere used on the Ultron (its condition goes up; the list changes).
+until DoRestart
+seed 3333
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat gs ULTRON_CONDITION 1
+cheat gs ROSY_SPHERE_ON_SHIP 1
+cheat gs AQUA_HELIX_ON_SHIP 1
+cheat gs CLEAR_SPINDLE_ON_SHIP 1
+cheat gs TALKING_PET_ON_SHIP 1
+cheat gs MAIDENS_ON_SHIP 1
+cheat gs TAALO_PROTECTOR_ON_SHIP 1
+cheat gs EGG_CASE0_ON_SHIP 1
+cheat gs EGG_CASE1_ON_SHIP 1
+cheat gs EGG_CASE2_ON_SHIP 1
+cheat gs SYREEN_SHUTTLE_ON_SHIP 1
+cheat gs VUX_BEAST_ON_SHIP 1
+cheat gs DESTRUCT_CODE_ON_SHIP 1
+cheat gs PORTAL_KEY_ON_SHIP 1
+cheat gs BURV_BROADCASTERS_ON_SHIP 1
+cheat gs UMGAH_BROADCASTERS_ON_SHIP 1
+cheat gs ARTIFACT_2_ON_SHIP 1
+cheat gs ARTIFACT_3_ON_SHIP 1
+cheat gs PORTAL_SPAWNER_ON_SHIP 1
+cheat gs SUN_DEVICE_ON_SHIP 1
+press cancel
+until DoSolarSysMenu
+press down
+press select
+wait 10
+press down
+press select
+until DoManipulateDevices
+wait 10
+shot dev0
+dump dev0
+press down
+press down
+press down
+press down
+wait 5
+shot dev1
+press down
+press down
+press down
+press down
+wait 5
+shot dev2
+press down
+press down
+press down
+press down
+wait 5
+shot dev3
+press down
+press down
+press down
+press down
+wait 5
+shot dev4
+press down
+press down
+press down
+press down
+wait 5
+shot dev5
+dump devend
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+wait 5
+shot devtop
+press down
+press down
+press down
+wait 5
+shot devrosy
+press select
+wait 60
+shot used
+dump used
+quit

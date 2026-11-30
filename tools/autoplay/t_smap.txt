@@ -1,0 +1,37 @@
+# t_smap (stage 32): Jupiter's moon: orbit, the Starmap from orbit and back,
+# leave orbit (the orbit's pens off and on around the Starmap; the status
+# panel after the orbit)
+until DoRestart
+seed 12345
+vtime
+trace
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+cheat fuel 16000
+ipgo 4
+ipgo 2
+until DoPlanetOrbit 6000
+wait 40
+shot sm_orb1
+dump orbit
+press down
+press select
+wait 60
+shot sm_map
+dump starmap
+press cancel
+until DoPlanetOrbit 6000
+wait 40
+shot sm_orb2
+dump orbit2
+press down
+press down
+press down
+press select
+until DoIpFlight
+wait 30
+shot sm_ip
+dump ip
+quit

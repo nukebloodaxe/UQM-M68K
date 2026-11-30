@@ -1,0 +1,120 @@
+# s09_salvage (stage 18): a WON encounter battle and its salvage.
+# From s03's save (SAVES=dir with its UQMSAVE.00): Outfit 10 fuel units
+# (not 50: the RU are for a ship), shipyard: crew for escort 0, BUY a
+# second Earthling Cruiser (slot 1: select, select = the cruiser, 20 x up =
+# its crew), out of Sol, hyperspace towards 2549,3600: a Slylandro probe
+# (this route's timing) -> Attack -> cruiser 0 flown by "fight" -> the
+# probe dies -> salvage (RU 382 -> 932) -> the encounter menu again.
+until DoRestart
+seed 7070
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+ipgo 0
+until DoStarBase
+press down
+press select
+until DoOutfit
+press select
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press select
+press down
+press down
+press down
+press select
+until DoStarBase
+press down
+press select
+until DoShipyard
+press select
+until DoModifyShips
+press down
+press select
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press select
+wait 20
+dump crewed
+press right
+wait 5
+press select
+wait 10
+press select
+wait 10
+dump bought
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press select
+wait 10
+dump crewed2
+press cancel
+until DoShipyard
+press down
+press down
+press select
+until DoStarBase
+press down
+press select
+untilnot DoStarBase
+until DoIpFlight
+ipgo out
+ipgo out
+until DoBattle
+hsgo 2549 3600 30000
+dump enc
+until DoSelectAction
+press down
+press select
+until DoPickBattleShip
+press left
+press left
+press left
+press select
+until DoBattle
+fight 40000
+untilnot DoBattle 60000
+dump won
+wait 30
+dump salvage
+quit

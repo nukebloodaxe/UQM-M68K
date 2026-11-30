@@ -1,0 +1,37 @@
+# t_menus (stage 24): screens with text and highlights, for a look at the
+# STE's shots next to the oracle's (same frames): Super Melee's menu, team
+# editor and team load list; then from s03's save the IP menu's starmap,
+# manifest (cargo, roster), game menu (settings, save list, load list).
+until DoRestart
+seed 31
+vtime
+trace
+press down
+press down
+press select
+until DoMelee
+wait 10
+shot melee0
+press select
+wait 10
+shot meledit
+press select
+wait 10
+shot melpick
+press right
+press down
+wait 3
+shot melpick2
+press select
+wait 10
+press cancel
+wait 10
+press down
+press down
+press select
+wait 10
+shot melload
+press cancel
+wait 10
+shot melee1
+quit

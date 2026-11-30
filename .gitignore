@@ -1,0 +1,7 @@
+game/
+packs/
+port/obj/
+tc/build/
+tc/lib/
+*.o
+__pycache__/

@@ -1,0 +1,65 @@
+# t_lander (stage 22): s01 to the lander, then pick-ups in steps with a
+# shot after each (scan map blips, cargo ticks in all buffers)
+until DoRestart
+seed 12345
+vtime
+trace
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+ipgo 0
+until DoLastReplay
+until DoIpFlight
+ipgo 0
+until DoTalkSegue
+until DoCommunication
+talk
+until DoIpFlight
+ipgo 1
+until DoPlanetOrbit
+dump luna
+press select
+until DoScan
+press select
+wait 900
+dump autoscan
+shot as1
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+shot land1
+land minerals 3 1500
+shot l0
+wait 7
+land minerals 3 1500
+shot l1
+wait 8
+land minerals 3 1500
+shot l2
+wait 9
+land minerals 3 1500
+shot l3
+wait 10
+land minerals 3 1500
+shot l4
+wait 11
+land minerals 3 1500
+shot l5
+wait 12
+land minerals 3 1500
+shot l6
+wait 13
+land minerals 3 1500
+shot l7
+wait 14
+land minerals 3 1500
+shot l8
+wait 15
+land minerals 3 1500
+shot l9
+wait 16
+shot lend
+quit

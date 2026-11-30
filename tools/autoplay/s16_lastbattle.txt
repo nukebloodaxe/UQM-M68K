@@ -1,0 +1,71 @@
+# s16_lastbattle (stage 24): as s11, but the last battle is fought and won
+# by "fight" with "cheat god 1": the eight shield generators shot one by
+# one, then the flagship into the Sa-Matra -> the ending starts.
+until DoRestart
+seed 1616
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat equip
+cheat god 1
+cheat fuel 16000
+cheat crew 200
+cheat gs UTWIG_BOMB_ON_SHIP 1
+cheat gs CHMMR_BOMB_STATE 3
+cheat gs TALKING_PET_ON_SHIP 1
+cheat gs URQUAN_MESSED_UP 1
+dump loaded
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 6190 5925
+wait 5
+hsgo 6200 5935
+dump samsys
+shot samsys
+ipgo 4
+ipgo out
+ipgo 4
+dump inner
+shot saminner
+ipgo 0
+until DoSelectAction
+shot guard
+press select
+until DoTalkSegue
+until DoCommunication
+shot urquan
+cheat nonpc
+talk 40 0
+dump talked
+until DoSelectAction
+wait 20
+shot samenc
+dump lastbat0
+press select
+until DoTalkSegue
+wait 100
+shot samcomm
+talk 40 0
+until DoPickBattleShip
+wait 10
+shot lbpick
+press select
+until DoBattle 3000
+wait 200
+shot lastbat1
+dump lastbat1
+every 2000
+fight 30000
+every 0
+dump lastbat2
+shot lastbat2
+until DoPresentation 3000
+dump victory
+wait 100
+shot vic
+quit

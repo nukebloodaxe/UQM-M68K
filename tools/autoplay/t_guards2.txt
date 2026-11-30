@@ -1,0 +1,85 @@
+# t_guards2 (stage 38): the Sa-Matra's guards beaten by cheat on the way
+# in (cheat win: their ships loaded, the battle skipped), into planet 4's
+# system to the Sa-Matra's planet: the Kohr-Ah there (their talk, cheat
+# win), then a fleet of 14 Kohr-Ah Marauders: their talk and a real battle
+# (1500 frames flown by "fight", cheat god 1), from s03's save.
+until DoRestart
+seed 4711
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat equip
+cheat fuel 16000
+cheat crew 200
+cheat gs UTWIG_BOMB_ON_SHIP 1
+cheat gs CHMMR_BOMB_STATE 3
+cheat gs TALKING_PET_ON_SHIP 1
+dump loaded
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 6190 5925
+wait 5
+hsgo 6200 5935
+dump samsys
+shot samsys
+ipgo 4
+ipgo out
+ipgo 4
+until DoSelectAction
+dump guard1
+shot guard1
+press select
+until DoTalkSegue
+wait 200
+shot gcomm1
+cheat win
+until DoIpFlight 9000
+dump won1
+until DoSelectAction 5000
+ipgo 4 3000
+dump at2
+until DoSelectAction 5000
+dump guard2
+press select
+until DoTalkSegue
+cheat win
+until DoIpFlight 9000
+ipgo 4 3000
+dump inner
+shot saminner
+ipgo 0
+until DoSelectAction 5000
+dump samguard
+shot samguard
+press select
+until DoTalkSegue
+wait 200
+shot samtalk
+cheat win
+talk 40 0
+until DoSelectAction 9000
+dump kguard
+shot kguard
+press select
+until DoTalkSegue
+wait 100
+shot kcomm
+talk 40 0
+until DoPickBattleShip
+wait 10
+shot kpick
+press select
+cheat god 1
+until DoBattle 3000
+wait 200
+shot kbat1
+dump kbat1
+fight 1500 soft
+dump kbat2
+shot kbat2
+quit

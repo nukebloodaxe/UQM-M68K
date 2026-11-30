@@ -1,0 +1,97 @@
+# s06_encounter: load s03's save (SAVES=dir: at Earth's starbase), Outfit:
+# fuel to the full 60 (50 presses), depart, out of Sol, hyperspace towards
+# the Spathi (2549,3600): their fleet meets us at ~(2420,2816) - four
+# Eluders, the encounter menu (DoSelectAction) -> Converse -> goodbye ->
+# they leave, hyperspace again. (Attack with the 6-crew cruiser loses:
+# fight's chase meets the Eluder's rear missiles.) Stage 15.
+until DoRestart
+seed 6060
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+ipgo 0
+until DoStarBase
+press down
+press select
+until DoOutfit
+press select
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press up
+press select
+dump fueled
+press down
+press down
+press down
+press select
+until DoStarBase
+press down
+press down
+press select
+untilnot DoStarBase
+until DoIpFlight
+ipgo out
+ipgo out
+until DoBattle
+dump hyper
+hsgo 2549 3600 30000
+dump enc
+until DoSelectAction
+press select
+until DoCommunication
+talk 30 last
+dump talked
+wait 100
+dump after
+quit

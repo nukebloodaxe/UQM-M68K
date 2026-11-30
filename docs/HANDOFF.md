@@ -1,0 +1,619 @@
+# UQM (Star Control II) -> Atari STE: handoff
+
+Read this first in a fresh session. It holds what is always needed: the
+decisions, where things stand, how to run and build, the hard-won facts
+and the known issues. **Each stage's own record** (its Status entry, the
+"Next" list written after it, its details section) is in
+`docs/stages/STAGE-NN.md`; the tools and folder layout in
+`docs/TOOLS.md`. Evaluation: `UQM-STE-EVALUATION.md` (also in the Project
+as `claude/uqm-ste-evaluation.md`).
+
+(Stage 38 split the old single HANDOFF.md, 355 KB, this way. Nothing was
+dropped: `cat docs/stages/STAGE-*.md` has every stage entry and details
+section word for word. When a stage ends: write its STAGE-NN.md, add a
+line to the index below, replace "Where things stand" and "Next".)
+
+## Decisions (David, 8 Nov 2026)
+1. Architecture: UQM's C code cross-compiled + a vasm hardware kernel.
+   Hot spots (melee AI, blits, mixer) move to assembler as needed.
+2. 320x240 via bottom-border overscan (PAL 50 Hz forced). Re-evaluate
+   other display options at the end of the project. (Stage 40: a 60 Hz
+   option in Setup -> Display, 224 lines - the most a 60 Hz frame holds.)
+3. Melee frame-rate floor 12.5 fps on an 8 MHz STE; R&D to raise it later.
+4. 3DO speech: optional extra pack, streamed.
+5. (9 Nov) Battle Speed "Real Time" is a menu option, off by default.
+6. (11 Nov, after David pointed at Iron Seed's final audio) Sound: music
+   pre-rendered and streamed, 12517 Hz mono, effects mixed on top.
+7. (11 Nov, stage 7) Sound packs in four variants - 12517 / 6258 Hz x
+   mono / stereo - and the player downloads the one they want (Iron Seed:
+   user choice is key). 12517 mono is the default. David approved the
+   stage-6 music/effects balance (cap.wav).
+Goal now: something **playable** first (Super Melee), then grow.
+
+## Where things stand (after stage 41)
+- **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
+  Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
+  the ending, outtakes and credits. 3DO music and speech as optional packs,
+  planet surfaces as an optional pack (SURF.PAK).
+- **Checked against the original**: 66 scripted sessions run IDENTICAL on
+  the STE and the Linux oracle (pristine UQM 0.8.0 + the same autoplay
+  code): every dump of game state, every frame count. See STAGE-14 (the
+  method), STAGE-37 / STAGE-38 / STAGE-39 (the last full sweeps). With s02
+  and t_ships every one of the 25 ship types has flown in Super Melee.
+- **David's tests in Steem** (latest, 26 Nov 2026): stage 37's lander
+  cursor and Starmap passed; the ending (credits' border) not reached yet.
+  His observation for stage 39: the banding "paused" when a conversation
+  ended (the alien's picture stayed in the plain palette's colours while
+  the next screen loaded) - now the window goes black with
+  "Communications terminated" in red first (STAGE-39).
+- **Real hardware**: not run yet. Stage 38 hardened the one thing Hatari
+  and Steem can never show: a hard disk driver holding interrupts during
+  reads (measured on two real machines by Iron Seed's HWCHECK) would cost
+  the bottom border and band splits; reads are now timed and, on a slow
+  drive, placed where the raster timing allows (STAGE-38). A real-STE
+  UQM.LOG's "disk:" lines will say how slow the disk is.
+- What a player still waits for (Hatari, 8 MHz): orbit entry ~2.4-3.1 s
+  with SURF.PAK, a conversation start ~1.4-1.9 s (Hayes: the banded
+  conversion of the alien's background ~0.7 s of it), the shipyard /
+  outfit screens ~1.5-2.7 s, a battle ship's load 0.6-1.4 s (image
+  decoding, pre-shifted copies, ~1300 mallocs); frame rates: hyperspace
+  ~17 fps, the lander ~19 fps (Smooth), the last battle ~13.7 fps.
+- **60 Hz** (stage 40): Setup -> Display -> 60 Hz keeps the bottom border
+  open at 60 Hz: 224 of the 240 lines, chosen by screen (STAGE-40: the
+  GLUE's 60 Hz frame cannot hold more). 50 Hz stays the default.
+- **Stage 41**: the intro's music plays to the end (a MOD that loops by
+  itself keeps looping when played once, as the PC's MikMod does); the
+  setup page with Battle Speed, Lander Speed and Display is "Atari STE
+  Options"; a 60 Hz top border does not exist to open (STAGE-41).
+- Not yet: real hardware (border constants, BLiTTER self-test, disk
+  timing), known issue 8 (the halo blit).
+
+## Next (after stage 41)
+David: copy UQM.PRG (only that). In Steem: New Game with the intro - the
+music should play to the end of the slideshow (from the "skeleton of one
+starship" slide on it repeats the tune's second half, as on the PC);
+Setup: "Atari STE Options" on the main setup menu and as the page's
+heading. Still open from stage 40: the 60 Hz picture (the title, the main
+menu, a conversation (Hayes), the IP view with a status-panel menu open,
+an orbit, a melee; then back to 50 Hz) and anyone with a 60 Hz-only
+display (NTSC TV, a scaler): is it steady? Whoever runs it on a **real
+STE with a hard disk**: UQM.LOG's two "disk:" lines and the "border:" /
+"bands:" lines after a session. Then, as before: hyperspace (~17 fps: the
+star stamps are BLiTTER bus time), the lander's frame (~435k cycles, a
+quarter of it the surface's BLiTTER copy - a CPU copy was estimated no
+faster), conversation starts (cb_planar's conversion of the background),
+a ship's load, the last battle; known issue 0d (the band chain under
+heavy lateness).
+
+## Stage index
+| Stage | Date | What |
+|---|---|---|
+| 1 | 8 Nov | toolchain, platform layer, pack builder; title screen 320x240 with the bottom border open |
+| 2 | 8 Nov | menus -> Super Melee -> battle (~6 fps) |
+| 3, 3b, 3c | 9 Nov | battle 19 -> 28 fps: triple buffer, BLiTTER, stars, Battle Speed option; detail sections "Battle drawing", "Game logic", "Speed plan" |
+| 4 | 10 Nov | battle 33 fps (astamp.s, pre-shifted sprites), faster menus |
+| 5 | 10 Nov | heap (+700 KB), melee past the first kill, 37.5 fps |
+| 6 | 11 Nov | sound: streamed music, mixed effects (~3% CPU) |
+| 7 | 11 Nov | four sound-pack variants, 3DO music, volumes |
+| 8 | 11 Nov | start-up 140 s -> 9.5 s, picture palettes |
+| 9 | 11 Nov | StampFill, loading, credits text, setup pages |
+| 10 | 12 Nov | additive draws (menu flash), ship loads 2x faster |
+| 11 | 12 Nov | New Game -> Sol -> orbit, lander, hyperspace |
+| 12 | 12 Nov | raster bands (comm screens, pictures) |
+| 13 | 12 Nov | lander surface in asm, orbit entry, save/load |
+| 14 | 12 Nov | autoplay + the Linux oracle; planet masks, the melee crash |
+| 15 | 12 Nov | s03-s06 identical to the oracle, clocks, conversation leaks |
+| 16 | 12 Nov | 3DO speech, track player, two-ended malloc |
+| 17 | 13 Nov | Sol view flashing bottom (border race), arena outside melee, draw memo |
+| 18 | 13 Nov | shipyard / comm speed, the scope, band-table race |
+| 19 | 13 Nov | conversations 2x, the split base write (missing border), faults |
+| 20 | 13 Nov | David's Steem findings: music hash, held keys, border v BLiTTER, on-display blits |
+| 21 | 15 Nov | main menu speed, comm start, view changes, light map |
+| 22 | 15 Nov | moonbase report (nothing modal inside an arena frame), lander 1.5x |
+| 23 | 17 Nov | cheats, QuasiSpace, the Sa-Matra, the ending (rotozoom), text contrast |
+| 24 | 17 Nov | memory by resource; the game playable to the end; menus' selected item |
+| 25 | 18 Nov | last battle speed, malloc, team files, t_saves / t_genocide |
+| 26 | 18 Nov | Super Melee navy, t_races, palette versions |
+| 27 | 18 Nov | Lander Speed option, SURF.PAK, the orbit's own pens |
+| 28 | 18 Nov | orbit entry -40% (sphere tables in the pack), t_chmmr |
+| 29 | 18 Nov | SRF3 + gas giants, conversation start, IP return |
+| 30 | 18 Nov | the publishing sigil, four story sessions |
+| 31 | 19 Nov | GitHub repository, start-up, 51 sessions |
+| 32 | 24 Nov | the lander's launch, orbit pens v status panel, surface in the orbit's spare time |
+| 33 | 24 Nov | AANP comm bundles, orbit entry, shipyard teal |
+| 34 | 24 Nov | Steem's 227-line window, SURF.PAK shipped, LUT on demand |
+| 35 | 24 Nov | the lander picture at the first landing, save summaries, blackcheck |
+| 36 | 25 Nov | lander surface 10.9 -> 6.7 s, PLNP pictures, save-slot directory cache |
+| 37 | 25 Nov | the bug-hunt sweep (63 sessions), lander cursor, lean screen stamp, Starmap oval |
+| 38 | 26 Nov | handoff split; disk reads timed and placed for the raster timing (SLOWHD.TST); t_guards / t_guards2 / t_ships; an early border Timer B counted again; parked planar versions; one-call c2p |
+| 39 | 26 Nov | "Communications terminated" (the bands' window black before the plain palette); hyperspace's coordinates by changed characters; malloc's size bins on a long free list |
+| 40 | 30 Nov | 60 Hz with the bottom border open (224 lines, Setup -> Display; which lines by screen); the STE's base low byte written last |
+| 41 | 1 Dec | the intro's music to the end (self-looping MODs played once); "Atari STE Options"; no 60 Hz top border to open |
+
+## Running it (Steem / Hatari / real STE)
+`game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
+and run UQM.PRG from the desktop. `MUSIC.PAK` (next to UQM.PRG) is the
+sound pack: music + effects. The tar's (12517 Hz mono) has the battle tune
+and the ditties; `packs/<variant>/MUSIC.PAK` are the same for 12517s,
+6258m, 6258s - copy ONE of them over game/MUSIC.PAK. The whole game's
+tunes: 12517 mono 60 MB, stereo 120 MB, 6258 half of that
+(`tools/mkmusic.py`, see "Build from scratch"). Optional `MUSIC3DO.PAK`
+(same variant!) = the 3DO soundtrack: 17 MB 12517 mono, 34 MB stereo,
+9 / 17 MB at 6258; Setup -> 3DO music on, then restart. A pack of another
+variant than MUSIC.PAK is ignored (UQM.LOG says so). Without MUSIC.PAK
+there are effects but no music. **Speech** (optional, stage 16): make
+the packs with `tools/mkspeech.py` (see "Build from scratch") and copy
+the races you want into a folder `SPEECH` next to UQM.PRG - or anywhere
+else, with a one-line text file `SPEECH.LOC` next to UQM.PRG naming the
+folder (e.g. `D:\UQMSPCH`: all 27 packs are 515 MB at 12517 Hz, 258 MB at
+6258 Hz). A speech pack needs the sound pack's rate or half of it.
+Setup -> Sound: Speech on/off (restart), speech volume. (Stage 28: the
+orbit sphere's tables are in UQM.PAK - copy the new one with the PRG; an
+older pack works, orbit entries ~1 s slower. Stage 29: UQM.PAK also holds
+the parsed conversation tables and the base/nav bundles - copy it with the
+PRG; an older one works, slower. Stage 30: and the start-up sigil - an
+older UQM.PAK starts without it.) **Planet
+surfaces** (optional, stage 27; stage 29: format SRF3 with the gas giants,
+36.4 MB - an SRF2 pack still works; stage 36: 50.4 MB with the final
+terrain, orbit entries 0.16-0.36 s shorter - the 36 MB one still works): `SURF.PAK` (`tools/mksurf.py`)
+next to UQM.PRG, or a file `SURF.LOC` naming its full path: a landable
+world's orbit entry ~6 s shorter. Setup -> **Lander Speed**: Smooth
+(default) or Real Time. 4 MB STE, colour monitor, PAL 50 Hz is
+forced. Player 1 (top) = keyboard arrows + Ctrl/Return (fire) + Right Shift
+(special); player 2 (bottom) = joystick in the joystick port (fire = weapon,
+pull back = special). Menus: arrows/joystick, Return/Space. Esc backs out,
+Ctrl+Alt+Undo quits to the desktop at once. (Stage 41: the setup page
+called "PC/3DO Compatibility Options" / "3do/PC Options" on the PC is
+**Atari STE Options** on the STE - Battle Speed, Lander Speed and Display
+are on it.) (Stage 40) Setup -> **Display**: 50 Hz (240 lines, default) or 60 Hz (224 lines, for displays that will not take 50 Hz; UQM.CFG `atari_hz60`, `atari_view60 = INT32:n` to fix the lines left out above). (Stage 38) **On a real STE with a hard disk**, UQM.LOG's two "disk:" lines at exit give the slowest read and how slow the disk is against Iron Seed's measured STE (1.00 = that disk; Hatari ~0.1), and how often reads waited for the raster timing; the "border:" and "bands:" lines whether any frame lost its border or band colours. (Stage 34) **Steem: show the whole bottom border** (Options -> Display -> Borders large): the game uses 240 lines; with fewer shown, the last rows - a discovery report's "(MORE)", the lander icons - are off the window. `UQM.LOG` is written next to the
+program. Setup -> Atari STE Options -> **Battle Speed**:
+Smooth (every frame drawn; below 24 fps the battle is slower than real
+time) or Real Time (true game speed, frames skipped when behind). UQM's
+choice widgets: left/right highlights, Return confirms. Saved in UQM.CFG as
+`config.atari_realtime`. Test hooks: empty files next to UQM.PRG (the
+battle's in docs/stages/STAGE-03.md "Battle drawing", each stage's in its
+file: `grep -n "Test hooks" docs/stages/*.md`); don't ship them. (Sections
+named "Stage N" in this file are in docs/stages/STAGE-NN.md.) Smooth now reaches the full 24 fps.
+After a kill the winner flies alone while its victory tune plays (3 s
+without MUSIC.PAK), then the loser picks the next ship.
+
+## Build from scratch
+```
+apt-get update   # (a fresh container finds no hatari / libgmp-dev without it)
+apt install gcc-m68k-linux-gnu hatari libgmp-dev libmpfr-dev libmpc-dev libopenmpt0t64 ; pip install pillow pyelftools numpy scipy
+sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources; apt-get update
+tc/build-gcc.sh                                # m68k-elf-gcc into /opt/m68k-elf (~20 min)
+#   (stage 38: David attaches the source as gcc-13_13_3_0_orig_tar.gz - copy it to
+#    /tmp/gccsrc/gcc-13_13.3.0.orig.tar.gz first: the script then skips apt; 2 cores ~13 min)
+#   if apt's source download crawls (16 KB/s seen): first fetch
+#   https://security.ubuntu.com/ubuntu/pool/main/g/gcc-13/gcc-13_13.3.0.orig.tar.gz
+#   into /tmp/gccsrc (10 s); the script then skips the apt step
+# vasm: unzip vasm-mirror (Project file) ; make CPU=m68k SYNTAX=mot ; put vasmm68k_mot on PATH
+tc/build-libs.sh
+port/build.sh                                  # -> port/dist/UQM.PRG
+python3 -I tools/mkpack.py game/UQM.PAK uqm-0.8.0-content.uqm uqm-0.8.0-3domusic.uqm uqm-0.8.0-voice.uqm
+#   (stage 29: + <txt>.cvb for the 27 conversations (NOCVB=1: none), base/nav
+#    .ani bundles up to 256 KB (NOBIGANIB=1: 64 KB as before))
+#   (stage 30: + _sigil/anim, the start-up sigil (NOSIGIL=1: none))
+# SURF.PAK (optional; stage 29: SRF3 + gas giants): build the oracle
+#   (tools/autoplay/build-oracle.sh uqm-0.8.0-src.tgz; its branch has the
+#   gas-giant surfdump), put the content zip in /home/claude/oracle/content/packages/,
+#   tools/autoplay/oracle.sh tools/autoplay/surfdump.txt /tmp/sd/out 600
+#   python3 -I tools/mksurf.py /tmp/sd/SURF.RAW game/SURF.PAK   (~25 s; SRF=2: the old format;
+#   stage 36: the final terrain by default, 50 MB - FINAL=0: 36 MB, slower orbit entries)
+#   (~15 s; stage 28: compiles tools/hostcheck/sphgen.c with the host's cc
+#    for the sphere tables and stops if they do not match ap_setup;
+#    the addon zips only give their small files; stage 9+ PRGs need
+#    this "UQP2" pack - an older UQM.PAK is refused; stage 10's PLN1 data
+#    and .ani bundles are optional: a stage-9 pack still runs, slower)
+python3 -I tools/mkmusic.py game/MUSIC.PAK uqm-0.8.0-content.uqm --only base/battle/,base/ships/
+#   (without --only: all tunes, ~4 min; RATE=6258 / CH=2 for the other
+#    variants; pip install soundfile for the .ogg)
+python3 -I tools/mkmusic.py game/MUSIC3DO.PAK uqm-0.8.0-3domusic.uqm --nosfx
+python3 -I tools/mkspeech.py game/SPEECH uqm-0.8.0-voice.uqm
+#   (~1 min, 515 MB; RATE=6258: 258 MB; --only commander,spathi = some races)
+cp port/dist/UQM.PRG game/ ; ROM=.../tos162us.img tools/hrun.sh game UQM.PRG 50 2500 shot.png
+```
+(stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
+files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
+notice, without --check adds them. Commits in port/ and the oracle tree:
+author Nuke Bloodaxe - set in their git config - with the Claude co-author
+trailer.)
+(stage 13: tc/cmini's malloc.c has `__malloc_squeeze`: run tc/build-libs.sh
+after a fresh unpack if tc/lib is older than tc/cmini. Stage 39: malloc.c,
+free.c, realloc.c and mallint.h keep the size bins - run it again after
+any change there, then `FORCE=1 port/build.sh`.)
+TOS image: David's `TOS_v1.62_1990Atari_CorpSTEUS.img` (attach; tools expect
+`/home/claude/rom/tos162us.img`, override with `ROM=`). The game reaches the
+title at about VBL 2400 in Hatari fast-forward. `UQM.LOG` in the game folder
+is UQM's log (flushed per line).
+
+## Platform layer (port/src/atari)
+| File | What |
+|---|---|
+| hw.s | kernel: hw_init/exit, VBL (palette shadow, screen flip confirmed by the video counter, Timer B set-up, hook, TOS VBL every 8th frame when `hw_lean`), Timer C (lean: tick only), IKBD ACIA handler (keys state+FIFO, joystick 0/1 event mode, `hw_input_seq`), bottom border, 200 Hz ticks |
+| astamp.s | astamp (battle sprite: clip, dirty rect, BLiTTER passes / pre-shifted / CPU), abatch (DrawBatch's loop over sprite runs), aerase_rects, c2p_row_op |
+| alogic.s | acoll_skip (collision loop pre-scan, pre-processes on the way), apreq + apre1 (PreProcessQueue loop, PreProcess), apost (PostProcessQueue loop) |
+| ablit.s | ablit_mask (CPU masked shifted blit), afill, aerase (row masks), aerase_list (star groups), async_rows (buffer sync), apoints (star runs from the prim list), astars_layer (visible runs of a sorted star layer: plot or list), atext (solid-pen glyphs, 16 pen variants), c2p_row (indexed -> planar), square_root, star_project / star_project2 (MoveGalaxy loops) |
+| amain.c | Super(), malloc arena (`__mallocChunkSize`), atexit restore, main pump |
+| athread.c | single thread: sleeps/condvars/semaphores call `atari_pump()` |
+| atime.c | ONE_SECOND=840 from `$4ba` |
+| auio.c/h | uio replacement: PACK (UQM.PAK, FNV hash index, dir entries) + HOST (8.3 GEMDOS files for config/save/teams) |
+| aoptions.inc | Atari prepare*Dir (included by options.c) |
+| agfx.c/h | canvases PLANAR / IDX / RGB, 16-entry palette + 4096 LUT, planar blit (BLiTTER `blt_masked`/`blt_fill` with start-up self-test, else asm/C), fonts, mask-AND intersect, scale/rotate (nearest), fades via palette, triple-buffered battle arena, screens |
+| apal.c | stage-1 hand-picked default palette |
+| ainput.c | menu + 6 flight templates (KB arrows/WASD/ESDF, joystick port 1 / mouse port; one-button sticks: pull back = special), Ctrl+Alt+Undo quits; tap latches (kbd_latch/joy_latch from hw.s); `atari_input_quiet` for UpdateInputState |
+| asound.c/h | UQM's sound API: effect banks (from the sound pack, else ASFX from UQM.PAK in place), music = a tune handle (pack << 16 + index + 1), volumes (`levels`: LMC1992 master + software part), effects registry (re-read on a volume change), positional pan |
+| asnd_dma.c | the sound kernel's C side: DMA ring fill (`asnd_vbl`, called by hw.s's VBL), music read-ahead (`asnd_poll`, main code), voices, sound packs (MUSIC.PAK, MUSIC3DO.PAK), pan tables, LMC1992 (`asnd_master`), self-test, capture; (stage 38) "disk reads": every read timed (`rd_clock`, `rd_learn`), `rd_safe` / `rd_may` / `rd_wait` place reads for the raster timing on a slow drive, `atari_rd_begin` / `_end` for auio.c |
+| asnd.s | its loops: copy, zero, volume table, music + 1 / + 2 effects by long adds, saturating add; stereo: the same through pan tables (`asnd_smix1/2`, `asnd_saddsat`); DMA registers |
+| atrack.c | (stage 16) the track player: UQM's trackplayer.c logic on the game clock or, with a speech pack, on the kernel's speech stream; also the oracle's trackplayer.c |
+| alsurf.s | (stage 13, generated by tools/mklsurf.py) `ls_cells` (lander surface cells -> planar bands), `ls_rand` (lagged Fibonacci block), `ls_wrap` |
+| asurf.c / asurf.s (stage 27) | the optional planet-surface pack SURF.PAK: lookup, `asurf_dec` (Huffman + MED streams; terrain, light-map residual) |
+| amisc.s (stage 18) | `asparse` (a pixel list in one pen: colour-cycled overlays), `ascope` (the comm oscilloscope's trace, one run a column) |
+| amath.h (stage 18) | `atari_divs16`, `atari_umod16`: divs.w / divu.w where the quotient is known to fit; (stage 19) `atari_mulu16` |
+| ainput.c (stage 20) | `kign` / `jign`: keys held at a reset stay up until released |
+| amisc.s (stage 19) | `acm_same` / `acm_copy` (colormaps as the STE shows them), `acb_words` / `acb_bands` (comm band palette words) |
+| aplan.s (stage 13) | also `lm_cols` / `lm_pass` (light map rows), `dt_rows` / `dt_flush_a` (faults) |
+| (stage 12) | hw.s `cb_split` (raster band chain, Timer B), agfx.c "comm bands" (atari_comm_begin/suspend/end, cb_planar) and "hardware bands" (hwb_push/hwb_off: the tables hw.s walks), picture bands (pic_palette, spal_row, pb_push) |
+| amisc.s (stage 21) | `amark` (palette indices present in a byte run: cb_planar) |
+| amisc.s (stage 26) | `apath_hash` (auio.c pack_find_rel's path hash) |
+| asigil.c (stage 30) | the start-up sigil: VBL hook (amisc.s `asigil_copy`), data at the heap's low end, freed after |
+| (stage 31) | amain.c `atari_dev_run` (a *.TST or AUTOPLAY.TXT: the CPU self-tests run, the sigil does not), agfx.c `atari_blitter_init` (the BLiTTER's self-test, while the sigil turns) |
+| amisc.s (stage 28) | `axlat` (bytes through a table), `acount` (byte counts), `atexrow` (orbit texture rows), `avalid` (ValidateMap), `alut_free` (the orbit pens' LUT) |
+| aplan.s (stage 21) | `lms_blk` / `lms_nxt` / `lms_suf` / `lms_pre` (light map blocks from sliding column state) |
+| (stage 39) | agfx.c `atari_comm_blackout` / `atari_comm_hold` with comm.c `ste_comm_black` (the bands' window black, "Communications terminated", before the plain palette); sis.c `ste_DrawHyperCoords` (hyperspace's coordinates by changed characters, `ste_title_gen`); tc/cmini malloc's size bins (mallint.h `_mbin_add` / `_mbin_del`) |
+| (stage 40) | hw.s `hw_set_hz` (50/60 Hz), `.b60` (the 60 Hz border switch), `hw_vofs` / `hw_set_vofs` (buffer line on display line 0), `flip_lim`, `hw_vis_lines`; agfx.c `atari_set_hz60`, `atari_view60_base/_push/_pop/_sis` (agfx.h `V60_*`), hwb_push in display lines |
+| (stage 41) | asnd_dma.c `self_loop[]` / `TUNE_SELFLOOP` (MODs that loop by themselves play looped even when played once), CAPLATE.TST; setupmenu.c "Atari STE Options" |
+| avideo.c, afile.c, amath.c | stubs / small libm / strtod |
+
+UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
+`git log -p` in port/).
+
+## Hard-won facts
+- (Stage 41) **"Played once" is not "stops at the end of the song" for a
+  MOD**: UQM's MikMod is opened with loop = 1, so a MOD whose order list
+  ends with a jump back (Bxx) never ends on the PC, whatever PlayMusic's
+  Continuous says; libopenmpt's first pass (the pack's once_end) stops
+  there. `tools/modflow.py` tells the two kinds apart; asnd_dma.c's
+  `self_loop[]` lists the ones the game plays once (introx, victoryf).
+- (Stage 41) **No rate starts the display before line 34** (50 Hz: 63,
+  60 / 71 Hz: 34). Opening the top border is a 50 Hz display starting at
+  34; at 60 Hz there is nothing above to open.
+- (Stage 40) **On the STE a write to the base's high or mid byte
+  ($FF8201/03) clears the low byte ($FF820D)**: write low last. Every
+  256-aligned base hides it; a base 1600 bytes into a buffer showed it (a
+  flip that never latched). And write mid before high: hw_flip's torn
+  check (stage 19) knows a half-written base by its middle byte.
+- (Stage 40) **The GLUE's 60 Hz frame**: 263 lines of 508 cycles, display
+  34-233, blank from 258, VSYNC/reload at 260. Its bottom border opens
+  with 50 Hz across the check at line 233 (cycle ~500): 224 lines, never
+  240 (the display cannot start before 34). See STAGE-40.
+- (Stage 39) **Turning raster bands off with their picture still on the
+  screen shows that picture in the plain palette** until something draws
+  over it. Black the banded area first, while the bands still show (a
+  band table with the picture's pens black, then a fill with plain pens),
+  then switch: atari_comm_blackout.
+- (Stage 39) **A cheaper algorithm can lose on a short list**: malloc's
+  bins cost more to keep than the best-fit walk where the free list is
+  short (Super Melee: +25 % of a ship's load). Measure both ends (a
+  fresh melee, a late adventure screen) before keeping a data structure;
+  the bins are now only kept while the list is long.
+- (Stage 38) **A real hard disk read holds the interrupt mask** for up to
+  ~5 lines at a time (Iron Seed's HWCHECK, two real machines: 80-98 % of
+  Timer B interrupts late while a read runs). The bottom border has ~2.7
+  lines of slack, a band split less. Hatari's and Steem's GEMDOS drives
+  never show it: test with SLOWHD.TST. Any new disk read in a screen that
+  shows (a stream, a load during play) should go through asnd_dma.c's
+  timing (`atari_rd_begin` / `atari_rd_end`, or rd_fread for a stream).
+- (Stage 38) **A log line is a GEMDOS write**: it delays Timer B by itself.
+  A diagnostic that logs per event inside a timing measurement measures
+  itself (RDLOG.TST did) - count in memory, log at the end.
+- (Stage 38) **`cheat win` loads the battle's ships and skips the battle**
+  (battle.c tests instantVictory once, after InitShips): good for memory,
+  not for the battle's frames - for those, `fight MAX soft`.
+- (Stage 24) **UQM keeps the lander, solar-system and hyperspace data
+  loaded for the rest of the game** once seen (their frees are commented
+  out in solarsys.c) - ~500 KB with the unused orbview.ani. On the STE
+  they go when their screen is left. Before blaming fragmentation, run
+  with MEMMAP.TST and read the "res:" lines.
+- (Stage 24) **A pen that differs is not a pen that shows**: cyan on
+  light blue, dark blue or near-black on black. Look at every new screen
+  next to the oracle's shot for *missing* things (the starmap's grid and
+  fuel range, a menu's selected item), not only wrong ones.
+- (Stage 24) **A context's clip rectangle moves the drawing origin** to
+  its corner: a stamp drawn "at 0, 0" under a clip rectangle at (0, 112)
+  lands 112 lines down.
+- (Stage 24) Under autoplay's virtual clock a wait can be an artefact:
+  ScreenTransition's sleep loop runs there (stage 15) and each sleep
+  flushes the screen - with a fade running on a banded screen that was
+  61 palette pushes. Check a long "tprof" frame with a real-time run
+  before optimising it.
+- (Stage 23) **RGB canvases are a trap on the STE**: anything that makes
+  one (RotateFrame, a scaled draw, CreateDrawable without WANT_PIXMAP) is
+  4 bytes a pixel and per-pixel C. Search UQM.LOG for "out of memory: rgb"
+  after any new screen.
+- (Stage 23) **A file read whole and then decoded needs two blocks of its
+  size**; late in a session the largest free block is ~50-100 KB. Decode
+  from the pack in parts (auio_pack_locate / auio_pack_read).
+- (Stage 23) **Two colours the PC tells apart can share a pen**: text on
+  its own background then vanishes without any error. The contrast rule
+  catches strings; look at new screens next to the oracle's shot
+  (same script, `shot NAME`: OUT/o/NAME.bmp v OUT/NAME.png).
+- (Stage 23) `until F` needs F to run two frames: DoCommunication between
+  talk segues runs one - wait for DoTalkSegue instead. strun.sh takes the
+  PRG at its start: a build during a run does not change that run.
+- (Stage 22) **Inside an arena frame a black DrawFilledRectangle is the
+  arena's erase, and its rectangle is the arena's window** (arena_erase:
+  "another window: every buffer starts again"). The lander fills its
+  whole window at the map's edges; filling only the uncovered rows (tried)
+  changed the window every frame: async_rows 12k -> 55k a frame.
+- (Stage 22) **Nothing modal may draw inside an arena frame.** Between
+  `atari_arena_begin` and `atari_arena_end` mainc draws into a back
+  buffer that is only shown at the end's flip; a wait for the player in
+  between (the lander's discovery report, from the collision check) is
+  invisible. The PC's UnbatchGraphics around such a wait is the marker:
+  wrap it in `atari_arena_suspend` / `atari_arena_resume`.
+- **ABI trap (solved by switching compiler):** gcc's m68k-linux target
+  hard-codes STRICT_ALIGNMENT 0 (config/m68k/linux.h), so it emits word/long
+  accesses to odd addresses (struct copies, memset of char arrays, bit-fields)
+  - fatal on a 68000. Stage 2 builds a proper m68k-elf gcc. Stage-1 notes:
+  gcc's m68k-linux target lets byte-only structs sit at odd
+  addresses and still copies them with move.l (and ignores -mstrict-align).
+  `tools/align1.py` found 5 such types (Color, joy_char, LIFEFORM_DESC,
+  ELEMENT_ENTRY, bool_option) -> `ATARI_ALIGN2`. Bit-fields after a char
+  (GNU regex) do the same -> regex dropped, auio matches suffixes instead.
+  Re-run both scans after adding C code: compile with -g -O0 into a temp
+  dir, then `python3 -I tools/align1.py *.o`.
+- **Bottom border (Hatari STE):** the 50 Hz bottom check is at cycle ~502 of
+  the last display line (HBL 262); 60 Hz must cover it and 50 Hz must be
+  back before line 200's DE start (~cycle 56). Polling alone jitters by
+  70 cycles under load, so timer_b syncs on the video counter
+  (SYNC_OFS=110 bytes into line 199) and cancels jitter with `lsl.l dN`
+  (8+2n cycles). Result: switch at cycle 472, back at 16 of the next
+  line, every frame. Timer B fires 3 lines early (TBDR=196): at 2 lines
+  TOS's Timer C occasionally delayed it past the sync point.
+  Real hardware may need SYNC_OFS/BORDER_NOPS/HOLD_NOPS tweaks
+  (`trc.sh`-style Hatari trace: `--trace video_sync,video_border_v`).
+- libcmini's malloc asks GEMDOS for chunks; amain sets one big chunk.
+  An allocated chunk's two link fields are unused: malloc/calloc/realloc
+  and HMalloc put their caller's address there, `atari_heap_map` (amain.c,
+  MEMMAP.TST at battle start) adds them up per caller and
+  `tools/memmap.sh UQM.LOG` names the functions. `atari_heap_log (where)`
+  logs free / largest block (start, kernel, melee menu, battle start).
+- **Watch the heap** (4 MB STE: 2.49 MB at start). At a battle's start
+  ~1.75 MB is in use: indexed image data 410 KB, planar caches 330 KB,
+  pre-shifted sprites up to 240 KB (skipped under 400 KB free), colormaps
+  138 KB (136 x 1 KB, could shrink), pack index 125 KB, three display
+  buffers 140 KB. Per-image tables must be shared (`blob_intern`, agfx.c):
+  a 1 KB palette per image was 590 KB.
+- **The sound kernel must end tunes that do not loop.** The battle waits
+  on `DittyPlaying ()` (tactrans.c) before the loser's next ship; a kernel
+  that reports "playing" for ever freezes the melee after the first kill.
+- `atari_test_flag` is one-shot per name (first 16 names): asking twice
+  for the same flag gives 0 the second time. `atari_flag_present` just
+  looks for the file.
+- The benchmark seeds the planet and the captains' names too (melee.c),
+  else frozen frames differ from run to run where the planet shows.
+- **Screen base is latched before the VBL handler runs**: a base written in
+  the VBL shows from the next frame. Timer B's `border_target` moves with
+  the frame that really shows the buffer (stage 3c: see "Video base
+  writes" below).
+- **BLiTTER quirk** (found by `blt_selftest`): with X count 1 and FXSR the
+  Y increment is applied after the prefetch; such blits are widened to 2
+  words with end mask 3 = 0. Use shared bus mode + `tas` restart loop
+  (HOG would hold off Timer B).
+- **File writes during battle** (UQM.LOG via GEMDOS) can delay Timer B and
+  flash the bottom border; periodic battle logging is opt-in (FPSLOG.TST).
+- UQM calls `PLRPlaying ((MUSIC_REF)~0)` meaning "any music": stubs must
+  not dereference it.
+- **build.sh has no header dependencies**: after editing a header (struct
+  layouts!) run `FORCE=1 port/build.sh`.
+- UQM's setup menu redrew the whole screen every frame (~0.5 s each on the
+  STE, drawn straight to the screen). It now redraws after input or a page
+  change only. Key taps shorter than a redraw were lost: the IKBD handler
+  now latches presses until the next poll.
+- Text: UQM draws glyphs through a "backing" image of the text colour,
+  recreated when the colour changes. A canvas filled whole by one pen is
+  flagged `solid`; such glyphs go to `atext`. Fully opaque converted
+  images get `mask_full` and are copied without mask passes.
+- Logic speed-ups must keep game behaviour bit-exact (AI uses the RNG and
+  sqrt): check `dbench.sh` state hashes against the previous build on
+  several seeds (`SEED2.TST CYB2.TST`, `SEED3.TST CYB2.TST`).
+- A tried-and-reverted lesson: replacing WrapStarBlock's y-sorted ring by a
+  per-star wrap loop was *slower*; the win was not moving stars at all
+  (per-layer offsets, `star_project2`).
+- Hatari screenshots include borders (832x552); line 0 is at y=58.
+- **Test in real play too, not only the seeded benchmark.** Stage 3c had a
+  crash that the benchmark never hit (pt_mktab clobbered registers, but
+  only when the very first star plot came from the new routine; in BENCH
+  an earlier path had built the table). `tools/rtshot.sh` after any
+  drawing change; three bombs in the arena = address error.
+- **The battle display list runs from star 179 down to 0** (InitGalaxy puts
+  each new star at the head: small, medium, big stars), then the elements.
+  Of the ~180 star primitives only ~30 are on screen at the 1x zoom of the
+  benchmark; walking them all cost ~75k cycles a frame.
+- UQM's Smooth pacing waits a frame period *from the end of the last wait*;
+  with the 200 Hz clock (ONE_SECOND = 840, 4.2 per tick) every wait
+  overshoots by 2.5 ms on average: 22 fps at best. Now a schedule.
+- **Video base writes:** `hw_flip` writes the base at once when the video
+  counter is inside displayed lines 0-235 (the next latch is far away),
+  else the VBL writes it; the VBL confirms a flip only when the latched
+  counter points into the new buffer. Flips now complete in <= 1 VBL;
+  the arena never waits for one at 27 fps (BENCH logs "flips N, waited W,
+  bad B"; bad = the new back buffer was on display, must stay 0).
+- **Timer B slack:** BENCH logs the smallest distance (bytes, 2 cycles
+  each) between Timer B's entry and its sync point. With TOS's Timer C it
+  went down to 52 bytes (near a miss); with the lean Timer C it stays at
+  ~440. One unexplained miss was seen in ~25 runs while hw_flip still
+  masked to IPL 7 (now IPL 5); a miss logs counter/target/armed/VBL.
+
+- **Sound levels are part of the mixer** (asnd.s): music |m| <= 58, an
+  effect stored as s + 34 with |s| <= 34 (tools/sndconv.py). The long adds
+  rely on these bounds: a pack built with other levels gives garbage, not
+  just clipping. UQM's NORMAL_VOLUME (160) at the option's 100 % is full
+  level: anything lower goes through a volume table (30 cycles a byte -
+  that was 5 % of the CPU when 160 was read as "63 %").
+- C called from the VBL (asnd_vbl) is fine: the handler saves
+  d0-d7/a0-a1, gcc keeps the rest. Shared state is one writer each side
+  (ring read index: VBL; write index: main; a voice's length is written
+  last by main, counted down by the VBL). No GEMDOS in the VBL.
+- **Captain names in frozen frames differ from run to run** in some
+  scenarios (seen on HEAVY3 and SEED2 at frame 500/650, two runs of one
+  PRG): compare the arena, and the panel by eye.
+- Hatari's text base can change with the Hatari version: `tools/textbase.sh`
+  measures it (UQM.LOG has "ref atari_startup = ...").
+- A profile run needs `wait 140` in tools/profile/bench2.txt on a slow
+  host (was 60: the breakpoints were never reached).
+- **UQM.CFG lines have no `config.` prefix** (LoadResourceIndex adds it):
+  a test folder's UQM.CFG is e.g. `positionalsfx = BOOLEAN:true`,
+  `3domusic = BOOLEAN:true`, `musicvol = INT32:50`.
+- **Battle start does not call atari_pump for ~0.65 s** (after the battle
+  tune has started; "longest poll gap" in the SNDCAP log line): the music
+  ring must hold more than that - it is filled whole at a tune's start.
+- **Raster bands (stage 12):** Timer B fires at the end of line L-2, the
+  handler loads the 16 colours, polls the video counter until it stands
+  at the end of line L-1 (it does not move in the blank) and writes them
+  (72 cycles of the 192-cycle blank). Interrupt latency must stay under
+  ~250 cycles: the **BLiTTER in shared mode is too slow** (64 bus
+  accesses at a time) - it is off while bands show; ACIA and TOS's Timer
+  C run at IPL 5 (Iron Seed's wrappers). Hatari screenshots apply palette
+  changes per line, so they cannot show a split that is late within a
+  line: `CBLOG.TST` logs splits / late ones (and per position).
+- **No split on lines 196-202** (the bottom border's Timer B). A chain
+  entry before it with `next` bit 15 counts to the border instead; the
+  border handler then arms the next split (hw.s `cb_tob`).
+- (**Stage 24: no longer so** - 704 KB free at the intro, see "Stage 24".
+  The rule about BSS still saves heap.) **The heap at the intro is ~64 KB
+  from failing**: each slide's 320x200
+  index array is one 64000-byte block. 12 KB more BSS made New Game crash
+  (memcpy to NULL in atari_canvas_from_aimg). Allocate new state while it
+  is used, not in BSS.
+- `atari_flag_present` is a GEMDOS call: never in a per-frame path (read
+  test flags once at start-up: agfx.c TFB_InitGraphics).
+- Stereo DMA: a frame is L then R at an even address; the ring, every
+  fill and every pack point (loop, total, once) are multiples of 4 bytes,
+  else L and R swap (sndcheck says "STEREO PHASE WRONG").
+
+## Known issues / next steps
+0. Speed, what is left and what it should give (cycles a frame of ~205k):
+   stars - the C set-up and the big-star stamp loop in atari_stars_draw
+   (~12k, no hotspot), the astars_layer listing path (~4k);
+   status panel - done in part (stage 6 atari_rect_fast); left: the
+   closing captain's window as one routine, mark + async_rows (~20k in
+   the heavy seconds);
+   collisions - cache each element's swept box per frame (~8k heavy);
+   CalculateGravity 4.7k and __mulsi3 4k (18 calls a frame: find them);
+   Timer B could fire one line later in lean mode (~1.6k).
+   Menus: a glyph still costs ~4-5k cycles (atext ~2000, C around it);
+   page draws are half c2p of the 320x240 background (0.5 s). (Stage 9:
+   the PC-only setup options are hidden.)
+0b. (**Resolved in stage 19**: hw_flip's base write split by the frame's
+   end.) One bottom-border miss in a NOBLIT benchmark run in stage 4 ("last
+   miss: counter 285f92 target 27dace"): the counter was in another
+   buffer than the target's. ~1 in 25 runs then, none seen in stage 5's
+   ~50 runs; not understood: flip/target race in hw.s. Stage 8 saw it
+   once more (SEED2, "border misses 1" with "flips ... bad 1" in the same
+   run; three reruns clean): the miss comes with a bad flip.
+   **Stage 17:** probably the border race (hw_set_screen moved the
+   target before the screen changed); now guarded and counted
+   (`hw_tb_wrong`, exit log). Watch the "border:" line.
+0c. (Stage 37) One late bottom-border switch (166 bytes past the sync
+   point, the usual 50) in s12_victory's credits on the stage 36 PRG;
+   0 on stage 37's. See "Stage 37". Real hardware: watch the credits.
+0d. (Stage 38) **The band chain under heavy lateness**: hw.s cb_split
+   corrects at most one line of its own lateness when it arms the next
+   split, so a split held off q lines delays the next q - 1 lines (2-3 %
+   of splits are up to 2 lines late on a real STE: harmless; a 5-line
+   hold during a disk read: a few bands). Under SLOWHD.TST without the
+   read gate, Timer B for the border sometimes also fired ~65 lines early
+   (13 frames in t_comm) - most likely a Timer B request left pending
+   while the interrupt was held; stage 38's border handler counts again
+   to line 196 then (13 -> 0). A chain that subtracts every late line made
+   the early ones more frequent and was reverted. See STAGE-38.
+1. (Stage 38: disk reads v the raster timing - done in software: reads
+   timed and, on a slow drive, placed between the border and the bands;
+   SLOWHD.TST shows the effect in Hatari. Left: see it on a real disk.)
+   Sound, what is left: (speech: done in stage 16 - left: the
+   oscilloscope, hearing it on hardware); positional stereo
+   effects cost ~2.5 fps in explosions (an effects-only smixz path and a
+   cheaper third voice would help); asnd_vbl's C (~2000 cycles a VBL)
+   could go to assembler. On real
+   hardware: check that disk reads (4 KB every ~0.16 s in stereo 12517)
+   do not disturb the bottom border, and the LMC1992 volume.
+2. Palette: comm screens, title, main menu, intro slides are banded
+   (stage 12). Next with the same machinery: the orbit view (the planet
+   sphere's rows: a runtime fit per latitude band at orbit entry, per-band
+   shade tables in aplan.s), the shipyard/outfit screens, the ending/victory
+   slides (animations: one fit per .ani), credits background; a melee
+   fitted palette (tools/meleepal.py; needs every battle sprite
+   reconverted). Comm fits could improve with dithering for busy
+   textures (VUX's window, the Mycon) and more free pens: the subtitle
+   pens are reserved on every band even where no text goes.
+2b. Loading (stage 8 figures, Hatari): melee menu 33 s after launch; ship
+   load before a battle ~2 s a ship (sprite files ~1 s, conversion ~1.3 s,
+   pre-shifted copies). On a real disk add the seeks (fewer since the read
+   window). Battle start: the ships' warp-in draws through
+   TFB_Prim_StampFill -> draw commands -> C blit (~20% of the first 2 s:
+   an astamp fill path would fix it); one ~0.55 s frame at the very start.
+3. Memory (stage 16: malloc is two-ended best fit now - an adventure
+   session that died of fragmentation runs with 200+ KB to spare; the
+   figures below are from before). (stage 15, s03: the Ilwrath battle at the starbase started with
+   **140 KB free**, largest block 59 KB - it ran; free heap at orbit start
+   494 KB (Luna) -> 484 (Io) -> 454 (Luna again): partly a conversation
+   leak (fixed: ~10 KB a conversation), the rest image caches. Stage 13: an adventure battle in a solar system started with
+   169 KB free, largest block 59 KB - it ran; when malloc fails now the
+   kept lander surface and then the pre-shifted sprites are dropped
+   first (`__malloc_squeeze`). Stage 12: the intro was ~64 KB from failing - a slide's index
+   array is one 64000-byte block; spal pictures could drop their index
+   arrays once the planar version is made). BSS ~300 KB (stage 11: -180 KB of PC sphere tables), minus
+   the 120 KB planet pool; 650-880 KB of heap free in melee, ~560 KB at
+   an adventure battle's start. Colormaps
+   (136 KB) and the indexed copies of pre-converted battle sprites
+   (410 KB) are what could still go. Running out of heap for pre-shifted
+   sprites is handled (they are skipped); other failures still log and
+   limp ("out of memory: planar").
+4. Battle start: the first 5 s of a fight log ~20 fps (one 0.6 s frame at
+   the ship load, a few slow ones after it); 24.0 from then on.
+5. (Stage 9: fixed - credits text, see above. Stage 24: the outtakes
+   after the final victory run - s12_victory - and the credits copy
+   around their window is drawn at its place.)
+6. (Stage 40: a 60 Hz option - 224 of the 240 lines, by screen; the GLUE
+   cannot show more at 60 Hz - stage 41: nor with the top border, which
+   a 60 Hz frame does not have. Unseen on a real 60 Hz-only display.)
+6b. (Stage 10) Soak: one "starved fill" (music ring empty for a VBL) in
+   23000 unattended frames, after two ship loads; stage 9's 400 s soak
+   had none. Not found yet (longest poll gap: SNDCAP's log line).
+7. Real STE: check the bottom border constants and the BLiTTER self-test
+   result in UQM.LOG ("blitter: on (self-test 0 bad)"), and the heap lines.
+8. (Stage 11) **BLiTTER masked blit bug, not understood**: the 89x89
+   shield halo (planar, mask with a 75-pixel transparent hole, planes 0
+   there) blitted over the planet sphere changed the sphere's pixels
+   under the hole (colours of some planes cleared: green/grey/black
+   bands); with NOBLIT.TST (CPU) it is right, and SELFTEST.TST (the full
+   blitter self-test) passes. Worked around by drawing the halo first
+   (pl_stuff.c). A case for blt_selftest: a wide source (6 groups, last
+   partial) with a large interior hole, at the halo's shift. Battle
+   sprites are smaller; the arena is pixel-equal to stage 10.
+8b. (Stage 11) A one-frame flash at the lander's dispatch and take-off:
+   the bottom 40 lines show the screen with its colours rotated - the
+   bottom-border switch landed late (a line fetched 2 bytes more, so the
+   lines below are off by one plane word) while files load. Same family
+   as 0b / "File writes during battle" in "Hard-won facts". Watch for it
+   on real hardware. **Stage 17:** the same picture as the Sol view's
+   flashing bottom (fixed: hw_set_screen); the dispatch / take-off
+   switch screens through it, so this is very likely gone - check in
+   Steem.
+8c. (Stage 21) s08: after the autopilot's last battle, back in a solar
+   system, `base/ui/segue-000.png` (243x227, one 55 KB block) cannot be
+   allocated ("out of memory: image 243x227", "_GetCelData: Unable to
+   load image!") - the same in stage 20 (stage 21's heap at that point is
+   better: 435 KB free / 97 KB largest v 444 / 81). The frame is skipped;
+   s08 still matches the oracle. A big image needs one block: the
+   fragmented adventure heap (known issue 3).
+9. (Stage 13) Orbit and lander times on 8 MHz (Luna): orbit 15.6 s from
+   arrival to the rotating planet (stage 11: ~25 s; then the fly-in
+   ~3.2 s), landing ~10.5 s of surface work, less the time spent in the
+   site picker; a second landing in the same orbit is instant. Left: the
+   light map's block columns (3.4 s), the fault rows (~2.2 s), sphere
+   set-up (2.4 s), dither/map/shade ~2 s. Not tried: approximations of
+   the light map (it is exact now).

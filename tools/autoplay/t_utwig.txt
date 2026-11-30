@@ -1,0 +1,36 @@
+# t_utwig (stage 31): the Utwig given the Ultron, made whole, from s03's save (SAVES), by cheats:
+# ULTRON_CONDITION 4, to 8630,8693 (planet 0): the encounter's Converse, the
+# conversation (first responses), a fight that would follow won by cheat. (Leaving the
+# Utwig system, a group of their ships meets the flagship: one visit a
+# session.)
+until DoRestart
+seed 3535
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+cheat gs ULTRON_CONDITION 4
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 8623 8686
+wait 5
+hsgo 8630 8693
+ipgo 0
+ipgo -1
+until DoSelectAction 6000
+shot utwig
+press select
+until DoTalkSegue 6000
+wait 300
+shot utwig_talk
+cheat win
+talk 80
+dump utwig
+until DoIpFlight 6000
+dump utwig_out
+quit

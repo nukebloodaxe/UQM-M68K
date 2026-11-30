@@ -1,0 +1,31 @@
+# s14_trade (stage 24): from s03's save, biological data by cheat, next to
+# the Melnorme's star (planet 5's system this time): sell the data, buy
+# fuel, two technologies, information, goodbye.
+until DoRestart
+seed 4242
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat bio 500
+cheat fuel 300
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 1552 986
+wait 5
+hsgo 1559 993
+dump melsys
+ipgo 5
+ipgo ship 12000
+until DoTalkSegue
+until DoCommunication
+shot mel0
+talk 60 0,0,0,0,0,0,0,0,0,0,0,2,5,1,0,0,1,2,0,last
+dump meltalk
+wait 30
+shot melend
+quit

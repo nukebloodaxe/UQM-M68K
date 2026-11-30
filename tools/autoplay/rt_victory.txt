@@ -1,0 +1,18 @@
+# rt_victory (stage 24): the ending on the real clock (no vtime), for
+# tools/autoplay/rtburst.sh: keys "victory" (the flagship's approach) and
+# "slides" (the final slides). SAVES = s03's save.
+#   SAVES=... tools/autoplay/rtburst.sh tools/autoplay/rt_victory.txt OUT victory 14 1.0 2 slides 20 5 1
+until DoRestart
+seed 99
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat victory 1
+until DoPresentation
+dump victory
+wait 4300
+dump slides
+wait 30000
+quit

@@ -1,0 +1,51 @@
+# s10_quasi (stage 23): from s03's save. The Portal Spawner (cheat) used from
+# the Devices menu in hyperspace -> the portal -> QuasiSpace -> the Arilou
+# homeworld's portal -> their planet -> the Arilou conversation -> back out
+# through a QuasiSpace portal to hyperspace, flying on until a fleet is met.
+until DoRestart
+seed 777
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat gs PORTAL_SPAWNER 1
+cheat gs PORTAL_SPAWNER_ON_SHIP 1
+cheat fuel 16000
+dump loaded
+ipgo out
+ipgo out
+until DoBattle
+wait 30
+press cancel
+wait 5
+dump hsmenu
+press down
+press select
+wait 5
+press down
+press select
+wait 5
+shot devices
+press select
+wait 5
+dump used
+wait 400
+dump quasi0
+shot quasi
+hsgo 6134 5900
+dump arihome
+until DoTalkSegue
+until DoCommunication
+shot aricomm
+talk 40 0,1,0,last
+dump aritalk
+until DoBattle
+wait 60
+shot quasi2
+hsgo 4920 4920
+dump enc
+shot enc
+quit

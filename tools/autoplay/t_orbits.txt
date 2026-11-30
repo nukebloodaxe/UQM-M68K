@@ -1,0 +1,75 @@
+# t_orbits (stage 24): from s03's save, orbits of Sol's gas giants and two
+# of their moons (planet types the other sessions do not visit): a shot
+# and a dump in each orbit, a mineral scan at the last.
+until DoRestart
+seed 77
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 16000
+ipgo out
+ipgo 4
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot jupiter
+dump jupiter
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo 2
+until DoPlanetOrbit 6000
+wait 40
+shot jupiterm
+dump jupiterm
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo out
+ipgo 5
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot saturn
+dump saturn
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo 0
+until DoPlanetOrbit 6000
+wait 40
+shot saturnm
+dump saturnm
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo out
+ipgo 7
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot neptune
+dump neptune
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+quit

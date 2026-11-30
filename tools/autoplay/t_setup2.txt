@@ -1,0 +1,14 @@
+# t_setup2 (stage 41): Setup -> the main setup menu (the "Atari STE Options"
+# button and its description: shot setupmai) -> that page (shot setup).
+until DoRestart
+seed 1
+press down
+press down
+press down
+press select
+wait 60
+shot setupmain
+press select
+wait 60
+shot setup
+quit

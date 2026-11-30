@@ -1,0 +1,46 @@
+# t_edge (stage 22): s01 to the lander, then thrust for a long time (towards
+# the map's top or bottom edge: the black rows past the surface)
+until DoRestart
+seed 12345
+vtime
+trace
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+ipgo 0
+until DoLastReplay
+until DoIpFlight
+ipgo 0
+until DoTalkSegue
+until DoCommunication
+talk
+until DoIpFlight
+ipgo 1
+until DoPlanetOrbit
+dump luna
+press select
+until DoScan
+press select
+wait 900
+dump autoscan
+shot as1
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+shot land1
+fly up 150
+shot e0
+fly up 150
+shot e1
+fly up 150
+shot e2
+fly up 150
+shot e3
+fly up 150
+shot e4
+fly up 150
+shot e5
+quit

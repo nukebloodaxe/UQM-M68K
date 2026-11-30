@@ -1,0 +1,39 @@
+# rt_moon1 (stage 34): the first Luna landing straight to the moonbase on the real clock; a key 60 frames into the report
+until DoRestart
+seed 12345
+trace
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+ipgo 0
+until DoLastReplay
+until DoIpFlight
+ipgo 0
+until DoTalkSegue
+until DoCommunication
+talk
+until DoIpFlight
+ipgo 1
+until DoPlanetOrbit
+dump luna
+press select
+until DoScan
+press select
+wait 1500
+dump autoscan
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+dump landing
+land energy 1 8000 60 rep1
+shot after1
+wait 100
+shot after2
+dump landed
+fly special 2
+until DoScan
+dump back
+quit

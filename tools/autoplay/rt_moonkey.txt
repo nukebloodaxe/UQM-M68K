@@ -1,0 +1,31 @@
+# rt_moonkey (stage 34): the first Luna landing to the moonbase on the real clock; at the report the script ends and real keys (Hatari fifo) take over: tools/autoplay/moonkey.sh
+until DoRestart
+seed 12345
+trace
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+ipgo 0
+until DoLastReplay
+until DoIpFlight
+ipgo 0
+until DoTalkSegue
+until DoCommunication
+talk
+until DoIpFlight
+ipgo 1
+until DoPlanetOrbit
+dump luna
+press select
+until DoScan
+press select
+wait 1500
+dump autoscan
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+dump landing
+land energy 1 8000 0 release

@@ -1,0 +1,31 @@
+# t_hw_slylandro (stage 31, tools/autoplay/mkhw.sh): the slylandro homeworld (333,9812,
+# planet 3) from s03's save (SAVES), by cheat pos + hsgo: orbit entry ->
+# their conversation (the last response each time: goodbye), dumped
+# when it ends (a fight that may follow is not played).
+until DoRestart
+seed 3810
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 326 9805
+wait 5
+hsgo 333 9812
+ipgo 3
+ipgo -1
+until DoTalkSegue 6000
+wait 300
+shot slylan
+cheat win
+talk 80 last
+dump slylandro
+wait 2
+shot slylan_x
+quit

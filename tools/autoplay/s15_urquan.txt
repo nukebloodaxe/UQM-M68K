@@ -1,0 +1,45 @@
+# s15_urquan (stage 24): from s03's save, escorts by cheat (2 Chmmr
+# Avatars, 2 Utwig Juggers, 2 Yehat Terminators), the flagship put inside
+# the Ur-Quan's sphere: a battle group met in hyperspace -> Attack -> an
+# Avatar flown by "fight" against Kohr-Ah Marauders for 4000 frames.
+until DoRestart
+seed 1515
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 16000
+cheat crew 200
+cheat escort 1 2
+cheat escort 9 2
+cheat escort 11 2
+dump loaded
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 5700 5950
+wait 5
+hsgo 5750 6000 30000
+dump enc
+until DoSelectAction
+wait 10
+shot enc
+press down
+press select
+until DoPickBattleShip
+wait 10
+shot pick
+press left
+wait 3
+press select
+until DoBattle 3000
+wait 300
+shot bat1
+dump bat1
+fight 4000
+dump bat2
+shot bat2
+quit

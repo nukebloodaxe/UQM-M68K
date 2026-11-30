@@ -1,0 +1,181 @@
+# Tools and folder layout
+
+(Moved out of HANDOFF.md in stage 38. Test hooks per stage: `grep -n "Test hooks" docs/stages/*.md`; the stage-3 list in docs/stages/STAGE-03.md "Battle drawing" names the battle ones.)
+
+## Layout
+```
+tc/            toolchain glue: m68k-elf-gcc 13.3 (tc/build-gcc.sh builds it into
+               /opt/m68k-elf from Ubuntu's gcc-13 source package, ~25 min on 2 cores)
+               + the distro's m68k-linux-gnu binutils
+  env.sh         source me: $CC68 (flags, include paths)
+  link.sh        link objs + libcmini + 68000 libgcc -> TOS .PRG
+  tos.ld         linker script (text/data/bss contiguous)
+  build-libs.sh  builds tc/lib/{libcmini.a,crt0.o} (libgcc comes from m68k-elf-gcc)
+  build-gcc.sh   builds the compiler
+  cmini/         libcmini sources (github freemint/libcmini)
+  src/           (stage-1 leftovers: lb1sf68.S, fpconv.c - not used any more)
+  include/       header shims (stdint, inttypes, sys/stat, assert, math...)
+tools/
+  elf2prg.py     ELF -> PRG; relocations found by diffing two links
+  mkpack.py      content zips -> UQM.PAK (PNG -> AIMG, WAV -> ASFX at the
+                 DMA rate, dir listings; .mod left out). env RATE=12517|6258
+                 (stage 36: PLN1 also for the starbase's and the save
+                 screen's pictures - NOSBPLN=1: not; "PLNP" for the outfit's
+                 and shipyard's - NOPLNP=1: not)
+  mkmusic.py     content zips -> sound pack: MUSIC.PAK (every .mod rendered
+                 + every .wav effect) or MUSIC3DO.PAK (3domusic zip,
+                 --nosfx). env RATE=12517|6258, CH=1|2, SEP (MOD stereo
+                 separation %, 80); --only a,b = only tunes whose paths
+                 contain these, --wav DIR = WAVs to listen to
+  sndconv.py     the conversions (levels, filters, loop points)
+  sndcap.sh      OUTDIR [flags]: seeded battle with SNDCAP.TST -> the first
+                 ~400 KB of what went to the DMA ring (SNDCAP.RAW: 32 s
+                 at 12517 mono, 16 s stereo)
+  modflow.py     (stage 41) FILE.mod...: how each MOD ends - off its order
+                 list, or with a jump back (then MikMod never ends it, even
+                 played once: asnd_dma.c self_loop[] for those played once)
+  (stage 41: SNDCAP.TST + CAPLATE.TST = the capture from 125 s after the
+   first tune; autoplay/rt_intro.txt runs the whole intro for it)
+  sndcheck.py    SNDCAP.RAW PACK path [out.wav]: the capture against the
+                 tune (with NOSFX.TST: must be "0 differ"); stereo aware
+  (GAME=dir: dbench, dball, sndcap, soak, rtshot, bench, frzcmp run with
+   another game folder, e.g. one with another sound-pack variant)
+  mksphere.py    (stage 28) the orbit sphere's set-up tables for UQM.PAK
+                 (_sphere/geom, _sphere/tNNN), made by aplanet.c compiled for
+                 the host (hostcheck/sphgen.c; needs `cc`); mkpack calls it
+                 (NOSPHERE=1: without). Alone: the host check.
+  gplhdr.py      (stage 31) the GPL notices: ROOT [--check] (see "Stage 31")
+  mkrepo.sh      (stage 31) OUTDIR: the GitHub repository (UQM-M68K) as a
+                 fresh git repo; README-REPO.md is its README
+  mksigil.py     (stage 30) the start-up sigil for UQM.PAK (_sigil/anim;
+                 mkpack calls it, NOSIGIL=1: without) from
+                 assets/SIGIL_SPIN.gif + slides.fon; alone: a preview sheet
+  mksurf.py      (stage 27) SURF.RAW (oracle's surfdump, autoplay/surfdump.txt)
+                 -> SURF.PAK, the optional planet-surface pack (stage 36:
+                 the final terrain, 50 MB; FINAL=0: stage 35's, 36 MB)
+  mkspeech.py    (stage 16) voice zip -> OUTDIR/<RACE>.SPK (env RATE,
+                 --only races, --wav DIR)
+  spkcap.sh      OUTDIR SPKDIR [flags]: New Game -> Hayes with SNDCAP.TST
+                 and SPKDIR's packs -> SNDCAP.RAW (COMM=nn: another race)
+  spkcheck.py    SNDCAP.RAW PACK.SPK [out.wav]: the pack's clips in the
+                 capture, byte for byte (REP=2/4: stereo / half-rate pack)
+  soak.sh        SECONDS [flags]: unattended melees (BENCH + CPU2), last
+                 heap / sound lines
+  textbase.sh    where TOS loads the program's text -> /tmp/uqm.base, read
+                 by the profiling/crash tools (0x12576 here)
+  hrun.sh        Hatari headless run + screenshot at VBL n (logs hrun.log)
+  (stage 20: autoplay/rtburst.sh + rt_probe.txt / rt_orbit.txt = real-time
+   screenshot bursts, see "Stage 20")
+  hplay.sh       scripted Hatari session via --cmd-fifo: wait/key/ff/shot/send
+                 (play_melee.txt; profiling recipe in "Speed plan")
+  dbench.sh      deterministic battle benchmark [test flags...] (~50 s,
+                 ends when the result is logged); PRG=other.prg for another
+                 build
+  dball.sh       dbench on the five scenarios, one line each (~4.5 min):
+                 fps, slowest second, flip waits, state hashes
+  memmap.sh      UQM.LOG -> who holds the heap (run with MEMMAP.TST)
+  lbbench.sh     (stage 25) PRG OUT: the last battle benchmark (ms a frame)
+  bench.sh       75 s real-time melee, 5 s fps log [test flags...]
+  (dbench: KEEPLOG=file keeps the run's UQM.LOG; frzcmp: REFGAME=dir =
+   the reference's game folder, e.g. with an older UQM.PAK)
+  frzcmp.sh      REF.PRG NEW.PRG [flags]: freeze the seeded battle at frame
+                 250 (or FRZ=1 FW=45 ... FRZ450.TST / FW=60 FRZ650.TST) and
+                 compare the arena pixel for pixel. REFFLAGS="NOABATCH.TST"
+                 = flags for the REF run only (old path vs new, same PRG).
+                 Never run two Hatari scripts at once: the key presses
+                 are timed and get lost under load.
+  profx.sh       (stage 26) PRG OUT SCRIPT START N OFF: profile of an autoplay
+                 session between two functions, text base found first
+  prof.sh        Hatari CPU profile of N battle frames -> per-function %;
+                 BP=func (start), BPOFF=func (stop, e.g. atari_prof_mark),
+                 NOMELEE=1, FLAGS="X.TST Y.TST"
+  profsum.py / profaddr.py   aggregate per function / per instruction
+  profincl.py    (stage 36) DIR [N] [CALLERS]: inclusive cycles per function
+                 of a profx.sh run, and the call edges out of CALLERS
+  hcrash.sh      on a CPU exception: registers + stack, mapped to symbols
+  addr2sym.sh    Hatari PC -> function (text base 0x12576 under TOS 1.62)
+  hdebug.sh      Hatari run that reports CPU exceptions (hdebug.log)
+  rtshot.sh      PRG OUT.png [flags]: real-time melee (random ships, normal
+                 pacing), screenshot ~20 s into the battle + its UQM.LOG
+  hcrashplay.sh  GAMEDIR PRG SCRIPT: hplay-style session that stops in the
+                 debugger on an address/illegal exception, dumps regs + stack
+                 (3 bombs on screen = address error; map PC with addr2sym)
+  align1.py      DWARF scan: byte-only structs (see "ABI trap")
+  bitfields.py   DWARF scan: structs with bit-fields
+  mklsurf.py     (stage 13) writes port/src/atari/alsurf.s (the lander
+                 surface's cells, randoms, wrap copy): edit it, not the .s
+  commfit.py     (stage 12) comm band fits: `_comm/<race>` for mkpack;
+                 `python3 -I commfit.py CONTENT.uqm RACE OUT.png [H]` =
+                 preview (original, 6/9/11 free pens). env COMMBAND (4)
+  commshot.sh    NN OUT [flags]: New Game -> conversation NN (COMMnn.TST)
+                 -> Return -> shots OUT-1/2/3.png + OUT.log (GAME=folder)
+  scrpal.py      full-screen pictures with their own palettes (SCREEN_PICS;
+                 used by mkpack; `python3 -I scrpal.py IN.png OUT.png [H]` =
+                 preview, H = banded (stage 12); env NOSCRPAL=1 = none,
+                 PICBAND=8 band height, PICBAND=0 = stage 8's one palette)
+  (eval tools from stage 0: colours.py stequant.py bandquant.py meleepal.py)
+port/          git repo: pristine UQM 0.8.0 src + Atari commits
+  build.sh       incremental build -> port/dist/UQM.PRG
+  src/atari/     the platform layer (see below)
+eval/          stage-0 colour test sheets, stage screenshots
+tools/autoplay/  (stage 14) scripted play: oracle.sh, strun.sh, check.sh,
+               apcmp.py, build-oracle.sh, shot2png.py, sNN_*.txt sessions
+               (s01_luna, s02_melee, s03_starbase, s04_hyper, s05_fwiffo,
+               s06_encounter, s07_gameover, s08_autopilot, s09_salvage;
+               s10_quasi, s11_samatra, s12_victory, t_victory = stage
+               23's (cheats; SAVES= s03's save); s13_allies, s14_trade,
+               s15_urquan, s16_lastbattle, t_menus, t_menus2 = stage 24's
+               (SAVES= s03's save, t_menus none); t_intro (the whole
+               intro), t_orbits (gas giants, moons), rt_lander; stage 25's:
+               t_teams, t_saves, t_genocide (SAVES= s03's save), rt_genocide,
+               b_lastbat (the last battle benchmark, tools/lbbench.sh);
+               stage 27's: surfdump (oracle only: SURF.RAW for mksurf.py),
+               t_setup (the setup page with Lander Speed, a shot);
+               stage 28's: t_chmmr (SAVES= s03's save: the Sun Device in
+               orbit of Procyon II, the Chmmr's two talks);
+               stage 29's: t_worlds (SAVES= s03's save: 8 generated worlds
+               in two systems, 4 gas giants);
+               stage 30's: t_relics, t_burv, t_shofixti, t_devices (SAVES=
+               s03's save: story worlds' reports, the Orz, Tanaka, the
+               Devices list and the Ultron);
+               stage 32's: t_ultron (SAVES= s03's save: Supox, Utwig and
+               the Utwig group in one), t_land_helix / t_land_maidens /
+               t_land_taalo (story landings with guards), t_lunaret, t_smap (New Game: out of Luna's
+               orbit; the Starmap from a moon's orbit), rt_launch (real
+               clock: the launch's timing line in UQM.LOG; rt_launch2: ~30 s
+               in the scan menu, the wait at landing);
+               stage 31's: t_vault, t_utwig, t_supox, t_pet (SAVES= s03's
+               save: the Syreen vault, the Ultron at the Utwig / Supox, the
+               Talking Pet), t_hw_<race> x 12 (mkhw.sh RACE SEED X Y PLANET
+               [MOON|-] [sel]: a homeworld visit), t_land_egg0/1/2 (mkland.sh
+               NAME SEED X Y PLANET [MOON|-] [KIND] [fight]: a landing);
+               batch.sh PRG NAME... = sessions one line each (the oracle side
+               cached in /tmp/ap/NAME/o, s03's save given to all but s01-s03
+               / t_menus / t_intro); otry.sh NAME... = the oracle side only
+               (rerun when the oracle dies part-way);
+               stage 26's: t_races, t_races2 (SAVES= s03's save), rt_races /
+               rt_races2 (real-time shots, rtburst.sh keys c_<race>); rt_victory = for rtburst.sh;
+               stage 35's: blackcheck.py ROOT [MIN] [OUTDIR] (things the STE leaves
+               black next to the oracle's shots, see "Stage 35");
+               stage 38's: t_guards, t_guards2 (SAVES= s03's save: the Sa-Matra's
+               guard fleets), t_ships (Super Melee: the five ship types the
+               default teams leave out), abrun.sh PRG SCRIPT OUT "FLAGS"... (one session per set
+               of test hooks: border / bands / disk lines side by side);
+               stage 39's: rt_commend (rtburst.sh keys pre / talk /
+               replay: the probe's conversation on the real clock, its
+               start and its end - "Communications terminated");
+               stage 40's: prgcmp.sh OLD.PRG NEW.PRG NAME... (no oracle:
+               OLD v NEW at 50 Hz side by side, NEW again with ALT flags,
+               default 60HZ.TST - dumps, shots, border lines; run
+               s03_starbase first for the later sessions' save);
+               stage 41's: rt_intro (New Game, the whole intro on the
+               real clock: SNDCAP.TST CAPLATE.TST; a MUSIC.PAK with
+               introx.mod), t_setup2 (the main setup menu and the STE page);
+               stage 34's: rt_moonkey (+ moonkey.sh, moonkey_plan.txt: real keys at the moonbase report), rt_moonbase (t_report on the real clock), rt_moon1 (the first landing to the moonbase, a key 60 frames in);
+               t_report / t_lander / t_edge / t_hyper = stage 22's
+               tests (t_hyper needs SAVES= s03's save); strun.sh
+               SPEECH=1 links game/SPEECH in - real-time runs only)
+assets/        (stage 30) SIGIL_SPIN.gif (David's publishing sigil)
+README-REPO.md (stage 31) the repository's README (tools/mkrepo.sh)
+game/          ready run folder: UQM.PRG, UQM.PAK, SAVE\ TEAMS\ (rebuild the pack with mkpack.py)
+```

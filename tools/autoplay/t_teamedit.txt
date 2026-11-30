@@ -1,0 +1,73 @@
+# t_teamedit (stage 33): Super Melee's team name editor. In edit mode the
+# top team's name (row 2 of side 0): text entry with the cursor at the
+# start - typed characters (autoplay "type"), delete, end, backspace,
+# accept; a second entry cancelled (editcancel: the name stays); out of
+# edit mode (right on the name row), the top team saved under its new
+# name, the bottom's load list (the new file selected) and it loaded there.
+until DoRestart
+seed 41
+vtime
+trace
+press down
+press down
+press select
+until DoMelee
+wait 10
+meleedump
+press cancel
+wait 5
+press down
+wait 3
+press down
+wait 5
+shot te_row
+press select
+wait 5
+type Nuke_
+wait 3
+shot te_type
+press delete
+wait 3
+press end
+wait 3
+press backspace
+wait 3
+type 9
+wait 3
+shot te_edit
+press select
+wait 10
+meleedump
+shot te_done
+press select
+wait 5
+type xyz
+wait 3
+press editcancel
+wait 10
+meleedump
+shot te_canc
+press right
+wait 10
+shot te_menu
+press up
+wait 2
+press up
+wait 2
+press select
+wait 30
+meleedump
+press down
+wait 2
+press down
+wait 2
+press down
+wait 2
+press select
+wait 10
+shot te_list
+press select
+wait 10
+meleedump
+shot te_load
+quit

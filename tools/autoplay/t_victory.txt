@@ -1,0 +1,38 @@
+# t_victory (stage 23): from s03's save straight to the ending (cheat
+# victory): the bomb sequence, the explosion, the final slides (shots), then
+# the credits' first outtake. A test of the ending's drawing; s12_victory is
+# the whole way there.
+until DoRestart
+seed 99
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat victory 1
+until DoPresentation
+dump victory
+wait 60
+shot vic1
+wait 240
+shot vic1b
+wait 70
+shot vic1c
+wait 35
+shot vic1d
+wait 1095
+shot vic2
+wait 700
+shot vic2b
+wait 2300
+shot vic3
+wait 6000
+shot vic4
+dump vic4
+until DoTalkSegue 100000
+wait 300
+shot outtake
+dump outtake
+quit

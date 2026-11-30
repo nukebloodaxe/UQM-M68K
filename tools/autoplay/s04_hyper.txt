@@ -1,0 +1,35 @@
+# s04_hyper: load s03's save (slot 0 - from either build: SAVES=dir), out of
+# Sol into hyperspace, Alpha Centauri (1806,1507), out again, the Melnorme
+# trader's star (1559,993): planet 8's system, the Melnorme ship
+# (ipgo ship), a conversation with chosen responses. Stage 15.
+until DoRestart
+seed 4242
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+dump loaded
+ipgo out
+ipgo out
+until DoBattle
+dump hyper
+shot hyper
+hsgo 1806 1507
+dump arrived
+shot arrived
+ipgo out
+until DoBattle
+hsgo 1559 993
+dump melsys
+# the Melnorme orbits planet 8 (its group's sys_loc 9)
+ipgo 8
+ipgo ship 3000
+until DoTalkSegue
+until DoCommunication
+shot melcomm
+talk 40 1,0,1,2,0,last
+dump meltalk
+quit

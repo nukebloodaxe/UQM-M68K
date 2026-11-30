@@ -1,0 +1,48 @@
+# t_spin (stage 33): the shipyard's ship spins (special in the list of ships
+# to build: DMS_SpinShip -> DoShipSpin -> the "slides.spins.NN"
+# presentation). From s03's save, the Druuge and the Mycon allied by
+# cheat (the content has spins for ships 00, 04 and 10 only); each ship in
+# the build list spun in turn, then one bought and spun as an escort.
+until DoRestart
+seed 3333
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat ru 60000
+cheat ally 13
+cheat ally 15
+dump loaded
+ipgo 0
+until DoStarBase
+press down
+press down
+press select
+until DoShipyard
+press select
+until DoModifyShips
+wait 10
+press down
+press right
+wait 5
+press select
+wait 10
+shot sp_list
+press special
+wait 300
+shot sp1
+press right
+wait 5
+press special
+wait 300
+shot sp2
+press right
+wait 5
+press special
+wait 300
+shot sp3
+dump spun
+quit

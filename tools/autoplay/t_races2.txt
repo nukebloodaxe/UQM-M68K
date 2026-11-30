@@ -1,0 +1,154 @@
+# t_races2 (stage 26): as t_races for more homeworlds - Utwig, Orz,
+# Yehat, Thraddash, Mycon, VUX (`cheat win` before each; hostile ships
+# met again on the way out: `cheat nonpc` in their talk, no fight).
+# SAVES = s03's save.
+until DoRestart
+seed 2627
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 8623 8686
+wait 5
+hsgo 8630 8693
+cheat win
+ipgo 0
+ipgo -1
+until DoSelectAction
+press select
+until DoCommunication
+wait 60
+shot utwig
+talk 60 last
+dump utwig
+until DoIpFlight
+wait 5
+ipgo out
+ipgo out
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 3706 2530
+wait 5
+hsgo 3713 2537
+cheat win
+ipgo 0
+ipgo -1
+until DoSelectAction
+press select
+until DoCommunication
+wait 60
+shot orz
+talk 60 last
+dump orz
+until DoIpFlight
+wait 5
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 4916 287
+wait 5
+hsgo 4923 294
+cheat win
+ipgo 0
+ipgo -1
+until DoSelectAction
+press select
+until DoCommunication
+wait 60
+shot yehat
+talk 60 last
+dump yehat
+until DoIpFlight
+wait 5
+ipgo out
+ipgo out
+until DoSelectAction
+press select
+until DoCommunication
+talk 60 last
+until DoIpFlight
+ipgo out
+until DoBattle
+cheat pos 2528 8351
+wait 5
+hsgo 2535 8358
+cheat win
+ipgo 0
+ipgo -1
+until DoSelectAction
+press select
+until DoCommunication
+wait 60
+shot thradd
+talk 60 last
+dump thradd
+until DoIpFlight
+wait 5
+ipgo out
+ipgo out
+until DoSelectAction
+press select
+until DoCommunication
+cheat nonpc
+talk 60 last
+until DoIpFlight
+ipgo out
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 6284 2201
+wait 5
+hsgo 6291 2208
+cheat win
+ipgo 0
+ipgo -1
+until DoSelectAction
+press select
+until DoCommunication
+wait 60
+shot mycon
+talk 60 last
+dump mycon
+until DoIpFlight
+wait 5
+ipgo out
+ipgo out
+until DoSelectAction
+press select
+until DoCommunication
+cheat nonpc
+talk 60 last
+until DoIpFlight
+ipgo out
+until DoSelectAction
+press select
+until DoCommunication
+cheat nonpc
+talk 60 last
+until DoIpFlight
+ipgo out
+until DoBattle
+cheat pos 4326 1680
+wait 5
+hsgo 4333 1687
+cheat win
+ipgo 0
+ipgo -1
+until DoSelectAction
+press select
+until DoCommunication
+wait 60
+shot vux
+talk 60 last
+dump vux
+until DoIpFlight
+wait 5
+quit

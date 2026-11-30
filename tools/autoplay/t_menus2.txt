@@ -1,0 +1,58 @@
+# t_menus2 (stage 24): see t_menus. SAVES = s03's save.
+until DoRestart
+seed 32
+vtime
+trace
+press down
+press select
+until DoPickGame
+wait 5
+shot loadlist
+press select
+until DoIpFlight
+press cancel
+until DoSolarSysMenu
+wait 5
+shot ipmenu
+press select
+wait 60
+shot starmap
+press right 30
+press up 20
+wait 5
+shot starmap2
+press cancel
+until DoIpFlight
+press cancel
+until DoSolarSysMenu
+press down
+press select
+wait 10
+shot manifest
+press select
+wait 10
+shot cargo
+press cancel
+wait 10
+press down
+press down
+press select
+wait 10
+shot roster
+press cancel
+wait 10
+press cancel
+until DoSolarSysMenu
+wait 5
+press down
+press select
+until DoGameOptions
+wait 5
+shot gamemenu
+press down
+press down
+press down
+press select
+wait 10
+shot settings
+quit

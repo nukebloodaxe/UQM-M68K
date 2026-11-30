@@ -1,0 +1,35 @@
+# t_hw_ilwrath (stage 31, tools/autoplay/mkhw.sh): the ilwrath homeworld (229,3666,
+# planet 0) from s03's save (SAVES), by cheat pos + hsgo: orbit entry ->
+# the encounter menu's Converse ->
+# their conversation (the last response each time: goodbye), dumped
+# when it ends (a fight that may follow is not played).
+until DoRestart
+seed 3806
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 222 3659
+wait 5
+hsgo 229 3666
+ipgo 0
+ipgo -1
+until DoSelectAction 6000
+shot ilwrat_e
+press select
+until DoTalkSegue 6000
+wait 300
+shot ilwrat
+cheat win
+talk 80 last
+dump ilwrath
+wait 2
+shot ilwrat_x
+quit

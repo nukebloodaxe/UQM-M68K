@@ -1,0 +1,26 @@
+# t_genocide (stage 25): the end by time. From s03's save, in Sol's
+# flight: "cheat genocide" (every race's fleet but the Kohr-Ah's gone,
+# the Kohr-Ah at Sol, then their genocide event) -> the Kohr-Ah's last
+# words (no responses) -> game over -> the main menu. SAVES = s03's save.
+until DoRestart
+seed 61
+vtime
+trace
+press down
+press select
+until DoPickGame
+wait 5
+press select
+until DoIpFlight
+wait 10
+cheat genocide
+dump genocide
+until DoTalkSegue
+wait 300
+shot kohrah
+dump comm
+until DoRestart 5000
+wait 20
+shot menu
+dump end
+quit

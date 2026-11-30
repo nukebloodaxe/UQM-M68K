@@ -1,0 +1,18 @@
+# rt_genocide (stage 25): t_genocide on the real clock, for rtburst.sh
+# (key "talk": the Kohr-Ah's screen with its raster bands). SAVES = s03's.
+until DoRestart
+seed 61
+press down
+press select
+until DoPickGame
+wait 5
+press select
+until DoIpFlight
+wait 10
+cheat genocide
+until DoTalkSegue
+wait 100
+dump talk
+wait 400
+dump back
+quit

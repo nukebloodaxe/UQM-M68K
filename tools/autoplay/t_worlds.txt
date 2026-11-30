@@ -1,0 +1,131 @@
+# t_worlds (stage 29): orbits of many generated worlds (the surface pack's
+# kinds: gas giants, crater and topo worlds) in two systems, by cheat pos
+# + hsgo (1601,1746: 11 generated worlds; 1895,1041: 12): a shot and a
+# dump in each orbit. From s03's save (SAVES). With SURF.PAK in the game
+# folder the STE takes them from the pack (UQM.LOG "surface pack: ..."),
+# without it it generates them.
+until DoRestart
+seed 2929
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 1594 1739
+wait 5
+hsgo 1601 1746
+ipgo 0
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot c0
+dump c0
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo out
+ipgo 1
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot c1
+dump c1
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo out
+ipgo 2
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot c2
+dump c2
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo out
+ipgo 3
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot c3
+dump c3
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo out
+ipgo 4
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot c4
+dump c4
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 1888 1034
+wait 5
+hsgo 1895 1041
+ipgo 0
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot d0
+dump d0
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo out
+ipgo 1
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot d1
+dump d1
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo out
+ipgo 2
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot d2
+dump d2
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+quit

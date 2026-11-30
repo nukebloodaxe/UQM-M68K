@@ -1,0 +1,4 @@
+# needs game/MELEE.TST: menu jumps to Super Melee
+wait 40
+ff off
+shot /tmp/m0.png

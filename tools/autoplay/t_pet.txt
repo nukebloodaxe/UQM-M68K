@@ -1,0 +1,45 @@
+# t_pet (stage 31): the Talking Pet at the Umgah homeworld (1978,5968,
+# planet 0) from s03's save (SAVES), with the Umgah turned into zombie
+# blobbies (cheat UMGAH_ZOMBIE_BLOBBIES): the encounter with their ten
+# ships, the Talking Pet's conversation (first responses), the fight that
+# follows won by cheat; back in IP flight the orbit is entered again: the
+# encounter menu, the Pet's second conversation.
+until DoRestart
+seed 3737
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+cheat gs UMGAH_ZOMBIE_BLOBBIES 1
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 1971 5961
+wait 5
+hsgo 1978 5968
+ipgo 0
+ipgo -1
+until DoSelectAction 6000
+shot pet
+press select
+until DoTalkSegue 6000
+wait 300
+shot pet_talk
+cheat win
+talk 80
+dump pet
+until DoSelectAction 6000
+press select
+until DoTalkSegue 6000
+wait 300
+shot pet2
+cheat win
+talk 80
+dump pet2
+until DoIpFlight 6000
+dump pet_out
+quit

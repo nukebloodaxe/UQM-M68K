@@ -1,0 +1,33 @@
+# t_supox (stage 31): the broken Ultron shown to the Supox, from s03's save (SAVES), by cheats:
+# ULTRON_CONDITION 1, to 7414,9124 (planet 0): straight into the
+# conversation (goodbye at once), a fight that would follow won by cheat. (Leaving the
+# Utwig system, a group of their ships meets the flagship: one visit a
+# session.)
+until DoRestart
+seed 3636
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+cheat gs ULTRON_CONDITION 1
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 7407 9117
+wait 5
+hsgo 7414 9124
+ipgo 0
+ipgo -1
+until DoTalkSegue 6000
+wait 300
+shot supox_talk
+cheat win
+talk 80 last
+dump supox
+until DoIpFlight 6000
+dump supox_out
+quit

@@ -1,0 +1,40 @@
+# rt_lander (stage 24): s01 on the real clock (no vtime) for rtburst.sh,
+# key "landing": the lander collecting minerals on Luna. With
+# CFG=<UQM.CFG with "atari_landerrt = BOOLEAN:true"> (stage 27: its own
+# option, was atari_realtime) or LANDRT.TST the lander runs in
+# Real Time mode (UQM.LOG: "lander: real time, N frames drawn, N logic only").
+until DoRestart
+seed 12345
+trace
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+ipgo 0
+until DoLastReplay
+until DoIpFlight
+ipgo 0
+until DoTalkSegue
+until DoCommunication
+talk
+until DoIpFlight
+ipgo 1
+until DoPlanetOrbit
+dump luna
+press select
+until DoScan
+press select
+wait 1500
+dump autoscan
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+dump landing
+land minerals 30 6000
+dump landed
+fly special 2
+until DoScan
+dump back
+quit

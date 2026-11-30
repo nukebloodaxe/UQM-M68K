@@ -1,0 +1,35 @@
+# s05_fwiffo: load s03's save (SAVES=dir), out to Pluto (planet 8; ipgo -1 =
+# the planet itself), autoscan, the lander onto the energy node: Fwiffo
+# (lander crew lost, report, take-off), the conversation with the first
+# response every time (20 menus) -> the Spathi Eluder joins the escorts.
+# Stage 15.
+until DoRestart
+seed 5150
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+ipgo out
+ipgo 8
+ipgo -1
+until DoPlanetOrbit
+dump pluto
+press select
+until DoScan
+press select
+wait 900
+dump scanned
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+land energy 1 8000
+dump landed
+until DoCommunication 3000
+shot fwiffo
+talk 40
+dump fwiffo
+quit

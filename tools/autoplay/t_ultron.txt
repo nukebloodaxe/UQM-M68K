@@ -1,0 +1,69 @@
+# t_ultron (stage 32): the Ultron's story in one session, from s03's save
+# (SAVES), by cheats: the broken Ultron (ULTRON_CONDITION 1) shown to the
+# Supox (7414,9124: straight into their conversation), back to hyperspace;
+# then made whole (ULTRON_CONDITION 4) and given to the Utwig (8630,8693:
+# the encounter's Converse, their conversation); leaving the Utwig system,
+# a group of their ships meets the flagship: Converse, their talk. Fights
+# that would follow are won by cheat. Joins t_supox and t_utwig.
+until DoRestart
+seed 3737
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+cheat gs ULTRON_CONDITION 1
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 7407 9117
+wait 5
+hsgo 7414 9124
+ipgo 0
+ipgo -1
+until DoTalkSegue 6000
+wait 300
+shot ult_sup
+cheat win
+talk 80 last
+dump supox
+until DoIpFlight 6000
+dump supox_out
+ipgo out
+ipgo out
+until DoBattle 6000
+cheat gs ULTRON_CONDITION 4
+cheat pos 8623 8686
+wait 5
+hsgo 8630 8693
+ipgo 0
+ipgo -1
+until DoSelectAction 6000
+shot ult_utw
+press select
+until DoTalkSegue 6000
+wait 300
+shot ult_utw2
+cheat win
+talk 80
+dump utwig
+until DoIpFlight 6000
+dump utwig_out
+fly left 24
+ipgo out
+until DoSelectAction 6000
+shot ult_grp
+dump group
+press select
+until DoTalkSegue 6000
+wait 300
+shot ult_grp2
+cheat win
+talk 80
+dump group_talk
+until DoIpFlight 6000
+dump group_out
+quit

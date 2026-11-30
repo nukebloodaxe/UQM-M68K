@@ -1,0 +1,13 @@
+# surfdump (stage 27, oracle only): every star system's worlds -> SURF.RAW
+# for tools/mksurf.py (the optional surface pack SURF.PAK):
+#   tools/autoplay/oracle.sh tools/autoplay/surfdump.txt /tmp/sd/out 600
+#   python3 -I tools/mksurf.py /tmp/sd/SURF.RAW game/SURF.PAK   (~20 s)
+# (the path below is where the oracle writes it)
+until DoRestart
+seed 12345
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+surfdump /tmp/sd/SURF.RAW
+quit

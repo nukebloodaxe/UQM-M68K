@@ -1,0 +1,100 @@
+# t_report (stage 22): s03 to Luna's moonbase; the discovery report types
+# out with no key down (as for a player) - shots during it and after.
+until DoRestart
+seed 12345
+vtime
+trace
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+ipgo 0
+until DoLastReplay
+until DoIpFlight
+ipgo 0
+until DoTalkSegue
+until DoCommunication
+talk
+until DoIpFlight
+ipgo 1
+until DoPlanetOrbit
+dump luna
+press select
+until DoScan
+press select
+wait 900
+dump autoscan
+shot as1
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+shot land1
+land minerals 30 6000
+shot land2
+dump landed
+fly special 2
+until DoScan
+shot back
+dump back
+press cancel
+until DoPlanetOrbit
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo out
+ipgo 4
+ipgo 0
+until DoPlanetOrbit
+dump io
+press select
+until DoScan
+press select
+wait 900
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+land minerals 30 6000
+shot ioland
+dump iolanded
+fly special 2
+until DoScan
+dump ioback
+press cancel
+until DoPlanetOrbit
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo out
+ipgo 2
+ipgo 0
+until DoTalkSegue
+until DoCommunication
+talk
+dump hayes2
+shot hayes2
+ipgo 1
+until DoPlanetOrbit
+press select
+until DoScan
+press down
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+land energy 1 8000 120 report1
+shot moonbase
+dump moonbase
+wait 200
+fly special 2
+until DoScan
+shot mbback
+quit

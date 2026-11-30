@@ -1,0 +1,73 @@
+# rt_races2 (stage 26): rt_races from the Supox on (on the real clock
+# Pkunk's ships pick a fight on the way out)
+# t_races (stage 26): from s03's save, the homeworlds of races no other
+# session talks to (Syreen starbase, Pkunk, Supox, Druuge; at the Zoq-Fot-Pik's the
+# Kohr-Ah, then their battle's ship pick):
+# hyperspace by cheat pos + hsgo, ipgo to the world (planet 0; the
+# Syreen: its moon, their starbase), their talk (goodbye), a shot each;
+# their ships met on the way out are talked to as well.
+# SAVES = s03's save.
+until DoRestart
+seed 2626
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 7407 9117
+wait 5
+hsgo 7414 9124
+ipgo 0
+ipgo -1
+until DoCommunication
+dump c_supox
+wait 60
+shot supox
+talk 60 last
+dump supox
+until DoIpFlight
+wait 5
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 9462 2799
+wait 5
+hsgo 9469 2806
+ipgo 0
+ipgo -1
+until DoSelectAction
+press select
+until DoCommunication
+dump c_druuge
+wait 60
+shot druuge
+talk 60 last
+dump druuge
+until DoIpFlight
+wait 5
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 3993 5430
+wait 5
+hsgo 4000 5437
+ipgo 0
+ipgo -1
+until DoSelectAction
+press select
+until DoCommunication
+dump c_zoqfot
+wait 60
+shot zoqfot
+talk 60 last
+dump zoqfot
+until DoPickBattleShip
+wait 30
+shot pick
+dump pick
+quit

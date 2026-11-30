@@ -1,0 +1,50 @@
+# t_land_egg2 (stage 31, tools/autoplay/mkland.sh): egg2 - 6354,2729, planet 0, from
+# s03's save (SAVES): orbit, autoscan, the lander to the nearest energy
+# node (its report / pick-up), take-off, dumps.
+until DoRestart
+seed 3903
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+cheat landers 6
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 6347 2722
+wait 5
+hsgo 6354 2729
+ipgo 0
+ipgo -1
+until DoSelectAction 6000
+shot egg2_g
+cheat win
+press down
+press select
+until DoIpFlight 9000
+dump egg2_won
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot egg2_o
+dump egg2_orbit
+press select
+until DoScan
+press select
+wait 900
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+land energy 1 8000 200 egg2_r
+dump egg2_land
+wait 200
+fly special 2
+until DoScan 3000
+shot egg2_b
+dump egg2_back
+quit

@@ -1,0 +1,6 @@
+wait 40
+ff off
+key 28 0.15
+wait 5
+key 28 0.15
+wait 30

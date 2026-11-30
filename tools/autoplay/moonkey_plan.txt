@@ -1,0 +1,22 @@
+wait 1.0
+shot typing
+key 28 0.2
+wait 0.5
+shot skipped
+wait 1
+shot page1b
+key 28 0.2
+wait 1
+shot page2
+key 28 0.2
+wait 1
+shot page3
+key 28 0.2
+wait 1
+shot page4
+key 28 0.2
+wait 2
+shot after
+wait 3
+shot after2
+reg

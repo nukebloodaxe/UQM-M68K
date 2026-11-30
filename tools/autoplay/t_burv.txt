@@ -1,0 +1,42 @@
+# t_burv (stage 30): the Burvixese world (9645,5791, planet 0) from s03's
+# save (SAVES): orbit, autoscan, the lander to the energy node (the
+# Burvixese report types out, HOLD frames up, then a shot), take-off.
+# (Leaving that system "ipgo out" keeps flying into planet 0's view.)
+until DoRestart
+seed 3131
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 9638 5784
+wait 5
+hsgo 9645 5791
+ipgo 0
+ipgo -1
+until DoPlanetOrbit 6000
+wait 40
+shot burv
+dump burv
+press select
+until DoScan
+press select
+wait 900
+press select
+until DoPickPlanetSide
+press select
+until DoPlanetSide
+land energy 1 8000 200 burv_rep
+dump burv_land
+wait 200
+fly special 2
+until DoScan
+shot burv_back
+dump burv_back
+quit
