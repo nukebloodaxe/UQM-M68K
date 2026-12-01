@@ -16,7 +16,16 @@ void *calloc(size_t n, size_t sz)
 	void *r;
 	size_t total;
 
-	total = n * sz;
+	/* (UQM port, stage 42) both under 64 K (always, in practice): one
+	 * mulu.w, not __mulsi3 (~240 cycles; 723 callocs a ship's load) */
+	if (!((n | sz) & 0xffff0000UL))
+	{
+		unsigned long t = (unsigned short) n;
+		__asm__ ("mulu.w %1,%0" : "+d" (t) : "d" ((unsigned short) sz) : "cc");
+		total = t;
+	}
+	else
+		total = n * sz;
 
 	r = malloc(total);
 	if (r != NULL)

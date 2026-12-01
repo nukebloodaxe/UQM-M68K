@@ -47,6 +47,11 @@ tools/
   gplhdr.py      (stage 31) the GPL notices: ROOT [--check] (see "Stage 31")
   mkrepo.sh      (stage 31) OUTDIR: the GitHub repository (UQM-M68K) as a
                  fresh git repo; README-REPO.md is its README
+  repoadd.sh     (stage 42) PREV OUTDIR SINCE "MESSAGE": the repository
+                 carried forward - PREV (last stage's repo or .bundle) +
+                 port/'s commits after SINCE replayed under port/ + one
+                 commit with tools/ tc/ docs/ ...; origin = GitHub. Shipped
+                 as UQM-M68K-stageNN.tar.gz (with .git), not a bundle
   mksigil.py     (stage 30) the start-up sigil for UQM.PAK (_sigil/anim;
                  mkpack calls it, NOSIGIL=1: without) from
                  assets/SIGIL_SPIN.gif + slides.fon; alone: a preview sheet
@@ -171,6 +176,8 @@ tools/autoplay/  (stage 14) scripted play: oracle.sh, strun.sh, check.sh,
                stage 41's: rt_intro (New Game, the whole intro on the
                real clock: SNDCAP.TST CAPLATE.TST; a MUSIC.PAK with
                introx.mod), t_setup2 (the main setup menu and the STE page);
+               stage 42's: prgcmp.sh ALT=- (OLD v NEW only, no third
+               run), SAVES=dir (an s03 save made elsewhere);
                stage 34's: rt_moonkey (+ moonkey.sh, moonkey_plan.txt: real keys at the moonbase report), rt_moonbase (t_report on the real clock), rt_moon1 (the first landing to the moonbase, a key 60 frames in);
                t_report / t_lander / t_edge / t_hyper = stage 22's
                tests (t_hyper needs SAVES= s03's save); strun.sh

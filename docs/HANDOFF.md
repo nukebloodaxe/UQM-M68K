@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 41)
+## Where things stand (after stage 42)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -57,7 +57,9 @@ Goal now: something **playable** first (Super Melee), then grow.
   conversion of the alien's background ~0.7 s of it), the shipyard /
   outfit screens ~1.5-2.7 s, a battle ship's load 0.6-1.4 s (image
   decoding, pre-shifted copies, ~1300 mallocs); frame rates: hyperspace
-  ~17 fps, the lander ~19 fps (Smooth), the last battle ~13.7 fps.
+  ~17 fps before stage 42 (its frame -13 % since: ~19 fps by the cycles), the lander
+  ~19 fps (Smooth), the last battle ~13.7 fps (81 ms a frame of work
+  under autoplay, was 83).
 - **60 Hz** (stage 40): Setup -> Display -> 60 Hz keeps the bottom border
   open at 60 Hz: 224 of the 240 lines, chosen by screen (STAGE-40: the
   GLUE's 60 Hz frame cannot hold more). 50 Hz stays the default.
@@ -65,25 +67,31 @@ Goal now: something **playable** first (Super Melee), then grow.
   itself keeps looping when played once, as the PC's MikMod does); the
   setup page with Battle Speed, Lander Speed and Display is "Atari STE
   Options"; a 60 Hz top border does not exist to open (STAGE-41).
+- **Stage 42**: hyperspace's star field keeps the layers' offsets as the
+  battle's does (each twinkling star with its own frame); a full
+  pre-shifted pool gives up the copies of earlier screens (hyperspace's
+  stars had none); MUL16 kept as one muls.w; the alien's background
+  without a row copy (Hayes 1.95 -> 1.84 s); a ship's load -6 % (planar_of's
+  pen check remembered, calloc's mulu.w) (STAGE-42).
 - Not yet: real hardware (border constants, BLiTTER self-test, disk
   timing), known issue 8 (the halo blit).
 
-## Next (after stage 41)
-David: copy UQM.PRG (only that). In Steem: New Game with the intro - the
-music should play to the end of the slideshow (from the "skeleton of one
-starship" slide on it repeats the tune's second half, as on the PC);
-Setup: "Atari STE Options" on the main setup menu and as the page's
-heading. Still open from stage 40: the 60 Hz picture (the title, the main
-menu, a conversation (Hayes), the IP view with a status-panel menu open,
-an orbit, a melee; then back to 50 Hz) and anyone with a 60 Hz-only
-display (NTSC TV, a scaler): is it steady? Whoever runs it on a **real
-STE with a hard disk**: UQM.LOG's two "disk:" lines and the "border:" /
-"bands:" lines after a session. Then, as before: hyperspace (~17 fps: the
-star stamps are BLiTTER bus time), the lander's frame (~435k cycles, a
-quarter of it the surface's BLiTTER copy - a CPU copy was estimated no
-faster), conversation starts (cb_planar's conversion of the background),
-a ship's load, the last battle; known issue 0d (the band chain under
-heavy lateness).
+## Next (after stage 42)
+David: copy UQM.PRG (only that). In Steem: hyperspace should run a little
+smoother (it paces on the real clock there, so fewer frames are left
+out) and heavy battle moments a little steadier; nothing should look
+different. Still open from stage 41: New Game with the intro - the music
+to the end of the slideshow; Setup: "Atari STE Options". From stage 40:
+the 60 Hz picture (the title, the main menu, a conversation (Hayes), the
+IP view with a status-panel menu open, an orbit, a melee; then back to
+50 Hz) and anyone with a 60 Hz-only display (NTSC TV, a scaler): is it
+steady? Whoever runs it on a **real STE with a hard disk**: UQM.LOG's two
+"disk:" lines and the "border:" / "bands:" lines after a session. Then,
+as before: the lander's frame (~435k cycles, a quarter of it the
+surface's BLiTTER copy, at the BLiTTER's copy rate), conversation starts
+(c2p_row_op ~0.2 s of Hayes' 1.84 s: near what a table c2p can do; the
+panel's redraw 0.24 s; the resources 0.66 s), a ship's load, the last
+battle; known issues 0d, 8.
 
 ## Stage index
 | Stage | Date | What |
@@ -129,6 +137,7 @@ heavy lateness).
 | 39 | 26 Nov | "Communications terminated" (the bands' window black before the plain palette); hyperspace's coordinates by changed characters; malloc's size bins on a long free list |
 | 40 | 30 Nov | 60 Hz with the bottom border open (224 lines, Setup -> Display; which lines by screen); the STE's base low byte written last |
 | 41 | 1 Dec | the intro's music to the end (self-looping MODs played once); "Atari STE Options"; no 60 Hz top border to open |
+| 42 | 1 Dec | hyperspace's frame -13 % (the star layers' offsets, pre-shifted stars); the pre-shifted pool gives up older copies; MUL16 as muls.w; the alien's background rows without a copy; a ship's load -6 % (pen check memo, calloc) |
 
 ## Running it (Steem / Hatari / real STE)
 `game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
@@ -214,6 +223,11 @@ python3 -I tools/mkspeech.py game/SPEECH uqm-0.8.0-voice.uqm
 #   (~1 min, 515 MB; RATE=6258: 258 MB; --only commander,spathi = some races)
 cp port/dist/UQM.PRG game/ ; ROM=.../tos162us.img tools/hrun.sh game UQM.PRG 50 2500 shot.png
 ```
+(stage 42: David wants the repository as a tar.gz, not a bundle:
+`tools/repoadd.sh PREV /tmp/UQM-M68K SINCE "msg"` carries the last
+stage's repository forward (PREV = its folder, e.g. the last
+UQM-M68K-stageNN.tar.gz unpacked; SINCE = the last stage's port/ tip),
+then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp UQM-M68K`.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
 notice, without --check adds them. Commits in port/ and the oracle tree:
@@ -222,7 +236,8 @@ trailer.)
 (stage 13: tc/cmini's malloc.c has `__malloc_squeeze`: run tc/build-libs.sh
 after a fresh unpack if tc/lib is older than tc/cmini. Stage 39: malloc.c,
 free.c, realloc.c and mallint.h keep the size bins - run it again after
-any change there, then `FORCE=1 port/build.sh`.)
+any change there, then `FORCE=1 port/build.sh`. Stage 42: calloc.c's
+mulu.w - the same.)
 TOS image: David's `TOS_v1.62_1990Atari_CorpSTEUS.img` (attach; tools expect
 `/home/claude/rom/tos162us.img`, override with `ROM=`). The game reaches the
 title at about VBL 2400 in Hatari fast-forward. `UQM.LOG` in the game folder
@@ -264,12 +279,22 @@ is UQM's log (flushed per line).
 | (stage 39) | agfx.c `atari_comm_blackout` / `atari_comm_hold` with comm.c `ste_comm_black` (the bands' window black, "Communications terminated", before the plain palette); sis.c `ste_DrawHyperCoords` (hyperspace's coordinates by changed characters, `ste_title_gen`); tc/cmini malloc's size bins (mallint.h `_mbin_add` / `_mbin_del`) |
 | (stage 40) | hw.s `hw_set_hz` (50/60 Hz), `.b60` (the 60 Hz border switch), `hw_vofs` / `hw_set_vofs` (buffer line on display line 0), `flip_lim`, `hw_vis_lines`; agfx.c `atari_set_hz60`, `atari_view60_base/_push/_pop/_sis` (agfx.h `V60_*`), hwb_push in display lines |
 | (stage 41) | asnd_dma.c `self_loop[]` / `TUNE_SELFLOOP` (MODs that loop by themselves play looped even when played once), CAPLATE.TST; setupmenu.c "Atari STE Options" |
+| (stage 42) | galaxy.c `hq_margins` / `atari_stars.mixed` (hyperspace's stars by layer offsets, frame.c atari_stars_draw's per-star frames); agfx.c `pre_room` / `pre_gen` / `pre_old_n` (older pre-shifted copies given up), MUL16 = amath.h atari_muls16, cb_planar's direct rows, planar_of's pen-check memo (`pm_*`, reset in blob_release); tc/cmini calloc.c's mulu.w |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 42) **gcc turns `(long) (short) a * (short) b` back into a
+  __mulsi3 call** when its loop optimiser rewrites the induction (40 such
+  places, 3 a row in cb_planar): agfx.c's MUL16 is now amath.h's
+  atari_muls16 (asm), which it cannot touch. Count `jsr __mulsi3` per
+  function in `m68k-elf-objdump -d` after changing a hot loop.
+- (Stage 42) **A cache that only fills can be full of another screen's
+  things**: hyperspace found the pre-shifted pool full of the menus'
+  copies and its own stars went to the BLiTTER at ~4.8x the cost. A pool
+  needs a way to give up what an earlier screen made (pre_room).
 - (Stage 41) **"Played once" is not "stops at the end of the song" for a
   MOD**: UQM's MikMod is opened with loop = 1, so a MOD whose order list
   ends with a jump back (Bxx) never ends on the PC, whatever PlayMusic's
