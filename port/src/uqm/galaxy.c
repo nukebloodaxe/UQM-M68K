@@ -103,6 +103,38 @@ star_eff (const POINT *pt, int plane)
 
 static void SortStarBlock (STAR_BLOCK *pStarBlock);
 
+/* (stage 42) hyperspace keeps the layer offsets too (stage 41: only the
+ * battle did; WrapStarBlock and star_project moved all 180 stars, ~11 %
+ * of a hyperspace frame). NOHQSTARS.TST: stage 41's way. */
+static int hq_lazy = -1;
+static int ste_noframeptr;	/* NOFRAMEPTR.TST: GetFrameIndex a star */
+static FRAME hq_known;	/* the drawable the margins are for */
+
+static void
+hq_margins (const COUNT *frame_ofs)
+{	/* the big and medium stars' frames: 32 from frame_ofs[k] each */
+	int k, i;
+	if (hq_known == stars_in_space)
+		return;
+	hq_known = stars_in_space;
+	for (k = 0; k < 3; k++)
+		atari_stars.margin[k] = 0;
+	for (k = 0; k < 2; k++)
+		for (i = 0; i < 32; i++)
+		{
+			FRAME f = SetAbsFrameIndex (stars_in_space, frame_ofs[k] + i);
+			short m = 0, v;
+			if (!f)
+				continue;
+			v = f->HotSpot.x; if (v > m) m = v;
+			v = f->Bounds.width - 1 - f->HotSpot.x; if (v > m) m = v;
+			v = f->HotSpot.y; if (v > m) m = v;
+			v = f->Bounds.height - 1 - f->HotSpot.y; if (v > m) m = v;
+			if (m > atari_stars.margin[k])
+				atari_stars.margin[k] = m;
+		}
+}
+
 /* Fast battle stars (see atari.h): the layers sorted by x, rebuilt when
  * the star positions themselves change (InitGalaxy, stars_bake). */
 struct atari_starfield atari_stars;
@@ -421,6 +453,8 @@ InitGalaxy (void)
 	star_offy[0] = star_offy[1] = star_offy[2] = 0;
 	stars_lazy = FALSE;
 	atari_stars.valid = 0;
+	atari_stars.mixed = 0;
+	hq_known = NULL;
 	star_known = 0;
 	star_sort_dirty = TRUE;
 #endif
@@ -526,6 +560,27 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 
 		if (inHQSpace ())
 		{
+#ifdef __ATARI__
+			/* (stage 42) the next frame of its 32 by the frame pointer
+			 * alone: (index - 26) & 31 == 31 only for frames 25, 57, 89
+			 * (frames of a drawable are consecutive; GetFrameIndex was a
+			 * call a star) */
+			if (!ste_noframeptr)
+			{
+				FRAME f0 = stars_in_space - GetFrameIndex (stars_in_space);
+				FRAME f25 = f0 + 25, f57 = f0 + 57, f89 = f0 + 89;
+				for (i = BIG_STAR_COUNT + MED_STAR_COUNT, pprim = DisplayArray;
+						i > 0; --i, ++pprim)
+				{
+					FRAME f = pprim->Object.Stamp.frame;
+					if (f != f25 && f != f57 && f != f89)
+						pprim->Object.Stamp.frame = f + 1;
+					else
+						pprim->Object.Stamp.frame = f - 31;
+				}
+			}
+			else
+#endif
 			for (i = BIG_STAR_COUNT + MED_STAR_COUNT, pprim = DisplayArray;
 					i > 0; --i, ++pprim)
 			{
@@ -551,8 +606,16 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 		}
 
 #ifdef __ATARI__
-		if (!inHQSpace () && optMeleeScale == TFB_SCALE_STEP)
+		if (hq_lazy < 0)
 		{
+			hq_lazy = !atari_test_flag ("NOHQSTARS.TST");
+			ste_noframeptr = atari_test_flag ("NOFRAMEPTR.TST");
+		}
+		if (optMeleeScale == TFB_SCALE_STEP && (hq_lazy || !inHQSpace ()))
+		{
+			if (inHQSpace ())
+				hq_margins (star_frame_ofs);
+			atari_stars.mixed = inHQSpace ();
 			int pl;
 			for (pl = 0; pl < 3; pl++)
 			{

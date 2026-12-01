@@ -51,8 +51,11 @@ static long xbios_blitmode (int m) { return Blitmode (m); }
 
 enum { CV_PLANAR = 1, CV_IDX, CV_RGB };
 
-/* 16 x 16 -> 32 bit product (one muls.w instead of __mulsi3) */
-#define MUL16(a, b) ((long) (short) (a) * (short) (b))
+/* 16 x 16 -> 32 bit product (one muls.w instead of __mulsi3). (Stage 42)
+ * through amath.h's asm: as a plain C product gcc's loop optimiser turned
+ * some back into long products - 8 __mulsi3 calls in cb_planar's row
+ * loop (~400 cycles each, 3 a row of the alien's background) */
+#define MUL16(a, b) atari_muls16 ((short) (a), (short) (b))
 
 extern void c2p_row (const unsigned char *src, unsigned short *pl,
 		unsigned short *mask, long groups, const unsigned long *ptab,
@@ -163,6 +166,9 @@ typedef struct Canvas
 	short sp_x, sp_y;	/* the screen place the list is for */
 	unsigned short *sparse;	/* (stage 18) the few opaque pixels of a
 				 * large colour-cycled overlay: {y, x, index} */
+	unsigned short pre_try;	/* (stage 42) PLANAR: pre_cur_gen + 1 of a
+				 * make_pre that gave nothing (not again in
+				 * that session) */
 } Canvas;
 /* every TFB_DrawCanvas_* that writes into a canvas marks it */
 #define KD(t) do { if (((Canvas *) (t))->pkey) ((Canvas *) (t))->kdirty = 1; } while (0)
@@ -1203,6 +1209,14 @@ static long pre_bytes;
 #define PRE_REG 1024
 static Canvas **pre_reg;
 static int pre_n;
+/* (stage 42) which arena session made each one (pre_gen[pre_ix]): a full
+ * pool gives up the ones made before the current session (hyperspace
+ * found 200 KB of the menus' and the IP's sprites in it - its stars got
+ * none, and the BLiTTER's 8 passes cost ~4.8k cycles a star v ~1k) */
+static unsigned short *pre_gen, pre_cur_gen;
+static int pre_old_n;	/* entries made before the current session */
+int atari_nopreevict;	/* NOPREEVICT.TST: stage 41's way */
+int atari_noplnpre;	/* NOPLNPRE.TST: none for the pack's planar ones */
 
 static void
 drop_pre (Canvas *p)
@@ -1213,8 +1227,11 @@ drop_pre (Canvas *p)
 	if (pre_reg && p->pre_ix >= 0 && p->pre_ix < pre_n
 			&& pre_reg[p->pre_ix] == p)
 	{	/* (the last one takes its place) */
+		if (pre_gen[p->pre_ix] != pre_cur_gen)
+			pre_old_n--;
 		Canvas *q = pre_reg[--pre_n];
 		pre_reg[p->pre_ix] = q;
+		pre_gen[p->pre_ix] = pre_gen[pre_n];
 		q->pre_ix = p->pre_ix;
 	}
 	p->pre_ix = -1;
@@ -1233,6 +1250,33 @@ atari_pre_squeeze (void)
 	return n;
 }
 
+/* room for `need` more bytes and one more entry: drop all pre-shifted
+ * copies made in earlier arena sessions (from the top: a drop moves the
+ * last entry down into the slot, one already looked at). Their canvases
+ * are looked at again (atari_gfx_serial): one drawn again gets its copy
+ * back. 1 if there is room now. */
+static long pre_evicted;
+static int
+pre_room (long need)
+{
+	int i, any = 0;
+	if (pre_bytes + need <= PRE_POOL && pre_n < PRE_REG)
+		return 1;
+	if (atari_nopreevict || !pre_reg || pre_old_n <= 0)
+		return 0;	/* (no older ones: not a walk of the list a sprite) */
+	/* all of them at once: each round makes every canvas be looked at */
+	for (i = pre_n - 1; i >= 0; i--)
+		if (pre_gen[i] != pre_cur_gen)
+		{
+			drop_pre (pre_reg[i]);
+			pre_evicted++;
+			any = 1;
+		}
+	if (any)
+		atari_gfx_serial++;
+	return pre_bytes + need <= PRE_POOL && pre_n < PRE_REG;
+}
+
 static void
 make_pre (Canvas *p)
 {
@@ -1243,8 +1287,7 @@ make_pre (Canvas *p)
 	 * heap later fragmented: s08's ship frames failed to load) */
 	if (arena_bg_mode)
 		return;
-	if (p->pre || p->wpl != 1 || p->h > 16 || p->h < 1
-			|| pre_bytes + p->h * 320L > PRE_POOL)
+	if (p->pre || p->wpl != 1 || p->h > 16 || p->h < 1)
 		return;
 	{	/* an extra: not when the heap is getting short (looked at
 		 * every 16th time: the free list is long) */
@@ -1255,8 +1298,16 @@ make_pre (Canvas *p)
 			return;
 	}
 	if (!pre_reg)
+	{
 		pre_reg = malloc (PRE_REG * sizeof *pre_reg);
-	if (!pre_reg || pre_n >= PRE_REG)
+		pre_gen = malloc (PRE_REG * sizeof *pre_gen);
+		if (!pre_gen)
+		{
+			free (pre_reg);
+			pre_reg = NULL;
+		}
+	}
+	if (!pre_reg || !pre_room (p->h * 320L))
 		return;
 	o = malloc (p->h * 320L);
 	if (!o)
@@ -1264,6 +1315,7 @@ make_pre (Canvas *p)
 	p->pre = o;
 	pre_bytes += p->h * 320L;
 	p->pre_ix = (short) pre_n;
+	pre_gen[pre_n] = pre_cur_gen;
 	pre_reg[pre_n++] = p;
 	full = 0xffff << (16 - p->w);
 	/* row y of shift n at (n * h + y) * 10 words: ~M (2 words), the 4
@@ -3126,7 +3178,8 @@ cb_nearest (int b, Color c)
 		dr = c.r - cb.col[b][p].r;
 		dg = c.g - cb.col[b][p].g;
 		db = c.b - cb.col[b][p].b;
-		d = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+		/* (|dr| etc. <= 255: 16-bit products) */
+		d = MUL16 (dr, dr) * 3 + MUL16 (dg, dg) * 4 + MUL16 (db, db) * 2;
 		if (d < bd)
 		{
 			bd = d;
@@ -3139,6 +3192,7 @@ cb_nearest (int b, Color c)
 int atari_fliptst;
 int cb_noalign;	/* NOCBALN.TST: stage 18's unaligned, always masked ones */
 int cb_c2pmask;	/* NOCBOP.TST: opaque frames through c2p_row's mask lane */
+int cb_nodirect;	/* NOCBDIRECT.TST: rows copied to line up first (stage 41) */
 
 extern void amark (const unsigned char *s, long n, unsigned char *used);
 
@@ -3203,7 +3257,7 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 		const unsigned char *s = c->idx + MUL16 (y, c->w);
 		unsigned short *d = p->pl + MUL16 (y, p->wpl) * 4;
 		unsigned short *m = p->mask + MUL16 (y, p->wpl);
-		if (xo)
+		if (xo && (!opaque || cb_c2pmask || cb_nodirect || full < 2))
 		{
 			memcpy (rowb + xo, s, c->w);
 			s = rowb;
@@ -3269,7 +3323,18 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 		if (opaque && !cb_c2pmask)
 		{
 			int k;
-			if (full)
+			if (xo && s != rowb)
+			{	/* (stage 42) the first group from a 16-byte copy, the
+				 * rest straight from the image's row (its rowb copy
+				 * was a byte loop, ~20 cycles a pixel) */
+				unsigned char t[16];
+				memset (t, c->trans >= 0 ? c->trans : 0, xo);
+				memcpy (t + xo, s, 16 - xo);
+				c2p_row_op (t, d, 1, ptab);
+				c2p_row_op (s + 16 - xo, d + 4, full - 1, ptab);
+				s -= xo;	/* (as rowb: s[x + xo] = pixel x) */
+			}
+			else if (full)
 				c2p_row_op (s, d, full, ptab);
 			for (k = 0; k < full; k++)
 				m[k] = 0xffff;
@@ -5019,7 +5084,19 @@ stamp_canvas (TFB_Image *img)
 {
 	Canvas *src = img->NormalImg, *p;
 	if (src->kind == CV_PLANAR)
+	{	/* (stage 42) the pack's planar battle graphics (PLN1, stage 10)
+		 * never got pre-shifted copies: a 5x5 shot took the BLiTTER's 8
+		 * passes (~2.5-4.8k cycles) instead of ~0.8k. Made here - at
+		 * their load (atari_preconvert_image) or first stamp */
+		if (!src->pre && !atari_nopre && !atari_noplnpre
+				&& src->pre_try != (unsigned short) (pre_cur_gen + 1))
+		{
+			make_pre (src);
+			if (!src->pre)
+				src->pre_try = pre_cur_gen + 1;
+		}
 		return src;
+	}
 	if (src->ok_serial == atari_gfx_serial
 			&& src->ok_cmapidx == (short) img->colormap_index)
 		return src->cache;
@@ -6406,6 +6483,11 @@ atari_arena_stop (void)
 	while (hw_flip_addr)
 		;
 	dbuf_on = 0;
+	/* (stage 42) an arena session ended: the pre-shifted copies made up
+	 * to now (in it and in the loads before it) may make room for the
+	 * next session's */
+	pre_cur_gen++;
+	pre_old_n = pre_n;
 	hw_lean = 0;
 	mark_rows = NULL;
 	atari_memo_valid = 0;
@@ -6415,11 +6497,13 @@ atari_arena_stop (void)
 		long big, fr = atari_heap_free (&big);
 		log_add (log_Info, "arena: %ld frames, %ld full, %ld from the copy, "
 				"invalidated %ld (last %d,%d %dx%d), window %d,%d-%d,%d%s; "
-				"heap %ld KB free, largest %ld KB (copy still held)",
+				"heap %ld KB free, largest %ld KB (copy still held); "
+				"pre-shifted %d (%ld KB), %ld older ones given up",
 				atari_flip_n - arena_n0, atari_stat_full - arena_f0,
 				atari_stat_prist - arena_p0, arena_inval, inv_x, inv_y, inv_w,
 				inv_h, aw_x0, aw_y0, aw_x1, aw_y1, prist ? "" : " (no copy)",
-				fr >> 10, big >> 10);
+				fr >> 10, big >> 10, pre_n, pre_bytes >> 10, pre_evicted);
+		pre_evicted = 0;
 	}
 	arena_inval = 0;
 	if (prist_mem)
@@ -8061,6 +8145,8 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	ast_blit_min = 32767;	/* (atari_blitter_init) */
 	atari_noastamp = atari_test_flag ("NOASTAMP.TST");
 	atari_nopre = atari_test_flag ("NOPRE.TST");
+	atari_nopreevict = atari_test_flag ("NOPREEVICT.TST");
+	atari_noplnpre = atari_test_flag ("NOPLNPRE.TST");
 	atari_notext = atari_test_flag ("NOTEXT.TST");
 	{ extern int atari_flag_present (const char *);
 	  isect_mode = atari_flag_present ("NOISECT.TST") ? 1
@@ -8084,6 +8170,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		atari_nosparse = atari_flag_present ("NOSPARSE.TST");
 		cb_noalign = atari_flag_present ("NOCBALN.TST");
 		cb_c2pmask = atari_flag_present ("NOCBOP.TST");
+		cb_nodirect = atari_flag_present ("NOCBDIRECT.TST");
 		atari_notextoff = atari_flag_present ("NOTXTOFF.TST");
 		atari_norowpen = atari_flag_present ("NOROWPEN.TST");
 		atari_norowtxt = atari_flag_present ("NOROWTXT.TST");

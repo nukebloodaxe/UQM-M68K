@@ -79,6 +79,11 @@ struct atari_starfield {
 	void *base;			/* DisplayArray */
 	unsigned short last;		/* last star primitive */
 	struct atari_star_layer l[3];
+	/* (stage 42) hyperspace: each star stamp has its own (animated)
+	 * frame; margin[k] = how far any of layer k's frames reaches from
+	 * its hot spot (the window is widened by it, astamp clips) */
+	char mixed;
+	short margin[3];
 };
 extern struct atari_starfield atari_stars;
 void atari_stars_flush (void);

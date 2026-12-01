@@ -356,12 +356,24 @@ atari_stars_draw (PRIMITIVE *base, POINT origin, DrawMode mode)
 		else if (type == STAMP_PRIM)
 		{
 			f = p0->Object.Stamp.frame;
+			if (atari_stars.mixed)
+			{	/* (stage 42) hyperspace: a frame of its own each; any
+				 * star whose frame could reach into the window */
+				long m = atari_stars.margin[k];
+				xlo = atari_pt.x0 - origin.x - m;
+				xhi = atari_pt.x1 - origin.x + m;
+				ylo = atari_pt.y0 - origin.y - m;
+				yhi = atari_pt.y1 - origin.y + m;
+			}
+			else
+			{
 			if (!f)
 				continue;	/* (TFB_Prim_Stamp would draw nothing) */
 			xlo = atari_pt.x0 - origin.x + f->HotSpot.x - f->Bounds.width + 1;
 			xhi = atari_pt.x1 - origin.x + f->HotSpot.x;
 			ylo = atari_pt.y0 - origin.y + f->HotSpot.y - f->Bounds.height + 1;
 			yhi = atari_pt.y1 - origin.y + f->HotSpot.y;
+			}
 		}
 		else
 		{
@@ -419,6 +431,40 @@ atari_stars_draw (PRIMITIVE *base, POINT origin, DrawMode mode)
 				xy[i * 2 + 1] = hit[i].py + origin.y;
 			}
 			astars_plot (xy, n, atari_pt.pl, atari_pt.rows, pen);
+		}
+		else if (atari_stars.mixed)
+		{	/* each with its own frame, in the list's order (a slot a
+			 * star of the layer instead of sorting the hits) */
+			unsigned char at[90];
+			int j;
+			memset (at, 0xff, L->n);
+			for (i = 0; i < n; i++)
+				at[hit[i].prim - L->prim0] = i;
+			for (j = L->n; --j >= 0; )
+			{
+				const struct star_hit *h;
+				PRIMITIVE *q;
+				FRAME fq;
+				void *cv;
+				if (at[j] == 0xff)
+					continue;
+				h = &hit[at[j]];
+				q = &base[h->prim];
+				fq = q->Object.Stamp.frame;
+				if (!fq)
+					continue;
+				cv = atari_nofaststamp || !fq->image ? NULL
+						: atari_stamp_canvas (fq->image);
+				if (cv && astamp (cv, h->px + origin.x - fq->HotSpot.x,
+						h->py + origin.y - fq->HotSpot.y))
+				{
+					fq->image->NormalHs = fq->HotSpot;	/* (as abatch) */
+					continue;
+				}
+				q->Object.Stamp.origin.x = h->px;
+				q->Object.Stamp.origin.y = h->py;
+				prim_stamp (&q->Object.Stamp, mode, origin);
+			}
 		}
 		else
 		{
