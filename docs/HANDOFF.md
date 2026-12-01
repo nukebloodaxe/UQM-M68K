@@ -225,9 +225,10 @@ cp port/dist/UQM.PRG game/ ; ROM=.../tos162us.img tools/hrun.sh game UQM.PRG 50 
 ```
 (stage 42: David wants the repository as a tar.gz, not a bundle:
 `tools/repoadd.sh PREV /tmp/UQM-M68K SINCE "msg"` carries the last
-stage's repository forward (PREV = its folder, e.g. the last
-UQM-M68K-stageNN.tar.gz unpacked; SINCE = the last stage's port/ tip),
-then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp UQM-M68K`.)
+stage's repository forward (PREV = its folder: the stage tar holds
+UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
+stage 42: ad60062), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
 notice, without --check adds them. Commits in port/ and the oracle tree:
