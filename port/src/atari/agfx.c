@@ -166,9 +166,6 @@ typedef struct Canvas
 	short sp_x, sp_y;	/* the screen place the list is for */
 	unsigned short *sparse;	/* (stage 18) the few opaque pixels of a
 				 * large colour-cycled overlay: {y, x, index} */
-	unsigned short pre_try;	/* (stage 42) PLANAR: pre_cur_gen + 1 of a
-				 * make_pre that gave nothing (not again in
-				 * that session) */
 } Canvas;
 /* every TFB_DrawCanvas_* that writes into a canvas marks it */
 #define KD(t) do { if (((Canvas *) (t))->pkey) ((Canvas *) (t))->kdirty = 1; } while (0)
@@ -1216,7 +1213,6 @@ static int pre_n;
 static unsigned short *pre_gen, pre_cur_gen;
 static int pre_old_n;	/* entries made before the current session */
 int atari_nopreevict;	/* NOPREEVICT.TST: stage 41's way */
-int atari_noplnpre;	/* NOPLNPRE.TST: none for the pack's planar ones */
 
 static void
 drop_pre (Canvas *p)
@@ -5084,19 +5080,7 @@ stamp_canvas (TFB_Image *img)
 {
 	Canvas *src = img->NormalImg, *p;
 	if (src->kind == CV_PLANAR)
-	{	/* (stage 42) the pack's planar battle graphics (PLN1, stage 10)
-		 * never got pre-shifted copies: a 5x5 shot took the BLiTTER's 8
-		 * passes (~2.5-4.8k cycles) instead of ~0.8k. Made here - at
-		 * their load (atari_preconvert_image) or first stamp */
-		if (!src->pre && !atari_nopre && !atari_noplnpre
-				&& src->pre_try != (unsigned short) (pre_cur_gen + 1))
-		{
-			make_pre (src);
-			if (!src->pre)
-				src->pre_try = pre_cur_gen + 1;
-		}
 		return src;
-	}
 	if (src->ok_serial == atari_gfx_serial
 			&& src->ok_cmapidx == (short) img->colormap_index)
 		return src->cache;
@@ -8146,7 +8130,6 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_noastamp = atari_test_flag ("NOASTAMP.TST");
 	atari_nopre = atari_test_flag ("NOPRE.TST");
 	atari_nopreevict = atari_test_flag ("NOPREEVICT.TST");
-	atari_noplnpre = atari_test_flag ("NOPLNPRE.TST");
 	atari_notext = atari_test_flag ("NOTEXT.TST");
 	{ extern int atari_flag_present (const char *);
 	  isect_mode = atari_flag_present ("NOISECT.TST") ? 1
