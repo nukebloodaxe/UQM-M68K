@@ -1087,6 +1087,14 @@ blob_intern (const void *data, int len)
 	return BLOB_DATA (b);
 }
 
+/* (stage 42) planar_of's last pen check: the answer for these pens (a
+ * cmp_cache entry at a pen serial) against these interned pens */
+static const unsigned char *pm_pens;
+static const void *pm_cp;
+static long pm_ps;
+static short pm_n;
+static char pm_same;
+
 static void
 blob_release (const void *data)
 {
@@ -1096,6 +1104,8 @@ blob_release (const void *data)
 	b = (Blob *) data - 1;
 	if (--b->refs > 0)
 		return;
+	if (data == pm_cp)
+		pm_cp = NULL;	/* (a new blob may come at this address) */
 	for (pp = &blob_tab[b->hash & 63]; *pp; pp = &(*pp)->next)
 		if (*pp == b)
 		{
@@ -1213,6 +1223,7 @@ static int pre_n;
 static unsigned short *pre_gen, pre_cur_gen;
 static int pre_old_n;	/* entries made before the current session */
 int atari_nopreevict;	/* NOPREEVICT.TST: stage 41's way */
+int atari_nopenmemo;	/* NOPENMEMO.TST: planar_of's pen check every time */
 
 static void
 drop_pre (Canvas *p)
@@ -1879,7 +1890,21 @@ again:
 		{	/* all of the palette's pens the same: no need to know which
 			 * indices are used (that scan of every pixel was ~0.3 s of a
 			 * ship's load once its planar versions came from the pack) */
-			if (!memcmp (pens, c->cache_pens, c->ncolors))
+			/* (stage 42) a ship's frames share the palette (interned
+			 * cache_pens) and the colormap: the last answer again
+			 * (memcmp of up to 256 bytes ~2.5k cycles, 168 images a
+			 * ship's load). pserial moves when the pens change. */
+			long ps = cmp_cache[cmap->index & 255].pserial;
+			if (atari_nopenmemo || pens != pm_pens || ps != pm_ps
+					|| c->cache_pens != pm_cp || c->ncolors != pm_n)
+			{
+				pm_same = !memcmp (pens, c->cache_pens, c->ncolors);
+				pm_pens = pens;
+				pm_ps = ps;
+				pm_cp = c->cache_pens;
+				pm_n = c->ncolors;
+			}
+			if (pm_same)
 			{
 				c->cache_cmap = cmv;
 				c->cache_cmapidx = cmap->index;
@@ -3695,7 +3720,7 @@ blit_core (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w,
 	{	/* a sprite's shape in one pen (StampFill): was filled as its
 		 * whole bounding rectangle by the fast path below */
 		if (atari_blitter && atari_fillmask_blt
-				&& (((dx + w - 1) >> 4) - (dx >> 4) + 1) * h >= 3
+				&& MUL16 (((dx + w - 1) >> 4) - (dx >> 4) + 1, h) >= 3
 				&& !ON_DISPLAY (dst->pl))
 			blt_fillmask (dst, dx, dy, src, sx, sy, w, h, col);
 		else
@@ -3711,7 +3736,7 @@ blit_core (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w,
 		return;
 	}
 	if (mode == 0 && src && !dst->mask && atari_blitter
-			&& (((dx + w - 1) >> 4) - (dx >> 4) + 1) * h >= blt_core_min
+			&& MUL16 (((dx + w - 1) >> 4) - (dx >> 4) + 1, h) >= blt_core_min
 			&& !ON_DISPLAY (dst->pl))
 	{	/* hardware (tiny ones are cheaper on the CPU). Stage 22,
 		 * BLTTIME.TST (500 masked blits, 5 ms ticks, BLiTTER / CPU):
@@ -8130,6 +8155,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_noastamp = atari_test_flag ("NOASTAMP.TST");
 	atari_nopre = atari_test_flag ("NOPRE.TST");
 	atari_nopreevict = atari_test_flag ("NOPREEVICT.TST");
+	atari_nopenmemo = atari_test_flag ("NOPENMEMO.TST");
 	atari_notext = atari_test_flag ("NOTEXT.TST");
 	{ extern int atari_flag_present (const char *);
 	  isect_mode = atari_flag_present ("NOISECT.TST") ? 1
