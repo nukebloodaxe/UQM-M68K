@@ -13,8 +13,8 @@ This stage worked through the speed items on the "Next" list. Nothing should loo
 
 ## Elsewhere
 - **Conversation start** (Hayes): 1.95 s down to 1.84 s. The alien's background no longer copies each row byte by byte first. The compiler had also turned 40 of the fast 16-bit multiplications back into slow library calls, and those now stay single instructions.
-- **A ship's load** is about 6 % shorter. A colour check ran once per image with the same answer every time (about 170 images a ship); it now reuses the answer. `calloc` also lost a slow multiply.
-- **Super Melee**: the benchmarks are a little faster (36.4 / 38.5 / 38.1 / 36.6 / 31.7 fps), and the slowest second of the heaviest fights improved most (21.1 to 23.5 fps). The game-state hashes are unchanged.
+- **A ship's load** is about 6 % shorter (the benchmark's two ships: 820 / 800 ms down to 770 / 754 ms). A colour check ran once per image with the same answer every time (about 170 images a ship); it now reuses the answer. `calloc` also lost a slow multiply.
+- **Super Melee**: the benchmarks are a little faster (36.4 / 38.6 / 38.1 / 36.6 / 31.7 fps), and the slowest second of the heaviest fights improved most (21.1 to 23.4 fps). The game-state hashes are unchanged.
 - **The last battle**: 83 to 81 ms of work a frame.
 
 ## Looked at and left

@@ -5,9 +5,9 @@
 - **Stage 42 (1 Dec 2026): hyperspace's frame -13 %, the pre-shifted
   pool, MUL16, the alien's background rows, a ship's load -6 %.** The
   work items of stage 41's "Next" (hyperspace ~17 fps, conversation
-  starts, a ship's load, the last battle); David's own items there (the intro's music, "Atari STE Options",
-  60 Hz in Steem, a real STE) are still his. (UQM.PRG only; UQM.PAK,
-  MUSIC.PAK, SURF.PAK unchanged.)
+  starts, a ship's load, the last battle); David's own items there (the
+  intro's music, "Atari STE Options", 60 Hz in Steem, a real STE) are
+  still his. (UQM.PRG only; UQM.PAK, MUSIC.PAK, SURF.PAK unchanged.)
   1. **Hyperspace's star field keeps the layers' offsets** (galaxy.c,
      frame.c `atari_stars_draw`). Stage 3c's battle way - the stars stay
      put, each of the 3 layers keeps a scroll offset, DrawBatch places only
@@ -126,8 +126,8 @@
 - Tools: `tools/autoplay/prgcmp.sh` takes `ALT=-` (no third run) and
   `SAVES=dir` (an s03 save made elsewhere); prgcmp.sh had lost its x bit
   in the tar (`bash tools/autoplay/prgcmp.sh` or chmod +x).
-- **Checks** (UQM.PRG md5 8a9708eb0581f7b472534e1bda613f43; UQM.PAK, MUSIC.PAK,
-  SURF.PAK as stage 41):
+- **Checks** (UQM.PRG md5 8a9708eb0581f7b472534e1bda613f43; UQM.PAK,
+  MUSIC.PAK, SURF.PAK as stage 41):
   * **69 sessions IDENTICAL to stage 41's PRG** (every autoplay session
     but rt_* / b_* / surfdump: `prgcmp.sh` with ALT=- - its stage-42 form;
     the s03 save of stage 41's s03 run for the later ones): 16949 dump
