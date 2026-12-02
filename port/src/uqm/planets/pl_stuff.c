@@ -90,18 +90,32 @@ DrawPlanetSphere (int x, int y)
 
 	BatchGraphics ();
 #ifdef __ATARI__
-	/* the shield halo first, the planet over it: the halo's inside is
-	 * transparent and the sphere covers it, so it looks the same - and
-	 * the BLiTTER's masked blit of the 89-pixel halo over the sphere
-	 * damaged the sphere's pixels under its transparent middle (CPU
-	 * blits do not; HANDOFF "Known issues") */
-	if (Orbit->ObjectFrame)
+	/* (stage 43) the PC's order again: the sphere, then the shield halo
+	 * over it. Stage 11 drew the halo first because the BLiTTER's
+	 * masked blit seemed to damage the sphere under the halo's
+	 * transparent middle (known issue 8); with the BLiTTER forced on
+	 * for the screen on display (VISBLT.TST) the halo-last picture is
+	 * now pixel-identical to the CPU's - the damage was most likely the
+	 * planes seen half written while a blit ran (stage 20). The halo
+	 * first differed from the PC in 72 pixels of the Chmmr's world.
+	 * HALOFIRST.TST: stage 42's order. */
 	{
-		s.frame = Orbit->ObjectFrame;
+		static int halolast = -1;
+		if (halolast < 0)
+			halolast = !atari_flag_present ("HALOFIRST.TST");
+		if (Orbit->ObjectFrame && !halolast)
+		{
+			s.frame = Orbit->ObjectFrame;
+			DrawStamp (&s);
+		}
+		s.frame = Orbit->SphereFrame;
 		DrawStamp (&s);
+		if (Orbit->ObjectFrame && halolast)
+		{
+			s.frame = Orbit->ObjectFrame;
+			DrawStamp (&s);
+		}
 	}
-	s.frame = Orbit->SphereFrame;
-	DrawStamp (&s);
 	UnbatchGraphics ();
 	ste_dlog_add (0, ste_t0);
 	return;
