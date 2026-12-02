@@ -422,33 +422,37 @@ light_done:
 		for (c = 0; c < 256; c++)
 			dt[c] = (short) (MULS (((c >> 4) ^ 8) - 8, tw)
 					+ ((c & 15) ^ 8) - 8);
-		k = 0;
-		for (r = 0; r < AP_D; r++)
-		{
-			int j = ap_nx[r];
-			if (!j)
-				continue;
-			if (t + 2 > e)
-				return 0;
-			off = (unsigned) MULU (t[1], tw) + t[0];
-			t += 2;
-			ap_off[k++] = (unsigned short) off;
-			while (--j > 0)
+		{	/* (stage 44) pointers, a bounds check a row (was one a
+			 * pixel: ~0.08 s of an orbit entry); an escape may read 2
+			 * bytes past the table before its row's check */
+			const unsigned char *tp = t;
+			unsigned short *o = ap_off;
+			for (r = 0; r < AP_D; r++)
 			{
-				if (t >= e)
+				int j = ap_nx[r];
+				if (!j)
+					continue;
+				if (tp + 1 + j > e)
 					return 0;
-				c = *t++;
-				if (c == 0x88)
+				off = (unsigned) MULU (tp[1], tw) + tp[0];
+				tp += 2;
+				*o++ = (unsigned short) off;
+				while (--j > 0)
 				{
-					if (t + 2 > e)
-						return 0;
-					off = (unsigned) MULU (t[1], tw) + t[0];
-					t += 2;
+					c = *tp++;
+					if (c == 0x88)
+					{
+						off = (unsigned) MULU (tp[1], tw) + tp[0];
+						tp += 2;
+					}
+					else
+						off += dt[c];
+					*o++ = (unsigned short) off;
 				}
-				else
-					off += dt[c];
-				ap_off[k++] = (unsigned short) off;
+				if (tp > e)
+					return 0;
 			}
+			t = tp;
 		}
 	}
 	return t == e;
