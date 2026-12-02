@@ -166,7 +166,19 @@ typedef struct Canvas
 	short sp_x, sp_y;	/* the screen place the list is for */
 	unsigned short *sparse;	/* (stage 18) the few opaque pixels of a
 				 * large colour-cycled overlay: {y, x, index} */
+	short blk;		/* (stage 43) parts in the Canvas's own block (not
+				 * freed by themselves): BLK_PL, BLK_MASK, BLK_IDX */
 } Canvas;
+#define BLK_PL 1
+#define BLK_MASK 2
+#define BLK_IDX 4
+/* (stage 43) small canvases come in one block with their planes and mask
+ * (new_planar) or their index array (new_idx_z): one malloc, not three or
+ * two (a ship's load: ~720 callocs, ~1500 cycles each in a late heap).
+ * Larger ones keep separate blocks (one big block is harder to find).
+ * NOCVBLK.TST: always separate. */
+#define BLK_MAX 8192L
+static int cv_noblk;
 /* every TFB_DrawCanvas_* that writes into a canvas marks it */
 #define KD(t) do { if (((Canvas *) (t))->pkey) ((Canvas *) (t))->kdirty = 1; } while (0)
 /* astamp.s reads these */
@@ -1123,13 +1135,33 @@ set_pal (struct Canvas *c, const Color *pal, int n);
 static Canvas *
 new_planar (int w, int h, int withmask)
 {
-	Canvas *c = calloc (1, sizeof *c);
+	int wpl = (w + 15) >> 4;
+	long np = MUL16 (h, wpl) * 8L, nm = withmask ? np >> 2 : 0;
+	Canvas *c;
+	if (np + nm <= BLK_MAX && !cv_noblk)
+	{
+		c = calloc (1, sizeof *c + np + nm);
+		if (!c)
+			return NULL;
+		c->pl = (unsigned short *) (c + 1);
+		c->mask = nm ? (unsigned short *) ((char *) (c + 1) + np) : NULL;
+		c->blk = nm ? BLK_PL | BLK_MASK : BLK_PL;
+		c->kind = CV_PLANAR;
+		c->w = w;
+		c->h = h;
+		c->wpl = wpl;
+		c->own_mem = 1;
+		c->trans = -1;
+		c->solid = -1;
+		return c;
+	}
+	c = calloc (1, sizeof *c);
 	if (!c)
 		return NULL;
 	c->kind = CV_PLANAR;
 	c->w = w;
 	c->h = h;
-	c->wpl = (w + 15) >> 4;
+	c->wpl = wpl;
 	c->pl = calloc (MUL16 (h, c->wpl) * 4, 2);
 	if (withmask)
 		c->mask = calloc (MUL16 (h, c->wpl), 2);
@@ -1178,13 +1210,28 @@ pal_get (const Canvas *c, int i)
 static Canvas *
 new_idx_z (int w, int h, int zero)
 {
-	Canvas *c = calloc (1, sizeof *c);
-	if (!c)
-		return NULL;
+	Canvas *c;
+	long n = MUL16 (w, h);
+	if (n <= BLK_MAX && !cv_noblk)
+	{	/* (stage 43) the indices after the Canvas */
+		c = zero ? calloc (1, sizeof *c + n) : malloc (sizeof *c + n);
+		if (!c)
+			return NULL;
+		if (!zero)
+			memset (c, 0, sizeof *c);
+		c->idx = (unsigned char *) (c + 1);
+		c->blk = BLK_IDX;
+	}
+	else
+	{
+		c = calloc (1, sizeof *c);
+		if (!c)
+			return NULL;
+		c->idx = zero ? calloc (n, 1) : malloc (n);
+	}
 	c->kind = CV_IDX;
 	c->w = w;
 	c->h = h;
-	c->idx = zero ? calloc (MUL16 (w, h), 1) : malloc (MUL16 (w, h));
 	if (!c->idx && w && h)
 	{	/* (stage 17: s08 copied a ship's frame into NULL here) */
 		log_add (log_Warning, "out of memory: image %dx%d", w, h);
@@ -1423,10 +1470,12 @@ free_canvas (Canvas *c)
 		return;
 	if (c->kind == CV_IDX)
 		park_drop (c);
-	if (c->own_mem)
+	if (c->own_mem && !(c->blk & BLK_PL))
 		free (c->pl);
-	free (c->mask);
-	free (c->idx);
+	if (!(c->blk & BLK_MASK))
+		free (c->mask);
+	if (!(c->blk & BLK_IDX))
+		free (c->idx);
 	blob_release (c->pal);
 	free (c->rgb);
 	blob_release (c->cache_pens);
@@ -8156,6 +8205,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_nopre = atari_test_flag ("NOPRE.TST");
 	atari_nopreevict = atari_test_flag ("NOPREEVICT.TST");
 	atari_nopenmemo = atari_test_flag ("NOPENMEMO.TST");
+	cv_noblk = atari_flag_present ("NOCVBLK.TST");
 	atari_notext = atari_test_flag ("NOTEXT.TST");
 	{ extern int atari_flag_present (const char *);
 	  isect_mode = atari_flag_present ("NOISECT.TST") ? 1
@@ -8466,11 +8516,13 @@ atari_frame_make_idx (FRAME f, const Color *pal, int n, int trans,
 		return NULL;
 	if (c->kind != CV_IDX)
 	{
-		if (c->own_mem)
+		if (c->own_mem && !(c->blk & BLK_PL))
 			free (c->pl);
 		c->pl = NULL;
-		free (c->mask);
+		if (!(c->blk & BLK_MASK))
+			free (c->mask);
 		c->mask = NULL;
+		c->blk = 0;	/* (an index array in the block stays unused) */
 		free (c->rgb);
 		c->rgb = NULL;
 		c->own_mem = 0;
@@ -8567,8 +8619,10 @@ atari_frame_make_planar (FRAME f, unsigned short **mask)
 		return NULL;
 	if (c->kind != CV_PLANAR)
 	{
-		free (c->idx);
+		if (!(c->blk & BLK_IDX))
+			free (c->idx);
 		c->idx = NULL;
+		c->blk = 0;
 		free (c->rgb);
 		c->rgb = NULL;
 		blob_release (c->pal);

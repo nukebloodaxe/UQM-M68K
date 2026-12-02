@@ -130,6 +130,10 @@ atari_startup (void)
 		extern int __malloc_check;
 		__malloc_check = atari_flag_present ("MALLOCCHK.TST");
 	}
+	{	/* (stage 43) NOFASTBIN.TST: libcmini's fast bins off */
+		extern int __malloc_nofast;
+		__malloc_nofast = atari_flag_present ("NOFASTBIN.TST");
+	}
 	free_mem = (long) Malloc (-1L);
 	if (free_mem > 128 * 1024L)
 		__mallocChunkSize (free_mem - 64 * 1024L);
@@ -184,6 +188,10 @@ atari_heap_free (long *largest)
 		}
 	if (largest)
 		*largest = big;
+	{	/* (stage 43) chunks held in malloc's fast bins are free too */
+		extern unsigned long _mfast_bytes;
+		tot += _mfast_bytes;
+	}
 	return tot;
 }
 
