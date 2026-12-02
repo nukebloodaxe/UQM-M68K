@@ -37,6 +37,38 @@ static Color oval_color;
 static DrawMode oval_mode;
 #define NUM_QUADS_MAX 4
 
+/* (stage 43) the points of a whole DrawOval in one atari_canvas_points
+ * call (it was one call a 4-point run: ~2k cycles of set-up for 1-4
+ * points), flushed when the buffer fills and at DrawOval's end; the
+ * same points in the same order. NOOVALBUF.TST: a call a run. */
+#define OVAL_BUF 256
+static short oval_xy[2 * OVAL_BUF];
+static int oval_n;
+static int oval_nobuf = -1;
+extern int atari_canvas_points (TFB_Canvas target, const short *xy,
+		int n, int ox, int oy, Color c, DrawMode mode);
+
+static void
+oval_flush (void)
+{
+	TFB_Image *img = _CurFramePtr->image;
+	int k;
+	if (!oval_n)
+		return;
+	if (img && atari_canvas_points (img->NormalImg, oval_xy, oval_n,
+			oval_origin.x, oval_origin.y, oval_color, oval_mode))
+		img->dirty = TRUE;
+	else
+		for (k = 0; k < oval_n; k++)
+		{
+			POINT pt;
+			pt.x = oval_xy[2 * k];
+			pt.y = oval_xy[2 * k + 1];
+			TFB_Prim_Point (&pt, oval_color, oval_mode, oval_origin);
+		}
+	oval_n = 0;
+}
+
 static void
 oval_emit (PRIMITIVE *prim, COUNT start)
 {
@@ -46,9 +78,25 @@ oval_emit (PRIMITIVE *prim, COUNT start)
 		DrawBatch (prim, start, 0);
 		return;
 	}
+	if (oval_nobuf < 0)
+	{
+		extern int atari_flag_present (const char *);
+		oval_nobuf = atari_flag_present ("NOOVALBUF.TST");
+	}
+	if (!oval_nobuf)
+	{
+		if (oval_n > OVAL_BUF - NUM_QUADS_MAX)
+			oval_flush ();
+		for (i = start; i != END_OF_LIST;
+				i = GetSuccLink (GetPrimLinks (&prim[i])))
+		{
+			oval_xy[2 * oval_n] = prim[i].Object.Point.x;
+			oval_xy[2 * oval_n + 1] = prim[i].Object.Point.y;
+			oval_n++;
+		}
+		return;
+	}
 	{	/* (stage 30) the run in one call (agfx.c atari_canvas_points) */
-		extern int atari_canvas_points (TFB_Canvas target, const short *xy,
-				int n, int ox, int oy, Color c, DrawMode mode);
 		short xy[2 * NUM_QUADS_MAX];
 		int n = 0;
 		TFB_Image *img = _CurFramePtr->image;
@@ -284,7 +332,10 @@ DrawOval (RECT *pRect, BYTE num_off_pixels)
 	}
 #ifdef __ATARI__
 	if (oval_direct)
+	{
+		oval_flush ();
 		UnbatchGraphics ();
+	}
 	oval_direct = 0;
 #endif
 }
