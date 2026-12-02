@@ -593,28 +593,6 @@ ap_pair_t (int r, int g, int b, int (*pen_of) (int r, int g, int b),
 	return bestk;
 }
 
-/* (stage 33) ap_pair for n colours with one pair table (agfx.c's
- * dithered planet maps: 128 colours; ~19k cycles each through ap_pair) */
-void
-ap_pair_n (const Color *col, int n, int (*pen_of) (int r, int g, int b),
-		const Color *hw, unsigned char *k, unsigned char *p1,
-		unsigned char *p2)
-{
-	ApPairT *ptab = malloc (256 * sizeof (ApPairT));
-	int i, a, b;
-	if (ptab)
-		ap_pair_tab (ptab, hw);
-	for (i = 0; i < n; i++)
-	{
-		k[i] = (unsigned char) (ptab ? ap_pair_t (col[i].r, col[i].g, col[i].b,
-				pen_of, hw, ptab, &a, &b) : ap_pair (col[i].r, col[i].g,
-				col[i].b, pen_of, hw, &a, &b));
-		p1[i] = (unsigned char) a;
-		p2[i] = (unsigned char) b;
-	}
-	free (ptab);
-}
-
 #ifdef __ATARI__
 typedef struct
 {
@@ -629,9 +607,48 @@ typedef struct
 void ap_shade_row (unsigned short *e, const ApShadeArg *a);	/* aplan.s */
 extern int atari_pen_of (int r, int g, int b);
 extern const unsigned char *atari_lut_ptr (void);
+void ap_pair_na (const Color *col, long n, const ApShadeArg *a,
+		unsigned char *k, unsigned char *p1, unsigned char *p2);	/* aplan.s */
+int ap_pair_c;	/* (stage 44) PAIRC.TST: ap_pair_n in C */
 int ap_shade_c;	/* SHADEC.TST: the C loop */
 int ap_shade_chk;	/* SHADECHK.TST: both, compared (plangen.c) */
 #endif
+
+/* (stage 33) ap_pair for n colours with one pair table (agfx.c's
+ * dithered planet maps: 128 colours; ~19k cycles each through ap_pair) */
+void
+ap_pair_n (const Color *col, int n, int (*pen_of) (int r, int g, int b),
+		const Color *hw, unsigned char *k, unsigned char *p1,
+		unsigned char *p2)
+{
+	ApPairT *ptab = malloc (256 * sizeof (ApPairT));
+	int i, a, b;
+	if (ptab)
+		ap_pair_tab (ptab, hw);
+#ifdef __ATARI__
+	if (ptab && pen_of == atari_pen_of && !ap_pair_c)
+	{	/* (stage 44) aplan.s: the same searches (~5k cycles a colour,
+		 * was ~15k: 128 colours at each orbit entry's map) */
+		ApShadeArg sa;
+		sa.lut = atari_lut_ptr ();
+		sa.hw = hw;
+		sa.ptab = ptab;
+		ap_pair_na (col, n, &sa, k, p1, p2);
+		free (ptab);
+		return;
+	}
+#endif
+	for (i = 0; i < n; i++)
+	{
+		k[i] = (unsigned char) (ptab ? ap_pair_t (col[i].r, col[i].g, col[i].b,
+				pen_of, hw, ptab, &a, &b) : ap_pair (col[i].r, col[i].g,
+				col[i].b, pen_of, hw, &a, &b));
+		p1[i] = (unsigned char) a;
+		p2[i] = (unsigned char) b;
+	}
+	free (ptab);
+}
+
 
 /* (stage 27) the dark side lifted a little (f in 16ths: 0 -> 3, 8 -> 8):
  * 16 pens and an ordered dither lose the PC's dim shades there (its
@@ -1823,6 +1840,33 @@ ap_shade4 (unsigned char *shade4, const unsigned short *shade, int n,
 		const unsigned char *used)
 {
 	int i, q, t;
+#ifdef __ATARI__
+	/* (stage 44) a long a level: the pens repeated, the mix as a byte
+	 * mask (was ~440 cycles an entry: 0.26 s of an orbit entry) */
+	static const unsigned long msk[5] = { 0, 0xff000000UL, 0xffff0000UL,
+			0xffffff00UL, 0xffffffffUL };
+	unsigned long rep[16];
+	for (t = 0; t < 16; t++)
+	{
+		unsigned long b = (unsigned long) (t << 2);
+		b |= b << 8;
+		rep[t] = b | (b << 16);
+	}
+	for (i = 0; i < n; i++)
+	{
+		const unsigned short *e = shade + MULU (i, AP_Q);
+		unsigned long *o = (unsigned long *) (shade4 + MULU (i, AP_Q) * 4);
+		if (used && !used[i])
+			continue;
+		for (q = 0; q < AP_Q; q++)
+		{
+			unsigned v = e[q];
+			unsigned long m = msk[((v >> 8) + 2) >> 2];
+			*o++ = (rep[v & 15] & ~m) | (rep[(v >> 4) & 15] & m);
+		}
+	}
+	return;
+#endif
 	for (i = 0; i < n; i++)
 	{
 		const unsigned short *e = shade + MULU (i, AP_Q);
@@ -1919,6 +1963,8 @@ ap_orbit_palette (const Color *pal, const long *cnt, int n, int shielded,
 	int ns = 0, i, f, it, p;
 	long tot = 0;
 	int pr[16], pg[16], pb[16];
+	/* per pen its weighted squares by 4-bit level (r, g, b) */
+	static unsigned short tt[10 * 48];
 	memset (hidx, 0xff, sizeof hidx);	/* -1: no sample */
 	for (i = 0; i < n; i++)
 	{
@@ -1976,7 +2022,15 @@ ap_orbit_palette (const Color *pal, const long *cnt, int n, int shielded,
 	{	/* weights in 1/1024 of the total, so the sums fit in a long */
 		long sc = tot / 1024 + 1;
 		for (i = 0; i < ns; i++)
+#ifdef __ATARI__
+			/* (stage 44) divu.w where it fits (sw / sc <= ~1024; it was
+			 * a __divsi3 a sample) */
+			sw[i] = (sc < 65536L && sw[i] / 65536L < sc)
+					? (long) DIVU (sw[i], sc) + (sw[i] ? 1 : 0)
+					: sw[i] / sc + (sw[i] ? 1 : 0);
+#else
 			sw[i] = sw[i] / sc + (sw[i] ? 1 : 0);
+#endif
 		tot = tot / sc + ns;
 	}
 	{	/* sample weights fit in a word from here on */
@@ -1985,25 +2039,33 @@ ap_orbit_palette (const Color *pal, const long *cnt, int n, int shielded,
 				sw[i] = 30000;
 	}
 	{	/* each sample's nearest fixed pen (they do not move) */
+		/* (stage 44) the weighted squares from tables, a row of 48 a pen
+		 * (r, g, b): they were three __mulsi3 a pen and sample */
+		static const unsigned char fixp[10] = { 0, 1, 2, 3, 4, 5, 6, 9, 12,
+				14 };
+		unsigned short *t = tt;
+		int v, k;
+		for (k = 0; k < 10; k++, t += 48)
+			for (p = fixp[k], v = 0; v < 16; v++)
+			{
+				int dr = v - pr[p], dg = v - pg[p], db = v - pb[p];
+				t[v] = (unsigned short) MULS (dr * 3, dr);
+				t[16 + v] = (unsigned short) MULS (dg * 4, dg);
+				t[32 + v] = (unsigned short) MULS (db * 2, db);
+			}
 		for (i = 0; i < ns; i++)
 		{
-			int r = skey[i] >> 8, g = (skey[i] >> 4) & 15, b = skey[i] & 15;
-			unsigned short bd = 0xffff;
+			int r = skey[i] >> 8, g = ((skey[i] >> 4) & 15) + 16,
+					b = (skey[i] & 15) + 32;
+			unsigned short bd = 0xffff, d;
 			int best = 0;
-			for (p = 0; p < 16; p++)
-			{
-				int dr, dg, db;
-				unsigned short d;
-				if (ap_is_free (p))
-					continue;
-				dr = r - pr[p]; dg = g - pg[p]; db = b - pb[p];
-				d = 3 * dr * dr + 4 * dg * dg + 2 * db * db;
-				if (d < bd)
+			t = tt;
+			for (k = 0; k < 10; k++, t += 48)
+				if ((d = t[r] + t[g] + t[b]) < bd)
 				{
 					bd = d;
-					best = p;
+					best = fixp[k];
 				}
-			}
 			sfd[i] = bd;
 			sfp[i] = best;
 		}
@@ -2011,16 +2073,15 @@ ap_orbit_palette (const Color *pal, const long *cnt, int n, int shielded,
 	for (it = 0; it < 6; it++)
 	{
 		long sr[16], sg[16], sb[16], sn[16];
-		/* per pen and 4-bit level the weighted squares: adds only below */
-		static unsigned short tr[16][16], tg[16][16], tb[16][16];
 		int moved = 0, v, k;
-		for (k = 0; k < (int) AP_NFREE; k++)	/* (only the free pens are read) */
+		unsigned short *t = tt;
+		for (k = 0; k < (int) AP_NFREE; k++, t += 48)
 			for (p = ap_free_pens[k], v = 0; v < 16; v++)
 			{
 				int dr = v - pr[p], dg = v - pg[p], db = v - pb[p];
-				tr[v][p] = 3 * dr * dr;
-				tg[v][p] = 4 * dg * dg;
-				tb[v][p] = 2 * db * db;
+				t[v] = (unsigned short) MULS (dr * 3, dr);
+				t[16 + v] = (unsigned short) MULS (dg * 4, dg);
+				t[32 + v] = (unsigned short) MULS (db * 2, db);
 			}
 		memset (sr, 0, sizeof sr);
 		memset (sg, 0, sizeof sg);
@@ -2028,25 +2089,24 @@ ap_orbit_palette (const Color *pal, const long *cnt, int n, int shielded,
 		memset (sn, 0, sizeof sn);
 		for (i = 0; i < ns; i++)
 		{
-			int r = skey[i] >> 8, g = (skey[i] >> 4) & 15, b = skey[i] & 15;
-			const unsigned short *a1 = tr[r], *a2 = tg[g], *a3 = tb[b];
-			int best = sfp[i], k;
-			unsigned short bd = sfd[i];
+			int r = skey[i] >> 8, g = ((skey[i] >> 4) & 15) + 16,
+					b = (skey[i] & 15) + 32;
+			int best = sfp[i];
+			unsigned short bd = sfd[i], d;
 			unsigned w = (unsigned) sw[i];
-			for (k = 0; k < (int) AP_NFREE; k++)
-			{
-				int q = ap_free_pens[k];
-				unsigned short d = a1[q] + a2[q] + a3[q];
-				if (d < bd || (d == bd && q < best))
-				{
-					bd = d;
-					best = q;
-				}
-			}
+			const unsigned short *a1 = tt + r, *a2 = tt + g, *a3 = tt + b;
+			/* the free pens in order (7, 8, 10, 11, 13, 15): ties to the
+			 * lower pen */
+#define AP_FP(k, q) if ((d = a1[(k) * 48] + a2[(k) * 48] \
+		+ a3[(k) * 48]) < bd || (d == bd && (q) < best)) \
+	{ bd = d; best = (q); }
+			AP_FP (0, 7) AP_FP (1, 8) AP_FP (2, 10) AP_FP (3, 11)
+			AP_FP (4, 13) AP_FP (5, 15)
+#undef AP_FP
 			sdist[i] = bd;
 			sr[best] += MULU (r, w);
-			sg[best] += MULU (g, w);
-			sb[best] += MULU (b, w);
+			sg[best] += MULU (g - 16, w);
+			sb[best] += MULU (b - 32, w);
 			sn[best] += w;
 		}
 		{	/* a free pen no sample chose goes to the sample worst

@@ -8252,6 +8252,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	dith_noasm = atari_flag_present ("NODITHASM.TST");
 	atari_nostampinto = atari_flag_present ("NOSTAMPINTO.TST");
 	dith_nomemo = atari_flag_present ("NODITHMEMO.TST");
+	{	/* (stage 44) ap_pair_n in C */
+		extern int ap_pair_c;
+		ap_pair_c = atari_flag_present ("PAIRC.TST");
+	}
 	atari_nopreconv = atari_test_flag ("NOPRECONV.TST");
 	atari_nopln1 = atari_test_flag ("NOPLN1.TST");
 	atari_plnchk = atari_test_flag ("PLNCHK.TST");

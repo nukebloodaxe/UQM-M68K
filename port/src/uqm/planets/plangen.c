@@ -1734,6 +1734,40 @@ ste_sphere_texture (BOOLEAN shielded)
 						(long) nc * AP_Q);
 				HFree (s2);
 			}
+			{	/* (stage 44) ap_pair_n's assembler v C: 4096 colours
+				 * (each 12-bit colour, the low nibbles varied) */
+				extern int ap_pair_c;
+				extern void ap_pair_n (const Color *, int,
+						int (*) (int, int, int), const Color *,
+						unsigned char *, unsigned char *, unsigned char *);
+				Color *cc = HMalloc (256 * sizeof (Color));
+				unsigned char *o = HMalloc (6 * 256);
+				long k, bad = 0, q;
+				if (cc && o)
+				{
+					for (q = 0; q < 16; q++)
+					{
+						for (k = 0; k < 256; k++)
+						{
+							long key = q * 256 + k, j = (key * 7 + q) & 15;
+							cc[k].r = (BYTE) (((key >> 8) << 4) | j);
+							cc[k].g = (BYTE) ((key & 0xf0) | ((j * 3) & 15));
+							cc[k].b = (BYTE) (((key & 15) << 4) | ((j * 5) & 15));
+						}
+						ap_pair_n (cc, 256, atari_pen_of, atari_pal, o, o + 256,
+								o + 512);
+						ap_pair_c = 1;
+						ap_pair_n (cc, 256, atari_pen_of, atari_pal, o + 768,
+								o + 1024, o + 1280);
+						ap_pair_c = 0;
+						for (k = 0; k < 768; k++)
+							bad += o[k] != o[768 + k];
+					}
+					log_add (log_Info, "pair check: %ld of 4096 differ", bad);
+				}
+				HFree (cc);
+				HFree (o);
+			}
 		}
 	}
 	TLOG ("shade table");

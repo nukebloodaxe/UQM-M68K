@@ -1049,21 +1049,42 @@ ap_shade_row:
 	move.w	d0,(a2)+
 	dbra	d7,.q
 	bra	.out
-.srch:	movem.l	d1/d7/a0-a3,-(sp)
+.srch:	movem.l	d1/d7/a0-a2,-(sp)	; (stage 44) the search a subroutine
 	lsr.w	#1,d1
+	bsr	ap_pair_sub
+	movem.l	(sp)+,d1/d7/a0-a2	; d1 = key * 2
+	move.w	d0,(a2)+
+	addq.w	#1,d0
+	move.l	16(a6),a3
+	move.w	d0,0(a3,d1.w)
+	dbra	d7,.q
+	bra.s	.out
+.dup:	swap	d7			; (stage 35) the same f (and radd): the same entry
+	addq.l	#2,a1
+	move.w	-2(a2),(a2)+
+	dbra	d7,.q
+.out:	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+;---------------------------------------------------------------------------
+; (stage 44) ap_shade_row's pair search as a subroutine (ap_pair_t): in
+; d1.w = the 12-bit key of (d4, d5, d6) = r, g, b (words), a6 = the
+; ApShadeArg; out d0.w = p1 | p2 << 4 | k << 8. Trashes d1-d7, a0, a1,
+; a3-a5. (Tried: skipping a candidate whose line p1-p2 cannot beat
+; besterr - num^2 / den against D2 (e) - 5/4 besterr - 45 - only ~5 % of
+; the divisions: one mix seldom gains much on the nearest pen.)
+ap_pair_sub:
 	move.l	20(a6),a3
 	moveq	#0,d3
 	move.b	0(a3,d1.w),d3		; p1
 	cmp.b	#$ff,d3			; (stage 34) not made yet: agfx.c makes it
-	bne.s	.lok
-	movem.l	d0-d1/a0-a1,-(sp)
-	ext.l	d1
+	bne.s	.pl_ok
+	ext.l	d1			; (C: d2-d7 / a2-a6 kept)
 	move.l	d1,-(sp)
 	jsr	atari_lut_fill
 	addq.l	#4,sp
 	move.l	d0,d3
-	movem.l	(sp)+,d0-d1/a0-a1
-.lok:
+.pl_ok:
 	move.l	24(a6),a3
 	move.w	d3,d0
 	add.w	d0,d0
@@ -1101,10 +1122,10 @@ ap_shade_row:
 	move.w	d3,d0
 	lsl.w	#4,d0
 	lea	0(a1,d0.w),a0		; the p2 == p1 entry
-.lp:	tst.l	d7
-	ble	.done
+.pl_lp:	tst.l	d7
+	ble	.pl_dn
 	cmpa.l	a0,a1
-	beq	.next
+	beq	.pl_nx
 	move.w	(a1),d0
 	muls.w	d4,d0
 	move.l	d0,d1
@@ -1119,9 +1140,9 @@ ap_shade_row:
 	muls.w	d6,d1
 	add.l	d1,d1
 	add.l	d1,d0			; + 2 eb ab = num
-	ble.s	.next
+	ble	.pl_nx
 	cmp.l	8(a1),d0
-	bge.s	.k16
+	bge.s	.pl_16
 	move.w	6(a1),d1
 	asr.l	d1,d0			; n2
 	lsl.l	#4,d0
@@ -1132,10 +1153,10 @@ ap_shade_row:
 	add.l	d1,d0
 	divu.w	d3,d0
 	move.w	d0,d3			; k
-	beq.s	.next
-	bra.s	.hk
-.k16:	moveq	#16,d3
-.hk:	move.w	(a1),d0			; mr = er - (ar k >> 4)
+	beq.s	.pl_nx
+	bra.s	.pl_hk
+.pl_16:	moveq	#16,d3
+.pl_hk:	move.w	(a1),d0			; mr = er - (ar k >> 4)
 	muls.w	d3,d0
 	asr.l	#4,d0
 	move.w	d4,d1
@@ -1169,7 +1190,7 @@ ap_shade_row:
 	lsr.l	#3,d0
 	add.l	a4,d0			; err
 	cmp.l	d7,d0
-	bge.s	.next
+	bge.s	.pl_nx
 	move.l	d0,d7
 	move.l	a1,d0
 	sub.l	a3,d0
@@ -1177,31 +1198,67 @@ ap_shade_row:
 	move.w	d3,d2
 	lsl.w	#8,d2
 	or.b	d0,d2			; p2 | k << 8
-.next:	lea	16(a1),a1
+.pl_nx:	lea	16(a1),a1
 	cmpa.l	a5,a1
-	blo	.lp
-.done:	movem.l	(sp)+,d1/d7/a0-a3	; d1 = key * 2
-	lsr.w	#1,d1
-	move.l	20(a6),a4
-	moveq	#0,d0
-	move.b	0(a4,d1.w),d0		; p1
+	blo	.pl_lp
+.pl_dn:	move.l	a0,d0			; p1 = (a0 - a3) / 16
+	sub.l	a3,d0
+	lsr.w	#4,d0
 	moveq	#0,d3
 	move.b	d2,d3
 	lsl.w	#4,d3
 	or.w	d3,d0
 	clr.b	d2
 	or.w	d2,d0			; p1 | p2 << 4 | k << 8
-	move.w	d0,(a2)+
-	addq.w	#1,d0
-	add.w	d1,d1
-	move.w	d0,0(a3,d1.w)
-	dbra	d7,.q
-	bra.s	.out
-.dup:	swap	d7			; (stage 35) the same f (and radd): the same entry
-	addq.l	#2,a1
-	move.w	-2(a2),(a2)+
-	dbra	d7,.q
-.out:	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+;---------------------------------------------------------------------------
+; (stage 44) void ap_pair_na (const Color *col, long n, const ApShadeArg *a,
+;     unsigned char *k, unsigned char *p1, unsigned char *p2)
+; ap_pair_n's searches (aplanet.c: ap_pair_t for each colour) in assembler;
+; the ApShadeArg's lut, hw and ptab are used.
+	xdef	ap_pair_na
+ap_pair_na:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	48(sp),a2		; col
+	move.l	56(sp),a6
+	subq.l	#1,52(sp)
+	bmi.s	.na_o
+.na_1:	moveq	#0,d4
+	moveq	#0,d5
+	moveq	#0,d6
+	move.b	(a2)+,d4
+	move.b	(a2)+,d5
+	move.b	(a2)+,d6
+	addq.l	#1,a2
+	move.w	d4,d1			; the 12-bit key
+	and.w	#$f0,d1
+	lsl.w	#4,d1
+	move.w	d5,d0
+	and.w	#$f0,d0
+	or.w	d0,d1
+	move.w	d6,d0
+	lsr.w	#4,d0
+	or.w	d0,d1
+	bsr	ap_pair_sub
+	move.l	60(sp),a0
+	move.w	d0,d1
+	lsr.w	#8,d1
+	move.b	d1,(a0)+		; k
+	move.l	a0,60(sp)
+	move.l	64(sp),a0
+	moveq	#15,d1
+	and.w	d0,d1
+	move.b	d1,(a0)+		; p1
+	move.l	a0,64(sp)
+	move.l	68(sp),a0
+	lsr.w	#4,d0
+	and.w	#15,d0
+	move.b	d0,(a0)+		; p2
+	move.l	a0,68(sp)
+	subq.l	#1,52(sp)
+	bpl.s	.na_1
+.na_o:	movem.l	(sp)+,d2-d7/a2-a6
 	rts
 
 ;---------------------------------------------------------------------------
