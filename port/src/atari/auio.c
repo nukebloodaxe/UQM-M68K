@@ -1132,7 +1132,19 @@ done:
 size_t
 uio_fwrite (const void *buf, size_t size, size_t nmemb, uio_Stream *s)
 {
-	unsigned long n = size * nmemb;
+	unsigned long n;
+	if (size == 1 && nmemb <= 8 && s->hmode == 'w' && s->hb
+			&& s->hlen + (long) nmemb <= HBUF)
+	{	/* (stage 44) a few bytes: no multiply or memcpy call */
+		const unsigned char *b = buf;
+		unsigned char *o = s->hb + s->hlen;
+		size_t k = nmemb;
+		s->hlen += nmemb;
+		while (k--)
+			*o++ = *b++;
+		return nmemb;
+	}
+	n = size * nmemb;
 	if (s->kind != K_HOST)
 		return 0;
 	if (s->hmode != 'w' || !host_hb (s))
