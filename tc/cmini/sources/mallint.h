@@ -19,6 +19,7 @@ struct mem_chunk
 };
 
 #define MALLOC_ALIGNMENT 4
+#define VAL_FAST  0xfa570abcL	/* (UQM port, stage 43) in a fast bin */
 #define ALLOC_EXTRA ((sizeof(struct mem_chunk) + MALLOC_ALIGNMENT - 1) & ~(MALLOC_ALIGNMENT - 1))
 
 #define SBRK_EXTRA ((sizeof(struct mem_chunk) + sizeof(size_t) + (MALLOC_ALIGNMENT - 1)) & ~(MALLOC_ALIGNMENT - 1))
@@ -100,3 +101,23 @@ _mbin_del (struct mem_chunk *q)
 		_mchunk_nbig--;
 	}
 }
+
+/* (UQM port, stage 43) fast bins: a freed chunk of FAST_LIM bytes or less
+ * (header included) goes onto a LIFO list of its exact size instead of the
+ * address-ordered free list, and malloc takes a chunk of that size from
+ * there first - no walk in either (free's search for its place and the
+ * small requests' walk from the top were ~1000-2700 cycles a call in a
+ * late heap). The chunks stay allocated as far as the list is concerned
+ * (never merged) until _mfast_flush gives them all back to free's slow
+ * path: when malloc finds no block (before asking GEMDOS or squeezing).
+ * At most FAST_CAP bytes are held; over that a free takes the slow path.
+ * __malloc_nofast: none binned - the default: the pinned chunks cost the
+ * heap its largest blocks (s08's battle start: 308 -> 206 KB, s11 202 ->
+ * 183 KB) for ~2 % of a ship's load. amain.c clears it for FASTBIN.TST. */
+#define FAST_LIM (ALLOC_EXTRA + 512)
+#define FAST_CAP (48 * 1024L)
+extern struct mem_chunk *_mfast[(FAST_LIM >> 2) + 1];
+extern unsigned long _mfast_bytes;
+extern int __malloc_nofast;
+int _mfast_flush (void);
+void _mfree_slow (struct mem_chunk *r);

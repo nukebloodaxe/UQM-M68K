@@ -19,9 +19,31 @@ struct mem_chunk _mchunk_free_list = { VAL_FREE, &_mchunk_free_list, &_mchunk_fr
 struct mem_chunk *_mchunk_hint = &_mchunk_free_list;
 
 
+struct mem_chunk *_mfast[(FAST_LIM >> 2) + 1];
+unsigned long _mfast_bytes;
+int __malloc_nofast = 1;	/* (off unless amain.c turns them on) */
+
+/* every fast-binned chunk back to the free list (merged); the count */
+int _mfast_flush (void)
+{
+	int k, n = 0;
+	for (k = 0; k <= (FAST_LIM >> 2); k++)
+	{
+		struct mem_chunk *q = _mfast[k], *nx;
+		_mfast[k] = 0;
+		for (; q; q = nx)
+		{
+			nx = q->next;
+			_mfree_slow (q);
+			n++;
+		}
+	}
+	_mfast_bytes = 0;
+	return n;
+}
+
 void free(void *param)
 {
-	struct mem_chunk *head, *next, *prev;
 	struct mem_chunk *r = (struct mem_chunk *) param;
 
 #if MALLOC_DEBUG
@@ -36,6 +58,24 @@ void free(void *param)
 
 	if (r->valid != VAL_ALLOC)
 		return;
+
+	if (r->size <= FAST_LIM && !__malloc_nofast
+			&& _mfast_bytes + r->size <= FAST_CAP)
+	{	/* (stage 43) */
+		struct mem_chunk **h = &_mfast[r->size >> 2];
+		r->valid = VAL_FAST;
+		r->next = *h;
+		*h = r;
+		_mfast_bytes += r->size;
+		return;
+	}
+	_mfree_slow (r);
+}
+
+/* a chunk (allocated or fast-binned) onto the address-ordered free list */
+void _mfree_slow (struct mem_chunk *r)
+{
+	struct mem_chunk *head, *next, *prev;
 
 	r->valid = VAL_FREE;
 

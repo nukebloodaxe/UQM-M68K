@@ -237,6 +237,20 @@ void *malloc(size_t n)
 	{
 	size_t const sz0 = n;
 
+	if (n <= FAST_LIM)
+	{	/* (stage 43) a chunk of this size from its fast bin */
+		struct mem_chunk **h = &_mfast[n >> 2];
+		q = *h;
+		if (q)
+		{
+			*h = q->next;
+			_mfast_bytes -= q->size;
+			q->valid = VAL_ALLOC;
+			q->next = (struct mem_chunk *) __builtin_return_address (0);
+			return (char *) q + ALLOC_EXTRA;
+		}
+	}
+
 retry:
 	/* (UQM port, stage 16) two ends, best fit: small blocks (strings,
 	 * resource entries, list nodes - thousands, long-lived) come from the
@@ -285,6 +299,11 @@ retry:
 	}
 
 	/* if not enough memory, get more from the system */
+	if (q == head && _mfast_bytes)
+	{	/* (stage 43) the fast bins' chunks merged back, then again */
+		_mfast_flush ();
+		goto retry;
+	}
 	if (q == head)
 	{
 		size_t const page_size = 8192;

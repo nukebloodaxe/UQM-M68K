@@ -91,12 +91,17 @@ tools/
                  are timed and get lost under load.
   profx.sh       (stage 26) PRG OUT SCRIPT START N OFF: profile of an autoplay
                  session between two functions, text base found first
+                 (stage 43: OFF may carry a hit count, "DoBattle :40" =
+                 40 frames on from START; Hatari refuses ":1"; N may be ""
+                 for the first call)
   prof.sh        Hatari CPU profile of N battle frames -> per-function %;
                  BP=func (start), BPOFF=func (stop, e.g. atari_prof_mark),
                  NOMELEE=1, FLAGS="X.TST Y.TST"
   profsum.py / profaddr.py   aggregate per function / per instruction
   profincl.py    (stage 36) DIR [N] [CALLERS]: inclusive cycles per function
                  of a profx.sh run, and the call edges out of CALLERS
+                 (stage 43: DIR N NAMES in = the edges into NAMES - who
+                 calls __divsi3 ("L2" is libgcc's __divsi3), memcpy, ...)
   hcrash.sh      on a CPU exception: registers + stack, mapped to symbols
   addr2sym.sh    Hatari PC -> function (text base 0x12576 under TOS 1.62)
   hdebug.sh      Hatari run that reports CPU exceptions (hdebug.log)
@@ -178,6 +183,8 @@ tools/autoplay/  (stage 14) scripted play: oracle.sh, strun.sh, check.sh,
                introx.mod), t_setup2 (the main setup menu and the STE page);
                stage 42's: prgcmp.sh ALT=- (OLD v NEW only, no third
                run), SAVES=dir (an s03 save made elsewhere);
+               stage 43's: prgcmp.sh R=dir (the output folder, default
+               /tmp/prgcmp: a second comparison beside a sweep);
                stage 34's: rt_moonkey (+ moonkey.sh, moonkey_plan.txt: real keys at the moonbase report), rt_moonbase (t_report on the real clock), rt_moon1 (the first landing to the moonbase, a key 60 frames in);
                t_report / t_lander / t_edge / t_hyper = stage 22's
                tests (t_hyper needs SAVES= s03's save); strun.sh

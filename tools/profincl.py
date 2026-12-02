@@ -7,7 +7,8 @@
 from a profx.sh run (DIR/hatari.log's "profile callers" lines, DIR/uqm.sym,
 the text base in /tmp/uqm.base): the N largest; with CALLERS (comma-
 separated names) also every call edge out of those functions, largest
-first: (cycles, caller, callee, calls)."""
+first: (cycles, caller, callee, calls); (stage 43) with a 4th argument
+(any word, e.g. "in") the edges into those functions instead."""
 import bisect
 import re
 import sys
@@ -45,9 +46,10 @@ def main():
     for k, v in sorted(inc.items(), key=lambda x: -x[1])[:n]:
         print(v, k)
     if len(sys.argv) > 3:
-        want = set(sys.argv[3].split(','))
+        want = set(sys.argv[3].split(","))
+        to = len(sys.argv) > 4
         for e in sorted(edges, reverse=True):
-            if e[1] in want:
+            if (e[2] if to else e[1]) in want:
                 print(e)
 
 

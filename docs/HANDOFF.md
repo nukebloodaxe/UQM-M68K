@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 42)
+## Where things stand (after stage 43)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -53,13 +53,14 @@ Goal now: something **playable** first (Super Melee), then grow.
   drive, placed where the raster timing allows (STAGE-38). A real-STE
   UQM.LOG's "disk:" lines will say how slow the disk is.
 - What a player still waits for (Hatari, 8 MHz): orbit entry ~2.4-3.1 s
-  with SURF.PAK, a conversation start ~1.4-1.9 s (Hayes: the banded
-  conversion of the alien's background ~0.7 s of it), the shipyard /
-  outfit screens ~1.5-2.7 s, a battle ship's load 0.6-1.4 s (image
-  decoding, pre-shifted copies, ~1300 mallocs); frame rates: hyperspace
-  ~17 fps before stage 42 (its frame -13 % since: ~19 fps by the cycles), the lander
-  ~19 fps (Smooth), the last battle ~13.7 fps (81 ms a frame of work
-  under autoplay, was 83).
+  with SURF.PAK before the fly-in, a conversation start ~1.4-1.8 s
+  (Hayes 1.78 s: the banded conversion of the alien's background ~0.4 s
+  of it), a system entry from hyperspace ~1.4 s (stage 43: was 1.7),
+  the shipyard / outfit screens ~1.5-2.7 s, a battle ship's load 0.6-1.3
+  s (image decoding, pre-shifted copies, mallocs); frame rates:
+  hyperspace ~19 fps by the cycles (stage 42), the lander ~19 fps
+  (Smooth), the last battle ~13.7 fps (81 ms a frame of work under
+  autoplay).
 - **60 Hz** (stage 40): Setup -> Display -> 60 Hz keeps the bottom border
   open at 60 Hz: 224 of the 240 lines, chosen by screen (STAGE-40: the
   GLUE's 60 Hz frame cannot hold more). 50 Hz stays the default.
@@ -73,25 +74,36 @@ Goal now: something **playable** first (Super Melee), then grow.
   stars had none); MUL16 kept as one muls.w; the alien's background
   without a row copy (Hayes 1.95 -> 1.84 s); a ship's load -6 % (planar_of's
   pen check remembered, calloc's mulu.w) (STAGE-42).
+- **Stage 43**: a fade's palette push without __mulsi3 / __divsi3
+  (system entry 1.70 -> 1.40 s with the orbits' points in one call); a
+  conversation's strings left in their parse buffers (Hayes -0.1 s);
+  small canvases in one block with their planes / mask / indices (a
+  ship's load -7 %); the shield halo over the sphere as on the PC
+  (known issue 8 closed: the BLiTTER's picture equals the CPU's);
+  libcmini fast bins written but off (FASTBIN.TST: they fragment the
+  heap) (STAGE-43).
 - Not yet: real hardware (border constants, BLiTTER self-test, disk
-  timing), known issue 8 (the halo blit).
+  timing).
 
-## Next (after stage 42)
-David: copy UQM.PRG (only that). In Steem: hyperspace should run a little
-smoother (it paces on the real clock there, so fewer frames are left
-out) and heavy battle moments a little steadier; nothing should look
-different. Still open from stage 41: New Game with the intro - the music
-to the end of the slideshow; Setup: "Atari STE Options". From stage 40:
-the 60 Hz picture (the title, the main menu, a conversation (Hayes), the
-IP view with a status-panel menu open, an orbit, a melee; then back to
-50 Hz) and anyone with a 60 Hz-only display (NTSC TV, a scaler): is it
-steady? Whoever runs it on a **real STE with a hard disk**: UQM.LOG's two
-"disk:" lines and the "border:" / "bands:" lines after a session. Then,
-as before: the lander's frame (~435k cycles, a quarter of it the
-surface's BLiTTER copy, at the BLiTTER's copy rate), conversation starts
-(c2p_row_op ~0.2 s of Hayes' 1.84 s: near what a table c2p can do; the
-panel's redraw 0.24 s; the resources 0.66 s), a ship's load, the last
-battle; known issues 0d, 8.
+## Next (after stage 43)
+David: copy UQM.PRG (only that). In Steem: screen changes with fades
+(into and out of a solar system, a conversation, the starbase) a little
+quicker; a shielded world (the Chmmr's at Procyon, any world under the
+Ur-Quan slave shield) shows the shield's rim over the planet's edge as
+on the PC; nothing else should look different. Still open from stage
+41: New Game with the intro - the music to the end of the slideshow;
+Setup: "Atari STE Options". From stage 40: the 60 Hz picture (the title,
+the main menu, a conversation (Hayes), the IP view with a status-panel
+menu open, an orbit, a melee; then back to 50 Hz) and anyone with a 60
+Hz-only display (NTSC TV, a scaler): is it steady? Whoever runs it on a
+**real STE with a hard disk**: UQM.LOG's two "disk:" lines and the
+"border:" / "bands:" lines after a session. Then: the orbit entry's
+surface phase (~3 s before the fly-in: the sphere's texture and shades
+~2 s, the dithered map's pen pairs 0.24 s), the outfit / shipyard
+screens (~2 s, flat profiles), conversation starts (c2p of the alien's
+background ~0.27 s, near what a table c2p can do), a ship's load
+(malloc's walk on fresh large requests), the last battle (81 ms a
+frame: the BLiTTER's own time in astamp); known issues 0c, 0d.
 
 ## Stage index
 | Stage | Date | What |
@@ -138,6 +150,7 @@ battle; known issues 0d, 8.
 | 40 | 30 Nov | 60 Hz with the bottom border open (224 lines, Setup -> Display; which lines by screen); the STE's base low byte written last |
 | 41 | 1 Dec | the intro's music to the end (self-looping MODs played once); "Atari STE Options"; no 60 Hz top border to open |
 | 42 | 1 Dec | hyperspace's frame -13 % (the star layers' offsets, pre-shifted stars); the pre-shifted pool gives up older copies; MUL16 as muls.w; the alien's background rows without a copy; a ship's load -6 % (pen check memo, calloc) |
+| 43 | 2 Dec | system entry -18 % (a fade's palette push by mulu.w, a DrawOval's points in one call); a conversation's strings in its parse buffers; small canvases in one block (a ship's load -7 %); the shield halo as on the PC (known issue 8 closed); libcmini fast bins (off) |
 
 ## Running it (Steem / Hatari / real STE)
 `game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
@@ -227,7 +240,7 @@ cp port/dist/UQM.PRG game/ ; ROM=.../tos162us.img tools/hrun.sh game UQM.PRG 50 
 `tools/repoadd.sh PREV /tmp/UQM-M68K SINCE "msg"` carries the last
 stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
-stage 42: ad60062), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 42: ad60062, stage 43: 671c948), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -238,7 +251,8 @@ trailer.)
 after a fresh unpack if tc/lib is older than tc/cmini. Stage 39: malloc.c,
 free.c, realloc.c and mallint.h keep the size bins - run it again after
 any change there, then `FORCE=1 port/build.sh`. Stage 42: calloc.c's
-mulu.w - the same.)
+mulu.w - the same. Stage 43: malloc.c, free.c, mallint.h - the fast
+bins - the same.)
 TOS image: David's `TOS_v1.62_1990Atari_CorpSTEUS.img` (attach; tools expect
 `/home/claude/rom/tos162us.img`, override with `ROM=`). The game reaches the
 title at about VBL 2400 in Hatari fast-forward. `UQM.LOG` in the game folder
@@ -281,12 +295,28 @@ is UQM's log (flushed per line).
 | (stage 40) | hw.s `hw_set_hz` (50/60 Hz), `.b60` (the 60 Hz border switch), `hw_vofs` / `hw_set_vofs` (buffer line on display line 0), `flip_lim`, `hw_vis_lines`; agfx.c `atari_set_hz60`, `atari_view60_base/_push/_pop/_sis` (agfx.h `V60_*`), hwb_push in display lines |
 | (stage 41) | asnd_dma.c `self_loop[]` / `TUNE_SELFLOOP` (MODs that loop by themselves play looped even when played once), CAPLATE.TST; setupmenu.c "Atari STE Options" |
 | (stage 42) | galaxy.c `hq_margins` / `atari_stars.mixed` (hyperspace's stars by layer offsets, frame.c atari_stars_draw's per-star frames); agfx.c `pre_room` / `pre_gen` / `pre_old_n` (older pre-shifted copies given up), MUL16 = amath.h atari_muls16, cb_planar's direct rows, planar_of's pen-check memo (`pm_*`, reset in blob_release); tc/cmini calloc.c's mulu.w |
+| (stage 43) | agfx.c `blk` (BLK_PL / BLK_MASK / BLK_IDX: parts in the Canvas's own block), push_palette by mulu.w; getstr.c / strings.c `pool[4]` (a conversation table owns its parse buffers); oval.c `oval_flush` (a DrawOval's points in one call); pl_stuff.c the halo after the sphere; tc/cmini malloc.c / free.c fast bins (`_mfast`, off unless FASTBIN.TST) |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 43) **Look for library arithmetic in code that runs per frame
+  of a transition**: push_palette's `r * fade / 255` was 3 __mulsi3 + 3
+  __divsi3 a colour, 53k cycles a push, pushed every frame of every fade
+  (0.25 s of a system entry). `tools/profincl.py DIR 0 __divsi3,__mulsi3_internal,L2 in`
+  names the callers (libgcc's __divsi3 shows as "L2" calling __udivsi3).
+- (Stage 43) **A free list that never merges costs the heap its large
+  blocks**: libcmini fast bins (exact-size LIFO lists of freed small
+  chunks) took ~2 % off a ship's load but the chunks they held split the
+  free space - the largest block at s08's battle start 308 -> 206 KB.
+  Left off (FASTBIN.TST). Compare the "heap at" lines' largest blocks of
+  both PRGs (prgcmp's a/ and b/ UQM.LOG) after any allocator change.
+- (Stage 43) **Known issue 8 was not the BLiTTER**: the halo blitted
+  last through the BLiTTER (VISBLT.TST) equals the CPU's picture; the
+  damage stage 11 saw was most likely planes half written while a blit
+  ran on the screen on display (stage 20's finding).
 - (Stage 42) **gcc turns `(long) (short) a * (short) b` back into a
   __mulsi3 call** when its loop optimiser rewrites the induction (40 such
   places, 3 a row in cb_planar): agfx.c's MUL16 is now amath.h's
@@ -546,6 +576,9 @@ UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 0c. (Stage 37) One late bottom-border switch (166 bytes past the sync
    point, the usual 50) in s12_victory's credits on the stage 36 PRG;
    0 on stage 37's. See "Stage 37". Real hardware: watch the credits.
+   (Stage 43: seen again once, the same 166 bytes in the credits, on an
+   intermediate build with the fast bins on - it moves with the heap's
+   layout; see STAGE-43 "Checks" for the final PRG's run.)
 0d. (Stage 38) **The band chain under heavy lateness**: hw.s cb_split
    corrects at most one line of its own lateness when it arms the next
    split, so a split held off q lines delays the next q - 1 lines (2-3 %
@@ -611,7 +644,10 @@ UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
    had none. Not found yet (longest poll gap: SNDCAP's log line).
 7. Real STE: check the bottom border constants and the BLiTTER self-test
    result in UQM.LOG ("blitter: on (self-test 0 bad)"), and the heap lines.
-8. (Stage 11) **BLiTTER masked blit bug, not understood**: the 89x89
+8. (**Closed in stage 43**: the halo is drawn after the sphere again, as
+   on the PC; with the BLiTTER forced on the screen on display
+   (VISBLT.TST) the picture equals the CPU's - see "Hard-won facts".)
+   (Stage 11) **BLiTTER masked blit bug, not understood**: the 89x89
    shield halo (planar, mask with a 75-pixel transparent hole, planes 0
    there) blitted over the planet sphere changed the sphere's pixels
    under the hole (colours of some planes cleared: green/grey/black

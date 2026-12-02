@@ -11,8 +11,9 @@
 # lines. Output in /tmp/prgcmp/NAME/{a,b,c}. Sessions after s03 get the
 # save of this run's s03_starbase (run it first). (Stage 42) ALT=- : no
 # third run (ALT's columns then say "-"); SAVES=dir: that s03 save instead.
+# (Stage 43) R=dir: the output folder (default /tmp/prgcmp).
 A=$(cd $(dirname $0); pwd); OLD=$(readlink -f $1); NEW=$(readlink -f $2); shift 2
-ALT=${ALT:-60HZ.TST}; R=/tmp/prgcmp
+ALT=${ALT:-60HZ.TST}; R=${R:-/tmp/prgcmp}
 for n in "$@"; do
   n=${n%.txt}; O=$R/$n; rm -rf $O; mkdir -p $O; s=""
   case $n in s01*|s02*|s03*|t_menus|t_intro|b_*) ;; *) s=${SAVES:-$R/s03_starbase/a/g/SAVE};; esac
