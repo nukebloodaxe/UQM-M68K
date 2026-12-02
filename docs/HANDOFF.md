@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 43)
+## Where things stand (after stage 44)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -52,8 +52,11 @@ Goal now: something **playable** first (Super Melee), then grow.
   the bottom border and band splits; reads are now timed and, on a slow
   drive, placed where the raster timing allows (STAGE-38). A real-STE
   UQM.LOG's "disk:" lines will say how slow the disk is.
-- What a player still waits for (Hatari, 8 MHz): orbit entry ~2.4-3.1 s
-  with SURF.PAK before the fly-in, a conversation start ~1.4-1.8 s
+- What a player still waits for (Hatari, 8 MHz): orbit entry ~2.4-2.9 s
+  with SURF.PAK before the fly-in (stage 44: was 3.1), the load screen
+  and a game's load ~3.35 s of work to the first IP frame (stage 44: was
+  4.0; a real disk also saves ~2200 one-byte GEMDOS calls), a
+  conversation start ~1.4-1.8 s
   (Hayes 1.78 s: the banded conversion of the alien's background ~0.4 s
   of it), a system entry from hyperspace ~1.4 s (stage 43: was 1.7),
   the shipyard / outfit screens ~1.5-2.7 s, a battle ship's load 0.6-1.3
@@ -82,28 +85,34 @@ Goal now: something **playable** first (Super Melee), then grow.
   (known issue 8 closed: the BLiTTER's picture equals the CPU's);
   libcmini fast bins written but off (FASTBIN.TST: they fragment the
   heap) (STAGE-43).
+- **Stage 44**: the orbit entry's surface phase -0.3 s (the orbit
+  palette's distances from tables, ap_pair_n's searches in assembler
+  shared with ap_shade_row, a dithered picture's pairs only for the
+  colours it has, ap_setup_fast's texel offsets); host files (saves,
+  UQM.CFG, teams) through a 2 KB buffer - the save game was one GEMDOS
+  call a byte - and the byte reads' per-call costs (a load 4.0 -> 3.35 s)
+  (STAGE-44).
 - Not yet: real hardware (border constants, BLiTTER self-test, disk
   timing).
 
-## Next (after stage 43)
-David: copy UQM.PRG (only that). In Steem: screen changes with fades
-(into and out of a solar system, a conversation, the starbase) a little
-quicker; a shielded world (the Chmmr's at Procyon, any world under the
-Ur-Quan slave shield) shows the shield's rim over the planet's edge as
-on the PC; nothing else should look different. Still open from stage
-41: New Game with the intro - the music to the end of the slideshow;
-Setup: "Atari STE Options". From stage 40: the 60 Hz picture (the title,
-the main menu, a conversation (Hayes), the IP view with a status-panel
-menu open, an orbit, a melee; then back to 50 Hz) and anyone with a 60
-Hz-only display (NTSC TV, a scaler): is it steady? Whoever runs it on a
-**real STE with a hard disk**: UQM.LOG's two "disk:" lines and the
-"border:" / "bands:" lines after a session. Then: the orbit entry's
-surface phase (~3 s before the fly-in: the sphere's texture and shades
-~2 s, the dithered map's pen pairs 0.24 s), the outfit / shipyard
-screens (~2 s, flat profiles), conversation starts (c2p of the alien's
-background ~0.27 s, near what a table c2p can do), a ship's load
-(malloc's walk on fresh large requests), the last battle (81 ms a
-frame: the BLiTTER's own time in astamp); known issues 0c, 0d.
+## Next (after stage 44)
+David: copy UQM.PRG (only that). In Steem: an orbit entry ~0.3 s
+quicker; loading and saving a game quicker (more so on a real hard disk);
+nothing else should look different. Still open from stage 41: New Game
+with the intro - the music to the end of the slideshow; Setup: "Atari STE
+Options". From stage 40: the 60 Hz picture (the title, the main menu, a
+conversation (Hayes), the IP view with a status-panel menu open, an
+orbit, a melee; then back to 50 Hz) and anyone with a 60 Hz-only display
+(NTSC TV, a scaler): is it steady? Whoever runs it on a **real STE with a
+hard disk**: UQM.LOG's two "disk:" lines and the "border:" / "bands:"
+lines after a session, and how long a save and a load take. Then: the
+orbit entry (~2.8 s before the fly-in: ap_shade's searches ~0.7 s, near
+what the search can do; ap_setup_fast 0.4 s; SURF.PAK's decode and light
+map ~0.4 s each), DrawSISFrame at every big transition (0.24 s, 0.45 s at
+the outfit screen: DeltaSISGauges redraws the whole panel), the outfit /
+shipyard screens (~2 s, flat profiles), conversation starts, a ship's
+load, the last battle (81 ms a frame: the BLiTTER's own time in astamp);
+known issues 0c, 0d.
 
 ## Stage index
 | Stage | Date | What |
@@ -151,6 +160,7 @@ frame: the BLiTTER's own time in astamp); known issues 0c, 0d.
 | 41 | 1 Dec | the intro's music to the end (self-looping MODs played once); "Atari STE Options"; no 60 Hz top border to open |
 | 42 | 1 Dec | hyperspace's frame -13 % (the star layers' offsets, pre-shifted stars); the pre-shifted pool gives up older copies; MUL16 as muls.w; the alien's background rows without a copy; a ship's load -6 % (pen check memo, calloc) |
 | 43 | 2 Dec | system entry -18 % (a fade's palette push by mulu.w, a DrawOval's points in one call); a conversation's strings in its parse buffers; small canvases in one block (a ship's load -7 %); the shield halo as on the PC (known issue 8 closed); libcmini fast bins (off) |
+| 44 | 2 Dec | orbit entry -0.3 s (orbit palette by tables, ap_pair_n in asm, a dithered picture's pairs only for its colours, ap_setup_fast's texel offsets); host files through a 2 KB buffer (the save game: one GEMDOS call a byte before), a game's load 4.0 -> 3.35 s |
 
 ## Running it (Steem / Hatari / real STE)
 `game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
@@ -240,7 +250,7 @@ cp port/dist/UQM.PRG game/ ; ROM=.../tos162us.img tools/hrun.sh game UQM.PRG 50 
 `tools/repoadd.sh PREV /tmp/UQM-M68K SINCE "msg"` carries the last
 stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
-stage 42: ad60062, stage 43: 671c948), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 42: ad60062, stage 43: 671c948, stage 44: c72515e), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -296,12 +306,31 @@ is UQM's log (flushed per line).
 | (stage 41) | asnd_dma.c `self_loop[]` / `TUNE_SELFLOOP` (MODs that loop by themselves play looped even when played once), CAPLATE.TST; setupmenu.c "Atari STE Options" |
 | (stage 42) | galaxy.c `hq_margins` / `atari_stars.mixed` (hyperspace's stars by layer offsets, frame.c atari_stars_draw's per-star frames); agfx.c `pre_room` / `pre_gen` / `pre_old_n` (older pre-shifted copies given up), MUL16 = amath.h atari_muls16, cb_planar's direct rows, planar_of's pen-check memo (`pm_*`, reset in blob_release); tc/cmini calloc.c's mulu.w |
 | (stage 43) | agfx.c `blk` (BLK_PL / BLK_MASK / BLK_IDX: parts in the Canvas's own block), push_palette by mulu.w; getstr.c / strings.c `pool[4]` (a conversation table owns its parse buffers); oval.c `oval_flush` (a DrawOval's points in one call); pl_stuff.c the halo after the sphere; tc/cmini malloc.c / free.c fast bins (`_mfast`, off unless FASTBIN.TST) |
+| (stage 44) | aplan.s `ap_pair_sub` (ap_shade_row's pair search, a subroutine) and `ap_pair_na` (aplanet.c ap_pair_n's searches); agfx.c the dither memo's `mdone` and `atari_dith_hint_idx` / `_used` (plangen.c's count of the orbit's map); auio.c host streams' `hmode` / `hb` (2 KB buffer for read-only / write-only host files), uio_fread / uio_fwrite fast paths |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 44) **Hatari's GEMDOS drive hides the cost of GEMDOS calls**: a
+  trap is answered on the host, so a profile or the autoplay clock shows
+  only the trap. The save game was read and written one GEMDOS call a
+  byte (load.c read_8 -> uio_fread -> libcmini fread -> Fread, which is
+  unbuffered) and it looked like 0.05 s. On a real disk each is a trip
+  through GEMDOS and the driver. Count the calls (profincl.py ... fread
+  in), not the cycles, for anything reading host files; auio.c's host
+  streams are buffered now (NOHOSTBUF.TST: not).
+- (Stage 44) **libcmini's stdio is not stdio**: fread / fwrite are one
+  Fread / Fwrite each (no FILE buffer), and size * nmemb, rc / size are a
+  __mulsi3 and a __udivsi3 a call. Byte-at-a-time callers need a buffer
+  and a fast path of their own.
+- (Stage 44) **A tight search may not prune**: ap_shade's pen-pair search
+  (15 candidates, ~600 cycles each) - a bound that skips a candidate whose
+  line cannot beat the best reached only ~10 % of them (one dither mix
+  seldom gains much on the nearest pen); per-pair tables of the mix steps
+  cost more to build per orbit than they saved. Count what a shortcut
+  would skip (profaddr.py's execution counts) before writing it.
 - (Stage 43) **Look for library arithmetic in code that runs per frame
   of a transition**: push_palette's `r * fade / 255` was 3 __mulsi3 + 3
   __divsi3 a colour, 53k cycles a push, pushed every frame of every fade
