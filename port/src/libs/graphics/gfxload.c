@@ -157,39 +157,48 @@ processFontChar (TFB_Char* CharPtr, TFB_Canvas canvas)
 /* sscanf (l, "%s %d %d %d %d", ...) for .ani lines (sscanf ~14k cycles a
  * frame): a token, then up to four decimal numbers; stops at the first
  * that is not there, leaving it and the rest unchanged, as sscanf does */
+/* (stage 43) a class a character: 1 white space (' ', \t-\r), 2 NUL; the
+ * loops below test one table byte a character (the C tests were ~90
+ * cycles a character: 0.67M cycles of a ship's load, 187 lines) */
+static const unsigned char ani_cls[256] = { 2, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 1, 1, 1, 1, [' '] = 1 };
 static void
 atari_scan_ani (const char *l, char *name, int *a, int *b, int *c, int *d)
 {
+	const unsigned char *u = (const unsigned char *) l;
 	int *v[4];
 	int k;
 	v[0] = a; v[1] = b; v[2] = c; v[3] = d;
-	while (*l == ' ' || (*l >= '\t' && *l <= '\r'))
-		l++;
-	if (!*l)
+	while (ani_cls[*u] == 1)
+		u++;
+	if (!*u)
 		return;
 	if (name)
 	{
-		while (*l && !(*l == ' ' || (*l >= '\t' && *l <= '\r')))
-			*name++ = *l++;
+		while (!ani_cls[*u])
+			*name++ = (char) *u++;
 		*name = 0;
 	}
 	else	/* (stage 33) the frame comes from a bundle: no copy */
-		while (*l && !(*l == ' ' || (*l >= '\t' && *l <= '\r')))
-			l++;
+		while (!ani_cls[*u])
+			u++;
 	for (k = 0; k < 4; k++)
 	{
-		int neg = 0, nd = 0, x = 0;
-		while (*l == ' ' || (*l >= '\t' && *l <= '\r'))
-			l++;
-		if (*l == '-' || *l == '+')
-			neg = *l++ == '-';
-		while (*l >= '0' && *l <= '9')
-		{
-			x = x * 10 + (*l++ - '0');
-			nd++;
-		}
-		if (!nd)
+		int neg = 0, x;
+		unsigned int dg;
+		while (ani_cls[*u] == 1)
+			u++;
+		if (*u == '-' || *u == '+')
+			neg = *u++ == '-';
+		dg = (unsigned int) *u - '0';
+		if (dg > 9)
 			return;
+		x = 0;
+		do
+		{
+			x = (x << 3) + (x << 1) + (int) dg;
+			dg = (unsigned int) *++u - '0';
+		} while (dg <= 9);
 		*v[k] = neg ? -x : x;
 	}
 }
