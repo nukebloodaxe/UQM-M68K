@@ -616,6 +616,16 @@ LoadGame (COUNT which_game, SUMMARY_DESC *SummPtr)
 	DWORD chunk, chunkSize;
 	BOOLEAN first_group_spec = TRUE;
 
+#ifdef __ATARI__
+	if (which_game < 100)
+	{	/* (stage 44) no sprintf (~8k cycles: 100 a slot list) */
+		strcpy (file, "uqmsave.");
+		file[8] = (char) ('0' + which_game / 10);
+		file[9] = (char) ('0' + which_game % 10);
+		file[10] = 0;
+	}
+	else
+#endif
 	sprintf (file, "uqmsave.%02u", which_game);
 	in_fp = res_OpenResFile (saveDir, file, "rb");
 	if (!in_fp)

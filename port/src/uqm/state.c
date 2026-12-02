@@ -154,6 +154,10 @@ ReadStateFile (void *lpBuf, COUNT size, COUNT count, GAME_STATE_FILE *fp)
 		memcpy (lpBuf, fp->data + fp->ptr, bytes);
 		fp->ptr += bytes;
 	}
+#ifdef __ATARI__
+	if (size == 1)	/* (stage 44) no __udivsi3 for the usual bytes */
+		return bytes;
+#endif
 	return (bytes / size);
 }
 
@@ -185,6 +189,10 @@ WriteStateFile (const void *lpBuf, COUNT size, COUNT count, GAME_STATE_FILE *fp)
 		if (fp->ptr > fp->used)
 			fp->used = fp->ptr;
 	}
+#ifdef __ATARI__
+	if (size == 1)	/* (stage 44) no __udivsi3 for the usual bytes */
+		return bytes;
+#endif
 	return (bytes / size);
 }
 

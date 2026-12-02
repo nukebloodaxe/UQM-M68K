@@ -613,6 +613,16 @@ LoadLegacyGame (COUNT which_game, SUMMARY_DESC *SummPtr)
 	STAR_DESC SD;
 	ACTIVITY Activity;
 
+#ifdef __ATARI__
+	if (which_game < 100)
+	{	/* (stage 44) no sprintf (~8k cycles: 100 a slot list) */
+		strcpy (file, "starcon2.");
+		file[9] = (char) ('0' + which_game / 10);
+		file[10] = (char) ('0' + which_game % 10);
+		file[11] = 0;
+	}
+	else
+#endif
 	sprintf (file, "starcon2.%02u", which_game);
 	in_fp = res_OpenResFile (saveDir, file, "rb");
 	if (!in_fp)

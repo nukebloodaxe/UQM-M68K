@@ -58,7 +58,18 @@ struct uio_Stream {
 	FILE *fp;
 	int eof, err;
 	int unget;
+	/* (stage 44) a host file opened only to read or only to write goes
+	 * through hb (HBUF bytes): the save game's read_8 / write_8 were one
+	 * GEMDOS Fread / Fwrite a byte (~2200 at a load: ~0.5 s in Hatari,
+	 * more on a real disk). hmode 'r': hb[hpos..hlen) is read ahead of
+	 * the program; 'w': hb[0..hlen) waits to be written; 0: no buffer
+	 * (r+, w+, a+; NOHOSTBUF.TST) */
+	int hmode;
+	unsigned char *hb;
+	long hpos, hlen;
 };
+#define HBUF 2048
+static int hostbuf_off = -1;
 struct uio_Handle { uio_Stream *s; };
 
 static struct uio_Repository the_repo;
@@ -178,6 +189,8 @@ vjoin (char *out, int size, const char *base, const char *rel)
 }
 
 /* 8.3-mangle one path component into out (upper case) */
+/* (stage 44) libcmini's toupper (a-z only) without the call */
+#define UP(c) ((c) >= 'a' && (c) <= 'z' ? (c) - 'a' + 'A' : (c))
 static void
 mangle83 (char *out, const char *comp)
 {
@@ -190,13 +203,13 @@ mangle83 (char *out, const char *comp)
 		char c = comp[i];
 		if (c == ' ' || c == '-')
 			c = '_';
-		*o++ = toupper ((unsigned char) c);
+		*o++ = UP ((unsigned char) c);
 	}
 	if (dot && dot[1])
 	{
 		*o++ = '.';
 		for (i = 1; dot[i] && i <= 3; i++)
-			*o++ = toupper ((unsigned char) dot[i]);
+			*o++ = UP ((unsigned char) dot[i]);
 	}
 	*o = 0;
 }
@@ -267,7 +280,7 @@ dcache_absent (uio_DirHandle *dir, const char *name)
 	for (i = 0; i < dcache.n; i++)
 	{
 		const char *a = dcache.name[i], *b = m;
-		while (*a && toupper ((unsigned char) *a) == *b)
+		while (*a && UP ((unsigned char) *a) == *b)
 			a++, b++;
 		if (!*a && !*b)
 			return 0;
@@ -747,8 +760,81 @@ uio_fopen (uio_DirHandle *dir, const char *path, const char *mode)
 		s->kind = K_HOST;
 		s->fp = fp;
 		s->unget = -1;
+		if (hostbuf_off < 0)
+			hostbuf_off = atari_flag_present ("NOHOSTBUF.TST");
+		if (!hostbuf_off && !strchr (mode, '+'))
+			s->hmode = strchr (mode, 'r') ? 'r' : 'w';
 		return s;
 	}
+}
+
+/* (stage 44) the host buffer: hb made at its first use (no buffer if
+ * malloc fails: the stream goes on unbuffered) */
+static int
+host_hb (uio_Stream *s)
+{
+	if (!s->hb)
+	{
+		s->hb = malloc (HBUF);
+		if (!s->hb)
+		{
+			s->hmode = 0;
+			return 0;
+		}
+	}
+	return 1;
+}
+
+/* write out what waits in hb; -1 on an error */
+static int
+host_flush (uio_Stream *s)
+{
+	if (s->hmode == 'w' && s->hlen > 0)
+	{
+		long n = s->hlen;
+		s->hlen = 0;
+		if ((long) fwrite (s->hb, 1, n, s->fp) != n)
+		{
+			s->err = 1;
+			return -1;
+		}
+	}
+	return 0;
+}
+
+/* read the next HBUF bytes into hb; the bytes there */
+static long
+host_fill (uio_Stream *s)
+{
+	long n;
+	s->hpos = s->hlen = 0;
+	if (!host_hb (s))
+		return -1;
+	{	/* (timed as the pack's reads: asnd_dma.c "disk reads") */
+		extern unsigned long atari_rd_begin (long);
+		extern void atari_rd_end (unsigned long, long);
+		unsigned long t0 = atari_rd_begin (HBUF);
+		n = (long) fread (s->hb, 1, HBUF, s->fp);
+		atari_rd_end (t0, n);
+	}
+	if (n < 0)
+		n = 0;
+	s->hlen = n;
+	return n;
+}
+
+/* the program's position in a buffered host stream */
+static long
+host_tell (uio_Stream *s)
+{
+	long p = ftell (s->fp);
+	if (p < 0)
+		return p;
+	if (s->hmode == 'r')
+		return p - (s->hlen - s->hpos) - (s->unget >= 0);
+	if (s->hmode == 'w')
+		return p + s->hlen;
+	return p;
 }
 
 int
@@ -757,7 +843,11 @@ uio_fclose (uio_Stream *s)
 	if (!s)
 		return -1;
 	if (s->kind == K_HOST)
+	{
+		host_flush (s);
 		fclose (s->fp);
+		free (s->hb);
+	}
 	free (s->buf);
 	free (s);
 	return 0;
@@ -788,13 +878,101 @@ fillbuf (uio_Stream *s)
 	return n;
 }
 
+static size_t __attribute__ ((noinline)) uio_fread_any (void *buf, size_t size, size_t nmemb,
+		uio_Stream *s);
+
+/* (stage 44) a few bytes from a stream's buffer without the general
+ * path's multiply, divide and memcpy (~1.8k cycles a call: the save
+ * game's read_8 is ~2200 calls a load) */
 size_t
 uio_fread (void *buf, size_t size, size_t nmemb, uio_Stream *s)
+{
+	if (size == 1 && nmemb <= 8 && s->unget < 0)
+	{
+		const unsigned char *p = NULL;
+		if (s->kind == K_HOST)
+		{
+			if (s->hmode == 'r' && (long) nmemb <= s->hlen - s->hpos)
+			{
+				p = s->hb + s->hpos;
+				s->hpos += nmemb;
+			}
+		}
+		else if (s->buf && s->pos >= s->bufstart
+				&& s->pos + nmemb <= s->bufstart + s->buflen)
+		{
+			p = s->buf + (s->pos - s->bufstart);
+			s->pos += nmemb;
+		}
+		if (p)
+		{
+			unsigned char *b = buf;
+			size_t k = nmemb;
+			while (k--)
+				*b++ = *p++;
+			return nmemb;
+		}
+	}
+	return uio_fread_any (buf, size, nmemb, s);
+}
+
+static size_t
+uio_fread_any (void *buf, size_t size, size_t nmemb, uio_Stream *s)
 {
 	unsigned long want = size * nmemb, got = 0;
 	unsigned char *b = buf;
 	if (s->kind == K_HOST)
-		return fread (buf, size, nmemb, s->fp);
+	{
+		if (s->hmode != 'r')
+		{
+			host_flush (s);
+			return fread (buf, size, nmemb, s->fp);
+		}
+		if (!size)
+			return 0;
+		if (s->unget >= 0 && want)
+		{
+			*b++ = s->unget;
+			s->unget = -1;
+			got++;
+		}
+		while (got < want)
+		{
+			long avail = s->hlen - s->hpos;
+			unsigned long n = want - got;
+			if (avail <= 0)
+			{
+				if (n >= HBUF)
+				{	/* big read: straight from the file */
+					long r;
+					extern unsigned long atari_rd_begin (long);
+					extern void atari_rd_end (unsigned long, long);
+					unsigned long t0 = atari_rd_begin (n);
+					r = (long) fread (b + got, 1, n, s->fp);
+					atari_rd_end (t0, r);
+					if (r > 0)
+						got += r;
+					if (r < (long) n)
+						s->eof = 1;
+					break;
+				}
+				if (host_fill (s) <= 0)
+				{
+					if (s->hmode != 'r')	/* (no buffer: unbuffered) */
+						return (got + fread (b + got, 1, n, s->fp)) / size;
+					s->eof = 1;
+					break;
+				}
+				avail = s->hlen;
+			}
+			if ((unsigned long) avail > n)
+				avail = n;
+			memcpy (b + got, s->hb + s->hpos, avail);
+			s->hpos += avail;
+			got += avail;
+		}
+		return got / size;
+	}
 	if (s->unget >= 0 && want)
 	{
 		*b++ = s->unget;
@@ -842,7 +1020,27 @@ int
 uio_fgetc (uio_Stream *s)
 {
 	if (s->kind == K_HOST)
-		return fgetc (s->fp);
+	{
+		if (s->hmode != 'r')
+		{
+			host_flush (s);
+			return fgetc (s->fp);
+		}
+		if (s->unget >= 0)
+		{
+			int c = s->unget;
+			s->unget = -1;
+			return c;
+		}
+		if (s->hpos >= s->hlen && host_fill (s) <= 0)
+		{
+			if (s->hmode != 'r')
+				return fgetc (s->fp);
+			s->eof = 1;
+			return EOF;
+		}
+		return s->hb[s->hpos++];
+	}
 	if (s->unget >= 0)
 	{
 		int c = s->unget;
@@ -860,9 +1058,15 @@ uio_fgetc (uio_Stream *s)
 int
 uio_ungetc (int c, uio_Stream *s)
 {
-	if (s->kind == K_HOST)
+	if (s->kind == K_HOST && s->hmode != 'r')
+	{
+		host_flush (s);
 		return ungetc (c, s->fp);
-	s->unget = c;
+	}
+	if (c == EOF)
+		return EOF;
+	s->eof = 0;
+	s->unget = (unsigned char) c;
 	return c;
 }
 
@@ -871,7 +1075,23 @@ uio_fgets (char *buf, int size, uio_Stream *s)
 {
 	int i = 0, c = 0;
 	if (s->kind == K_HOST)
-		return fgets (buf, size, s->fp);
+	{
+		if (s->hmode != 'r')
+		{
+			host_flush (s);
+			return fgets (buf, size, s->fp);
+		}
+		while (i < size - 1)
+		{
+			c = uio_fgetc (s);
+			if (c == EOF)
+				break;
+			buf[i++] = c;
+			if (c == '\n')
+				break;
+		}
+		goto done;
+	}
 	if (s->unget >= 0 && i < size - 1)
 	{
 		c = s->unget;
@@ -912,15 +1132,42 @@ done:
 size_t
 uio_fwrite (const void *buf, size_t size, size_t nmemb, uio_Stream *s)
 {
+	unsigned long n = size * nmemb;
 	if (s->kind != K_HOST)
 		return 0;
-	return fwrite (buf, size, nmemb, s->fp);
+	if (s->hmode != 'w' || !host_hb (s))
+		return fwrite (buf, size, nmemb, s->fp);
+	if (!n)
+		return 0;
+	if (s->hlen + n > HBUF && host_flush (s) < 0)
+		return 0;
+	if (n >= HBUF)
+		return fwrite (buf, size, nmemb, s->fp);
+	memcpy (s->hb + s->hlen, buf, n);
+	s->hlen += n;
+	return nmemb;
 }
 
 int uio_fputc (int c, uio_Stream *s)
-{ return s->kind == K_HOST ? fputc (c, s->fp) : EOF; }
+{
+	unsigned char b = (unsigned char) c;
+	if (s->kind != K_HOST)
+		return EOF;
+	if (s->hmode != 'w')
+		return fputc (c, s->fp);
+	return uio_fwrite (&b, 1, 1, s) == 1 ? b : EOF;
+}
 int uio_fputs (const char *str, uio_Stream *s)
-{ return s->kind == K_HOST ? fputs (str, s->fp) : EOF; }
+{
+	if (s->kind != K_HOST)
+		return EOF;
+	if (s->hmode != 'w')
+		return fputs (str, s->fp);
+	{
+		size_t n = strlen (str);
+		return uio_fwrite (str, 1, n, s) == n ? (int) n : EOF;
+	}
+}
 
 int
 uio_vfprintf (uio_Stream *s, const char *fmt, va_list ap)
@@ -947,7 +1194,22 @@ uio_fseek (uio_Stream *s, long off, int whence)
 {
 	long np;
 	if (s->kind == K_HOST)
+	{
+		if (s->hmode == 'w' && host_flush (s) < 0)
+			return -1;
+		if (s->hmode == 'r')
+		{	/* from the program's position; the buffer is dropped */
+			if (whence == SEEK_CUR)
+			{
+				off += host_tell (s);
+				whence = SEEK_SET;
+			}
+			s->hpos = s->hlen = 0;
+			s->unget = -1;
+			s->eof = 0;
+		}
 		return fseek (s->fp, off, whence);
+	}
 	s->unget = -1;
 	if (whence == SEEK_SET)
 		np = off;
@@ -963,10 +1225,19 @@ uio_fseek (uio_Stream *s, long off, int whence)
 }
 
 long uio_ftell (uio_Stream *s)
-{ return s->kind == K_HOST ? ftell (s->fp) : (long) s->pos - (s->unget >= 0); }
-int uio_fflush (uio_Stream *s) { return s->kind == K_HOST ? fflush (s->fp) : 0; }
-int uio_feof (uio_Stream *s) { return s->kind == K_HOST ? feof (s->fp) : s->eof; }
-int uio_ferror (uio_Stream *s) { return s->kind == K_HOST ? ferror (s->fp) : s->err; }
+{ return s->kind == K_HOST ? host_tell (s) : (long) s->pos - (s->unget >= 0); }
+int uio_fflush (uio_Stream *s)
+{
+	if (s->kind != K_HOST)
+		return 0;
+	if (host_flush (s) < 0)
+		return EOF;
+	return fflush (s->fp);
+}
+int uio_feof (uio_Stream *s)
+{ return s->kind == K_HOST && s->hmode != 'r' ? feof (s->fp) : s->eof; }
+int uio_ferror (uio_Stream *s)
+{ return s->kind == K_HOST ? (s->err || ferror (s->fp)) : s->err; }
 void uio_clearerr (uio_Stream *s) { s->eof = s->err = 0; }
 
 uio_Handle *
@@ -1006,7 +1277,9 @@ uio_fstat (uio_Handle *h, struct stat *st)
 		st->st_size = s->size;
 	else
 	{
-		long p = ftell (s->fp);
+		long p;
+		host_flush (s);
+		p = ftell (s->fp);
 		fseek (s->fp, 0, SEEK_END);
 		st->st_size = ftell (s->fp);
 		fseek (s->fp, p, SEEK_SET);
