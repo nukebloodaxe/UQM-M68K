@@ -79,6 +79,26 @@ copy_strings_to_strtab (STRING_TABLE_DESC *strtab, size_t firstIndex,
 	}
 }
 
+#ifdef __ATARI__
+/* (stage 43) the entries point into the parse buffer, which the table
+ * then owns (FreeStringTable frees the pools, not the strings) */
+static void
+ste_point_strtab (STRING_TABLE_DESC *strtab, size_t firstIndex,
+		size_t count, char *data, const DWORD *lens)
+{
+	size_t i;
+	char *off = data;
+	STRING str = &strtab->strings[firstIndex];
+	for (i = 0; i < count; i++, str++)
+	{
+		str->length = lens[i];
+		str->data = lens[i] ? off : NULL;
+		off += lens[i];
+	}
+}
+int ste_nostrpool = -1;	/* NOSTRPOOL.TST: a block and a copy a string */
+#endif
+
 // Check whether a buffer has a certain minimum size, and enlarge it
 // if necessary.
 // buf: pointer to the pointer to the buffer. May be NULL.
@@ -683,6 +703,40 @@ cvb_done:
 			STRING str;
 			stringI = 0;
 
+#ifdef __ATARI__
+			if (ste_nostrpool < 0)
+			{
+				extern int atari_flag_present (const char *);
+				ste_nostrpool = atari_flag_present ("NOSTRPOOL.TST");
+			}
+			if (!ste_nostrpool)
+			{	/* (stage 43) the parse buffers become the table's */
+				ste_point_strtab (lpST, 0, stringCount, strdata, slen);
+				ste_point_strtab (lpST, stringCount, stringCount, namedata,
+						nlen);
+				stringI = 2 * stringCount;
+				if (lpST->flags & HAS_SOUND_CLIPS)
+				{
+					ste_point_strtab (lpST, stringI, stringCount, clipdata,
+							clen);
+					stringI += stringCount;
+				}
+				if (lpST->flags & HAS_TIMESTAMP)
+					ste_point_strtab (lpST, stringI, stringCount, ts_data,
+							tslen);
+				lpST->pool[0] = strdata;
+				lpST->pool[1] = namedata;
+				lpST->pool[2] = (lpST->flags & HAS_SOUND_CLIPS)
+						? clipdata : NULL;
+				lpST->pool[3] = (lpST->flags & HAS_TIMESTAMP) ? ts_data : NULL;
+				if (!lpST->pool[2] && clipdata)
+					HFree (clipdata);
+				if (!lpST->pool[3] && ts_data)
+					HFree (ts_data);
+				strdata = namedata = clipdata = ts_data = NULL;
+				goto ste_pooled;
+			}
+#endif
 			// Store the dialog string.
 			copy_strings_to_strtab (
 					lpST, stringI, stringCount, strdata, slen);
@@ -709,6 +763,9 @@ cvb_done:
 				//stringI += stringCount;
 			}
 
+#ifdef __ATARI__
+ste_pooled:
+#endif
 			// Store the STRING in the hash table indexed by the dialog
 			// name.
 			str = &lpST->strings[stringCount];

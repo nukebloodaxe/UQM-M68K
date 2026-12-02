@@ -50,6 +50,10 @@ AllocStringTable (int num_entries, int flags)
 		strtab->strings[i].index = i;
 	}
 	strtab->nameIndex = NULL;
+#ifdef __ATARI__
+	strtab->pool[0] = strtab->pool[1] = strtab->pool[2] = strtab->pool[3]
+			= NULL;
+#endif
 	return strtab;
 }
 
@@ -87,6 +91,14 @@ FreeStringTable (STRING_TABLE strtab)
 	}
 #endif
 
+#ifdef __ATARI__
+	if (strtab->pool[0])
+	{	/* (stage 43) the strings live in the pools */
+		for (i = 0; i < 4; i++)
+			HFree (strtab->pool[i]);
+	}
+	else
+#endif
 	for (i = 0; i < strtab->size * multiplier; i++)
 	{
 		if (strtab->strings[i].data != NULL)

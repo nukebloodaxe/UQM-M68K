@@ -39,6 +39,12 @@ struct string_table
 	int size;
 	STRING_TABLE_ENTRY_DESC *strings;
 	StringHashTable_HashTable *nameIndex;
+#ifdef __ATARI__
+	/* (stage 43) a conversation table's strings point into the parse
+	 * buffers (text, names, clips, timestamps), which the table owns:
+	 * no HMalloc and copy a string (~470 for Hayes: ~0.1 s) */
+	char *pool[4];
+#endif
 };
 
 #define HAS_SOUND_CLIPS  (1 << 0)
