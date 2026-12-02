@@ -1478,6 +1478,11 @@ atari_park_squeeze (void)
 	return any;
 }
 
+/* (stage 44) the colours an index image has, from whoever counted them
+ * (plangen.c: the orbit's map), for its next dithered conversion only */
+const unsigned char *atari_dith_hint_idx;
+unsigned char atari_dith_hint_used[256];
+
 static void
 free_canvas (Canvas *c)
 {
@@ -1487,6 +1492,8 @@ free_canvas (Canvas *c)
 		return;
 	if (c->kind == CV_IDX)
 		park_drop (c);
+	if (c->idx && c->idx == atari_dith_hint_idx)
+		atari_dith_hint_idx = NULL;	/* (stage 44) */
 	if (c->own_mem && !(c->blk & BLK_PL))
 		free (c->pl);
 	if (!(c->blk & BLK_MASK))
@@ -1740,6 +1747,8 @@ extern void adither_c2p (const unsigned char *src, unsigned short *pl,
 		long groups, const unsigned long *ptab, const unsigned char *t4);
 int dith_noasm;		/* (stage 33) NODITHASM.TST: the C loop */
 int dith_nomemo;	/* NODITHMEMO.TST: the pairs searched every time */
+int dith_allcols;	/* (stage 44) NODITHUSED.TST: pairs for every palette colour */
+
 
 /* (stage 38) An IDX picture's conversion in one c2p call: its rows,
  * padded to whole 16-pixel groups (with the transparent index, or 0 for
@@ -2133,49 +2142,79 @@ again:
 				 * orbit's map is drawn again and again in one palette;
 				 * 128 searches were ~0.3 s each time) */
 				static Color mpal[256];
-				static unsigned char mp1[256], mp2[256], mk[256];
+				static unsigned char mp1[256], mp2[256], mk[256], mdone[256];
 				static int mn = -1;
 				static long mver;
 				int nc = c->ncolors < 256 ? c->ncolors : 256;
-				if (nc == mn && mver == atari_pal_version && !dith_nomemo
-						&& !memcmp (mpal, c->pal, nc * sizeof (Color)))
-				{
-					memcpy (dk, mk, 256);
-					memcpy (dp1, mp1, 256);
-					memcpy (dp2, mp2, 256);
-					i = 256;
-				}
-				else
-				{
-					if (!dith_noasm)
-					{	/* (the same pairs, one pair table: aplanet.c) */
-						extern void ap_pair_n (const Color *, int,
-								int (*) (int, int, int), const Color *,
-								unsigned char *, unsigned char *,
-								unsigned char *);
-						ap_pair_n (c->pal, nc, atari_pen_of, atari_pal, dk,
-								dp1, dp2);
-						i = nc;
-					}
-					else
-					for (i = 0; i < nc; i++)
-					{
-						int a, b2;
-						Color col = c->pal[i];
-						dk[i] = (unsigned char) ap_pair (col.r, col.g, col.b,
-								atari_pen_of, atari_pal, &a, &b2);
-						dp1[i] = (unsigned char) a;
-						dp2[i] = (unsigned char) b2;
-					}
-					for (; i < 256; i++)
-						dp1[i] = dp2[i] = dk[i] = 0;
+				if (!(nc == mn && mver == atari_pal_version && !dith_nomemo
+						&& !memcmp (mpal, c->pal, nc * sizeof (Color))))
+				{	/* another palette: nothing known */
+					memset (mdone, 0, sizeof mdone);
+					memset (mk, 0, 256);
+					memset (mp1, 0, 256);
+					memset (mp2, 0, 256);
 					memcpy (mpal, c->pal, nc * sizeof (Color));
-					memcpy (mk, dk, 256);
-					memcpy (mp1, dp1, 256);
-					memcpy (mp2, dp2, 256);
 					mn = nc;
 					mver = atari_pal_version;
 				}
+				{	/* (stage 44) only the colours the image has (amark):
+					 * an orbit's map has 19-96 of its 128 (~13k cycles a
+					 * search); NODITHUSED.TST: all */
+					unsigned char used[256];
+					Color todo[256];
+					unsigned char ti[256], tk[256], t1[256], t2[256];
+					int nt = 0;
+					if (dith_allcols)
+						memset (used, 1, sizeof used);
+					else if (c->idx == atari_dith_hint_idx)
+					{	/* plangen.c counted them already (once) */
+						memcpy (used, atari_dith_hint_used, sizeof used);
+						atari_dith_hint_idx = NULL;
+					}
+					else
+					{
+						memset (used, 0, sizeof used);
+						amark (c->idx, (long) MUL16 (c->w, c->h), used);
+					}
+					for (i = 0; i < nc; i++)
+						if (used[i] && !mdone[i])
+						{
+							todo[nt] = c->pal[i];
+							ti[nt++] = (unsigned char) i;
+						}
+					if (nt)
+					{
+						if (!dith_noasm)
+						{	/* (the same pairs, one pair table: aplanet.c) */
+							extern void ap_pair_n (const Color *, int,
+									int (*) (int, int, int), const Color *,
+									unsigned char *, unsigned char *,
+									unsigned char *);
+							ap_pair_n (todo, nt, atari_pen_of, atari_pal, tk,
+									t1, t2);
+						}
+						else
+						for (i = 0; i < nt; i++)
+						{
+							int a, b2;
+							tk[i] = (unsigned char) ap_pair (todo[i].r,
+									todo[i].g, todo[i].b, atari_pen_of,
+									atari_pal, &a, &b2);
+							t1[i] = (unsigned char) a;
+							t2[i] = (unsigned char) b2;
+						}
+						for (i = 0; i < nt; i++)
+						{
+							mk[ti[i]] = tk[i];
+							mp1[ti[i]] = t1[i];
+							mp2[ti[i]] = t2[i];
+							mdone[ti[i]] = 1;
+						}
+					}
+				}
+				memcpy (dk, mk, 256);
+				memcpy (dp1, mp1, 256);
+				memcpy (dp2, mp2, 256);
 			}
 			memset (tmp, 0, ng * 16);
 			if (c->trans < 0 && !dith_noasm)
@@ -8252,6 +8291,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	dith_noasm = atari_flag_present ("NODITHASM.TST");
 	atari_nostampinto = atari_flag_present ("NOSTAMPINTO.TST");
 	dith_nomemo = atari_flag_present ("NODITHMEMO.TST");
+	dith_allcols = atari_flag_present ("NODITHUSED.TST");
 	{	/* (stage 44) ap_pair_n in C */
 		extern int ap_pair_c;
 		ap_pair_c = atari_flag_present ("PAIRC.TST");
@@ -8585,6 +8625,8 @@ atari_frame_make_idx (FRAME f, const Color *pal, int n, int trans,
 	c->penidx = penidx;
 	free (c->used);
 	c->used = NULL;
+	if (c->idx == atari_dith_hint_idx)
+		atari_dith_hint_idx = NULL;	/* (stage 44) */
 	invalidate (c);
 	f->image->dirty = TRUE;
 	return c->idx;

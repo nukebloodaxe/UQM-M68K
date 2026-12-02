@@ -1629,6 +1629,13 @@ ste_sphere_texture (BOOLEAN shielded)
 	 * of the map each has (for the orbit palette below) */
 	memset (rawcnt, 0, sizeof rawcnt);
 	acount (idx, MAP_WIDTH * MAP_HEIGHT, rawcnt);
+	{	/* (stage 44) for the map's dither (agfx.c): its colours */
+		extern const unsigned char *atari_dith_hint_idx;
+		extern unsigned char atari_dith_hint_used[256];
+		for (x = 0; x < 256; x++)
+			atari_dith_hint_used[x] = rawcnt[x] != 0;
+		atari_dith_hint_idx = idx;
+	}
 	for (x = 0, nc = 0; x < 256; x++)
 		if (rawcnt[x] && x < n)
 		{
