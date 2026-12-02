@@ -752,7 +752,24 @@ push_palette (int fade)
 	for (i = 0; i < 16; i++)
 	{
 		int r = src[i].r, g = src[i].g, b = src[i].b;
-		if (fade < 255)
+		/* (stage 43) mulu.w and the n / 255 identity (see cb_col below):
+		 * the C was 3 __mulsi3 + 3 __divsi3 a colour, ~53k cycles a
+		 * push - every frame of a fade (a system entry: 48 pushes, 2M) */
+		if (fade < 255 && fade >= 0)
+		{
+			unsigned short n;
+			n = atari_mulu16 (r, fade); r = (unsigned short) (n + 1 + (n >> 8)) >> 8;
+			n = atari_mulu16 (g, fade); g = (unsigned short) (n + 1 + (n >> 8)) >> 8;
+			n = atari_mulu16 (b, fade); b = (unsigned short) (n + 1 + (n >> 8)) >> 8;
+		}
+		else if (fade > 255 && fade <= 510)
+		{
+			unsigned short f = fade - 255, n;
+			n = atari_mulu16 (255 - r, f); r += (unsigned short) (n + 1 + (n >> 8)) >> 8;
+			n = atari_mulu16 (255 - g, f); g += (unsigned short) (n + 1 + (n >> 8)) >> 8;
+			n = atari_mulu16 (255 - b, f); b += (unsigned short) (n + 1 + (n >> 8)) >> 8;
+		}
+		else if (fade < 255)
 		{
 			r = r * fade / 255;
 			g = g * fade / 255;
@@ -6703,24 +6720,44 @@ atari_canvas_points (TFB_Canvas target, const short *xy, int n, int ox,
 	pl = t->pl;
 	mk = t->mask;
 	wpl = t->wpl;
-	for (i = 0; i < n; i++, xy += 2)
-	{
-		int x = xy[0] + ox, y = xy[1] + oy;
-		long o;
-		unsigned short b, nb, *p;
-		if (x < x0 || y < y0 || x >= x1 || y >= y1)
-			continue;
-		t->solid = -1;
-		o = MUL16 (y, wpl) + (x >> 4);
-		p = pl + o * 4;
-		b = 0x8000 >> (x & 15);
-		nb = ~b;
-		p[0] = (col & 1) ? (p[0] | b) : (p[0] & nb);
-		p[1] = (col & 2) ? (p[1] | b) : (p[1] & nb);
-		p[2] = (col & 4) ? (p[2] | b) : (p[2] & nb);
-		p[3] = (col & 8) ? (p[3] | b) : (p[3] & nb);
-		if (mk)
-			mk[o] |= b;
+	{	/* (stage 43) the row's offset carried from the last point (an
+		 * oval's points come in neighbouring rows: no muls.w a point),
+		 * the pen's planes as masks (no test a plane) */
+		unsigned short c0 = col & 1 ? 0xffff : 0, c1 = col & 2 ? 0xffff : 0,
+				c2 = col & 4 ? 0xffff : 0, c3 = col & 8 ? 0xffff : 0;
+		long ro = 0;
+		int ly = -32768, any = 0;
+		for (i = 0; i < n; i++, xy += 2)
+		{
+			int x = xy[0] + ox, y = xy[1] + oy;
+			long o;
+			unsigned short b, nb, *p;
+			if (x < x0 || y < y0 || x >= x1 || y >= y1)
+				continue;
+			any = 1;
+			if (y != ly)
+			{
+				if (y == ly + 1)
+					ro += wpl;
+				else if (y == ly - 1)
+					ro -= wpl;
+				else
+					ro = MUL16 (y, wpl);
+				ly = y;
+			}
+			o = ro + (x >> 4);
+			p = pl + o * 4;
+			b = 0x8000 >> (x & 15);
+			nb = ~b;
+			p[0] = (p[0] & nb) | (b & c0);
+			p[1] = (p[1] & nb) | (b & c1);
+			p[2] = (p[2] & nb) | (b & c2);
+			p[3] = (p[3] & nb) | (b & c3);
+			if (mk)
+				mk[o] |= b;
+		}
+		if (any)
+			t->solid = -1;
 	}
 	return 1;
 }
