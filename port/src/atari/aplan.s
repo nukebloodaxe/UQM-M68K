@@ -1330,3 +1330,137 @@ ap_light_row:
 	and.w	#3,d5
 	rts
 
+
+;---------------------------------------------------------------------------
+; (stage 45) void ap_light_row2 (const unsigned short *e, long m, long dot0,
+;     long lx8, unsigned char *lq)
+; ap_light_row without a call a pixel: e = the row's geometry/light
+; entries for |x| = 0..m, 12 bytes each - z8 lz (long), 1638 len8 (long,
+; $7fffffff where len8 = 0), len8 (word), rim (word); dot0 = -m lx8 +
+; y ly8 (stepped by lx8). Level = (diff + 512) >> 10 by rol.w #6 (the sum
+; < 32768). The same bytes as ap_light_row (LIGHTROW1.TST: that one).
+	xdef	ap_light_row2
+ap_light_row2:
+	movem.l	d2-d7/a2-a5,-(sp)
+	movem.l	44(sp),a0/a1		; e, m
+	movem.l	52(sp),a4/a5		; dot0, lx8
+	move.l	60(sp),a2		; lq
+	move.l	a1,d4			; m
+	move.w	#256,d6
+	move.w	#512,d7
+	moveq	#63,d3
+	move.w	d4,d0
+	add.w	d0,d0
+	add.w	d4,d0
+	add.w	d0,d0
+	add.w	d0,d0			; 12 m
+	lea	0(a0,d0.w),a1		; |x| = m
+	subq.w	#1,d4
+	bmi.s	.l2_mid
+.l2_b:	move.l	a4,d0
+	add.l	a5,a4
+	add.l	(a1),d0			; dot
+	cmp.l	4(a1),d0
+	blt.s	.l2_ba
+	divu.w	8(a1),d0		; (< 16385: no overflow)
+.l2_bb:	move.w	10(a1),d1
+	cmp.w	d6,d1
+	bne.s	.l2_bm
+.l2_bc:	add.w	d7,d0
+	rol.w	#6,d0
+	and.w	d3,d0
+	move.b	d0,(a2)+
+	lea	-12(a1),a1
+	dbra	d4,.l2_b
+	bra.s	.l2_mid
+.l2_ba:	move.w	#1638,d0
+	bra.s	.l2_bb
+.l2_bm:	mulu.w	d1,d0
+	lsr.l	#8,d0
+	bra.s	.l2_bc
+.l2_mid:
+	move.l	48(sp),d4		; x = 0 .. m: m + 1 pixels
+.l2_f:	move.l	a4,d0
+	add.l	a5,a4
+	add.l	(a0)+,d0
+	cmp.l	(a0)+,d0
+	blt.s	.l2_fa
+	divu.w	(a0)+,d0
+.l2_fb:	move.w	(a0)+,d1
+	cmp.w	d6,d1
+	bne.s	.l2_fm
+.l2_fc:	add.w	d7,d0
+	rol.w	#6,d0
+	and.w	d3,d0
+	move.b	d0,(a2)+
+	dbra	d4,.l2_f
+	movem.l	(sp)+,d2-d7/a2-a5
+	rts
+.l2_fa:	addq.l	#2,a0
+	move.w	#1638,d0
+	bra.s	.l2_fb
+.l2_fm:	mulu.w	d1,d0
+	lsr.l	#8,d0
+	bra.s	.l2_fc
+
+;---------------------------------------------------------------------------
+; (stage 45) const unsigned char *ap_tex_rows (const unsigned char *tp,
+;     const unsigned char *e, unsigned short *o, const unsigned char *nx,
+;     const short *dt, long tw)
+; ap_setup_fast's texel offsets (aplanet.c): for each of the AP_D rows with
+; nx[r] pixels, the first texel as (x, y), then a byte a pixel - a step
+; through dt[], or $88 and the next texel as (x, y). Returns the table's
+; end, or 0 where a row would run past e. (APTEXC.TST: the C loop.)
+	xdef	ap_tex_rows
+ap_tex_rows:
+	movem.l	d2-d7/a2-a4,-(sp)
+	move.l	40(sp),a0		; tp
+	move.l	44(sp),a2		; e
+	move.l	48(sp),a1		; o
+	move.l	52(sp),a4		; nx
+	move.l	56(sp),a3		; dt
+	move.l	60(sp),d7		; tw
+	move.w	#75-1,d6		; AP_D rows
+	move.b	#$88,d5
+.tr_r:	moveq	#0,d4
+	move.b	(a4)+,d4		; j
+	beq.s	.tr_n
+	lea	1(a0,d4.w),a3		; (tp + 1 + j > e: out)
+	cmp.l	a2,a3
+	bhi.s	.tr_x
+	move.l	56(sp),a3
+	moveq	#0,d1
+	move.b	(a0)+,d1
+	moveq	#0,d2
+	move.b	(a0)+,d2
+	mulu.w	d7,d2
+	add.w	d2,d1			; off
+	move.w	d1,(a1)+
+	subq.w	#2,d4			; j - 1 more pixels
+	bmi.s	.tr_e
+.tr_p:	moveq	#0,d0
+	move.b	(a0)+,d0
+	cmp.b	d5,d0
+	beq.s	.tr_s
+	add.w	d0,d0
+	add.w	0(a3,d0.w),d1
+	move.w	d1,(a1)+
+	dbra	d4,.tr_p
+	bra.s	.tr_e
+.tr_s:	moveq	#0,d1
+	move.b	(a0)+,d1
+	moveq	#0,d2
+	move.b	(a0)+,d2
+	mulu.w	d7,d2
+	add.w	d2,d1
+	move.w	d1,(a1)+
+	dbra	d4,.tr_p
+.tr_e:	cmp.l	a2,a0
+	bhi.s	.tr_x
+.tr_n:	dbra	d6,.tr_r
+	move.l	a0,d0
+	movem.l	(sp)+,d2-d7/a2-a4
+	rts
+.tr_x:	moveq	#0,d0
+	movem.l	(sp)+,d2-d7/a2-a4
+	rts

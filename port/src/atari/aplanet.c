@@ -318,6 +318,15 @@ void ap_light_row (const unsigned short *gq, const long *ext, long m,
 		const unsigned char *bay4);	/* aplan.s */
 #endif
 int ap_light_c;	/* LIGHTC.TST: ap_setup_fast's light half in C */
+#ifdef __ATARI__
+void ap_light_row2 (const unsigned short *e, long m, long dot0, long lx8,
+		unsigned char *lq);	/* aplan.s (stage 45) */
+const unsigned char *ap_tex_rows (const unsigned char *tp,
+		const unsigned char *e, unsigned short *o, const unsigned char *nx,
+		const short *dt, long tw);	/* aplan.s (stage 45) */
+#endif
+int ap_light_row1;	/* (stage 45) LIGHTROW1.TST: stage 29's ap_light_row */
+int ap_tex_c;		/* (stage 45) APTEXC.TST: the texel offsets in C */
 
 int
 ap_setup_fast (int locx, int locy, const unsigned short *geom, int tw,
@@ -330,6 +339,19 @@ ap_setup_fast (int locx, int locy, const unsigned short *geom, int tw,
 		return 0;
 	cnt = (t[8] << 8) | t[9];
 	t += 10;
+#ifdef __ATARI__
+	/* (stage 45) the light's direction of the last location again (a
+	 * moon's is its planet's): the doubles below are ~0.4M cycles */
+	static int memo_ok, memo_x, memo_y;
+	static long memo_l[3];
+	if (memo_ok && memo_x == locx && memo_y == locy)
+	{
+		lx = memo_l[0];
+		ly = memo_l[1];
+		lz = memo_l[2];
+	}
+	else
+#endif
 	{	/* as ap_setup */
 		double lrad = sqrt ((double) locx * locx + (double) locy * locy);
 		double vx = -(double) locx, vy = -(double) locy, vz = 1.2 * lrad;
@@ -339,8 +361,81 @@ ap_setup_fast (int locx, int locy, const unsigned short *geom, int tw,
 		lx = (long) floor (vx / len * 16384 + 0.5);
 		ly = (long) floor (vy / len * 16384 + 0.5);
 		lz = (long) floor (vz / len * 16384 + 0.5);
+#ifdef __ATARI__
+		memo_ok = 1;
+		memo_x = locx;
+		memo_y = locy;
+		memo_l[0] = lx;
+		memo_l[1] = ly;
+		memo_l[2] = lz;
+#endif
 	}
 #ifdef __ATARI__
+	if (!ap_light_c && !ap_light_row1)
+	{	/* (stage 45) the entries as ap_light_row2 reads them: z8 lz,
+		 * 1638 len8 (longs), len8, rim (words); the pixel loop without a
+		 * call (ap_light_row 1.6M cycles an orbit entry, ~360 a pixel) */
+		unsigned short *x12 = malloc (12L * (AP_R + 1) * (AP_R + 1));
+		if (x12)
+		{
+			int e;
+			unsigned short *q = x12;
+			const unsigned short *g = geom;
+			for (e = 0; e < (AP_R + 1) * (AP_R + 1); e++, q += 6, g += 3)
+			{
+				*(long *) q = MULS (g[0], lz);
+				*(long *) (q + 2) = g[1] ? (long) MULU (g[1], 1638)
+						: 0x7fffffffL;
+				q[4] = g[1];
+				q[5] = g[2];
+			}
+			for (y = -AP_R; y <= AP_R; y++)
+			{
+				int row = y + AP_R, ay = y < 0 ? -y : y, m, c;
+				const unsigned short *gq = geom + 3 * MULU (ay, AP_R + 1);
+				const unsigned char *bay = ap_bayer[row & 3];
+				unsigned char *th, b0, b1, b2, b3;
+				for (m = AP_R; m >= 0 && gq[3 * m + 2] == 0; m--)
+					;
+				if (m < 0)
+				{
+					ap_x0[row] = 0;
+					ap_nx[row] = 0;
+					continue;
+				}
+				ap_x0[row] = (unsigned char) (AP_R - m);
+				ap_nx[row] = (unsigned char) (2 * m + 1);
+				if (k + 2 * m + 1 > AP_D * AP_D)
+					break;
+				ap_light_row2 (x12 + 6 * MULU (ay, AP_R + 1), m,
+						(MULS (-m, lx) << 8) + (MULS (y, ly) << 8), lx << 8,
+						ap_lq + k);
+				/* the Bayer bytes: bay[(x + AP_R) & 3], x = -m .. m */
+				c = (AP_R - m) & 3;
+				b0 = bay[c];
+				b1 = bay[(c + 1) & 3];
+				b2 = bay[(c + 2) & 3];
+				b3 = bay[(c + 3) & 3];
+				th = ap_th + k;
+				for (c = 2 * m + 1; c >= 4; c -= 4)
+				{
+					*th++ = b0;
+					*th++ = b1;
+					*th++ = b2;
+					*th++ = b3;
+				}
+				if (c > 0)
+					*th++ = b0;
+				if (c > 1)
+					*th++ = b1;
+				if (c > 2)
+					*th = b2;
+				k += 2 * m + 1;
+			}
+			free (x12);
+			goto light_done;
+		}
+	}
 	{	/* (stage 29) per geometry entry z8 lz and 1638 len8: aplan.s */
 		long *ext = ap_light_c ? NULL : malloc (8L * (AP_R + 1) * (AP_R + 1));
 		if (ext)
@@ -422,6 +517,18 @@ light_done:
 		for (c = 0; c < 256; c++)
 			dt[c] = (short) (MULS (((c >> 4) ^ 8) - 8, tw)
 					+ ((c & 15) ^ 8) - 8);
+#ifdef __ATARI__
+		if (!ap_tex_c)
+		{	/* (stage 45) the same loop in aplan.s (~120 -> ~60 cycles
+			 * a pixel: gcc rebuilt dt's address at every step) */
+			const unsigned char *tp = ap_tex_rows (t, e, ap_off, ap_nx, dt,
+					tw);
+			if (!tp)
+				return 0;
+			t = tp;
+		}
+		else
+#endif
 		{	/* (stage 44) pointers, a bounds check a row (was one a
 			 * pixel: ~0.08 s of an orbit entry); an escape may read 2
 			 * bytes past the table before its row's check */

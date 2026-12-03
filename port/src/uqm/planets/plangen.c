@@ -1689,8 +1689,10 @@ ste_sphere_texture (BOOLEAN shielded)
 				ap_shade_c = atari_flag_present ("SHADEC.TST");
 				ap_shade_chk = atari_flag_present ("SHADECHK.TST");
 				{
-					extern int ap_light_c;
+					extern int ap_light_c, ap_light_row1, ap_tex_c;
 					ap_light_c = atari_flag_present ("LIGHTC.TST");
+					ap_light_row1 = atari_flag_present ("LIGHTROW1.TST");
+					ap_tex_c = atari_flag_present ("APTEXC.TST");
 				}
 			}
 		}
