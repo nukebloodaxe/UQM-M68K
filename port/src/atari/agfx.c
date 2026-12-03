@@ -196,8 +196,8 @@ struct Canvas;
 static const struct Canvas *pkr_c;
 static int pkr_known, pkr_ky0, pkr_ky1, pkr_oy0, pkr_oy1;
 int atari_nopkrows;
-#define KD(t) do { if (((Canvas *) (t))->pkey) { ((Canvas *) (t))->kdirty = 1; \
-		if ((const struct Canvas *) (t) == pkr_c) pkr_known = 0; } } while (0)
+static void kd_mark (void *t);
+#define KD(t) do { if (((Canvas *) (t))->pkey) kd_mark (t); } while (0)
 /* a write of rows y0 .. y1 that keeps pkr_known */
 #define KDR(t, y0, y1) do { if (((Canvas *) (t))->pkey) { \
 		((Canvas *) (t))->kdirty = 1; \
@@ -1193,6 +1193,14 @@ blob_release (const void *data)
 static void
 set_pal (struct Canvas *c, const Color *pal, int n);
 
+
+static void
+kd_mark (void *t)
+{
+	((Canvas *) t)->kdirty = 1;
+	if ((const Canvas *) t == pkr_c)
+		pkr_known = 0;
+}
 
 static Canvas *
 new_planar (int w, int h, int withmask)
@@ -3455,7 +3463,7 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 	unsigned long *ptab;
 	unsigned char *mtab;
 	Canvas *p = c->cache;
-	int y, b, lastb = -1, cmi = cmap->index & 1;
+	int y, b = 0, lastb = -1, cmi = cmap->index & 1, nb_y = 0;
 	/* (stage 19) the planar version starts xo pixels in, so that it lies
 	 * on the screen's 16-pixel groups where the frame is drawn: the CPU
 	 * blit (the BLiTTER is off while the bands show) then moves whole
@@ -3508,11 +3516,16 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 			memcpy (rowb + xo, s, c->w);
 			s = rowb;
 		}
-		b = (ys + y - cb.wy) / cb.H;
-		if (ys + y < cb.wy)
-			b = 0;
-		if (b >= cb.nb)
-			b = cb.nb - 1;
+		if (lastb < 0 || ys + y >= nb_y)
+		{	/* (stage 47) the divide only where the band can change (it
+			 * was one a row: ~0.1 s of a conversation's start) */
+			b = (ys + y - cb.wy) / cb.H;
+			if (ys + y < cb.wy)
+				b = 0;
+			if (b >= cb.nb)
+				b = cb.nb - 1;
+			nb_y = b >= cb.nb - 1 ? 32767 : cb.wy + MUL16 (b + 1, cb.H);
+		}
 		if (b != lastb)
 		{	/* this band's pens; indices the fit never saw in this band
 			 * (but used in these rows) get the nearest of its colours */
@@ -5506,9 +5519,10 @@ static struct gmask
 	const BYTE *data;
 	short w, h;
 	unsigned short *m;
-	unsigned short *tm;	/* (stage 47) its trace mask (four copies,
-				 * atari_text_char_trace), made at its first trace */
 } gcache[GCACHE];
+/* (stage 47, tried: the glyphs' trace masks kept while a conversation
+ * runs - their small blocks left the heap slower for the rest of the
+ * session: loads ~2-5 % slower in t_races) */
 
 static const unsigned short *
 glyph_mask (const TFB_Char *fc, int w, int h, int wpl)
@@ -5520,8 +5534,6 @@ glyph_mask (const TFB_Char *fc, int w, int h, int wpl)
 	if (e->fc == fc && e->data == fc->data && e->w == w && e->h == h)
 		return e->m;
 	free (e->m);
-	free (e->tm);
-	e->tm = NULL;
 	e->fc = NULL;
 	e->m = m = malloc (MUL16 (wpl, h) * 2);
 	if (!m)
@@ -5975,27 +5987,12 @@ atari_text_char_trace (TFB_Char *fc, TFB_Image *backing, int x, int y,
 	if (gy >= txt.y1 || gy + hd <= txt.y0)
 		return;
 	{
-		struct gmask *e = &gcache[((unsigned long) fc >> 2) & (GCACHE - 1)];
+		const struct gmask *e = &gcache[((unsigned long) fc >> 2) & (GCACHE - 1)];
 		m = (e->fc == fc && e->data == fc->data && e->w == w && e->h == h)
 				? e->m : glyph_mask (fc, w, h, wpl);
-		if (!m)
-			return;
-		if (e->tm && !atari_notrasm)
-		{	/* (stage 47) made before */
-			tm = e->tm;
-			goto have;
-		}
-		if (!atari_notrasm && e->m == m
-				&& (e->tm = malloc (MUL16 (wd, hd) * 2)) != NULL)
-		{
-			extern void atrace (const unsigned short *, unsigned short *,
-					long, long, long);
-			memset (e->tm, 0, MUL16 (wd, hd) * 2);
-			atrace (m, e->tm, h, wpl, wd);
-			tm = e->tm;
-			goto have;
-		}
 	}
+	if (!m)
+		return;
 	memset (dm, 0, MUL16 (wd, hd) * 2);
 	if (!atari_notrasm)
 	{	/* (stage 47) the loop in assembler */
@@ -6020,7 +6017,6 @@ atari_text_char_trace (TFB_Char *fc, TFB_Image *backing, int x, int y,
 		}
 	}
 	tm = dm;
-have:
 	if (gy < txt.y0) { sy = txt.y0 - gy; hd -= sy; gy = txt.y0; }
 	if (gy + hd > txt.y1) hd = txt.y1 - gy;
 	if (hd <= 0)
@@ -7908,7 +7904,9 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 		size = atari_noistream ? -1 : auio_pack_locate (dir, fileName, &off);
 		/* (stage 47) the header not through the pack's window: the rest
 		 * is read straight from the file into its places */
+		extern int auio_pack_in_window (unsigned long, long);
 		if (size >= 4096 && !atari_nostrpln
+				&& !auio_pack_in_window (off, size)
 				&& auio_pack_read_raw (off, hd, sizeof hd) == sizeof hd
 				&& !memcmp (hd, "AIMG", 4))
 			hok = 1;

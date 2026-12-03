@@ -1433,6 +1433,13 @@ auio_pack_read_raw (unsigned long off, void *buf, long n)
 	return pack_read_raw (off, buf, n);
 }
 
+/* (stage 47) the pack's window holds all of off .. off + n */
+int
+auio_pack_in_window (unsigned long off, long n)
+{
+	return pc_len > 0 && off >= pc_off && off + n <= pc_off + pc_len;
+}
+
 /* (stage 47) a read into its final place (an image's indices, planes):
  * from the window when it holds all of it (a copy is cheaper than the
  * disk), else straight from the file when it is 1 KB or more - not a
