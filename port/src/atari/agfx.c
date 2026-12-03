@@ -185,7 +185,25 @@ static long atari_cv_born;
 #define BLK_MAX 8192L
 static int cv_noblk;
 /* every TFB_DrawCanvas_* that writes into a canvas marks it */
-#define KD(t) do { if (((Canvas *) (t))->pkey) ((Canvas *) (t))->kdirty = 1; } while (0)
+/* (stage 47) a colour-keyed canvas whose writes are followed by rows
+ * (atari_pkey_rows: comm.c's subtitle cache): while pkr_known, the
+ * canvas is all key pen outside rows pkr_ky0 .. pkr_ky1 (a fill of all of
+ * it with the key, then text glyphs), and pkey_canvas makes the masked
+ * version of those rows only - the masked version's rows pkr_oy0 ..
+ * pkr_oy1 are the only ones not zero. Any other write: not known (all
+ * rows). NOPKROWS.TST: always all rows. */
+struct Canvas;
+static const struct Canvas *pkr_c;
+static int pkr_known, pkr_ky0, pkr_ky1, pkr_oy0, pkr_oy1;
+int atari_nopkrows;
+#define KD(t) do { if (((Canvas *) (t))->pkey) { ((Canvas *) (t))->kdirty = 1; \
+		if ((const struct Canvas *) (t) == pkr_c) pkr_known = 0; } } while (0)
+/* a write of rows y0 .. y1 that keeps pkr_known */
+#define KDR(t, y0, y1) do { if (((Canvas *) (t))->pkey) { \
+		((Canvas *) (t))->kdirty = 1; \
+		if ((const struct Canvas *) (t) == pkr_c && pkr_known) { \
+			if ((y0) < pkr_ky0 || pkr_ky1 <= pkr_ky0) pkr_ky0 = (y0); \
+			if ((y1) > pkr_ky1) pkr_ky1 = (y1); } } } while (0)
 /* astamp.s reads these */
 _Static_assert (offsetof (Canvas, w) == 2 && offsetof (Canvas, h) == 4
 		&& offsetof (Canvas, wpl) == 6 && offsetof (Canvas, pl) == 8
@@ -1745,6 +1763,9 @@ int atari_c2plog;	/* C2PLOG.TST: log large conversions */
  * text frames are cleared to the key colour, then written on): drawn
  * somewhere, it is its cache - the planes without the key pen's pixels,
  * and a mask - rebuilt after any write into the canvas (kdirty) */
+int atari_nopkasm;	/* (stage 47) NOPKASM.TST: pkey_canvas's C loop */
+
+int atari_notrasm;	/* NOTRASM.TST: atari_text_char_trace's C loop */
 static Canvas *
 pkey_canvas (Canvas *c)
 {
@@ -1761,9 +1782,45 @@ pkey_canvas (Canvas *c)
 		o = c->cache = new_planar (c->w, c->h, 1);
 		if (!o || !o->pl || !o->mask)
 			return c;
+		if (c == pkr_c)
+			pkr_oy0 = pkr_oy1 = 0;	/* (calloc'ed) */
 	}
 	q = o->pl;
 	m = o->mask;
+	if (!atari_nopkasm)
+	{	/* (stage 47) the loop in assembler: ~1/3 of the cycles */
+		extern void apkey (const unsigned short *, unsigned short *,
+				unsigned short *, long, long, unsigned long, unsigned long,
+				long);
+		int y0 = 0, y1 = c->h;
+		if (c == pkr_c && pkr_known && !atari_nopkrows)
+		{	/* (stage 47) the rows written since the canvas was all key;
+			 * the masked version's other rows that are not zero cleared */
+			int r;
+			y0 = pkr_ky0 < 0 ? 0 : pkr_ky0;
+			y1 = pkr_ky1 > c->h ? c->h : pkr_ky1;
+			if (y1 < y0)
+				y1 = y0;
+			for (r = pkr_oy0; r < pkr_oy1; r++)
+				if (r < y0 || r >= y1)
+				{
+					memset (q + MUL16 (r, c->wpl) * 4, 0, c->wpl * 8);
+					memset (m + MUL16 (r, c->wpl), 0, c->wpl * 2);
+				}
+		}
+		if (c == pkr_c)
+		{
+			pkr_oy0 = y0;
+			pkr_oy1 = y1;
+		}
+		p += MUL16 (y0, c->wpl) * 4;
+		q += MUL16 (y0, c->wpl) * 4;
+		m += MUL16 (y0, c->wpl);
+		apkey (p, q, m, y1 - y0, c->wpl,
+				((k & 1) ? 0 : 0xffff0000UL) | ((k & 2) ? 0 : 0xffff),
+				((k & 4) ? 0 : 0xffff0000UL) | ((k & 8) ? 0 : 0xffff), last);
+	}
+	else if ((c == pkr_c && ((pkr_oy0 = 0), (pkr_oy1 = c->h))) || 1)
 	for (y = 0; y < c->h; y++)
 		for (g = 0; g < c->wpl; g++, p += 4, q += 4)
 		{
@@ -5449,6 +5506,8 @@ static struct gmask
 	const BYTE *data;
 	short w, h;
 	unsigned short *m;
+	unsigned short *tm;	/* (stage 47) its trace mask (four copies,
+				 * atari_text_char_trace), made at its first trace */
 } gcache[GCACHE];
 
 static const unsigned short *
@@ -5461,6 +5520,8 @@ glyph_mask (const TFB_Char *fc, int w, int h, int wpl)
 	if (e->fc == fc && e->data == fc->data && e->w == w && e->h == h)
 		return e->m;
 	free (e->m);
+	free (e->tm);
+	e->tm = NULL;
 	e->fc = NULL;
 	e->m = m = malloc (MUL16 (wpl, h) * 2);
 	if (!m)
@@ -5890,7 +5951,7 @@ atari_text_char_trace (TFB_Char *fc, TFB_Image *backing, int x, int y,
 	Canvas *t = txt.t;
 	int w = fc->extent.width, h = fc->extent.height, wpl, wd, hd, sy = 0;
 	int gx = x - fc->HotSpot.x - 1, gy = y - fc->HotSpot.y - 1, j, g;
-	const unsigned short *m;
+	const unsigned short *m, *tm;
 	unsigned short dm[192];
 	if (w > txt.bw)
 		w = txt.bw;
@@ -5914,13 +5975,35 @@ atari_text_char_trace (TFB_Char *fc, TFB_Image *backing, int x, int y,
 	if (gy >= txt.y1 || gy + hd <= txt.y0)
 		return;
 	{
-		const struct gmask *e = &gcache[((unsigned long) fc >> 2) & (GCACHE - 1)];
+		struct gmask *e = &gcache[((unsigned long) fc >> 2) & (GCACHE - 1)];
 		m = (e->fc == fc && e->data == fc->data && e->w == w && e->h == h)
 				? e->m : glyph_mask (fc, w, h, wpl);
+		if (!m)
+			return;
+		if (e->tm && !atari_notrasm)
+		{	/* (stage 47) made before */
+			tm = e->tm;
+			goto have;
+		}
+		if (!atari_notrasm && e->m == m
+				&& (e->tm = malloc (MUL16 (wd, hd) * 2)) != NULL)
+		{
+			extern void atrace (const unsigned short *, unsigned short *,
+					long, long, long);
+			memset (e->tm, 0, MUL16 (wd, hd) * 2);
+			atrace (m, e->tm, h, wpl, wd);
+			tm = e->tm;
+			goto have;
+		}
 	}
-	if (!m)
-		return;
 	memset (dm, 0, MUL16 (wd, hd) * 2);
+	if (!atari_notrasm)
+	{	/* (stage 47) the loop in assembler */
+		extern void atrace (const unsigned short *, unsigned short *, long,
+				long, long);
+		atrace (m, dm, h, wpl, wd);
+	}
+	else
 	for (j = 0; j < h; j++, m += wpl)
 	{
 		unsigned short *up = dm + MUL16 (j, wd), *mid = up + wd, *dn = mid + wd;
@@ -5936,15 +6019,17 @@ atari_text_char_trace (TFB_Char *fc, TFB_Image *backing, int x, int y,
 			mid[g] |= v | s2;	/* one pixel left, one right */
 		}
 	}
-	KD (t);
+	tm = dm;
+have:
 	if (gy < txt.y0) { sy = txt.y0 - gy; hd -= sy; gy = txt.y0; }
 	if (gy + hd > txt.y1) hd = txt.y1 - gy;
 	if (hd <= 0)
 		return;
+	KDR (t, gy, gy + hd);
 	if (t == mainc && mark_rows)
 		mark (gx, gy, w + 2, hd);
 	t->solid = -1;
-	atext (t->pl + (MUL16 (gy, t->wpl) + (gx >> 4)) * 4, dm + MUL16 (sy, wd),
+	atext (t->pl + (MUL16 (gy, t->wpl) + (gx >> 4)) * 4, tm + MUL16 (sy, wd),
 			hd, wd, gx & 15, t->wpl * 8L, txt.pen);
 }
 
@@ -5982,7 +6067,7 @@ atari_text_char (TFB_Char *fc, TFB_Image *backing, int x, int y, DrawMode mode)
 	if (gy + h > txt.y1) h = txt.y1 - gy;
 	if (h <= 0)
 		return;
-	KD (t);
+	KDR (t, gy, gy + h);
 	if (t == mainc && mark_rows)
 		mark (gx, gy, w, h);
 	t->solid = -1;
@@ -6349,6 +6434,12 @@ TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 		return;
 	}
 	blit (t, x, y, NULL, 0, 0, w, h, 1, pen (color), NULL, 0);
+	if (t == pkr_c && t->pkey == pen (color) + 1 && !x && !y && w == t->w
+			&& h == t->h)
+	{	/* (stage 47) all key pen now */
+		pkr_known = 1;
+		pkr_ky0 = pkr_ky1 = 0;
+	}
 }
 
 /* astamp (astamp.s) against the generic C blit: random positions, clip
@@ -7763,6 +7854,42 @@ TFB_Canvas atari_canvas_from_aimg (const unsigned char *f, long size,
 static long aimg_stream_at = -1;	/* pack offset of the AIMG being read in
 					 * parts (LoadFromFile), else -1 */
 int atari_noistream;	/* NOISTRM.TST: whole-file image reads */
+static const unsigned char *aimg_stream_tg;	/* (stage 47) streamed with
+					 * a planar block: its tag (PLN1 / PLNP + palette) */
+int atari_nostrpln;	/* NOSTRPLN.TST: such files read whole, as before */
+extern int atari_nopln1;
+
+/* (stage 47) an AIMG with its planar version (PLN1 / PLNP: the
+ * starbase's pictures, the rotating station's 33 frames), its header and
+ * palette in hd: the indices, the planes and the mask read into their
+ * places, not the file into a buffer and copied out (~10 KB a frame of
+ * the station: ~1.5M cycles at each return to the starbase's menu).
+ * NULL: not such a file (or it failed: the caller reads it whole) */
+static TFB_Canvas
+aimg_pln_stream (unsigned long off, long size, const unsigned char *hd,
+		const char *fileName)
+{
+	extern long auio_pack_read (unsigned long, void *, long);
+	static unsigned char tg[52];
+	long n = (hd[10] << 8) | hd[11];
+	long w = (hd[4] << 8) | hd[5], h = (hd[6] << 8) | hd[7];
+	long body = 12 + n * 3 + MUL16 (w, h);
+	long pb = MUL16 (h, (w + 15) >> 4) * 8L;
+	long tl = size - body - pb - pb / 4;
+	TFB_Canvas c;
+	if (atari_nostrpln || atari_nopln1 || n > 256
+			|| (short) ((hd[8] << 8) | hd[9]) == -2
+			|| (tl != 4 && tl != 52)
+			|| auio_pack_read (off + body, tg, tl) != tl
+			|| memcmp (tg, tl == 4 ? "PLN1" : "PLNP", 4))
+		return NULL;
+	aimg_stream_at = (long) off;
+	aimg_stream_tg = tg;
+	c = atari_canvas_from_aimg (hd, size, fileName);
+	aimg_stream_tg = NULL;
+	aimg_stream_at = -1;
+	return c;
+}
 
 TFB_Canvas
 TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
@@ -7776,9 +7903,16 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 		extern long auio_pack_read (unsigned long, void *, long);
 		static unsigned char hd[12 + 768];
 		unsigned long off;
+		extern long auio_pack_read_raw (unsigned long, void *, long);
+		int hok = 0;
 		size = atari_noistream ? -1 : auio_pack_locate (dir, fileName, &off);
-		if (size >= 8192 && auio_pack_read (off, hd, sizeof hd) == sizeof hd
+		/* (stage 47) the header not through the pack's window: the rest
+		 * is read straight from the file into its places */
+		if (size >= 4096 && !atari_nostrpln
+				&& auio_pack_read_raw (off, hd, sizeof hd) == sizeof hd
 				&& !memcmp (hd, "AIMG", 4))
+			hok = 1;
+		if (hok)	/* (stage 47: was 8 KB and more) */
 		{
 			long n = (hd[10] << 8) | hd[11];
 			long body = 12 + n * 3 + MUL16 ((hd[4] << 8) | hd[5],
@@ -7791,6 +7925,22 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 				return c;
 			}
 		}
+		else if (!hok && size >= 8192 && auio_pack_read (off, hd, sizeof hd) == sizeof hd
+				&& !memcmp (hd, "AIMG", 4) && (hok = 1))
+		{
+			long n = (hd[10] << 8) | hd[11];
+			long body = 12 + n * 3 + MUL16 ((hd[4] << 8) | hd[5],
+					(hd[6] << 8) | hd[7]);
+			if (n <= 256 && body == size)
+			{
+				aimg_stream_at = (long) off;
+				c = atari_canvas_from_aimg (hd, size, fileName);
+				aimg_stream_at = -1;
+				return c;
+			}
+		}
+		if (hok && (c = aimg_pln_stream (off, size, hd, fileName)) != NULL)
+			return c;
 		if (size >= 12 && size < 8192)
 		{	/* (stage 29) small: read from where the lookup found it
 			 * (auio_load would look it up again) */
@@ -7825,9 +7975,12 @@ atari_canvas_from_pack (unsigned long off, long size, int same_pal,
 	static unsigned char hd[12 + 768];
 	unsigned char *f;
 	TFB_Canvas c = NULL;
+	int hd_ok = 0;
 	atari_aimg_same_pal = same_pal;
-	if (size >= 8192 && auio_pack_read (off, hd, sizeof hd) == sizeof hd
+	if (size >= 4096 && auio_pack_read (off, hd, sizeof hd) == sizeof hd
 			&& !memcmp (hd, "AIMG", 4))
+		hd_ok = 1;
+	if (size >= 8192 && hd_ok)
 	{
 		long n = (hd[10] << 8) | hd[11];
 		long body = 12 + n * 3 + MUL16 ((hd[4] << 8) | hd[5],
@@ -7840,6 +7993,11 @@ atari_canvas_from_pack (unsigned long off, long size, int same_pal,
 			atari_aimg_same_pal = 0;
 			return c;
 		}
+	}
+	if (hd_ok && (c = aimg_pln_stream (off, size, hd, fileName)) != NULL)
+	{
+		atari_aimg_same_pal = 0;
+		return c;
 	}
 	{	/* (stage 36) a small file into a buffer kept for it (a malloc
 		 * and a free a file: ~12k cycles in a fragmented heap) */
@@ -7987,20 +8145,29 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 	}
 	if (aimg_stream_at >= 0)
 	{
-		extern long auio_pack_read (unsigned long, void *, long);
+		extern long auio_pack_read_in (unsigned long, void *, long);
 		long len = MUL16 (w, h);
-		if (auio_pack_read ((unsigned long) aimg_stream_at + 12 + n * 3,
+		if (auio_pack_read_in ((unsigned long) aimg_stream_at + 12 + n * 3,
 				c->idx, len) != len)
 			log_add (log_Warning, "%s: AIMG read failed", fileName);
-		return (TFB_Canvas) c;	/* (no planar blocks behind a plain one) */
+		if (!aimg_stream_tg)
+			return (TFB_Canvas) c;	/* (no planar blocks behind a
+						 * plain one) */
 	}
-	memcpy (c->idx, f + 12 + n * 3, MUL16 (w, h));
+	else
+		memcpy (c->idx, f + 12 + n * 3, MUL16 (w, h));
 	{	/* a screen picture's planar version from the pack (mkpack.py
 		 * planar16): no c2p of 320x240 (~0.45 s) when it is shown */
 		long at = 12 + n * 3 + MUL16 (w, h);
 		int wpl = (w + 15) >> 4;
 		long pb = MUL16 (h, wpl) * 8L;
-		if (c->spal && size >= at + 4 + pb && !memcmp (f + at, "PLN0", 4))
+		/* (stage 47) streamed: the planar block's tag (and PLNP's
+		 * palette) read by atari_canvas_from_pack, the planes and the
+		 * mask read into their places below */
+		const unsigned char *tg = aimg_stream_tg ? aimg_stream_tg : f + at;
+		if (aimg_stream_tg)
+			;	/* (PLN0 pictures are never streamed) */
+		else if (c->spal && size >= at + 4 + pb && !memcmp (f + at, "PLN0", 4))
 		{
 			Canvas *p = new_planar (w, h, 1);
 			if (p && p->pl && p->mask)
@@ -8040,13 +8207,13 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 		}
 		/* battle graphics' planar version for the default palette
 		 * (mkpack.py planar_def): no c2p at a ship's load (~0.75 s) */
-		else if (!c->spal && !atari_nopln1 && ((pal_default
-				&& size >= at + 4 + pb + pb / 4 && !memcmp (f + at, "PLN1", 4))
+		if (!c->spal && !atari_nopln1 && ((pal_default
+				&& size >= at + 4 + pb + pb / 4 && !memcmp (tg, "PLN1", 4))
 				|| (size >= at + 52 + pb + pb / 4
-				&& !memcmp (f + at, "PLNP", 4) && pal_is (f + at + 4))))
+				&& !memcmp (tg, "PLNP", 4) && pal_is (tg + 4))))
 		{	/* (stage 36: "PLNP" = made for the palette stored with it,
 			 * mkpack.py planar_pal: the outfit's and shipyard's pictures) */
-			if (f[at + 3] == 'P')
+			if (tg[3] == 'P')
 				at += 48;
 			Canvas *p = new_planar (w, h, 1);
 			if (p && p->pl && p->mask)
@@ -8055,8 +8222,31 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 						(0xffff << (16 - (w & 15))) : 0xffff;
 				const unsigned short *m;
 				int r, k;
-				memcpy (p->pl, f + at + 4, pb);
-				memcpy (p->mask, f + at + 4 + pb, pb / 4);
+				if (aimg_stream_tg)
+				{
+					extern long auio_pack_read_in (unsigned long, void *,
+							long);
+					unsigned long o = (unsigned long) aimg_stream_at + at + 4;
+					int bad;
+					if ((char *) p->mask == (char *) p->pl + pb)
+						bad = auio_pack_read_in (o, p->pl, pb + pb / 4)
+								!= pb + pb / 4;
+					else
+						bad = auio_pack_read_in (o, p->pl, pb) != pb
+								|| auio_pack_read_in (o + pb, p->mask, pb / 4)
+								!= pb / 4;
+					if (bad)
+					{
+						log_add (log_Warning, "%s: PLN read failed", fileName);
+						free_canvas (p);
+						return (TFB_Canvas) c;
+					}
+				}
+				else
+				{
+					memcpy (p->pl, f + at + 4, pb);
+					memcpy (p->mask, f + at + 4 + pb, pb / 4);
+				}
 				p->solid = -1;
 				p->mask_full = 1;
 				for (m = p->mask, r = 0; r < h && p->mask_full; r++)
@@ -8414,6 +8604,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		{
 			extern int atari_notrace;
 			atari_notrace = atari_flag_present ("NOTRACE.TST");
+			{
+				extern int atari_notrmemo;
+				atari_notrmemo = atari_flag_present ("NOTRMEMO.TST");
+			}
 			atari_notxtcon = atari_flag_present ("NOTXTCON.TST");
 			atari_txtcon23 = atari_flag_present ("TXTCON23.TST");
 			{
@@ -8421,6 +8615,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 				ste_norz = atari_flag_present ("NORZ.TST");
 			}
 			atari_noistream = atari_flag_present ("NOISTRM.TST");
+			atari_nostrpln = atari_flag_present ("NOSTRPLN.TST");
+			atari_nopkasm = atari_flag_present ("NOPKASM.TST");
+			atari_nopkrows = atari_flag_present ("NOPKROWS.TST");
+			atari_notrasm = atari_flag_present ("NOTRASM.TST");
 		}
 		atari_noaddfast = atari_flag_present ("NOADDF.TST");
 		{
@@ -8658,6 +8856,16 @@ frame_canvas (FRAME f)
 	if (!f || !f->image)
 		return NULL;
 	return (Canvas *) f->image->NormalImg;
+}
+
+/* (stage 47) see pkr_c: f = NULL forgets it */
+void
+atari_pkey_rows (FRAME f)
+{
+	pkr_c = frame_canvas (f);
+	pkr_known = 0;
+	pkr_oy0 = 0;
+	pkr_oy1 = pkr_c ? pkr_c->h : 0;
 }
 
 /* turn frame f into an IDX canvas of its size with palette pal[n]; trans =

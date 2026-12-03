@@ -1417,6 +1417,39 @@ auio_pack_read (unsigned long off, void *buf, long n)
 	return pack_read (off, buf, n);
 }
 
+/* (stage 47) a read past the window (an image file's header and palette
+ * when its indices come straight from the file next: a window refill
+ * would read 8 KB of the image only to copy the indices out of it) */
+long
+auio_pack_read_raw (unsigned long off, void *buf, long n)
+{
+	extern void asnd_poll (void);
+	asnd_poll ();
+	if (n > 0 && pc_len > 0 && off >= pc_off && off + n <= pc_off + pc_len)
+	{
+		memcpy (buf, pc_buf + (off - pc_off), n);
+		return n;
+	}
+	return pack_read_raw (off, buf, n);
+}
+
+/* (stage 47) a read into its final place (an image's indices, planes):
+ * from the window when it holds all of it (a copy is cheaper than the
+ * disk), else straight from the file when it is 1 KB or more - not a
+ * window refill and a copy */
+long
+auio_pack_read_in (unsigned long off, void *buf, long n)
+{
+	if (n >= 1024 && (pc_len <= 0 || off < pc_off
+			|| off + n > pc_off + pc_len))
+	{
+		extern void asnd_poll (void);
+		asnd_poll ();
+		return pack_read_raw (off, buf, n);
+	}
+	return pack_read (off, buf, n);
+}
+
 void *
 auio_load (uio_DirHandle *dir, const char *path, long *size)
 {

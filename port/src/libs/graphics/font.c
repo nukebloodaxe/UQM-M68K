@@ -27,6 +27,10 @@ extern void atari_probe_note (unsigned long v, int y0, int y1);
 extern int atari_text_begin (TFB_Image *backing, DrawMode mode, int y);
 extern int atari_text_begin_on (TFB_Canvas target, TFB_Image *backing,
 		DrawMode mode, int y);
+/* (stage 47) 1: a trace pass (keep its TextRect), 2: the text pass after
+ * it (use it); NOTRMEMO.TST: TextRect both times */
+static int atari_tr_memo, atari_tr_have;
+int atari_notrmemo;
 extern void atari_text_char_trace (TFB_Char *fc, TFB_Image *backing, int x,
 		int y, DrawMode mode);
 extern int atari_text_trace;
@@ -138,8 +142,29 @@ font_DrawText (TEXT *lpText)
 
 	// TextRect() clobbers TEXT.CharCount so we have to make a copy
 	text = *lpText;
+#ifdef __ATARI__
+	{	/* (stage 47) font_DrawTracedText's second pass: the same string
+		 * as its trace pass, whose TextRect is kept */
+		static RECT m_rect;
+		static COUNT m_count;
+		if (atari_tr_memo == 2 && atari_tr_have)
+		{
+			text.CharCount = m_count;
+			ClipRect = m_rect;
+		}
+		else
+		{
+			if (!TextRect (&text, &ClipRect, NULL))
+				return;
+			m_rect = ClipRect;
+			m_count = text.CharCount;
+			atari_tr_have = atari_tr_memo == 1;
+		}
+	}
+#else
 	if (!TextRect (&text, &ClipRect, NULL))
 		return;
+#endif
 	// ClipRect is relative to origin
 	_text_blt (&ClipRect, &text, origin);
 }
@@ -157,10 +182,15 @@ font_DrawTracedText (TEXT *pText, Color text, Color trace)
 	{	/* (stage 19) the four trace passes as one: each glyph's four
 		 * copies in a single mask (_text_blt, atari_text_char_trace) */
 		atari_text_trace = 1;
+		atari_tr_memo = !atari_notrmemo;
+		atari_tr_have = 0;
 		font_DrawText (pText);
 		atari_text_trace = 0;
 		SetContextForeGroundColor (text);
+		if (atari_tr_memo)
+			atari_tr_memo = 2;
 		font_DrawText (pText);
+		atari_tr_memo = 0;
 		SetContextForeGroundColor (oldfg);
 		return;
 	}

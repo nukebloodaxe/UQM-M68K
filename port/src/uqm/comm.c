@@ -1445,6 +1445,12 @@ HailAlien (void)
 	SetContextBackGroundColor (TextBack);
 	ClearDrawable ();
 	SetFrameTransparentColor (TextCacheFrame, TextBack);
+#ifdef __ATARI__
+	{	/* (stage 47) agfx.c pkr_c: its masked version by rows */
+		extern void atari_pkey_rows (FRAME);
+		atari_pkey_rows (TextCacheFrame);
+	}
+#endif
 
 	ES.phrase_buf[0] = '\0';
 
@@ -1544,6 +1550,12 @@ HailAlien (void)
 	DestroyDrawable (ReleaseDrawable (CommData.AlienFrame));
 
 	DestroyContext (TextCacheContext);
+#ifdef __ATARI__
+	{
+		extern void atari_pkey_rows (FRAME);
+		atari_pkey_rows (NULL);
+	}
+#endif
 	DestroyDrawable (ReleaseDrawable (TextCacheFrame));
 
 #ifdef __ATARI__

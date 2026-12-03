@@ -756,3 +756,114 @@ asigil_copy:
 	dbra	d1,.row
 .out:	movem.l	(sp)+,d2/a2
 	rts
+
+; (stage 47) void apkey (const unsigned short *p, unsigned short *q,
+;	unsigned short *m, long rows, long wpl, unsigned long x01,
+;	unsigned long x23, long last)
+; agfx.c pkey_canvas's loop: a planar canvas with a colour key pen ->
+; its masked version. Per 16-pixel group: eq = the bits equal to the
+; key (each plane word XORed with 0 / $ffff by the key's bit: x01 =
+; planes 0:1, x23 = planes 2:3), mask = ~eq (the row's last group ANDed
+; with last), the planes ANDed with the mask. ~150 cycles a group (the
+; C loop ~420: the comm subtitle's cache, 1744 groups at each new page).
+	xdef	apkey
+apkey:
+	movem.l	d2-d7/a2-a4,-(sp)
+	move.l	40(sp),a0
+	move.l	44(sp),a1
+	move.l	48(sp),a2
+	move.l	52(sp),a4
+	move.l	56(sp),d7
+	move.l	60(sp),d4
+	move.l	64(sp),d5
+	move.l	68(sp),a3
+	move.l	a4,d0
+	ble.s	.pkout
+	subq.w	#2,d7		; groups before the last, - 1
+PKGRP	macro			; \1 = 1: the row's last group
+	move.l	(a0)+,d0
+	move.l	(a0)+,d1
+	move.l	d0,d2
+	eor.l	d4,d2
+	move.l	d1,d3
+	eor.l	d5,d3
+	and.l	d3,d2
+	move.w	d2,d3
+	swap	d2
+	and.w	d3,d2
+	not.w	d2
+	ifne	\1
+	move.l	a3,d3
+	and.w	d3,d2
+	endc
+	move.w	d2,(a2)+
+	move.w	d2,d3
+	swap	d2
+	move.w	d3,d2
+	and.l	d2,d0
+	and.l	d2,d1
+	move.l	d0,(a1)+
+	move.l	d1,(a1)+
+	endm
+.pkrow:	move.w	d7,d6
+	bmi.s	.pklast
+.pkg:	PKGRP	0
+	dbra	d6,.pkg
+.pklast:
+	PKGRP	1
+	subq.l	#1,a4
+	move.l	a4,d3
+	bne.s	.pkrow
+.pkout:	movem.l	(sp)+,d2-d7/a2-a4
+	rts
+
+; (stage 47) void atrace (const unsigned short *m, unsigned short *dm,
+;	long h, long wpl, long wd)
+; agfx.c atari_text_char_trace's mask: a glyph's mask m (h rows of wpl
+; words) -> dm ((h + 2) rows of wd words, cleared by the caller): the
+; glyph one row up, one row down, one pixel left and one right, ORed.
+	xdef	atrace
+atrace:
+	movem.l	d2-d6/a2-a3,-(sp)
+	move.l	32(sp),a0
+	move.l	36(sp),a1
+	move.l	40(sp),d6
+	move.l	44(sp),d5	; wpl
+	move.l	48(sp),d4	; wd
+	subq.w	#1,d6
+	bmi.s	.trout
+	move.w	d4,d0
+	add.w	d0,d0		; wd * 2: the next row
+	move.w	d0,a2
+	add.w	d0,d0
+	move.w	d0,a3		; the row after
+	sub.w	d5,d4		; wd - wpl: 0 or 1
+	subq.w	#1,d5		; wpl - 1
+.trrow:	moveq	#0,d1
+	move.w	d5,d0
+.trg:	move.w	(a0)+,d1
+	move.l	d1,d2
+	lsr.l	#1,d2
+	move.l	d1,d3
+	lsr.l	#2,d3
+	or.w	d1,d3
+	or.w	d2,(a1)
+	or.w	d3,(a1,a2.w)
+	or.w	d2,(a1,a3.w)
+	addq.l	#2,a1
+	swap	d1
+	dbra	d0,.trg
+	tst.w	d4
+	beq.s	.trnx
+	clr.w	d1
+	move.l	d1,d2
+	lsr.l	#1,d2
+	move.l	d1,d3
+	lsr.l	#2,d3
+	or.w	d2,(a1)
+	or.w	d3,(a1,a2.w)
+	or.w	d2,(a1,a3.w)
+	addq.l	#2,a1
+.trnx:	dbra	d6,.trrow
+.trout:	movem.l	(sp)+,d2-d6/a2-a3
+	rts
