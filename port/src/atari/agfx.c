@@ -844,11 +844,33 @@ atari_set_palette (const Color *p)
 		 * caches made under the default palette stay good across Super
 		 * Melee's menu (a new version each time made the battle's
 		 * graphics converted at start-up stale: -0.5 fps) */
-		static Color seen[2][16];
-		static long seen_ver[2], ver_next = 1;
-		int k = pal_default ? 0 : 1;
+		/* (stage 46) four other palettes remembered, not one: the
+		 * outfit's and the shipyard's get their versions back on a second
+		 * visit (the starbase's kept pictures' planar versions stay
+		 * good). PALSEEN1.TST: one, as before */
+		static Color seen[5][16];
+		static long seen_ver[5], ver_next = 1;
+		static int seen_rr, seen_n = -1;
+		int k = 0;
+		if (seen_n < 0)
+		{
+			extern int atari_flag_present (const char *);
+			seen_n = atari_flag_present ("PALSEEN1.TST") ? 1 : 4;
+		}
 		if (ver_next == 1)
 			ver_next = atari_pal_version;
+		if (!pal_default)
+		{
+			for (k = 1; k <= seen_n; k++)
+				if (seen_ver[k] && !memcmp (seen[k], p, sizeof seen[k]))
+					break;
+			if (k > seen_n)
+			{
+				k = 1 + seen_rr;
+				seen_rr = (seen_rr + 1) % seen_n;
+				seen_ver[k] = 0;
+			}
+		}
 		if (seen_ver[k] && !memcmp (seen[k], p, sizeof seen[k]))
 			atari_pal_version = seen_ver[k];
 		else
@@ -8340,6 +8362,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			: atari_flag_present ("ISECTCHK.TST") ? 2 : 0; }
 	{ extern int atari_flag_present (const char *); atari_rectslow = atari_flag_present ("RECTSLOW.TST"); }
 	{ extern int atari_flag_present (const char *); extern short ablit_noosh; ablit_noosh = atari_flag_present ("NOOSH.TST"); }
+	{ extern int atari_flag_present (const char *); extern short afill_no1; afill_no1 = atari_flag_present ("NOAFILL1.TST"); }
 	dith_noasm = atari_flag_present ("NODITHASM.TST");
 	atari_nostampinto = atari_flag_present ("NOSTAMPINTO.TST");
 	dith_nomemo = atari_flag_present ("NODITHMEMO.TST");

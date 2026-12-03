@@ -653,7 +653,22 @@ tprof_frame (void)
 		tprof[i].slow++;
 		tprof[i].slowt += d;
 	}
-	if (d >= 200)	/* (stage 21) a second and more: which one */
+	{	/* (stage 46) TPROF200.TST: every frame of 200 ms and more */
+		static int tp200 = -1;
+		if (tp200 < 0)
+		{
+#ifdef __ATARI__
+			extern int atari_flag_present (const char *);
+			tp200 = atari_flag_present ("TPROF200.TST") ? 40 : 200;
+#else
+			tp200 = 200;
+#endif
+		}
+		if (d >= tp200)
+			log_add (log_Info, "tprof: %lu ms before frame %lu (%s)", d * 5,
+					ap_frames, cur_func ? cur_func : "?");
+	}
+	if (0)	/* (stage 21) a second and more: which one */
 		log_add (log_Info, "tprof: %lu ms before frame %lu (%s)", d * 5,
 				ap_frames, cur_func ? cur_func : "?");
 }

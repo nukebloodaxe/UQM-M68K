@@ -38,6 +38,76 @@
 
 static void CleanupAfterStarBase (void);
 
+#ifdef __ATARI__
+/* (stage 46) the outfit's or the shipyard's pictures kept while the
+ * player is at the starbase, with the planar versions made of them: a
+ * second visit of the outfit 2.0 -> 0.8 s, of the shipyard 2.2 -> 1.2 s.
+ * One screen's at a time (~110-180 KB: entering the other screen frees
+ * them); not the rotating station (33 frames, ~470 KB). Freed when the
+ * player departs (or a game is loaded), before a talk with the commander,
+ * and by malloc's squeeze (amain.c) when not in use. Keys: 1-3 the
+ * outfit's (MODULES, SISMODS, OUTFIT), 4-5 the shipyard's (SHIPYARD,
+ * SISBLU). NOSBKEEP.TST: loaded and freed at each use, as before. */
+#define SB_KEEP 6
+static FRAME sb_keep[SB_KEEP];
+static char sb_inuse[SB_KEEP];
+static int sb_nokeep = -1;
+
+FRAME
+ste_sb_get (int k, RESOURCE res)
+{
+	if (sb_nokeep < 0)
+	{
+		extern int atari_flag_present (const char *);
+		sb_nokeep = atari_flag_present ("NOSBKEEP.TST");
+	}
+	{	/* the other screen's go first */
+		int j, a = k <= 3 ? 4 : 1, b = k <= 3 ? 5 : 3;
+		for (j = a; j <= b; j++)
+			if (sb_keep[j] && !sb_inuse[j])
+			{
+				DestroyDrawable (ReleaseDrawable (sb_keep[j]));
+				sb_keep[j] = 0;
+			}
+	}
+	if (!sb_keep[k])
+		sb_keep[k] = CaptureDrawable (LoadGraphic (res));
+	sb_inuse[k] = sb_keep[k] != 0;
+	return sb_keep[k];
+}
+
+void
+ste_sb_put (int k, FRAME f)
+{
+	sb_inuse[k] = 0;
+	if (f && f != sb_keep[k])
+	{	/* (not ours) */
+		DestroyDrawable (ReleaseDrawable (f));
+		return;
+	}
+	if (sb_nokeep && sb_keep[k])
+	{
+		DestroyDrawable (ReleaseDrawable (sb_keep[k]));
+		sb_keep[k] = 0;
+	}
+}
+
+/* the ones not in use; returns 1 if any was freed */
+int
+ste_sb_release (void)
+{
+	int k, n = 0;
+	for (k = 0; k < SB_KEEP; k++)
+		if (sb_keep[k] && !sb_inuse[k])
+		{
+			DestroyDrawable (ReleaseDrawable (sb_keep[k]));
+			sb_keep[k] = 0;
+			n = 1;
+		}
+	return n;
+}
+#endif
+
 static void
 DrawBaseStateStrings (STARBASE_STATE OldState, STARBASE_STATE NewState)
 {
@@ -338,6 +408,10 @@ DoStarBase (MENU_STATE *pMS)
 	{
 ExitStarBase:
 		DestroyDrawable (ReleaseDrawable (pMS->CurFrame));
+#ifdef __ATARI__
+		if (pMS->CurState == DEPART_BASE || pMS->CurState == TALK_COMMANDER)
+			ste_sb_release ();
+#endif
 		pMS->CurFrame = 0;
 		StopMusic ();
 		if (pMS->hMusic)
@@ -513,6 +587,9 @@ VisitStarBase (void)
 	SetContext (OldContext);
 
 	SetStatusMessageMode (prevMsgMode);
+#ifdef __ATARI__
+	ste_sb_release ();
+#endif
 	CleanupAfterStarBase ();
 }
 

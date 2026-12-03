@@ -123,8 +123,9 @@ atari_squeeze (void)
 	extern int atari_pre_squeeze (void);
 	extern int ste_stars_squeeze (void);	/* (stage 29) solarsys.c */
 	extern int atari_park_squeeze (void);	/* (stage 38) agfx.c */
-	return atari_park_squeeze () || ste_stars_squeeze () || ste_surf_squeeze ()
-			|| atari_pre_squeeze ();
+	extern int ste_sb_release (void);	/* (stage 46) starbase.c */
+	return atari_park_squeeze () || ste_sb_release () || ste_stars_squeeze ()
+			|| ste_surf_squeeze () || atari_pre_squeeze ();
 }
 
 void
@@ -141,6 +142,11 @@ atari_startup (void)
 		 * default: they cost the heap its largest blocks, mallint.h) */
 		extern int __malloc_nofast;
 		__malloc_nofast = !atari_flag_present ("FASTBIN.TST");
+	}
+	{	/* (stage 46) NOBACKWALK.TST: free's search from the head when the
+		 * hint lies above the block (tc/cmini free.c) */
+		extern int __mfree_nobackwalk;
+		__mfree_nobackwalk = atari_flag_present ("NOBACKWALK.TST");
 	}
 	free_mem = (long) Malloc (-1L);
 	if (free_mem > 128 * 1024L)

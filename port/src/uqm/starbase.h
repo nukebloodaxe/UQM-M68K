@@ -44,6 +44,13 @@ extern BOOLEAN DoShipyard (MENU_STATE *pMS);
 extern void DrawShipPiece (FRAME ModuleFrame, COUNT which_piece, COUNT
 		which_slot, BOOLEAN DrawBluePrint);
 
+#ifdef __ATARI__
+	/* (stage 46) the starbase's kept pictures (starbase.c) */
+extern FRAME ste_sb_get (int k, RESOURCE res);
+extern void ste_sb_put (int k, FRAME f);
+extern int ste_sb_release (void);
+#endif
+
 extern COUNT WrapText (const UNICODE *pStr, COUNT len, TEXT *tarray, SIZE
 		field_width);
 		// XXX: Doesn't really belong in this file.

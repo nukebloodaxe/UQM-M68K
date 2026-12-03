@@ -626,6 +626,15 @@ DoOutfit (MENU_STATE *pMS)
 				atari_set_outfit_palette ();
 			}
 #endif
+#ifdef __ATARI__
+			/* (stage 46) kept for the starbase stay (starbase.c) */
+			pMS->CurFrame = ste_sb_get (1, MODULES_PMAP_ANIM);
+			pMS->hMusic = LoadMusic (OUTFIT_MUSIC);
+			pMS->CurState = OUTFIT_FUEL;
+			pMS->ModuleFrame = ste_sb_get (2, SISMODS_MASK_PMAP_ANIM);
+			s.origin.x = s.origin.y = 0;
+			s.frame = ste_sb_get (3, OUTFIT_PMAP_ANIM);
+#else
 			pMS->CurFrame = CaptureDrawable (
 					LoadGraphic (MODULES_PMAP_ANIM));
 			pMS->hMusic = LoadMusic (OUTFIT_MUSIC);
@@ -635,6 +644,7 @@ DoOutfit (MENU_STATE *pMS)
 			s.origin.x = s.origin.y = 0;
 			s.frame = CaptureDrawable (
 					LoadGraphic (OUTFIT_PMAP_ANIM));
+#endif
 
 			SetTransitionSource (NULL);
 			BatchGraphics ();
@@ -645,7 +655,11 @@ DoOutfit (MENU_STATE *pMS)
 			SetContext (SpaceContext);
 
 			DrawStamp (&s);
+#ifdef __ATARI__
+			ste_sb_put (3, s.frame);
+#else
 			DestroyDrawable (ReleaseDrawable (s.frame));
+#endif
 
 			for (num_frames = 0; num_frames < NUM_DRIVE_SLOTS; ++num_frames)
 			{
@@ -702,6 +716,9 @@ DoOutfit (MENU_STATE *pMS)
 			if (optWhichFonts == OPT_PC)
 				DrawFlagshipStats ();
 
+#ifdef __ATARI__
+			{ extern void atari_heap_log (const char *); atari_heap_log ("outfit"); }
+#endif
 			ScreenTransition (3, NULL);
 			PlayMusic (pMS->hMusic, TRUE, 1);
 			UnbatchGraphics ();
@@ -734,10 +751,17 @@ ExitOutfit:
 			atari_set_default_palette ();
 		}
 #endif
+#ifdef __ATARI__
+			ste_sb_put (1, pMS->CurFrame);
+			pMS->CurFrame = 0;
+			ste_sb_put (2, pMS->ModuleFrame);
+			pMS->ModuleFrame = 0;
+#else
 			DestroyDrawable (ReleaseDrawable (pMS->CurFrame));
 			pMS->CurFrame = 0;
 			DestroyDrawable (ReleaseDrawable (pMS->ModuleFrame));
 			pMS->ModuleFrame = 0;
+#endif
 
 			SetNamingCallback (NULL);
 

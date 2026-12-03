@@ -343,6 +343,8 @@ OSH_ROW	macro				; \1 = l or r
 rows:	ds.w	1
 osh_ng:	ds.w	1
 ablit_noosh:	ds.w	1		; NOOSH.TST: the generic loop
+	xdef	afill_no1
+afill_no1:	ds.w	1		; (stage 46) NOAFILL1.TST
 
 ; void afill(uint16 *d, long h, long ngroups, long dstride, long lmask,
 ;            long rmask, long col)
@@ -426,7 +428,28 @@ afill:
 	sub.w	d0,a1
 .fsb:	lsl.w	#3,d1			; middle bytes
 	bra.s	.frow
-.fone:	moveq	#-1,d1
+.fone:	; (stage 46) one group a row (a vertical line, a narrow box): its
+	; own loop with the count and the stride in registers - the general
+	; one's were on the stack (~155 -> ~98 cycles a row; DrawSISFrame's
+	; dozen frame lines were ~380k cycles). NOAFILL1.TST: the general loop
+	tst.w	afill_no1
+	bne.s	.fone0
+	move.l	F_DST(sp),d6
+	subq.l	#4,d6
+	move.l	F_H(sp),d1
+	subq.w	#1,d1
+.f1row:	move.l	(a2),d0
+	and.l	d2,d0
+	or.l	d3,d0
+	move.l	d0,(a2)+
+	move.l	(a2),d0
+	and.l	d2,d0
+	or.l	d4,d0
+	move.l	d0,(a2)
+	add.l	d6,a2
+	dbra	d1,.f1row
+	bra	.fout
+.fone0:	moveq	#-1,d1
 	bra.s	.frow
 .fsetd:	moveq	#0,d1
 .frow:	move.l	a2,a0

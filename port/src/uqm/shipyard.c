@@ -1279,7 +1279,11 @@ DrawBluePrint (MENU_STATE *pMS)
 	STAMP s;
 	FRAME ModuleFrame;
 
+#ifdef __ATARI__
+	ModuleFrame = ste_sb_get (5, SISBLU_MASK_ANIM);	/* (stage 46) */
+#else
 	ModuleFrame = CaptureDrawable (LoadGraphic (SISBLU_MASK_ANIM));
+#endif
 
 	s.origin.x = 0;
 	s.origin.y = 0;
@@ -1382,7 +1386,11 @@ DrawBluePrint (MENU_STATE *pMS)
 		}
 	}
 
+#ifdef __ATARI__
+	ste_sb_put (5, ModuleFrame);
+#else
 	DestroyDrawable (ReleaseDrawable (ModuleFrame));
+#endif
 }
 
 BOOLEAN
@@ -1410,8 +1418,12 @@ DoShipyard (MENU_STATE *pMS)
 				atari_set_shipyard_palette ();
 			}
 #endif
+#ifdef __ATARI__
+			pMS->ModuleFrame = ste_sb_get (4, SHIPYARD_PMAP_ANIM);
+#else
 			pMS->ModuleFrame = CaptureDrawable (
 					LoadGraphic (SHIPYARD_PMAP_ANIM));
+#endif
 
 			pMS->CurString = CaptureColorMap (
 					LoadColorMap (HANGAR_COLOR_TAB));
@@ -1450,6 +1462,9 @@ DoShipyard (MENU_STATE *pMS)
 #endif // USE_3DO_HANGAR
 			
 			SetContextFont (TinyFont);
+#ifdef __ATARI__
+			{ extern void atari_heap_log (const char *); atari_heap_log ("shipyard"); }
+#endif
 
 			ScreenTransition (3, NULL);
 			UnbatchGraphics ();
@@ -1476,7 +1491,11 @@ ExitShipyard:
 		}
 #endif
 
+#ifdef __ATARI__
+		ste_sb_put (4, pMS->ModuleFrame);
+#else
 		DestroyDrawable (ReleaseDrawable (pMS->ModuleFrame));
+#endif
 		pMS->ModuleFrame = 0;
 		DestroyColorMap (ReleaseColorMap (pMS->CurString));
 		pMS->CurString = 0;
