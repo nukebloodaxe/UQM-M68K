@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 44)
+## Where things stand (after stage 45)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -52,8 +52,10 @@ Goal now: something **playable** first (Super Melee), then grow.
   the bottom border and band splits; reads are now timed and, on a slow
   drive, placed where the raster timing allows (STAGE-38). A real-STE
   UQM.LOG's "disk:" lines will say how slow the disk is.
-- What a player still waits for (Hatari, 8 MHz): orbit entry ~2.4-2.9 s
-  with SURF.PAK before the fly-in (stage 44: was 3.1), the load screen
+- What a player still waits for (Hatari, 8 MHz): orbit entry ~2.3-2.8 s
+  with SURF.PAK before the fly-in (stage 44: was 3.1; stage 45 -0.13 s),
+  the status panel's full redraw at every big transition (stage 45: put
+  back from a snapshot when unchanged - ~0.05 s less), the load screen
   and a game's load ~3.35 s of work to the first IP frame (stage 44: was
   4.0; a real disk also saves ~2200 one-byte GEMDOS calls), a
   conversation start ~1.4-1.8 s
@@ -92,13 +94,18 @@ Goal now: something **playable** first (Super Melee), then grow.
   UQM.CFG, teams) through a 2 KB buffer - the save game was one GEMDOS
   call a byte - and the byte reads' per-call costs (a load 4.0 -> 3.35 s)
   (STAGE-44).
+- **Stage 45**: the status panel's fixed part (DeltaSISGauges' full
+  redraw) probed and, when it would draw what one of the last two drew,
+  put back from a snapshot (s03: 15 of 21); two parked planar versions a
+  canvas (the outfit's way out -1M cycles); the sphere set-up's light rows
+  and texel offsets in assembler (orbit entry -0.13 s) (STAGE-45).
 - Not yet: real hardware (border constants, BLiTTER self-test, disk
   timing).
 
-## Next (after stage 44)
-David: copy UQM.PRG (only that). In Steem: an orbit entry ~0.3 s
-quicker; loading and saving a game quicker (more so on a real hard disk);
-nothing else should look different. Still open from stage 41: New Game
+## Next (after stage 45)
+David: copy UQM.PRG (only that). In Steem: nothing should look
+different; a system entry, a conversation's start and end and the
+starbase's screens a little quicker. Still open from stage 41: New Game
 with the intro - the music to the end of the slideshow; Setup: "Atari STE
 Options". From stage 40: the 60 Hz picture (the title, the main menu, a
 conversation (Hayes), the IP view with a status-panel menu open, an
@@ -106,13 +113,14 @@ orbit, a melee; then back to 50 Hz) and anyone with a 60 Hz-only display
 (NTSC TV, a scaler): is it steady? Whoever runs it on a **real STE with a
 hard disk**: UQM.LOG's two "disk:" lines and the "border:" / "bands:"
 lines after a session, and how long a save and a load take. Then: the
-orbit entry (~2.8 s before the fly-in: ap_shade's searches ~0.7 s, near
-what the search can do; ap_setup_fast 0.4 s; SURF.PAK's decode and light
-map ~0.4 s each), DrawSISFrame at every big transition (0.24 s, 0.45 s at
-the outfit screen: DeltaSISGauges redraws the whole panel), the outfit /
-shipyard screens (~2 s, flat profiles), conversation starts, a ship's
-load, the last battle (81 ms a frame: the BLiTTER's own time in astamp);
-known issues 0c, 0d.
+orbit entry (~2.7 s before the fly-in: ap_shade's pair searches ~0.5 s,
+the orbit palette's k-means 0.3 s (flat), SURF.PAK's decode and light map
+~0.4 s each, the texture array 0.35 s), the rest of DrawSISFrame (the
+frame's fills and boxes ~0.75M cycles), conversation starts (Hayes ~1.7
+s), the outfit / shipyard screens (resources loaded at each visit), the
+load screen's lander picture (2.1M at each opening), a ship's load, the
+last battle (81 ms a frame: the BLiTTER's own time in astamp); known
+issues 0c, 0d.
 
 ## Stage index
 | Stage | Date | What |
@@ -161,6 +169,7 @@ known issues 0c, 0d.
 | 42 | 1 Dec | hyperspace's frame -13 % (the star layers' offsets, pre-shifted stars); the pre-shifted pool gives up older copies; MUL16 as muls.w; the alien's background rows without a copy; a ship's load -6 % (pen check memo, calloc) |
 | 43 | 2 Dec | system entry -18 % (a fade's palette push by mulu.w, a DrawOval's points in one call); a conversation's strings in its parse buffers; small canvases in one block (a ship's load -7 %); the shield halo as on the PC (known issue 8 closed); libcmini fast bins (off) |
 | 44 | 2 Dec | orbit entry -0.3 s (orbit palette by tables, ap_pair_n in asm, a dithered picture's pairs only for its colours, ap_setup_fast's texel offsets); host files through a 2 KB buffer (the save game: one GEMDOS call a byte before), a game's load 4.0 -> 3.35 s |
+| 45 | 3 Dec | the status panel's full redraw put back from a snapshot when unchanged (probe hash; NOSISSNAP / SISCHK); two parked planar versions a canvas; the sphere set-up's light rows and texel offsets in asm (orbit entry -0.13 s); Canvas `born` |
 
 ## Running it (Steem / Hatari / real STE)
 `game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
@@ -250,7 +259,8 @@ cp port/dist/UQM.PRG game/ ; ROM=.../tos162us.img tools/hrun.sh game UQM.PRG 50 
 `tools/repoadd.sh PREV /tmp/UQM-M68K SINCE "msg"` carries the last
 stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
-stage 42: ad60062, stage 43: 671c948, stage 44: c72515e), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
+stage 45: b68801b), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -307,12 +317,33 @@ is UQM's log (flushed per line).
 | (stage 42) | galaxy.c `hq_margins` / `atari_stars.mixed` (hyperspace's stars by layer offsets, frame.c atari_stars_draw's per-star frames); agfx.c `pre_room` / `pre_gen` / `pre_old_n` (older pre-shifted copies given up), MUL16 = amath.h atari_muls16, cb_planar's direct rows, planar_of's pen-check memo (`pm_*`, reset in blob_release); tc/cmini calloc.c's mulu.w |
 | (stage 43) | agfx.c `blk` (BLK_PL / BLK_MASK / BLK_IDX: parts in the Canvas's own block), push_palette by mulu.w; getstr.c / strings.c `pool[4]` (a conversation table owns its parse buffers); oval.c `oval_flush` (a DrawOval's points in one call); pl_stuff.c the halo after the sphere; tc/cmini malloc.c / free.c fast bins (`_mfast`, off unless FASTBIN.TST) |
 | (stage 44) | aplan.s `ap_pair_sub` (ap_shade_row's pair search, a subroutine) and `ap_pair_na` (aplanet.c ap_pair_n's searches); agfx.c the dither memo's `mdone` and `atari_dith_hint_idx` / `_used` (plangen.c's count of the orbit's map); auio.c host streams' `hmode` / `hb` (2 KB buffer for read-only / write-only host files), uio_fread / uio_fwrite fast paths |
+| (stage 45) | agfx.c `atari_snap_begin` / `_hit` / `_take` / `snap_copy` (the status panel's snapshot: probe hash, two slots allocated at start by `atari_snap_init`), Canvas `born` (`atari_cv_born`: probe identity of a picture), park's `age` / `park_slot_drop` (two versions a canvas), `idx_used`; sis.c DeltaSISGauges' probe / snapshot path and `ste_sis_core`; aplan.s `ap_light_row2`, `ap_tex_rows` |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 45) **The heap's layout moves with the size of a Canvas**: 4
+  bytes more in every Canvas (a new field) took s03's largest free block
+  from 554 to 271 KB from its third conversation on (a ship's load +0.09 s)
+  - nothing else changed. A block kept from mid-game on (11 KB) did the
+  same. Compare the "heap at" lines' largest blocks of both PRGs after any
+  change to a struct that is allocated often or to a long-lived
+  allocation; keep sizes (pack flags into bytes) and allocate what lives
+  for ever at start.
+- (Stage 45) **The probe (atari_probe_begin / _end) is a way to cache
+  any screen drawing**: draws to the screen are hashed, not done. What
+  the hash must also know: which picture (a pointer is not enough - freed
+  and made again at the same address: Canvas `born`), the colormap's
+  version, the context's origin for strings, the palette version. Verify
+  a cache like this with a mode that draws anyway and compares
+  (SISCHK.TST). A probe still costs ~1/3 of the drawing (the draw calls'
+  own plumbing).
+- (Stage 45) **A font effect's image backing has the pens of the palette
+  it was made in** (the shipyard's "FUEL" label in the outfit's pens when
+  a kept one was reused): anything made by drawing into a planar image is
+  keyed by the palette version.
 - (Stage 44) **Hatari's GEMDOS drive hides the cost of GEMDOS calls**: a
   trap is answered on the host, so a profile or the autoplay clock shows
   only the trap. The save game was read and written one GEMDOS call a
