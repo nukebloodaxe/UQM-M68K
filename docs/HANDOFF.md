@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 46)
+## Where things stand (after stage 47)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -58,7 +58,8 @@ Goal now: something **playable** first (Super Melee), then grow.
   back from a snapshot when unchanged - ~0.05 s less), the starbase's
   screens (stage 46: a second visit of the outfit 1.6 -> 0.8 s, of the
   shipyard 1.5 -> 0.6 s; a return to the starbase's menu ~1.5 s, most of
-  it the transition), the load screen
+  it the transition - stage 47: -0.19 s), a conversation's subtitle page
+  (stage 47: the alien's animation held 0.2-0.38 s, was 0.31-0.52), the load screen
   and a game's load ~3.35 s of work to the first IP frame (stage 44: was
   4.0; a real disk also saves ~2200 one-byte GEMDOS calls), a
   conversation start ~1.4-1.8 s
@@ -107,33 +108,41 @@ Goal now: something **playable** first (Super Melee), then grow.
   non-default palettes remembered for their versions; free()'s search
   back from its hint (tc/cmini free.c); afill's one-group rows in their
   own loop (DrawSISFrame's frame -0.12M cycles) (STAGE-46).
+- **Stage 47**: a subtitle page ~1/3 quicker (the subtitle cache's
+  masked version in assembler and by the rows written, the trace and
+  glyph masks in assembler, the trace pass's TextRect kept); image files
+  of 4-8 KB and the pack's planar versions read into their places (the
+  starbase's menu -0.19 s at each return) (STAGE-47).
 - Not yet: real hardware (border constants, BLiTTER self-test, disk
   timing).
 
-## Next (after stage 46)
+## Next (after stage 47)
 David: copy UQM.PRG (only that). In Steem: nothing should look
-different; going back into the outfit or the shipyard during one
-starbase stay much quicker. Still open from stage 41: New Game
-with the intro - the music to the end of the slideshow; Setup: "Atari STE
-Options". From stage 40: the 60 Hz picture (the title, the main menu, a
-conversation (Hayes), the IP view with a status-panel menu open, an
-orbit, a melee; then back to 50 Hz) and anyone with a 60 Hz-only display
-(NTSC TV, a scaler): is it steady? Whoever runs it on a **real STE with a
-hard disk**: UQM.LOG's two "disk:" lines and the "border:" / "bands:"
-lines after a session, and how long a save and a load take. Then: the
-starbase's menu (each return loads the station's 33 frames again, ~3.4M
-cycles: their indices copied out of the read buffer 1.6M - movem copies,
-~4.5 cycles a byte, already the 68000's pace: only not copying helps -
-and freed again at the next exit; a resource's load in general), the
-orbit entry (~2.7 s before the fly-in: ap_shade's pair searches ~0.5 s,
-the orbit palette's k-means 0.3 s (flat), SURF.PAK's decode and light map
-~0.4 s each, the texture array 0.35 s), the rest of DrawSISFrame (the
-frame's fills and boxes ~0.6M cycles), conversation starts (Hayes ~1.7
-s: atari_comm_begin 1.35M, the alien font's glyph masks ~0.4M, malloc
-0.7M), the first outfit / shipyard visit (the modules' planar
-conversions ~3M, DrawFlagshipStats' text 1.8M), the load screen's lander picture (2.1M at each opening), a ship's load, the
-last battle (81 ms a frame: the BLiTTER's own time in astamp); known
-issues 0c, 0d.
+different; a conversation's subtitle pages should hold the alien's
+animation for less time, the starbase's menu come back a little quicker.
+Still open from stage 41: New Game with the intro - the music to the end
+of the slideshow; Setup: "Atari STE Options". From stage 40: the 60 Hz
+picture (the title, the main menu, a conversation (Hayes), the IP view
+with a status-panel menu open, an orbit, a melee; then back to 50 Hz) and
+anyone with a 60 Hz-only display (NTSC TV, a scaler): is it steady?
+Whoever runs it on a **real STE with a hard disk**: UQM.LOG's two "disk:"
+lines and the "border:" / "bands:" lines after a session, and how long a
+save and a load take. Then: the conversation start (Hayes ~2.6 s from
+InitCommunication to the third talk frame: the comm bands' conversion of
+the alien's frames 8.9M cycles - c2p rows ~3M, amark 1.1M, cb_planar's
+per-row and per-band work; a banded planar version of each alien's
+background made by mkpack would take ~0.5 s off if commfit.py's band
+pens and cb_nearest can be replayed exactly), a subtitle page's remaining
+~2.2M (atext, TextRect / getLineWithinWidth in C, the stamp), the orbit
+entry (~2.7 s before the fly-in: ap_shade's pair searches ~0.5 s, the
+orbit palette's k-means 0.3 s, SURF.PAK's decode and light map ~0.4 s
+each, the texture array 0.35 s), malloc's best-fit walk (~5k cycles a call
+in a ship's load), the first outfit visit (DeltaSISGauges in the outfit's
+palette 3.3M: the flagship picture's conversion 1.3M; the modules' planar
+conversions, DrawFlagshipStats' text 1.8M), the load screen's lander
+picture (2.1M at each opening: 60 small frames' overheads), a ship's
+load, the last battle (81 ms a frame: the BLiTTER's own time in astamp);
+known issues 0c, 0d.
 
 ## Stage index
 | Stage | Date | What |
@@ -184,6 +193,7 @@ issues 0c, 0d.
 | 44 | 2 Dec | orbit entry -0.3 s (orbit palette by tables, ap_pair_n in asm, a dithered picture's pairs only for its colours, ap_setup_fast's texel offsets); host files through a 2 KB buffer (the save game: one GEMDOS call a byte before), a game's load 4.0 -> 3.35 s |
 | 45 | 3 Dec | the status panel's full redraw put back from a snapshot when unchanged (probe hash; NOSISSNAP / SISCHK); two parked planar versions a canvas; the sphere set-up's light rows and texel offsets in asm (orbit entry -0.13 s); Canvas `born` |
 | 46 | 3 Dec | the starbase: the outfit's / shipyard's pictures kept for the stay, one screen's at a time (2nd visit 1.6 -> 0.8 s / 1.5 -> 0.6 s; NOSBKEEP); four palettes remembered; free()'s search back from its hint; afill's one-group rows (DrawSISFrame's frame -0.12M); t_sbase2 |
+| 47 | 4 Dec | a subtitle page ~1/3 quicker (apkey, atrace, aglyph; the masked version by rows; the trace pass's TextRect kept); image files of 4-8 KB and the pack's planar versions read into their places (the starbase's menu -0.19 s a return); cb_planar's band divide; uncleared planar blocks |
 
 ## Running it (Steem / Hatari / real STE)
 `game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
@@ -274,7 +284,7 @@ cp port/dist/UQM.PRG game/ ; ROM=.../tos162us.img tools/hrun.sh game UQM.PRG 50 
 stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
-stage 45: b68801b, stage 46: a6b8398), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -333,12 +343,29 @@ is UQM's log (flushed per line).
 | (stage 44) | aplan.s `ap_pair_sub` (ap_shade_row's pair search, a subroutine) and `ap_pair_na` (aplanet.c ap_pair_n's searches); agfx.c the dither memo's `mdone` and `atari_dith_hint_idx` / `_used` (plangen.c's count of the orbit's map); auio.c host streams' `hmode` / `hb` (2 KB buffer for read-only / write-only host files), uio_fread / uio_fwrite fast paths |
 | (stage 45) | agfx.c `atari_snap_begin` / `_hit` / `_take` / `snap_copy` (the status panel's snapshot: probe hash, two slots allocated at start by `atari_snap_init`), Canvas `born` (`atari_cv_born`: probe identity of a picture), park's `age` / `park_slot_drop` (two versions a canvas), `idx_used`; sis.c DeltaSISGauges' probe / snapshot path and `ste_sis_core`; aplan.s `ap_light_row2`, `ap_tex_rows` |
 | (stage 46) | ablit.s afill `.fone` (one group a row: its own loop), `afill_no1`; starbase.c `ste_sb_get` / `_put` / `_release` (the outfit's / shipyard's kept pictures; amain.c's squeeze calls the release); agfx.c atari_set_palette's `seen[5]`; tc/cmini free.c the back walk (`__mfree_nobackwalk`); autoplay.c TPROF200.TST |
+| (stage 47) | amisc.s `apkey` (pkey_canvas's loop), `atrace` (a glyph's trace mask), `aglyph` (glyph_mask's loop); agfx.c `pkr_*` / `KDR` / `atari_pkey_rows` (a colour-keyed canvas's masked version by the rows written: comm.c's subtitle cache), `aimg_pln_stream`, `new_planar_zero`; auio.c `auio_pack_read_in` / `_raw` / `auio_pack_in_window`; font.c `atari_tr_memo` |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 47) **A cache of many small blocks can cost more after its
+  screen than it saves on it**: the comm subtitle's trace masks kept per
+  glyph while a conversation ran (freed at its end) made each page ~10 ms
+  quicker - and every load later in t_races 2-5 % slower (DoIpFlight
+  +2.5 s over the session). Judge a cache by a whole session's tprof
+  totals (prgcmp's a/ and b/ UQM.LOG), not by the screen it is for.
+- (Stage 47) **The PRG's size moves the heap by 8 KB steps**: amain.c's
+  chunk (free memory - 64 KB) is rounded up to 8 KB by malloc, so 4 KB
+  more text cost 8 KB of heap at start (2199 -> 2191 KB). Read the "heap
+  at start" line when the text grows.
+- (Stage 47) **Look where a memcpy is called from before blaming the
+  read**: stage 46 read the station's 1.6M memcpy as copies out of the
+  pack's read buffer; profincl.py ... memcpy in showed
+  atari_canvas_from_aimg copying each 6.3 KB file out of its malloc'ed
+  buffer (the station's .ani has no bundle; its frames were under the
+  8 KB stream threshold).
 - (Stage 46) **Keeping a resource for later is a heap decision first**:
   the starbase's rotating station looked like 1.1 s of loading at each
   return to its menu, but its 33 frames (one 320 x 240) are ~470 KB with
