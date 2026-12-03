@@ -1202,6 +1202,12 @@ kd_mark (void *t)
 		pkr_known = 0;
 }
 
+/* (stage 47) zero = 0: the caller writes all of the planes and the mask
+ * (the pack's PLN0 / PLN1 / PLNP versions: calloc's clearing was ~3k
+ * cycles a ship's frame) */
+static int new_planar_zero = 1;
+int atari_nopnz;	/* NOPNZ.TST: always cleared */
+
 static Canvas *
 new_planar (int w, int h, int withmask)
 {
@@ -1210,7 +1216,10 @@ new_planar (int w, int h, int withmask)
 	Canvas *c;
 	if (np + nm <= BLK_MAX && !cv_noblk)
 	{
-		c = calloc (1, sizeof *c + np + nm);
+		if (new_planar_zero || atari_nopnz)
+			c = calloc (1, sizeof *c + np + nm);
+		else if ((c = malloc (sizeof *c + np + nm)) != NULL)
+			memset (c, 0, sizeof *c);
 		if (!c)
 			return NULL;
 		c->pl = (unsigned short *) (c + 1);
@@ -1234,9 +1243,18 @@ new_planar (int w, int h, int withmask)
 	c->w = w;
 	c->h = h;
 	c->wpl = wpl;
-	c->pl = calloc (MUL16 (h, c->wpl) * 4, 2);
-	if (withmask)
-		c->mask = calloc (MUL16 (h, c->wpl), 2);
+	if (new_planar_zero || atari_nopnz)
+	{
+		c->pl = calloc (MUL16 (h, c->wpl) * 4, 2);
+		if (withmask)
+			c->mask = calloc (MUL16 (h, c->wpl), 2);
+	}
+	else
+	{
+		c->pl = malloc (MUL16 (h, c->wpl) * 8L);
+		if (withmask)
+			c->mask = malloc (MUL16 (h, c->wpl) * 2L);
+	}
 	if (!c->pl || (withmask && !c->mask))
 		log_add (log_Fatal, "out of memory: planar %dx%d", w, h);
 	c->own_mem = 1;
@@ -8176,7 +8194,10 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 			;	/* (PLN0 pictures are never streamed) */
 		else if (c->spal && size >= at + 4 + pb && !memcmp (f + at, "PLN0", 4))
 		{
-			Canvas *p = new_planar (w, h, 1);
+			Canvas *p;
+			new_planar_zero = 0;
+			p = new_planar (w, h, 1);
+			new_planar_zero = 1;
 			if (p && p->pl && p->mask)
 			{
 				unsigned short last = (w & 15) ? (unsigned short)
@@ -8222,7 +8243,9 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 			 * mkpack.py planar_pal: the outfit's and shipyard's pictures) */
 			if (tg[3] == 'P')
 				at += 48;
+			new_planar_zero = 0;
 			Canvas *p = new_planar (w, h, 1);
+			new_planar_zero = 1;
 			if (p && p->pl && p->mask)
 			{
 				unsigned short last = (w & 15) ? (unsigned short)
@@ -8624,6 +8647,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			atari_noistream = atari_flag_present ("NOISTRM.TST");
 			atari_nostrpln = atari_flag_present ("NOSTRPLN.TST");
 			atari_nopackpln = atari_flag_present ("NOPACKPLN.TST");
+			atari_nopnz = atari_flag_present ("NOPNZ.TST");
 			atari_nopkasm = atari_flag_present ("NOPKASM.TST");
 			atari_nopkrows = atari_flag_present ("NOPKROWS.TST");
 			atari_notrasm = atari_flag_present ("NOTRASM.TST");
