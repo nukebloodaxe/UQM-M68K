@@ -17,6 +17,7 @@ struct mem_chunk _mchunk_free_list = { VAL_FREE, &_mchunk_free_list, &_mchunk_fr
  * (the walk from the list head was ~1 s of the start-up). Reset to the
  * head whenever malloc/realloc take the block off the list. */
 struct mem_chunk *_mchunk_hint = &_mchunk_free_list;
+int __mfree_nobackwalk;	/* (stage 46) amain.c: NOBACKWALK.TST */
 
 
 struct mem_chunk *_mfast[(FAST_LIM >> 2) + 1];
@@ -81,10 +82,27 @@ void _mfree_slow (struct mem_chunk *r)
 
 	/* stick it into free list, preserving ascending address order */
 	head = &_mchunk_free_list;
-	next = (_mchunk_hint != head && _mchunk_hint < r) ? _mchunk_hint->next
-			: head->next;
-	while (next != head && next < r) 
-		next = next->next;
+	next = _mchunk_hint;
+	if (next != head && next > r && !__mfree_nobackwalk)
+	{	/* (UQM port, stage 46) the hint above the new block: back from it
+		 * (the same place: the first free block above r) - a resource's
+		 * frees go to both ends of the heap (two-ended malloc), so the
+		 * hint was often above and the walk began at the head again
+		 * (~55 steps a free, the starbase screen's 33 frames freed: 1M
+		 * cycles). NOBACKWALK.TST: from the head. */
+		struct mem_chunk *p = next->prev;
+		while (p != head && p > r)
+		{
+			next = p;
+			p = p->prev;
+		}
+	}
+	else
+	{
+		next = (next != head && next < r) ? next->next : head->next;
+		while (next != head && next < r)
+			next = next->next;
+	}
 
 	r->next = next;
 	r->prev = next->prev;

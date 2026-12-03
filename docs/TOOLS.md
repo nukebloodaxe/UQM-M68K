@@ -143,6 +143,9 @@ tools/autoplay/  (stage 14) scripted play: oracle.sh, strun.sh, check.sh,
                t_setup (the setup page with Lander Speed, a shot);
                stage 28's: t_chmmr (SAVES= s03's save: the Sun Device in
                orbit of Procyon II, the Chmmr's two talks);
+               stage 46's: t_sbase2 (s03 with a second visit of the outfit
+               and of the shipyard: no oracle run needed, compare two PRGs
+               with prgcmp.sh; TPROF200.TST shows every 200 ms+ frame);
                stage 29's: t_worlds (SAVES= s03's save: 8 generated worlds
                in two systems, 4 gas giants);
                stage 30's: t_relics, t_burv, t_shofixti, t_devices (SAVES=

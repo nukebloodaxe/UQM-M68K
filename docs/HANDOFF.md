@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 45)
+## Where things stand (after stage 46)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -55,7 +55,10 @@ Goal now: something **playable** first (Super Melee), then grow.
 - What a player still waits for (Hatari, 8 MHz): orbit entry ~2.3-2.8 s
   with SURF.PAK before the fly-in (stage 44: was 3.1; stage 45 -0.13 s),
   the status panel's full redraw at every big transition (stage 45: put
-  back from a snapshot when unchanged - ~0.05 s less), the load screen
+  back from a snapshot when unchanged - ~0.05 s less), the starbase's
+  screens (stage 46: a second visit of the outfit 1.6 -> 0.8 s, of the
+  shipyard 1.5 -> 0.6 s; a return to the starbase's menu ~1.5 s, most of
+  it the transition), the load screen
   and a game's load ~3.35 s of work to the first IP frame (stage 44: was
   4.0; a real disk also saves ~2200 one-byte GEMDOS calls), a
   conversation start ~1.4-1.8 s
@@ -99,13 +102,18 @@ Goal now: something **playable** first (Super Melee), then grow.
   put back from a snapshot (s03: 15 of 21); two parked planar versions a
   canvas (the outfit's way out -1M cycles); the sphere set-up's light rows
   and texel offsets in assembler (orbit entry -0.13 s) (STAGE-45).
+- **Stage 46**: the outfit's or the shipyard's pictures kept for the
+  starbase stay, one screen's at a time (starbase.c ste_sb_*); four
+  non-default palettes remembered for their versions; free()'s search
+  back from its hint (tc/cmini free.c); afill's one-group rows in their
+  own loop (DrawSISFrame's frame -0.12M cycles) (STAGE-46).
 - Not yet: real hardware (border constants, BLiTTER self-test, disk
   timing).
 
-## Next (after stage 45)
+## Next (after stage 46)
 David: copy UQM.PRG (only that). In Steem: nothing should look
-different; a system entry, a conversation's start and end and the
-starbase's screens a little quicker. Still open from stage 41: New Game
+different; going back into the outfit or the shipyard during one
+starbase stay much quicker. Still open from stage 41: New Game
 with the intro - the music to the end of the slideshow; Setup: "Atari STE
 Options". From stage 40: the 60 Hz picture (the title, the main menu, a
 conversation (Hayes), the IP view with a status-panel menu open, an
@@ -113,12 +121,17 @@ orbit, a melee; then back to 50 Hz) and anyone with a 60 Hz-only display
 (NTSC TV, a scaler): is it steady? Whoever runs it on a **real STE with a
 hard disk**: UQM.LOG's two "disk:" lines and the "border:" / "bands:"
 lines after a session, and how long a save and a load take. Then: the
+starbase's menu (each return loads the station's 33 frames again, ~3.4M
+cycles: their indices copied out of the read buffer 1.6M - movem copies,
+~4.5 cycles a byte, already the 68000's pace: only not copying helps -
+and freed again at the next exit; a resource's load in general), the
 orbit entry (~2.7 s before the fly-in: ap_shade's pair searches ~0.5 s,
 the orbit palette's k-means 0.3 s (flat), SURF.PAK's decode and light map
 ~0.4 s each, the texture array 0.35 s), the rest of DrawSISFrame (the
-frame's fills and boxes ~0.75M cycles), conversation starts (Hayes ~1.7
-s), the outfit / shipyard screens (resources loaded at each visit), the
-load screen's lander picture (2.1M at each opening), a ship's load, the
+frame's fills and boxes ~0.6M cycles), conversation starts (Hayes ~1.7
+s: atari_comm_begin 1.35M, the alien font's glyph masks ~0.4M, malloc
+0.7M), the first outfit / shipyard visit (the modules' planar
+conversions ~3M, DrawFlagshipStats' text 1.8M), the load screen's lander picture (2.1M at each opening), a ship's load, the
 last battle (81 ms a frame: the BLiTTER's own time in astamp); known
 issues 0c, 0d.
 
@@ -170,6 +183,7 @@ issues 0c, 0d.
 | 43 | 2 Dec | system entry -18 % (a fade's palette push by mulu.w, a DrawOval's points in one call); a conversation's strings in its parse buffers; small canvases in one block (a ship's load -7 %); the shield halo as on the PC (known issue 8 closed); libcmini fast bins (off) |
 | 44 | 2 Dec | orbit entry -0.3 s (orbit palette by tables, ap_pair_n in asm, a dithered picture's pairs only for its colours, ap_setup_fast's texel offsets); host files through a 2 KB buffer (the save game: one GEMDOS call a byte before), a game's load 4.0 -> 3.35 s |
 | 45 | 3 Dec | the status panel's full redraw put back from a snapshot when unchanged (probe hash; NOSISSNAP / SISCHK); two parked planar versions a canvas; the sphere set-up's light rows and texel offsets in asm (orbit entry -0.13 s); Canvas `born` |
+| 46 | 3 Dec | the starbase: the outfit's / shipyard's pictures kept for the stay, one screen's at a time (2nd visit 1.6 -> 0.8 s / 1.5 -> 0.6 s; NOSBKEEP); four palettes remembered; free()'s search back from its hint; afill's one-group rows (DrawSISFrame's frame -0.12M); t_sbase2 |
 
 ## Running it (Steem / Hatari / real STE)
 `game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
@@ -260,7 +274,7 @@ cp port/dist/UQM.PRG game/ ; ROM=.../tos162us.img tools/hrun.sh game UQM.PRG 50 
 stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
-stage 45: b68801b), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 45: b68801b, stage 46: a6b8398), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -318,12 +332,27 @@ is UQM's log (flushed per line).
 | (stage 43) | agfx.c `blk` (BLK_PL / BLK_MASK / BLK_IDX: parts in the Canvas's own block), push_palette by mulu.w; getstr.c / strings.c `pool[4]` (a conversation table owns its parse buffers); oval.c `oval_flush` (a DrawOval's points in one call); pl_stuff.c the halo after the sphere; tc/cmini malloc.c / free.c fast bins (`_mfast`, off unless FASTBIN.TST) |
 | (stage 44) | aplan.s `ap_pair_sub` (ap_shade_row's pair search, a subroutine) and `ap_pair_na` (aplanet.c ap_pair_n's searches); agfx.c the dither memo's `mdone` and `atari_dith_hint_idx` / `_used` (plangen.c's count of the orbit's map); auio.c host streams' `hmode` / `hb` (2 KB buffer for read-only / write-only host files), uio_fread / uio_fwrite fast paths |
 | (stage 45) | agfx.c `atari_snap_begin` / `_hit` / `_take` / `snap_copy` (the status panel's snapshot: probe hash, two slots allocated at start by `atari_snap_init`), Canvas `born` (`atari_cv_born`: probe identity of a picture), park's `age` / `park_slot_drop` (two versions a canvas), `idx_used`; sis.c DeltaSISGauges' probe / snapshot path and `ste_sis_core`; aplan.s `ap_light_row2`, `ap_tex_rows` |
+| (stage 46) | ablit.s afill `.fone` (one group a row: its own loop), `afill_no1`; starbase.c `ste_sb_get` / `_put` / `_release` (the outfit's / shipyard's kept pictures; amain.c's squeeze calls the release); agfx.c atari_set_palette's `seen[5]`; tc/cmini free.c the back walk (`__mfree_nobackwalk`); autoplay.c TPROF200.TST |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 46) **Keeping a resource for later is a heap decision first**:
+  the starbase's rotating station looked like 1.1 s of loading at each
+  return to its menu, but its 33 frames (one 320 x 240) are ~470 KB with
+  their planar versions. Kept, the heap at the shipyard fell to ~225 KB
+  free - and under 256 KB free agfx.c's sparse path (the power lines'
+  colour cycle) gives up, so the hangar converted 0.3 s of picture every
+  second frame. Log "heap at" where a kept thing will sit (atari_heap_log)
+  and read the screens' thresholds (sparse 256 KB, parking 150 KB,
+  pre-shifted 400 KB) before keeping anything big.
+- (Stage 46) **A search hint that only works one way works half the
+  time**: free()'s address-ordered insert started at its hint only when
+  the hint lay below the block; with the two-ended malloc a resource's
+  frees alternate between the heap's ends, so the walk began at the head
+  most of the time. The list is doubly linked: walk back from the hint.
 - (Stage 45) **The heap's layout moves with the size of a Canvas**: 4
   bytes more in every Canvas (a new field) took s03's largest free block
   from 554 to 271 KB from its third conversation on (a ship's load +0.09 s)
