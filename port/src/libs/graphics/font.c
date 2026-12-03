@@ -86,6 +86,9 @@ font_DrawText (TEXT *lpText)
 				^ (lpText->baseline.y & 0xffff) ^ ((long) lpText->align << 30);
 		if (!GetContextValidRect (NULL, &origin))
 			return;
+		/* (stage 45) and where the context is */
+		atari_probe_note (((unsigned long) origin.x << 16)
+				^ (origin.y & 0xffff), 0, 0);
 		atari_probe_note (h, 0, 0);
 		atari_probe_note (((unsigned long) c.r << 16) | (c.g << 8) | c.b, 0, 0);
 		atari_probe_note ((unsigned long) _CurFontPtr

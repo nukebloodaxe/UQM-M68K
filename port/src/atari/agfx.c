@@ -148,11 +148,14 @@ typedef struct Canvas
 	Color key;
 	short pkey;		/* PLANAR: colour key pen + 1 (0 none): the mask
 				 * is made from the planes when it is drawn */
-	short kdirty;		/* pkey: written since the mask was made */
-	short penidx;		/* IDX: pens = indices (palette = the hardware
+	/* (stage 45: these four are bytes, to make room for `born' without
+	 * a larger Canvas - 4 bytes more moved the heap's layout) */
+	signed char kdirty;	/* pkey: written since the mask was made */
+	signed char penidx;	/* IDX: pens = indices (palette = the hardware
 				 * one; planet sphere frames) */
-	short dither;		/* IDX, opaque: ordered dither to the pens
+	signed char dither;	/* IDX, opaque: ordered dither to the pens
 				 * (planet maps; aplanet.c ap_pair) */
+	signed char sp_state;	/* IDX: 0 not looked at, 1 sparse list, 2 no */
 	unsigned char *bands;	/* spal: stage-12 bands ("BND0": u16 n, per
 				 * band u16 first line + 16 x r, g, b) */
 	long bc_ser;		/* IDX: the cache holds a comm-band conversion
@@ -162,13 +165,15 @@ typedef struct Canvas
 				 * pixels left of it: the image's screen x & 15,
 				 * so the blit needs no shift */
 	short pre_ix;		/* pre: its place in pre_reg (atari_pre_squeeze) */
-	short sp_state;		/* IDX: 0 not looked at, 1 sparse list, 2 no */
 	short sp_x, sp_y;	/* the screen place the list is for */
 	unsigned short *sparse;	/* (stage 18) the few opaque pixels of a
 				 * large colour-cycled overlay: {y, x, index} */
 	short blk;		/* (stage 43) parts in the Canvas's own block (not
 				 * freed by themselves): BLK_PL, BLK_MASK, BLK_IDX */
+	long born;		/* (stage 45) atari_cv_born when made or last
+				 * invalidated: a probe's note of what it is */
 } Canvas;
+static long atari_cv_born;
 #define BLK_PL 1
 #define BLK_MASK 2
 #define BLK_IDX 4
@@ -1163,6 +1168,7 @@ new_planar (int w, int h, int withmask)
 		c->pl = (unsigned short *) (c + 1);
 		c->mask = nm ? (unsigned short *) ((char *) (c + 1) + np) : NULL;
 		c->blk = nm ? BLK_PL | BLK_MASK : BLK_PL;
+		c->born = ++atari_cv_born;
 		c->kind = CV_PLANAR;
 		c->w = w;
 		c->h = h;
@@ -1175,6 +1181,7 @@ new_planar (int w, int h, int withmask)
 	c = calloc (1, sizeof *c);
 	if (!c)
 		return NULL;
+	c->born = ++atari_cv_born;
 	c->kind = CV_PLANAR;
 	c->w = w;
 	c->h = h;
@@ -1194,6 +1201,7 @@ static Canvas *
 new_rgb (int w, int h)
 {
 	Canvas *c = calloc (1, sizeof *c);
+	c->born = ++atari_cv_born;
 	c->kind = CV_RGB;
 	c->w = w;
 	c->h = h;
@@ -1247,6 +1255,7 @@ new_idx_z (int w, int h, int zero)
 		c->idx = zero ? calloc (n, 1) : malloc (n);
 	}
 	c->kind = CV_IDX;
+	c->born = ++atari_cv_born;
 	c->w = w;
 	c->h = h;
 	if (!c->idx && w && h)
@@ -1435,17 +1444,19 @@ make_pre (Canvas *p)
  * IDX pictures of 4096+ pixels without comm bands, dither, picture palette
  * or pre-shifted copies; 4 slots; only with 150 KB of heap free; dropped
  * when the canvas changes (invalidate) or goes (free_canvas), and all of
- * them first when memory runs out (atari_park_squeeze). NOPARK.TST: off. */
-#define NPARK 4
+ * them first when memory runs out (atari_park_squeeze). NOPARK.TST: off.
+ * (Stage 45) 8 slots, two versions a canvas (PARK1.TST: one). */
+#define NPARK 8	/* (stage 45: was 4) */
 static struct
 {
 	struct Canvas *c, *p;
-	long pal, cmap, pserial;
+	long pal, cmap, pserial, age;
 	short cmapidx;
 	unsigned char *pens;
 } park[NPARK];
 static int park_next;
-int atari_nopark;
+static long park_age;
+int atari_nopark, atari_park1;
 long atari_park_hits, atari_park_puts;
 static void free_canvas (Canvas *c);
 
@@ -1463,6 +1474,17 @@ park_drop (Canvas *c)
 			park[k].pens = NULL;
 			free_canvas (p);
 		}
+}
+
+static void
+park_slot_drop (int k)
+{
+	Canvas *p = park[k].p;
+	park[k].c = NULL;
+	park[k].p = NULL;
+	blob_release (park[k].pens);
+	park[k].pens = NULL;
+	free_canvas (p);
 }
 
 int
@@ -1860,6 +1882,27 @@ c2p1_check (Canvas *c, Canvas *p)
 	free (mk);
 }
 
+/* the indices an IDX picture has (once: c->used, c->nused) */
+static void
+idx_used (Canvas *c)
+{
+	unsigned char seen[256];
+	long k, n = MUL16 (c->w, c->h);
+	int i;
+	memset (seen, 0, sizeof seen);
+	for (k = 0; k < n; k++)
+		seen[c->idx[k]] = 1;
+	if (c->trans >= 0)
+		seen[c->trans & 255] = 0;
+	c->nused = 0;
+	for (i = 0; i < 256; i++)
+		if (seen[i])
+			seen[c->nused++] = i;	/* (i >= nused: in place) */
+	c->used = malloc (c->nused ? c->nused : 1);
+	if (c->used)
+		memcpy (c->used, seen, c->nused);
+}
+
 static Canvas *
 planar_of (Canvas *c, TFB_ColorMap *cmap)
 {
@@ -1898,11 +1941,19 @@ again:
 			&& !c->spal && !c->dither && !c->penidx && !c->preplanar
 			&& MUL16 (c->w, c->h) >= 4096)
 	{	/* (stage 38) another palette: its version parked, or park this */
-		int k;
-		for (k = 0; k < NPARK && park[k].c != c; k++)
-			;
-		if (k < NPARK && park[k].pal == atari_pal_version)
+		int k, k2 = -1, n = 0;
+		for (k = 0; k < NPARK; k++)
+			if (park[k].c == c)
+			{
+				if (park[k].pal == atari_pal_version)
+					break;
+				n++;
+				if (k2 < 0 || park[k].age < park[k2].age)
+					k2 = k;
+			}
+		if (k < NPARK)
 		{	/* the palette came back: swap the two versions */
+			park[k].age = ++park_age;
 			Canvas *q = park[k].p;
 			long pl = park[k].pal, cm = park[k].cmap, ps = park[k].pserial;
 			short ci = park[k].cmapidx;
@@ -1925,18 +1976,22 @@ again:
 		}
 		if (atari_heap_free (NULL) >= 150 * 1024L)
 		{
-			if (k == NPARK)
+			if (n >= (atari_park1 ? 1 : 2))
+			{	/* (stage 45: a canvas keeps two other versions - the
+				 * starbase, the outfit's palette and back - stage 38
+				 * kept one; PARK1.TST: one) the oldest goes */
+				k = k2;
+				free_canvas (park[k].p);
+				blob_release (park[k].pens);
+			}
+			else
 			{
 				k = park_next;
 				park_next = (park_next + 1) & (NPARK - 1);
 				if (park[k].c)
-					park_drop (park[k].c);
+					park_slot_drop (k);
 			}
-			else
-			{	/* (a third palette: the older version goes) */
-				free_canvas (park[k].p);
-				blob_release (park[k].pens);
-			}
+			park[k].age = ++park_age;
 			park[k].c = c;
 			park[k].p = p;
 			park[k].pal = c->cache_pal;
@@ -1988,22 +2043,7 @@ again:
 			}
 		}
 		if (pens && !c->used)
-		{	/* list the indices the image actually uses (once) */
-			unsigned char seen[256];
-			long k, n = MUL16 (c->w, c->h);
-			memset (seen, 0, sizeof seen);
-			for (k = 0; k < n; k++)
-				seen[c->idx[k]] = 1;
-			if (c->trans >= 0)
-				seen[c->trans & 255] = 0;
-			c->nused = 0;
-			for (i = 0; i < 256; i++)
-				if (seen[i])
-					seen[c->nused++] = i;	/* (i >= nused: in place) */
-			c->used = malloc (c->nused ? c->nused : 1);
-			if (c->used)
-				memcpy (c->used, seen, c->nused);
-		}
+			idx_used (c);	/* the indices it actually uses (once) */
 		if (pens && c->used)
 		{
 			const unsigned char *u = c->used;
@@ -2394,6 +2434,7 @@ again:
 static void
 invalidate (Canvas *c)
 {
+	c->born = ++atari_cv_born;	/* (stage 45) another picture now */
 	if (c->kind == CV_IDX)
 		park_drop (c);
 	c->preplanar = 0;
@@ -4923,6 +4964,13 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 {
 	Canvas *src;
 	int sx = 0, sy = 0, w, h, x0 = 0, y0 = 0, x1 = 320, y1 = 240;
+	if (atari_probe && mainc)
+	{	/* (stage 45) which picture (made / changed since) and colormap */
+		atari_probe_note ((unsigned long) ((Canvas *) img->NormalImg)->born,
+				0, 0);
+		atari_probe_note (cmap ? ((unsigned long) cmap->index << 24)
+				^ (unsigned long) cmap->ste_serial : 0xffffffffUL, 0, 0);
+	}
 	PROBE (mainc, 1, x, y, (long) img->NormalImg, 0, y - img->NormalHs.y - 2,
 			y - img->NormalHs.y + ((Canvas *) img->NormalImg)->h + 2, goto out)
 	atari_stat_img++;
@@ -8078,6 +8126,10 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	ScreenHeight = 240;
 	/* display: 240 lines + zeroed lines below for the open border */
 	display_mem = calloc (160L * 290 + 256, 1);
+	{	/* (stage 45) the status panel's snapshots, next to it */
+		extern void atari_snap_init (void);
+		atari_snap_init ();
+	}
 	{
 		unsigned char *d = (unsigned char *) (((long) display_mem + 255) & ~255L);
 		Canvas *c = calloc (1, sizeof *c);
@@ -8301,7 +8353,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_plnchk = atari_test_flag ("PLNCHK.TST");
 	atari_memlog = atari_flag_present ("MEMMAP.TST");
 	{ extern int atari_noanib; atari_noanib = atari_test_flag ("NOANIB.TST"); }
-	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); atari_nopark = atari_flag_present ("NOPARK.TST"); c2p1_off = atari_flag_present ("NOC2P1.TST"); c2p1_chk = atari_flag_present ("C2P1CHK.TST"); }
+	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); atari_nopark = atari_flag_present ("NOPARK.TST"); atari_park1 = atari_flag_present ("PARK1.TST"); c2p1_off = atari_flag_present ("NOC2P1.TST"); c2p1_chk = atari_flag_present ("C2P1CHK.TST"); }
 	{	/* stage 12 test flags, read once (a GEMDOS call each) */
 		extern int pb_noflag, cb_logflag, cb_bltflag;
 		pb_noflag = atari_flag_present ("NOPBANDS.TST");
@@ -9218,4 +9270,234 @@ void
 atari_scope_forget (void)
 {
 	scp.ok = 0;
+}
+
+/* ---- (stage 45) the status panel's full redraw as a snapshot
+ * sis.c DeltaSISGauges (UNDEFINED x 3) - the flagship picture, modules,
+ * ships, names, landers, bays: ~0.75M cycles of its ~1.1M, at every
+ * DrawSISFrame (a system entry, a conversation's start and end, the
+ * starbase screens) - is first run as a probe: its draws to the screen
+ * are hashed, not carried out (the partial menu redraws' machinery: what
+ * is drawn, where, in which colour, which picture - its birth number -
+ * with which colormap version, which strings, the context's place), then
+ * the hash with the palette version and the panel's clip rectangle is
+ * compared with those of the last two such redraws: one the same, and the
+ * screen gets its pixels back (inside the clip rectangle, the rows the
+ * draws reach); else it is drawn and its pixels kept. The two gauges'
+ * numbers and the status message (the date moves) are drawn over it as
+ * always. A probe is ~0.28M cycles. Only on the plain screen (no comm
+ * bands, picture palette, hardware bands, arena frame or partial-redraw
+ * band). The two snapshots (11.5 KB) are allocated at start, next to the
+ * display memory (one allocated mid-game halved the largest free block).
+ * NOSISSNAP.TST: drawn every time; SISCHK.TST: drawn every time, and
+ * every snapshot that would have been put back compared with it ("sis
+ * snapshot: N put back, M taken, K checked, J differ" at exit). */
+extern int atari_dcq_dirty;
+extern void atari_sync_scissor (void);
+extern int atari_flag_present (const char *);
+#define SNAP_GROUPS 5	/* 64 columns over up to 5 groups */
+#define SNAP_ROWS 144
+#define SNAP_N 2	/* two kept: the comm screen's palette and the IP's */
+/* (allocated at start, at the heap's end: one allocated mid-game halved
+ * the largest free block) */
+static unsigned short (*snap_mem)[SNAP_GROUPS * 4 * SNAP_ROWS];	/* at start */
+static struct { long key, age; short x0, y0, x1, y1, ok; } snap[SNAP_N];
+static unsigned short *snap_buf;
+static long snap_pkey, snap_age;
+static short snap_x0, snap_y0, snap_x1, snap_y1, snap_pend, snap_slot;
+static short snap_rx0, snap_ry0, snap_rx1, snap_ry1;
+static int snap_off = -1, snap_chk, snap_chkpend;
+long atari_snap_hits, atari_snap_checked, atari_snap_bad, atari_snap_takes;
+
+static int
+snap_usable (void)
+{
+	Canvas *t = mainc;
+	return t && t->kind == CV_PLANAR && !t->mask && !atari_probe
+			&& !arena_rec && !arena_clear_pending && band_y0 <= 0
+			&& band_y1 >= 240 && !spal_on && !hwb_owner_on () && !cb.draw;
+}
+
+/* 1: probing (the caller runs the redraw, then atari_snap_hit) */
+int
+atari_snap_begin (const RECT *clip)
+{
+	if (snap_off < 0)
+	{
+		snap_off = atari_flag_present ("NOSISSNAP.TST");
+		snap_chk = atari_flag_present ("SISCHK.TST");
+	}
+	if (snap_off || !snap_mem || !clip || !snap_usable ()
+			|| clip->extent.width <= 0 || clip->extent.height <= 0)
+		return 0;
+	snap_rx0 = clip->corner.x;
+	snap_ry0 = clip->corner.y;
+	snap_rx1 = clip->corner.x + clip->extent.width;
+	snap_ry1 = clip->corner.y + clip->extent.height;
+	if (snap_rx0 < 0) snap_rx0 = 0;
+	if (snap_ry0 < 0) snap_ry0 = 0;
+	if (snap_rx1 > mainc->w) snap_rx1 = mainc->w;
+	if (snap_ry1 > mainc->h) snap_ry1 = mainc->h;
+	if (snap_rx1 <= snap_rx0 || snap_ry1 <= snap_ry0
+			|| (snap_rx1 - 1 >> 4) - (snap_rx0 >> 4) + 1 > SNAP_GROUPS)
+		return 0;
+	atari_probe_begin ();
+	return 1;
+}
+
+static void
+snap_copy (int restore, int chk)
+{
+	Canvas *t = mainc;
+	int g0 = snap_x0 >> 4, g1 = (snap_x1 - 1) >> 4, ng = g1 - g0 + 1, y, k;
+	unsigned short lm = 0xffff >> (snap_x0 & 15);
+	unsigned short rm = (unsigned short) (0xffff << (15 - ((snap_x1 - 1) & 15)));
+	unsigned short *b = snap_buf;
+	long rs = t->wpl * 8L;
+	unsigned short *d = t->pl + (MUL16 (snap_y0, t->wpl) + g0) * 4;
+	if (ng == 1)
+		lm &= rm;
+	for (y = snap_y1 - snap_y0; --y >= 0;
+			d = (unsigned short *) ((char *) d + rs), b += ng * 4)
+	{
+		if (chk)
+		{
+			for (k = 0; k < ng * 4; k++)
+			{
+				unsigned short m = k < 4 ? lm : k >= (ng - 1) * 4 ? rm
+						: 0xffff;
+				if ((d[k] ^ b[k]) & m)
+					snap_chkpend = 2;
+			}
+		}
+		else if (!restore)
+			memcpy (b, d, ng * 8);	/* (whole groups) */
+		else
+		{	/* the edge groups through their masks */
+			unsigned short *q = d;
+			const unsigned short *r = b;
+			for (k = 0; k < 4; k++, q++, r++)
+				*q = (unsigned short) ((*q & ~lm) | (*r & lm));
+			if (ng > 1)
+			{
+				if (ng > 2)
+				{
+					memcpy (q, r, (ng - 2) * 8);
+					q += (ng - 2) * 4;
+					r += (ng - 2) * 4;
+				}
+				for (k = 0; k < 4; k++, q++, r++)
+					*q = (unsigned short) ((*q & ~rm) | (*r & rm));
+			}
+		}
+	}
+}
+
+/* after the probe pass: 1 = the snapshot was put back (the caller is
+ * done), 0 = draw it (then atari_snap_take) */
+int
+atari_snap_hit (void)
+{
+	short iv[3][2];
+	char n;
+	int i, y0 = 32767, y1 = -1;
+	unsigned long h = atari_probe_end (&iv[0][0], &n);
+	snap_pend = 0;
+	snap_chkpend = 0;
+	for (i = 0; i < n; i++)
+	{
+		if (iv[i][0] < y0) y0 = iv[i][0];
+		if (iv[i][1] > y1) y1 = iv[i][1];
+	}
+	if (y0 < snap_ry0) y0 = snap_ry0;
+	if (y1 > snap_ry1) y1 = snap_ry1;
+	if (y1 <= y0 || !snap_usable ())
+		return 0;
+	h = (((h << 5) | (h >> 27)) ^ (unsigned long) atari_pal_version) + 1;
+	h = (((h << 5) | (h >> 27)) ^ (((unsigned long) snap_rx0 << 16) | snap_rx1)) + 1;
+	h = (((h << 5) | (h >> 27)) ^ (((unsigned long) y0 << 16) | y1)) + 1;
+	if (y1 - y0 > SNAP_ROWS)
+		return 0;
+	for (i = 0; i < SNAP_N; i++)
+		if (snap[i].ok && (long) h == snap[i].key && snap[i].x0 == snap_rx0
+				&& snap[i].x1 == snap_rx1 && snap[i].y0 == y0
+				&& snap[i].y1 == y1)
+			break;
+	if (i < SNAP_N)
+	{
+		snap_buf = snap_mem[i];
+		snap_x0 = snap[i].x0;
+		snap_x1 = snap[i].x1;
+		snap_y0 = snap[i].y0;
+		snap_y1 = snap[i].y1;
+		snap[i].age = ++snap_age;
+		if (snap_chk)
+			snap_chkpend = 1;	/* drawn, then compared */
+		else
+		{
+			atari_sync_scissor ();
+			snap_copy (1, 0);
+			if (mark_rows)
+				mark (snap_x0, snap_y0, snap_x1 - snap_x0, snap_y1 - snap_y0);
+			mainc->solid = -1;
+			atari_dcq_dirty = 1;
+			atari_snap_hits++;
+			return 1;
+		}
+	}
+	else
+	{	/* the older slot takes it */
+		i = snap[0].age <= snap[1].age ? 0 : 1;
+		snap_buf = snap_mem[i];
+	}
+	snap_slot = i;
+	snap_pkey = (long) h;
+	snap_x0 = snap_rx0;
+	snap_x1 = snap_rx1;
+	snap_y0 = y0;
+	snap_y1 = y1;
+	snap_pend = 1;
+	return 0;
+}
+
+void
+atari_snap_take (void)
+{
+	int i = snap_slot;
+	if (!snap_pend || !snap_usable ())
+	{
+		if (snap_pend)
+			snap[i].ok = 0;
+		snap_pend = 0;
+		return;
+	}
+	snap_pend = 0;
+	if (snap_chkpend)
+	{	/* SISCHK.TST: what was drawn against the snapshot */
+		snap_copy (0, 1);
+		atari_snap_checked++;
+		if (snap_chkpend == 2)
+		{
+			atari_snap_bad++;
+			log_add (log_Warning, "sis snapshot: DIFFERS from the drawing"
+					" (%d,%d)-(%d,%d)", snap_x0, snap_y0, snap_x1, snap_y1);
+		}
+		snap_chkpend = 0;
+	}
+	snap_copy (0, 0);
+	snap[i].key = snap_pkey;
+	snap[i].x0 = snap_x0;
+	snap[i].x1 = snap_x1;
+	snap[i].y0 = snap_y0;
+	snap[i].y1 = snap_y1;
+	snap[i].ok = 1;
+	snap[i].age = ++snap_age;
+	atari_snap_takes++;
+}
+
+void
+atari_snap_init (void)
+{
+	if (!snap_mem)
+		snap_mem = malloc (sizeof *snap_mem * SNAP_N);
 }

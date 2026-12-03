@@ -71,6 +71,13 @@ atari_shutdown (void)
 			log_add (log_Info, "c2p: %ld pictures in one call (%ld differ from"
 					" the row loop: C2P1CHK.TST)", atari_c2p1_n, atari_c2p1_bad);
 		}
+		{	/* (stage 45) the status panel's snapshots (agfx.c) */
+			extern long atari_snap_hits, atari_snap_checked, atari_snap_bad,
+					atari_snap_takes;
+			log_add (log_Info, "sis snapshot: %ld put back, %ld taken, %ld"
+					" checked, %ld differ", atari_snap_hits, atari_snap_takes,
+					atari_snap_checked, atari_snap_bad);
+		}
 		{	/* (stage 38) raster band splits over the whole run */
 			extern volatile long hw_cb_splits, hw_cb_late;
 			log_add (log_Info, "bands: %ld splits, %ld late", hw_cb_splits,

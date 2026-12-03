@@ -1133,6 +1133,10 @@ DrawSupportShips (void)
 	}
 }
 
+#ifdef __ATARI__
+static int ste_sis_core;	/* (stage 45) DeltaSISGauges: the fixed part only */
+#endif
+
 static void
 DeltaSISGauges_crewDelta (SIZE crew_delta)
 {
@@ -1273,6 +1277,51 @@ DeltaSISGauges (SIZE crew_delta, SIZE fuel_delta, int resunit_delta)
 
 	if (crew_delta == 0 && fuel_delta == 0 && resunit_delta == 0)
 		return;
+#ifdef __ATARI__
+	{	/* (stage 45) the full redraw's fixed part (the flagship picture,
+		 * modules, ships, names, landers, bays: all but the two gauges'
+		 * numbers and the status message - the date moves) is probed
+		 * first, and if it would draw what one of the last two drew, those
+		 * pixels are put back (agfx.c atari_snap_begin; NOSISSNAP.TST:
+		 * not); the gauges and the message are drawn over it as always */
+		static int inner;
+		extern int atari_snap_begin (const RECT *clip);
+		extern int atari_snap_hit (void);
+		extern void atari_snap_take (void);
+		if (crew_delta == UNDEFINED_DELTA && fuel_delta == UNDEFINED_DELTA
+				&& resunit_delta == UNDEFINED_DELTA && !inner)
+		{
+			RECT cr;
+			FRAME fg;
+			OldContext = SetContext (StatusContext);
+			GetContextClipRect (&cr);
+			fg = GetContextFGFrame ();
+			SetContext (OldContext);
+			if (fg == Screen && atari_snap_begin (&cr))
+			{
+				inner = 1;
+				ste_sis_core = 1;
+				DeltaSISGauges (crew_delta, fuel_delta, resunit_delta);
+				if (!atari_snap_hit ())
+				{
+					DeltaSISGauges (crew_delta, fuel_delta, resunit_delta);
+					atari_snap_take ();
+				}
+				ste_sis_core = 0;
+				OldContext = SetContext (StatusContext);
+				BatchGraphics ();
+				SetContextFont (TinyFont);
+				DeltaSISGauges_crewDelta (crew_delta);
+				DeltaSISGauges_fuelDelta (fuel_delta);
+				DeltaSISGauges_resunitDelta (resunit_delta);
+				UnbatchGraphics ();
+				SetContext (OldContext);
+				inner = 0;
+				return;
+			}
+		}
+	}
+#endif
 
 	OldContext = SetContext (StatusContext);
 
@@ -1297,8 +1346,13 @@ DeltaSISGauges (SIZE crew_delta, SIZE fuel_delta, int resunit_delta)
 
 	SetContextFont (TinyFont);
 
+#ifdef __ATARI__
+	if (!ste_sis_core)
+#endif
+	{
 	DeltaSISGauges_crewDelta (crew_delta);
 	DeltaSISGauges_fuelDelta (fuel_delta);
+	}
 
 	if (crew_delta == UNDEFINED_DELTA)
 	{
@@ -1308,6 +1362,9 @@ DeltaSISGauges (SIZE crew_delta, SIZE fuel_delta, int resunit_delta)
 		DrawStorageBays (FALSE);
 	}
 
+#ifdef __ATARI__
+	if (!ste_sis_core)
+#endif
 	DeltaSISGauges_resunitDelta (resunit_delta);
 
 	UnbatchGraphics ();
