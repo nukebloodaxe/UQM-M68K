@@ -5538,6 +5538,13 @@ glyph_mask (const TFB_Char *fc, int w, int h, int wpl)
 	e->m = m = malloc (MUL16 (wpl, h) * 2);
 	if (!m)
 		return NULL;
+	if (!atari_notrasm)
+	{	/* (stage 47) the loop in assembler */
+		extern void aglyph (const unsigned char *, unsigned short *, long,
+				long, long);
+		aglyph (fc->data, m, w, h, fc->pitch);
+	}
+	else
 	for (j = 0, row = fc->data; j < h; j++, row += fc->pitch)
 	{
 		const BYTE *sp = row;
@@ -5993,14 +6000,13 @@ atari_text_char_trace (TFB_Char *fc, TFB_Image *backing, int x, int y,
 	}
 	if (!m)
 		return;
-	memset (dm, 0, MUL16 (wd, hd) * 2);
 	if (!atari_notrasm)
-	{	/* (stage 47) the loop in assembler */
+	{	/* (stage 47) the loop in assembler (dm cleared there) */
 		extern void atrace (const unsigned short *, unsigned short *, long,
 				long, long);
 		atrace (m, dm, h, wpl, wd);
 	}
-	else
+	else if (memset (dm, 0, MUL16 (wd, hd) * 2))
 	for (j = 0; j < h; j++, m += wpl)
 	{
 		unsigned short *up = dm + MUL16 (j, wd), *mid = up + wd, *dn = mid + wd;
@@ -7853,6 +7859,7 @@ int atari_noistream;	/* NOISTRM.TST: whole-file image reads */
 static const unsigned char *aimg_stream_tg;	/* (stage 47) streamed with
 					 * a planar block: its tag (PLN1 / PLNP + palette) */
 int atari_nostrpln;	/* NOSTRPLN.TST: such files read whole, as before */
+int atari_nopackpln;	/* NOPACKPLN.TST: a streamed bundle's frames too */
 extern int atari_nopln1;
 
 /* (stage 47) an AIMG with its planar version (PLN1 / PLNP: the
@@ -7907,7 +7914,8 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 		extern int auio_pack_in_window (unsigned long, long);
 		if (size >= 4096 && !atari_nostrpln
 				&& !auio_pack_in_window (off, size)
-				&& auio_pack_read_raw (off, hd, sizeof hd) == sizeof hd
+				&& (size >= 8192 ? auio_pack_read (off, hd, sizeof hd)
+				: auio_pack_read_raw (off, hd, sizeof hd)) == sizeof hd
 				&& !memcmp (hd, "AIMG", 4))
 			hok = 1;
 		if (hok)	/* (stage 47: was 8 KB and more) */
@@ -7992,7 +8000,8 @@ atari_canvas_from_pack (unsigned long off, long size, int same_pal,
 			return c;
 		}
 	}
-	if (hd_ok && (c = aimg_pln_stream (off, size, hd, fileName)) != NULL)
+	if (hd_ok && !atari_nopackpln
+			&& (c = aimg_pln_stream (off, size, hd, fileName)) != NULL)
 	{
 		atari_aimg_same_pal = 0;
 		return c;
@@ -8614,6 +8623,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			}
 			atari_noistream = atari_flag_present ("NOISTRM.TST");
 			atari_nostrpln = atari_flag_present ("NOSTRPLN.TST");
+			atari_nopackpln = atari_flag_present ("NOPACKPLN.TST");
 			atari_nopkasm = atari_flag_present ("NOPKASM.TST");
 			atari_nopkrows = atari_flag_present ("NOPKROWS.TST");
 			atari_notrasm = atari_flag_present ("NOTRASM.TST");

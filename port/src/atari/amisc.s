@@ -820,7 +820,7 @@ PKGRP	macro			; \1 = 1: the row's last group
 ; (stage 47) void atrace (const unsigned short *m, unsigned short *dm,
 ;	long h, long wpl, long wd)
 ; agfx.c atari_text_char_trace's mask: a glyph's mask m (h rows of wpl
-; words) -> dm ((h + 2) rows of wd words, cleared by the caller): the
+; words) -> dm ((h + 2) rows of wd words, cleared here first): the
 ; glyph one row up, one row down, one pixel left and one right, ORed.
 	xdef	atrace
 atrace:
@@ -832,6 +832,14 @@ atrace:
 	move.l	48(sp),d4	; wd
 	subq.w	#1,d6
 	bmi.s	.trout
+	move.w	d6,d0		; (stage 47) dm cleared here: (h + 2) * wd
+	addq.w	#3,d0		; words
+	mulu.w	d4,d0
+	move.l	a1,a2
+	moveq	#0,d1
+	subq.w	#1,d0
+.trclr:	move.w	d1,(a2)+
+	dbra	d0,.trclr
 	move.w	d4,d0
 	add.w	d0,d0		; wd * 2: the next row
 	move.w	d0,a2
@@ -866,4 +874,44 @@ atrace:
 	addq.l	#2,a1
 .trnx:	dbra	d6,.trrow
 .trout:	movem.l	(sp)+,d2-d6/a2-a3
+	rts
+
+; (stage 47) void aglyph (const unsigned char *data, unsigned short *m,
+;	long w, long h, long pitch)
+; agfx.c glyph_mask's loop: a glyph's alpha bytes (h rows, pitch apart,
+; w of them) -> its 1-bit mask (bit set: byte >= 128), rows of
+; (w + 15) / 16 words, the last word's bits left-aligned. ~16 cycles a
+; pixel (the C loop ~40).
+	xdef	aglyph
+aglyph:
+	movem.l	d2-d7/a2,-(sp)
+	move.l	32(sp),a0
+	move.l	36(sp),a1
+	move.l	40(sp),d6	; w (> 0)
+	move.l	44(sp),d5	; h
+	move.l	48(sp),d4	; pitch
+	subq.w	#1,d5
+	bmi.s	.agout
+.agrow:	move.l	a0,a2
+	move.w	d6,d3		; pixels left in the row
+.aggrp:	moveq	#16,d2
+	cmp.w	d2,d3
+	bcc.s	.ag16
+	move.w	d3,d2		; the last, partial word
+.ag16:	sub.w	d2,d3
+	moveq	#16,d7
+	sub.w	d2,d7		; the left-align shift
+	moveq	#0,d0
+	subq.w	#1,d2
+.agpix:	move.b	(a2)+,d1
+	add.b	d1,d1		; X = the byte's top bit
+	addx.w	d0,d0
+	dbra	d2,.agpix
+	lsl.w	d7,d0
+	move.w	d0,(a1)+
+	tst.w	d3
+	bgt.s	.aggrp
+	add.l	d4,a0
+	dbra	d5,.agrow
+.agout:	movem.l	(sp)+,d2-d7/a2
 	rts
