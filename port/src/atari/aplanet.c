@@ -2075,16 +2075,33 @@ ap_orbit_palette (const Color *pal, const long *cnt, int n, int shielded,
 {
 	/* samples: 12-bit colours with weights (deduplicated) */
 	enum { MAXS = 768 };
-	static unsigned short skey[MAXS], sfd[MAXS], sdist[MAXS];
-	static unsigned char sfp[MAXS];
-	static long sw[MAXS];
-	static short hidx[4096];
+	/* (stage 49) the work arrays in one block for the call (they were
+	 * 17 KB of BSS: heap now - freed before anything else is made) */
+	struct ApOpW
+	{
+		long sw[MAXS];
+		unsigned short skey[MAXS], sfd[MAXS], sdist[MAXS];
+		short hidx[4096];
+		/* per pen its weighted squares by 4-bit level (r, g, b) */
+		unsigned short tt[10 * 48];
+		unsigned char sfp[MAXS];
+	} *wk = malloc (sizeof (struct ApOpW));
+	unsigned short *skey, *sfd, *sdist, *tt;
+	unsigned char *sfp;
+	long *sw;
+	short *hidx;
 	int ns = 0, i, f, it, p;
 	long tot = 0;
 	int pr[16], pg[16], pb[16];
-	/* per pen its weighted squares by 4-bit level (r, g, b) */
-	static unsigned short tt[10 * 48];
-	memset (hidx, 0xff, sizeof hidx);	/* -1: no sample */
+	if (!wk)
+	{
+		for (p = 0; p < 16; p++)
+			out[p] = def[p];
+		return 0;
+	}
+	skey = wk->skey; sfd = wk->sfd; sdist = wk->sdist; tt = wk->tt;
+	sfp = wk->sfp; sw = wk->sw; hidx = wk->hidx;
+	memset (hidx, 0xff, sizeof wk->hidx);	/* -1: no sample */
 	for (i = 0; i < n; i++)
 	{
 		int r0 = pal[i].r, g0 = pal[i].g, b0 = pal[i].b;
@@ -2137,7 +2154,10 @@ ap_orbit_palette (const Color *pal, const long *cnt, int n, int shielded,
 		pb[p] = def[p].b >> 4;
 	}
 	if (ns == 0 || tot == 0)
+	{
+		free (wk);
 		return 0;
+	}
 	{	/* weights in 1/1024 of the total, so the sums fit in a long */
 		long sc = tot / 1024 + 1;
 		for (i = 0; i < ns; i++)
@@ -2292,5 +2312,6 @@ ap_orbit_palette (const Color *pal, const long *cnt, int n, int shielded,
 				|| out[q].b != def[q].b)
 			p = 1;
 	}
+	free (wk);
 	return p;
 }
