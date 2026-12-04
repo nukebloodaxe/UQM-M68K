@@ -1099,3 +1099,93 @@ acb_pm:
 .cpmn:	dbra	d1,.cpm
 .cpmo:	movem.l	(sp)+,d2-d3/a2-a3
 	rts
+
+;---------------------------------------------------------------------------
+; (stage 49) const char *aani_scan (const char *l, char *name, int *v)
+;
+; gfxload.c's .ani line: sscanf (l, "%s %d %d %d %d", ...) as
+; atari_scan_ani did it in C (~3.5k cycles a line): white space, a token
+; (copied to name and terminated, unless name is NULL), then up to four
+; decimal numbers with an optional sign into v[0..3], stopping at the first
+; that is not there and leaving it and the rest unchanged. A '\n' ends the
+; line as a NUL does (so the line can be read in place in the .ani text:
+; the old way saw '\n' then the NUL of fgets' copy). Returns where it
+; stopped (at the line's end when the line is whole).
+	xdef	aani_scan
+	section	.text,code
+aani_scan:
+	movem.l	d2-d3/a2-a3,-(sp)
+	move.l	20(sp),a0		; l
+	move.l	24(sp),a1		; name
+	move.l	28(sp),a2		; v
+	lea	aani_cls(pc),a3
+	moveq	#0,d0
+.as_w0:	move.b	(a0)+,d0
+	move.b	(a3,d0.w),d1
+	subq.b	#1,d1
+	beq.s	.as_w0			; white space
+	bpl.s	.as_end1		; the end (NUL, '\n')
+	; the token's first character is in d0, a0 one past it
+	cmp.w	#0,a1
+	beq.s	.as_sk
+.as_cp:	move.b	d0,(a1)+
+	move.b	(a0)+,d0
+	tst.b	(a3,d0.w)
+	beq.s	.as_cp
+	clr.b	(a1)
+	bra.s	.as_num
+.as_sk:	move.b	(a0)+,d0
+	tst.b	(a3,d0.w)
+	beq.s	.as_sk
+.as_num:
+	; d0 = the character after the token, a0 one past it
+	moveq	#3,d3			; four numbers at most
+.as_n:	move.b	(a3,d0.w),d1
+	subq.b	#1,d1
+	bne.s	.as_n1			; not white space
+	move.b	(a0)+,d0
+	bra.s	.as_n
+.as_n1:	moveq	#0,d2			; the sign: 0 +, 1 -
+	cmp.b	#'-',d0
+	bne.s	.as_p
+	moveq	#1,d2
+	bra.s	.as_sg
+.as_p:	cmp.b	#'+',d0
+	bne.s	.as_dg
+.as_sg:	move.b	(a0)+,d0
+.as_dg:	sub.b	#'0',d0
+	cmp.b	#9,d0
+	bhi.s	.as_end1		; not a digit: done
+	moveq	#0,d1
+.as_dl:	ext.w	d0
+	ext.l	d0
+	add.l	d1,d1			; x * 10 + digit
+	add.l	d1,d0
+	lsl.l	#2,d1
+	add.l	d0,d1
+	moveq	#0,d0
+	move.b	(a0)+,d0
+	sub.b	#'0',d0
+	cmp.b	#9,d0
+	bls.s	.as_dl
+	tst.b	d2
+	beq.s	.as_st
+	neg.l	d1
+.as_st:	move.l	(a2)+,a1
+	move.l	d1,(a1)
+	moveq	#0,d0
+	move.b	-1(a0),d0		; the character that ended the number
+	dbra	d3,.as_n
+.as_end1:
+	subq.l	#1,a0			; at the character that stopped it
+	move.l	a0,d0
+	movem.l	(sp)+,d2-d3/a2-a3
+	rts
+
+; the classes: 0 a token character, 1 white space, 2 the end
+aani_cls:
+	dc.b	2,0,0,0,0,0,0,0,0,1,2,1,1,1,0,0
+	dc.b	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+	dc.b	1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+	dcb.b	256-48,0
+	even

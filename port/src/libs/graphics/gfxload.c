@@ -162,8 +162,77 @@ processFontChar (TFB_Char* CharPtr, TFB_Canvas canvas)
  * cycles a character: 0.67M cycles of a ship's load, 187 lines) */
 static const unsigned char ani_cls[256] = { 2, 0, 0, 0, 0, 0, 0, 0, 0,
 		1, 1, 1, 1, 1, [' '] = 1 };
-static void
+/* (stage 49) the same in assembler (amisc.s aani_scan: ~1/3 of the C's
+ * cycles), which also stops at a '\n' (the line is read in place in the
+ * .ani text); returns where it stopped. ANISCANC.TST: the C below. */
+extern const char *aani_scan (const char *l, char *name, int **v);
+static int ani_scan_c = -1, ani_scan_chk;
+static void atari_scan_ani_c (const char *l, char *name, int *a, int *b,
+		int *c, int *d);
+static const char *
 atari_scan_ani (const char *l, char *name, int *a, int *b, int *c, int *d)
+{
+	int *v[4];
+	if (ani_scan_c)
+	{
+		if (ani_scan_c < 0)
+		{
+			extern int atari_flag_present (const char *);
+			ani_scan_c = atari_flag_present ("ANISCANC.TST");
+			ani_scan_chk = atari_flag_present ("ANICHK.TST");
+			if (ani_scan_c)
+				return atari_scan_ani (l, name, a, b, c, d);
+		}
+		else
+		{	/* the C on a copy of the line, as fgets made it */
+			char t[1024];
+			int k = 0;
+			while (k < 1022 && l[k] && l[k] != '\n')
+			{
+				t[k] = l[k];
+				k++;
+			}
+			t[k] = l[k] == '\n' ? '\n' : 0;
+			t[k + 1] = 0;
+			atari_scan_ani_c (t, name, a, b, c, d);
+			return l + k;	/* (at the '\n' or the end) */
+		}
+	}
+	v[0] = a; v[1] = b; v[2] = c; v[3] = d;
+	if (ani_scan_chk)
+	{	/* ANICHK.TST: the C too, on a copy, compared */
+		static long lines, bad;
+		int w[8] = { *a, *b, *c, *d, *a, *b, *c, *d };
+		char n1[PATH_MAX], n2[PATH_MAX];
+		const char *e1, *e2;
+		int *v2[4];
+		strcpy (n1, "?");
+		strcpy (n2, "?");
+		v2[0] = &w[4]; v2[1] = &w[5]; v2[2] = &w[6]; v2[3] = &w[7];
+		e1 = aani_scan (l, n1, v);
+		ani_scan_c = 1;
+		e2 = atari_scan_ani (l, n2, v2[0], v2[1], v2[2], v2[3]);
+		ani_scan_c = 0;
+		lines++;
+		if (e1 != e2 || strcmp (n1, n2) || *a != w[4] || *b != w[5]
+				|| *c != w[6] || *d != w[7])
+		{
+			bad++;
+			log_add (log_Info, "ani scan check: %ld of %ld lines DIFFER",
+					bad, lines);
+		}
+		else if (!(lines & 1023))
+			log_add (log_Info, "ani scan check: %ld lines, %ld differ",
+					lines, bad);
+		if (name)
+			strcpy (name, n1);
+		return e1;
+	}
+	return aani_scan (l, name, v);
+}
+
+static void
+atari_scan_ani_c (const char *l, char *name, int *a, int *b, int *c, int *d)
 {
 	const unsigned char *u = (const unsigned char *) l;
 	int *v[4];
@@ -304,9 +373,14 @@ _GetCelData (uio_Stream *fp, DWORD length)
 	 * cycles: ~0.1 s for a conversation's alien) */
 	char *atxt = NULL;
 	long apos = 0, alen = 0;
+	/* (stage 49) and a line read in place where every line fits
+	 * CurrentLine (aani_scan stops at its '\n'; the text ends with a
+	 * NUL): no copy a line */
+	const char *line = CurrentLine;
+	int ainpl = 0;
 	if (!aniMount && length > 0 && length < 32768)
 	{
-		atxt = HMalloc (length);
+		atxt = HMalloc (length + 1);
 		uio_fseek (aniFile, opos, SEEK_SET);
 		if (atxt && (alen = (long) uio_fread (atxt, 1, length, aniFile))
 				!= (long) length)
@@ -314,8 +388,14 @@ _GetCelData (uio_Stream *fp, DWORD length)
 			HFree (atxt);
 			atxt = NULL;
 		}
+		if (atxt)
+		{
+			atxt[alen] = 0;
+			ainpl = alen < (long) sizeof CurrentLine;
+		}
 	}
-#	define ANI_GETS() (atxt ? ani_gets (CurrentLine, sizeof CurrentLine, \
+#	define ANI_GETS() (ainpl ? (apos < alen ? (line = atxt + apos, 1) : 0) \
+			: atxt ? ani_gets (CurrentLine, sizeof CurrentLine, \
 			atxt, alen, &apos) : uio_fgets (CurrentLine, \
 			sizeof (CurrentLine), aniFile))
 #else
@@ -425,10 +505,19 @@ _GetCelData (uio_Stream *fp, DWORD length)
 	while (ANI_GETS () && cel_index < cel_total)
 	{
 #ifdef __ATARI__
-		atari_scan_ani (CurrentLine, (bun || bstr >= 0) && !atari_noanib
-				&& cel_index >= atari_cel_stub_n ? NULL : &filename[n],
-			&ani[cel_index].transparent_color, &ani[cel_index].colormap_index, 
-			&ani[cel_index].hotspot_x, &ani[cel_index].hotspot_y);
+		{
+			const char *e = atari_scan_ani (line, (bun || bstr >= 0)
+					&& !atari_noanib && cel_index >= atari_cel_stub_n ? NULL
+					: &filename[n], &ani[cel_index].transparent_color,
+					&ani[cel_index].colormap_index, &ani[cel_index].hotspot_x,
+					&ani[cel_index].hotspot_y);
+			if (ainpl)
+			{	/* the next line: past this one's '\n' (fgets' way) */
+				while (*e && *e != '\n')
+					e++;
+				apos = (e - atxt) + (*e == '\n');
+			}
+		}
 		if (cel_index < atari_cel_stub_n)
 		{	/* (stage 24) a frame that is never drawn (the 3DO menu's
 			 * pictures under the PC's text menus): 1 x 1, no file read */
@@ -495,7 +584,7 @@ _GetCelData (uio_Stream *fp, DWORD length)
 			{	/* (as below) file by file from here */
 				int dm;
 				bstr = -1;
-				atari_scan_ani (CurrentLine, &filename[n], &dm, &dm, &dm, &dm);
+				atari_scan_ani (line, &filename[n], &dm, &dm, &dm, &dm);
 				img[cel_index] = TFB_DrawCanvas_LoadFromFile (aniDir,
 						filename);
 			}
@@ -531,7 +620,7 @@ _GetCelData (uio_Stream *fp, DWORD length)
 				int dm;
 				free (bun);
 				bun = NULL;
-				atari_scan_ani (CurrentLine, &filename[n], &dm, &dm, &dm, &dm);
+				atari_scan_ani (line, &filename[n], &dm, &dm, &dm, &dm);
 				img[cel_index] = TFB_DrawCanvas_LoadFromFile (aniDir,
 						filename);
 			}
