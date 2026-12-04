@@ -847,6 +847,13 @@ asnd_exit (void)
 			" at half)%s%s", asnd_pk_n, asnd_pk_wait, asnd_rd_n,
 			asnd_rd_wait, asnd_rd_forced, rd_nogate ? " (NORDGATE)" : "",
 			atari_slowhd ? (atari_slowhd & 2 ? " (SLOWHD: reads hold the interrupts)" : " (SLOWSTR: stream reads hold the interrupts)") : "");
+	{	/* (stage 49) plangen.c: orbit entries with UQM.PAK's _orbt record */
+		extern long atari_orbt_hits, atari_orbt_miss;
+		if (atari_orbt_hits || atari_orbt_miss)
+			log_add (log_Info, "orbit table: %ld of %ld orbit entries from "
+					"UQM.PAK", atari_orbt_hits, atari_orbt_hits
+					+ atari_orbt_miss);
+	}
 }
 
 void

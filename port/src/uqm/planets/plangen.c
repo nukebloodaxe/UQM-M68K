@@ -1597,6 +1597,128 @@ planet_orbit_init (void)
 	pool_used = 0;
 }
 
+/* (stage 49) UQM.PAK's _orbt/all (tools/mkorbit.py: aplanet.c's own
+ * ap_orbit_palette and ap_shade run on the host for every world the
+ * oracle's orbdump saw): this world's record - taken only where its inputs
+ * are this map's (the colours, how much of the map each covers, shielded,
+ * the default palette). On a hit: *op the orbit palette (returns 2 if it
+ * moved, 1 if not) and ap_shade_memo every search ap_shade will make.
+ * NOORBT.TST: never; ORBCHK.TST: both, compared. */
+static unsigned long ste_orb_seed;
+static int ste_orb_type = -1;
+long atari_orbt_hits, atari_orbt_miss;	/* (UQM.LOG at exit) */
+static int
+ste_orbt_find (const Color *cpal, const long *cnt, int nc,
+		BOOLEAN shielded, Color *op)
+{
+	extern long auio_pack_locate (void *, const char *, unsigned long *);
+	extern long auio_pack_read (unsigned long, void *, long);
+	extern const Color *atari_def_pal (void);
+	extern unsigned short ap_shade_memo[4096];
+	static signed char state = -1;	/* -1 not looked, 0 none, 1 there */
+	static unsigned long base;
+	static long size;
+	unsigned char e[4], *dir = NULL, *rec = NULL;
+	long first, count, i, k;
+	int res = 0;
+	if (ste_orb_type < 0)
+		return 0;
+	if (state < 0)
+	{
+		unsigned char h[56];
+		const Color *d = atari_def_pal ();
+		extern int atari_flag_present (const char *);
+		state = 0;
+		if (atari_flag_present ("NOORBT.TST"))
+			return 0;
+		size = auio_pack_locate (contentDir, "_orbt/all", &base);
+		if (size < 1080 || auio_pack_read (base, h, 56) != 56
+				|| memcmp (h, "ORBT", 4) || h[4] || h[5] != 1)
+			return 0;
+		for (i = 0; i < 16; i++)
+			if (h[8 + i * 3] != d[i].r || h[9 + i * 3] != d[i].g
+					|| h[10 + i * 3] != d[i].b)
+				return 0;
+		state = 1;
+	}
+	if (!state)
+		return 0;
+	if (auio_pack_read (base + 56 + (ste_orb_seed >> 24) * 4, e, 4) != 4)
+		return 0;
+	first = (e[0] << 8) | e[1];
+	count = (e[2] << 8) | e[3];
+	if (!count || !(dir = HMalloc (count * 10)))
+		goto miss;
+	if (auio_pack_read (base + 1080 + first * 10, dir, count * 10)
+			!= count * 10)
+		goto miss;
+	for (i = 0; i < count && !res; i++)
+	{
+		const unsigned char *d = dir + i * 10;
+		unsigned long off, s4 = ((unsigned long) d[0] << 24)
+				| ((unsigned long) d[1] << 16) | ((unsigned) d[2] << 8) | d[3];
+		long need = 4 + 5L * nc, nm;
+		const unsigned char *q;
+		if (s4 != ste_orb_seed || d[4] != ste_orb_type)
+			continue;
+		off = ((unsigned long) d[6] << 24) | ((unsigned long) d[7] << 16)
+				| ((unsigned) d[8] << 8) | d[9];
+		if (!rec && !(rec = HMalloc (need + 20)))
+			break;
+		if (auio_pack_read (base + off, rec, need + 20) != need + 20
+				|| ((rec[0] << 8) | rec[1]) != nc
+				|| (rec[2] & 1) != (shielded ? 1 : 0))
+			continue;
+		for (k = 0, q = rec + 4; k < nc; k++, q += 3)
+			if (q[0] != cpal[k].r || q[1] != cpal[k].g || q[2] != cpal[k].b)
+				break;
+		if (k < nc)
+			continue;
+		for (k = 0, q = rec + 4 + 3 * nc; k < nc; k++, q += 2)
+			if ((long) ((q[0] << 8) | q[1]) != cnt[k])
+				break;
+		if (k < nc)
+			continue;
+		q = rec + need;
+		memcpy (op, atari_def_pal (), 16 * sizeof (Color));
+		if (rec[2] & 2)
+		{
+			static const unsigned char fp[6] = { 7, 8, 10, 11, 13, 15 };
+			for (k = 0; k < 6; k++, q += 3)
+			{
+				op[fp[k]].r = q[0];
+				op[fp[k]].g = q[1];
+				op[fp[k]].b = q[2];
+			}
+		}
+		nm = (q[0] << 8) | q[1];
+		q += 2;
+		{	/* the searches: straight into the memo */
+			unsigned long mo = base + off + (q - rec);
+			unsigned char *m = nm > 0 ? HMalloc (nm * 4) : NULL;
+			if (nm > 0 && (!m || auio_pack_read (mo, m, nm * 4) != nm * 4))
+			{
+				HFree (m);
+				continue;
+			}
+			memset (ap_shade_memo, 0, 4096 * 2);
+			for (k = 0; k < nm; k++)
+				ap_shade_memo[((m[k * 4] << 8) | m[k * 4 + 1]) & 4095] =
+						(unsigned short) ((m[k * 4 + 2] << 8) | m[k * 4 + 3]);
+			HFree (m);
+		}
+		res = (rec[2] & 2) ? 2 : 1;
+	}
+miss:
+	HFree (rec);
+	HFree (dir);
+	if (res)
+		atari_orbt_hits++;
+	else
+		atari_orbt_miss++;
+	return res;
+}
+
 /* the sphere's texture and shade table from the (palette) map and the
  * light map; n = the map palette's size */
 static void
@@ -1610,6 +1732,8 @@ ste_sphere_texture (BOOLEAN shielded)
 	BYTE *shade4, cmap[256];
 	Color cpal[256];
 	unsigned short rawcnt[256];
+	int orbt = 0;	/* (stage 49) the world's _orbt record: 1, 2 (moved) */
+	static int orbt_chk = -1;
 	extern void acount (const BYTE *s, long n, unsigned short *cnt);
 	extern void atexrow (const BYTE *s, const SBYTE *lv, unsigned short *t,
 			int n, const unsigned short *base, const unsigned short *lvt);
@@ -1697,6 +1821,8 @@ ste_sphere_texture (BOOLEAN shielded)
 			}
 		}
 		TLOG ("texture array");
+		if (orbt_chk < 0)
+			orbt_chk = atari_flag_present ("ORBCHK.TST");
 		if (!off)
 		{
 			long cnt[256];
@@ -1704,8 +1830,21 @@ ste_sphere_texture (BOOLEAN shielded)
 			memset (cnt, 0, sizeof cnt);
 			for (x = 0; x < 256; x++)
 				cnt[cmap[x]] += rawcnt[x];
-			if (ap_orbit_palette (cpal, cnt, nc, shielded, atari_def_pal (),
-					op))
+			orbt = ste_orbt_find (cpal, cnt, nc, shielded, op);
+			if (orbt && orbt_chk)
+			{	/* ORBCHK.TST: the palette as before too */
+				Color o2[16];
+				int mv = ap_orbit_palette (cpal, cnt, nc, shielded,
+						atari_def_pal (), o2);
+				log_add (log_Info, "orbit table check: palette %s",
+						(mv ? 2 : 1) == orbt && !memcmp (o2, op, sizeof o2)
+						? "same" : "DIFFER");
+			}
+			if (tlog_on > 0)
+				log_add (log_Info, "planet: orbit table %s", orbt ? "hit"
+						: "miss");
+			if (orbt ? orbt == 2 : ap_orbit_palette (cpal, cnt, nc, shielded,
+					atari_def_pal (), op))
 			{
 				TLOG ("orbit palette fit");
 				{	/* (stage 32) through planets.c: the status panel */
@@ -1725,7 +1864,27 @@ ste_sphere_texture (BOOLEAN shielded)
 			TLOG ("orbit palette");
 		}
 	}
-	ap_shade (shade, cpal, nc, NULL, shielded, atari_pen_of, atari_pal);
+	{
+		extern int ap_shade_prefilled;
+		ap_shade_prefilled = orbt != 0;
+		ap_shade (shade, cpal, nc, NULL, shielded, atari_pen_of, atari_pal);
+		ap_shade_prefilled = 0;
+		if (orbt && orbt_chk)
+		{	/* ORBCHK.TST: the searches as before too */
+			unsigned short *s2 = HMalloc ((long) nc * AP_Q * 2);
+			if (s2)
+			{
+				long k, bad = 0;
+				ap_shade (s2, cpal, nc, NULL, shielded, atari_pen_of,
+						atari_pal);
+				for (k = 0; k < (long) nc * AP_Q; k++)
+					bad += s2[k] != shade[k];
+				log_add (log_Info, "orbit table check: shade %ld of %ld "
+						"differ", bad, (long) nc * AP_Q);
+				HFree (s2);
+			}
+		}
+	}
 	{	/* (stage 29) SHADECHK.TST: the C loop too, compared */
 		extern int ap_shade_c, ap_shade_chk;
 		if (ap_shade_chk && !ap_shade_c)
@@ -3476,6 +3635,12 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 #endif
 
 	PlanDataPtr = &PlanData[pPlanetDesc->data_index & ~PLANET_SHIELDED];
+#ifdef __ATARI__
+	/* (stage 49) the world's key in UQM.PAK's _orbt/all */
+	ste_orb_seed = pPlanetDesc->rand_seed;
+	ste_orb_type = SurfDefFrame ? -1
+			: (int) (pPlanetDesc->data_index & ~PLANET_SHIELDED);
+#endif
 
 	if (SurfDefFrame)
 	{	// This is a defined planet; pixmap for the topography and

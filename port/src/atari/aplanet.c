@@ -776,16 +776,24 @@ ap_lift (int f)
 
 /* shade[] for palette pal[0..n-1] (entries not in used[] when used is
  * given are skipped); pens through pen_of with the hardware palette hw */
+/* (stage 49) the searches' memo (key: the 12-bit colour; value + 1, 0 =
+ * not searched yet). ap_shade_prefilled: it already holds every search
+ * this call makes (plangen.c: UQM.PAK's _orbt/all, made by mkorbit.py's
+ * run of this code on the host) - not cleared, nothing searched. */
+unsigned short ap_shade_memo[4096];
+int ap_shade_prefilled;
 void
 ap_shade (unsigned short *shade, const Color *pal, int n,
 		const unsigned char *used, int shielded,
 		int (*pen_of) (int r, int g, int b), const Color *hw)
 {
-	static unsigned short memo[4096];
-	ApPairT *ptab = malloc (256 * sizeof (ApPairT));	/* (4 KB) */
+	unsigned short *memo = ap_shade_memo;
+	ApPairT *ptab;
 	int i, q;
-	memset (memo, 0, sizeof memo);
-	if (ptab)
+	if (!ap_shade_prefilled)
+		memset (memo, 0, sizeof ap_shade_memo);
+	ptab = malloc (256 * sizeof (ApPairT));	/* (4 KB) */
+	if (ptab && !ap_shade_prefilled)	/* (prefilled: never searched) */
 		ap_pair_tab (ptab, hw);
 #ifdef __ATARI__
 	if (ptab && pen_of == atari_pen_of && !ap_shade_c)
