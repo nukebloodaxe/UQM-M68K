@@ -1895,6 +1895,15 @@ ste_sphere_texture (BOOLEAN shielded)
 					atari_dith_hint_pr[2][x] = orbt_pr[cmap[x] * 3 + 2];
 				}
 			memcpy (atari_dith_hint_hw, atari_pal, sizeof atari_dith_hint_hw);
+			{	/* (and the map's colours they are for: a shielded world's
+				 * map is tinted afterwards - then they are not used) */
+				extern unsigned long atari_dith_hint_sum;
+				extern unsigned long atari_dith_col_sum (const Color *,
+						const unsigned char *, int);
+				extern unsigned char atari_dith_hint_used[256];
+				atari_dith_hint_sum = atari_dith_col_sum (pal,
+						atari_dith_hint_used, n < 256 ? n : 256);
+			}
 			atari_dith_hint_haspr = 1;
 		}
 		if (orbt && orbt_chk)

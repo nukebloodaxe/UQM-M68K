@@ -1577,6 +1577,23 @@ unsigned char atari_dith_hint_used[256];
 unsigned char atari_dith_hint_pr[3][256];
 int atari_dith_hint_haspr, atari_orbt_chk;
 Color atari_dith_hint_hw[16];
+unsigned long atari_dith_hint_sum;	/* the colours the pairs were made
+					 * for (a shielded world's map is
+					 * tinted after: atari_dith_col_sum) */
+
+/* (stage 49) a hash of the colours of the indices a picture has */
+unsigned long
+atari_dith_col_sum (const Color *pal, const unsigned char *used, int n)
+{
+	unsigned long h = 0x811c9dc5UL;
+	int i;
+	for (i = 0; i < n; i++)
+		if (used[i])
+			h = ((h << 5) | (h >> 27)) ^ ((unsigned long) i << 24
+					| (unsigned long) pal[i].r << 16
+					| (unsigned) pal[i].g << 8 | pal[i].b);
+	return h;
+}
 
 static void
 free_canvas (Canvas *c)
@@ -2323,7 +2340,9 @@ again:
 						memcpy (used, atari_dith_hint_used, sizeof used);
 						atari_dith_hint_idx = NULL;
 						if (atari_dith_hint_haspr && !memcmp (atari_dith_hint_hw,
-								atari_pal, sizeof atari_dith_hint_hw))
+								atari_pal, sizeof atari_dith_hint_hw)
+								&& atari_dith_col_sum (c->pal, used, nc)
+								== atari_dith_hint_sum)
 						{	/* (stage 49) and their pairs */
 							int bad = 0;
 							for (i = 0; i < nc; i++)
