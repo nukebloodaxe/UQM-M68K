@@ -30,8 +30,18 @@
 #	define MAX_LOG_ENTRY_SIZE 256
 #endif
 
+#ifdef __ATARI__
+/* (stage 49) the queue and msgBuf only feed the message box at a fatal
+ * error, which the STE does not show (msgbox_stub.c; UQM.LOG has every
+ * line): 44 KB of BSS that is heap now */
+#	define MAX_LOG_ENTRIES 8
+#	define LOG_MSGBUF 2048
+#endif
 #ifndef MAX_LOG_ENTRIES
 #	define MAX_LOG_ENTRIES 128
+#endif
+#ifndef LOG_MSGBUF
+#	define LOG_MSGBUF 16384
 #endif
 
 typedef char log_Entry[MAX_LOG_ENTRY_SIZE];
@@ -39,7 +49,7 @@ typedef char log_Entry[MAX_LOG_ENTRY_SIZE];
 // static buffers in case we run out of memory
 static log_Entry queue[MAX_LOG_ENTRIES];
 static log_Entry msgNoThread;
-static char msgBuf[16384];
+static char msgBuf[LOG_MSGBUF];
 
 static int maxLevel = log_Error;
 #ifdef __ATARI__

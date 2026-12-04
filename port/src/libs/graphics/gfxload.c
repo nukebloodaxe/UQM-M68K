@@ -374,13 +374,12 @@ _GetCelData (uio_Stream *fp, DWORD length)
 	char *atxt = NULL;
 	long apos = 0, alen = 0;
 	/* (stage 49) and a line read in place where every line fits
-	 * CurrentLine (aani_scan stops at its '\n'; the text ends with a
-	 * NUL): no copy a line */
+	 * CurrentLine (aani_scan stops at its '\n'): no copy a line */
 	const char *line = CurrentLine;
 	int ainpl = 0;
 	if (!aniMount && length > 0 && length < 32768)
 	{
-		atxt = HMalloc (length + 1);
+		atxt = HMalloc (length);
 		uio_fseek (aniFile, opos, SEEK_SET);
 		if (atxt && (alen = (long) uio_fread (atxt, 1, length, aniFile))
 				!= (long) length)
@@ -388,11 +387,12 @@ _GetCelData (uio_Stream *fp, DWORD length)
 			HFree (atxt);
 			atxt = NULL;
 		}
-		if (atxt)
-		{
-			atxt[alen] = 0;
-			ainpl = alen < (long) sizeof CurrentLine;
-		}
+		/* (the text read in place when it ends with a '\n': every line
+		 * ends there, nothing is read past the end; the buffer is the
+		 * text's size, as before - a byte more moved the heap's layout) */
+		if (atxt && alen > 0)
+			ainpl = alen < (long) sizeof CurrentLine
+					&& atxt[alen - 1] == '\n';
 	}
 #	define ANI_GETS() (ainpl ? (apos < alen ? (line = atxt + apos, 1) : 0) \
 			: atxt ? ani_gets (CurrentLine, sizeof CurrentLine, \
@@ -512,10 +512,11 @@ _GetCelData (uio_Stream *fp, DWORD length)
 					&ani[cel_index].colormap_index, &ani[cel_index].hotspot_x,
 					&ani[cel_index].hotspot_y);
 			if (ainpl)
-			{	/* the next line: past this one's '\n' (fgets' way) */
-				while (*e && *e != '\n')
+			{	/* the next line: past this one's '\n' (fgets' way; a NUL
+				 * ends a line for the scan, not for fgets) */
+				while (*e != '\n')
 					e++;
-				apos = (e - atxt) + (*e == '\n');
+				apos = (e - atxt) + 1;
 			}
 		}
 		if (cel_index < atari_cel_stub_n)

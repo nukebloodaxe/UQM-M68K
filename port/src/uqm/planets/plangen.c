@@ -1607,6 +1607,9 @@ planet_orbit_init (void)
 static unsigned long ste_orb_seed;
 static int ste_orb_type = -1;
 long atari_orbt_hits, atari_orbt_miss;	/* (UQM.LOG at exit) */
+static unsigned char orbt_dirb[64 * 10], orbt_recb[4 + 5 * 256 + 20],
+		orbt_mb[2048 + 3 * 256];	/* (mkorbit.py's at most: 41 a bucket,
+					 * 1936 bytes of searches and pairs) */
 static int
 ste_orbt_find (const Color *cpal, const long *cnt, int nc,
 		BOOLEAN shielded, Color *op, unsigned char *pr)
@@ -1633,7 +1636,7 @@ ste_orbt_find (const Color *cpal, const long *cnt, int nc,
 			return 0;
 		size = auio_pack_locate (contentDir, "_orbt/all", &base);
 		if (size < 1080 || auio_pack_read (base, h, 56) != 56
-				|| memcmp (h, "ORBT", 4) || h[4] || h[5] != 2)
+				|| memcmp (h, "ORBT", 4) || h[4] || h[5] != 3)
 			return 0;
 		for (i = 0; i < 16; i++)
 			if (h[8 + i * 3] != d[i].r || h[9 + i * 3] != d[i].g
@@ -1643,12 +1646,17 @@ ste_orbt_find (const Color *cpal, const long *cnt, int nc,
 	}
 	if (!state)
 		return 0;
-	if (auio_pack_read (base + 56 + (ste_orb_seed >> 24) * 4, e, 4) != 4)
+	/* the bucket: the top byte of seed * 2654435761 (mkorbit.py) */
+	if (auio_pack_read (base + 56 + ((ste_orb_seed * 2654435761UL) >> 24) * 4,
+			e, 4) != 4)
 		return 0;
 	first = (e[0] << 8) | e[1];
 	count = (e[2] << 8) | e[3];
-	if (!count || !(dir = HMalloc (count * 10)))
+	/* (the buffers static: nothing of this on the heap - an orbit's
+	 * allocations move the heap's layout for the rest of the game) */
+	if (!count || count > (long) sizeof orbt_dirb / 10)
 		goto miss;
+	dir = orbt_dirb;
 	if (auio_pack_read (base + 1080 + first * 10, dir, count * 10)
 			!= count * 10)
 		goto miss;
@@ -1663,8 +1671,9 @@ ste_orbt_find (const Color *cpal, const long *cnt, int nc,
 			continue;
 		off = ((unsigned long) d[6] << 24) | ((unsigned long) d[7] << 16)
 				| ((unsigned) d[8] << 8) | d[9];
-		if (!rec && !(rec = HMalloc (need + 20)))
+		if (need + 20 > (long) sizeof orbt_recb)
 			break;
+		rec = orbt_recb;
 		if (auio_pack_read (base + off, rec, need + 20) != need + 20
 				|| ((rec[0] << 8) | rec[1]) != nc
 				|| (rec[2] & 1) != (shielded ? 1 : 0))
@@ -1696,24 +1705,18 @@ ste_orbt_find (const Color *cpal, const long *cnt, int nc,
 		{	/* the searches: straight into the memo */
 			unsigned long mo = base + off + (q - rec);
 			long ml = nm * 4 + 3L * nc;	/* + the map's dither pairs */
-			unsigned char *m = HMalloc (ml);
-			if (!m || auio_pack_read (mo, m, ml) != ml)
-			{
-				HFree (m);
+			unsigned char *m = orbt_mb;
+			if (ml > (long) sizeof orbt_mb || auio_pack_read (mo, m, ml) != ml)
 				continue;
-			}
 			memcpy (pr, m + nm * 4, 3 * nc);
 			memset (ap_shade_memo, 0, 4096 * 2);
 			for (k = 0; k < nm; k++)
 				ap_shade_memo[((m[k * 4] << 8) | m[k * 4 + 1]) & 4095] =
 						(unsigned short) ((m[k * 4 + 2] << 8) | m[k * 4 + 3]);
-			HFree (m);
 		}
 		res = (rec[2] & 2) ? 2 : 1;
 	}
 miss:
-	HFree (rec);
-	HFree (dir);
 	if (res)
 		atari_orbt_hits++;
 	else
