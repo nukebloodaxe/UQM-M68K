@@ -460,9 +460,44 @@ GenerateMoons (SOLARSYS_STATE *system, PLANET_DESC *planet)
 	}
 }
 
+#ifdef __ATARI__
+/* (stage 50) the IP graphics (the flagship, the planets, the sun, the
+ * space junk: ~100 KB, 139 frames, ~0.57 s of a system entry) kept when
+ * a system is left, for the next system entry from hyperspace; given up
+ * before an encounter, a starbase visit or anything else that is not
+ * hyperspace or a system (starcon.c), and by atari_squeeze. While kept
+ * nothing draws them. NOIPKEEP.TST: freed at once, as before. */
+static int ste_ip_kept;
+static int
+ste_ipkeep_off (void)
+{
+	extern int atari_flag_present (const char *);
+	static int off = -1;
+	if (off < 0)
+		off = atari_flag_present ("NOIPKEEP.TST");
+	return off;
+}
+int
+ste_ip_release (void)
+{
+	RandomContext *keep;
+	if (!ste_ip_kept || !SpaceJunkFrame)
+		return 0;
+	keep = SysGenRNG;	/* (the generator's context stays, as in
+				 * UninitSolarSys) */
+	SysGenRNG = NULL;
+	FreeIPData ();
+	SysGenRNG = keep;
+	return 1;
+}
+#endif
+
 void
 FreeIPData (void)
 {
+#ifdef __ATARI__
+	ste_ip_kept = 0;
+#endif
 	DestroyDrawable (ReleaseDrawable (SISIPFrame));
 	SISIPFrame = 0;
 	DestroyDrawable (ReleaseDrawable (SunFrame));
@@ -1682,6 +1717,7 @@ InitSolarSys (void)
 	 * (planets.c LoadPlanet), not here. NOLAZY.TST: the PC's way. */
 	if (!ste_nolazy ())
 		FreeHyperData ();
+	ste_ip_kept = 0;	/* (stage 50: kept ones are in use again) */
 	LoadIPData ();
 	if (ste_nolazy ())
 		LoadLanderData ();
@@ -1858,7 +1894,10 @@ UninitSolarSys (void)
 		RandomContext *keep = SysGenRNG;
 		SysGenRNG = NULL;
 		FreeLanderData ();
-		FreeIPData ();
+		if (ste_ipkeep_off ())
+			FreeIPData ();
+		else
+			ste_ip_kept = 1;	/* (stage 50) */
 		SysGenRNG = keep;
 	}
 #endif

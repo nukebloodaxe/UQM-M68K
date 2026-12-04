@@ -360,6 +360,12 @@ LoadHyperspace (void)
 	GLOBAL (ShipStamp.origin.y) = -MAX_Y_UNIVERSE;
 
 	LoadHyperData ();
+#ifdef __ATARI__
+	{	/* (stage 50) the heap in hyperspace (the IP graphics kept) */
+		extern void atari_heap_log (const char *);
+		atari_heap_log ("hyperspace");
+	}
+#endif
 	{
 		FRAME F;
 		

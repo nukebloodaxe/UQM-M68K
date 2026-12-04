@@ -124,7 +124,9 @@ atari_squeeze (void)
 	extern int ste_stars_squeeze (void);	/* (stage 29) solarsys.c */
 	extern int atari_park_squeeze (void);	/* (stage 38) agfx.c */
 	extern int ste_sb_release (void);	/* (stage 46) starbase.c */
-	return atari_park_squeeze () || ste_sb_release () || ste_stars_squeeze ()
+	extern int ste_ip_release (void);	/* (stage 50) solarsys.c */
+	return atari_park_squeeze () || ste_sb_release () || ste_ip_release ()
+			|| ste_stars_squeeze ()
 			|| ste_surf_squeeze () || atari_pre_squeeze ();
 }
 

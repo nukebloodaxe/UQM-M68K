@@ -258,6 +258,12 @@ while (--ac > 0)
 			if ((GLOBAL (CurrentActivity) & START_ENCOUNTER)
 					|| GET_GAME_STATE (CHMMR_BOMB_STATE) == 2)
 			{
+#ifdef __ATARI__
+				{	/* (stage 50) the kept IP graphics go first */
+					extern int ste_ip_release (void);
+					ste_ip_release ();
+				}
+#endif
 				if (GET_GAME_STATE (CHMMR_BOMB_STATE) == 2
 						&& !GET_GAME_STATE (STARBASE_AVAILABLE))
 				{	/* BGD mode */
