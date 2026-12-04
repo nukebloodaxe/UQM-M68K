@@ -168,6 +168,7 @@ volatile unsigned long asnd_spk_starved;
 volatile unsigned long asnd_resyncs, asnd_starved, asnd_filled;
 static signed char *cap;
 static long cap_n, cap_max, cap_skip;
+static unsigned char cap_roll, cap_wrapped;	/* (stage 50) CAPEND.TST */
 static volatile unsigned char cap_go;	/* armed by the first tune */
 static unsigned long poll_last, poll_gap;	/* longest stretch without */
 static void *poll_gap_at, *poll_gap_from, *poll_prev; /* asnd_poll while streaming */
@@ -357,6 +358,16 @@ fill (signed char *d, long n)
 	{
 		memcpy (cap + cap_n, d, n);
 		cap_n += n;
+		if (cap_roll && cap_n == cap_max)
+			cap_n = 0, cap_wrapped = 1;
+	}
+	else if (cap_go && cap && cap_roll)
+	{	/* (stage 50) CAPEND.TST: the last cap_max bytes kept, a ring */
+		long a = cap_max - cap_n;
+		memcpy (cap + cap_n, d, a);
+		memcpy (cap, d + a, n - a);
+		cap_n = n - a;
+		cap_wrapped = 1;
 	}
 	asnd_filled += n;
 }
@@ -629,6 +640,9 @@ asnd_init (void)
 		 * first tune (the intro's tune ran out at 138 s) */
 		if (atari_test_flag ("CAPLATE.TST"))
 			cap_skip = 125L * snd_rate * (snd_st ? 2 : 1);
+		/* (stage 50) CAPEND.TST: the last ~400 KB before the exit */
+		if (atari_test_flag ("CAPEND.TST"))
+			cap_roll = 1;
 	}
 	(void) i;
 }
@@ -818,7 +832,16 @@ cap_write (void)
 	long fh = Fcreate ("SNDCAP.RAW", 0);
 	if (fh >= 0)
 	{
-		Fwrite (fh, cap_n, cap);
+		if (cap_wrapped)
+		{	/* (CAPEND.TST) the ring unrolled: oldest first */
+			long h = cap_n;
+			Fwrite (fh, cap_max - h, cap + h);
+			if (h)
+				Fwrite (fh, h, cap);
+			cap_n = cap_max;
+		}
+		else
+			Fwrite (fh, cap_n, cap);
 		Fclose (fh);
 	}
 	log_add (log_Info, "sound: capture written, %ld bytes; %lu resyncs,"
@@ -1538,7 +1561,7 @@ asnd_poll (void)
 		poll_last = 0;
 	if (sp_on && !sp_eof)
 		sp_read_g (1);	/* (after a music read: only if still safe) */
-	if (cap && cap_n > cap_max - RING)
+	if (cap && !cap_roll && cap_n > cap_max - RING)
 		cap_write ();	/* (SNDCAP.TST: the buffer is full) */
 }
 

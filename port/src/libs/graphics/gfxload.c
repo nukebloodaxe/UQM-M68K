@@ -390,9 +390,25 @@ _GetCelData (uio_Stream *fp, DWORD length)
 		/* (the text read in place when it ends with a '\n': every line
 		 * ends there, nothing is read past the end; the buffer is the
 		 * text's size, as before - a byte more moved the heap's layout) */
-		if (atxt && alen > 0)
-			ainpl = alen < (long) sizeof CurrentLine
-					&& atxt[alen - 1] == '\n';
+		/* (stage 50) any size of text whose lines all fit CurrentLine
+		 * (fgets would read each whole): stage 49 asked the whole
+		 * text to be shorter than one line, so most .ani files (a
+		 * ship's, the IP's, an alien's) still took ani_gets' copies */
+		if (atxt && alen > 0 && atxt[alen - 1] == '\n')
+		{
+			const char *p = atxt, *e = atxt + alen, *nl;
+			int nl_n = 0, fits = 1;
+			while (p < e)
+			{
+				nl = memchr (p, '\n', e - p);
+				if (nl - p >= (long) sizeof CurrentLine - 1)
+					fits = 0;	/* (fgets would split it) */
+				nl_n++;
+				p = nl + 1;
+			}
+			if (fits)
+				ainpl = nl_n;	/* (the line count, > 0) */
+		}
 	}
 #	define ANI_GETS() (ainpl ? (apos < alen ? (line = atxt + apos, 1) : 0) \
 			: atxt ? ani_gets (CurrentLine, sizeof CurrentLine, \
@@ -404,7 +420,9 @@ _GetCelData (uio_Stream *fp, DWORD length)
 	cel_total = 0;
 	uio_fseek (aniFile, opos, SEEK_SET);
 #ifdef __ATARI__
-	if (atxt && alen < (long) sizeof CurrentLine)
+	if (ainpl)
+		cel_total = ainpl;	/* (stage 50: counted above) */
+	else if (atxt && alen < (long) sizeof CurrentLine)
 	{	/* (stage 33) fgets' line count without the copies: the lines
 		 * are shorter than CurrentLine (the text is) */
 		const char *p = atxt, *e = atxt + alen, *nl;
