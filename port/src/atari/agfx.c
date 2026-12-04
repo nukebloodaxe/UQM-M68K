@@ -6274,6 +6274,8 @@ atari_text_begin (TFB_Image *backing, DrawMode mode, int y)
  * string's mask (amisc.s aglor) where it was drawn (atext) one by one,
  * and at the string's end the mask - for a trace pass its four copies,
  * amisc.s atrline - is drawn by one atext over the screen's own groups.
+ * Only for traced strings (font_DrawTracedText: the subtitles, the
+ * slides' text), where the text pass then costs one atext.
  * The same pixels: every glyph of a pass is one pen. Rows outside the
  * buffer, gradient strings and menu probes: glyph by glyph as before.
  * NOTLINE.TST: always glyph by glyph. */
@@ -6299,7 +6301,7 @@ atari_text_line_begin (unsigned short *buf, int y)
 {
 	int g1;
 	tl.on = 0;
-	if (atari_notline || !txt.t || txt.rowmode || txt.pen < 0
+	if (atari_notline || !atari_tl_pass || !txt.t || txt.rowmode || txt.pen < 0
 			|| PROBING (txt.t) || txt.x1 <= txt.x0)
 		return;
 	if (atari_tl_pass != 2)
