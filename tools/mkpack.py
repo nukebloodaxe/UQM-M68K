@@ -448,6 +448,11 @@ def main():
     if not os.environ.get('NOSPHERE'):
         import mksphere
         files.update(mksphere.build())
+    # (stage 49) every world's orbit palette and shade searches
+    # (tools/mkorbit.py): _orbt/all, read by plangen.c. NOORBT=1: none.
+    if not os.environ.get('NOORBT'):
+        import mkorbit
+        files.update(mkorbit.build())
     # (stage 30) the publishing sigil (tools/mksigil.py): _sigil/anim,
     # read by atari/asigil.c at start-up. NOSIGIL=1: none.
     if not os.environ.get('NOSIGIL'):

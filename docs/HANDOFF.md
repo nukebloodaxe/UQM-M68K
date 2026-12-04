@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 48)
+## Where things stand (after stage 49)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -52,8 +52,10 @@ Goal now: something **playable** first (Super Melee), then grow.
   the bottom border and band splits; reads are now timed and, on a slow
   drive, placed where the raster timing allows (STAGE-38). A real-STE
   UQM.LOG's "disk:" lines will say how slow the disk is.
-- What a player still waits for (Hatari, 8 MHz): orbit entry ~2.3-2.8 s
-  with SURF.PAK before the fly-in (stage 44: was 3.1; stage 45 -0.13 s),
+- What a player still waits for (Hatari, 8 MHz): orbit entry ~1.9-2.1 s
+  with SURF.PAK before the fly-in (stage 44: was 3.1; stage 45 -0.13 s;
+  stage 49: -0.9 to -1.1 s on a world with many colours, each world's
+  orbit palette and shade searches made offline in UQM.PAK),
   the status panel's full redraw at every big transition (stage 45: put
   back from a snapshot when unchanged - ~0.05 s less), the starbase's
   screens (stage 46: a second visit of the outfit 1.6 -> 0.8 s, of the
@@ -66,7 +68,9 @@ Goal now: something **playable** first (Super Melee), then grow.
   conversation start ~1.0-1.6 s to its third talk frame (stage 48: the
   alien's frames come converted in UQM.PAK - the probe 2.57 -> 1.56 s,
   Hayes 1.99 -> 1.40 s; most of what is left is loading the frames'
-  indexed images, the font, the string tables), a system entry from hyperspace ~1.4 s (stage 43: was 1.7),
+  indexed images, the font, the string tables; stage 49: the .ani lines
+  in assembler), a system entry from hyperspace ~1.4 s (stage 43: was
+  1.7; LoadIPData reads the IP graphics again each time, ~0.6 s),
   the shipyard / outfit screens ~1.5-2.7 s, a battle ship's load 0.6-1.3
   s (image decoding, pre-shifted copies, mallocs); frame rates:
   hyperspace ~19 fps by the cycles (stage 42), the lander ~19 fps
@@ -122,41 +126,49 @@ Goal now: something **playable** first (Super Melee), then grow.
   text pass from the trace pass's mask; the line breaking without
   TextRect at every word (a subtitle page ~1/5 quicker); a font's glyphs
   in its own block (STAGE-48). **UQM.PAK changed** (copy it with the PRG).
+- **Stage 49**: every world's orbit palette, shade searches and map
+  dither pairs made offline by aplanet.c's own code on the host
+  (`_orbt/all`, tools/mkorbit.py, the oracle's orbdump), taken only where
+  the map's colours and counts are the record's (an orbit entry -0.9 to
+  -1.1 s on a world with many colours, -0.25 s on a small one); the .ani
+  lines scanned in assembler and in place (aani_scan); 56 KB of BSS to the
+  heap (2183 -> 2239 KB at start: the log's message-box queue,
+  ap_orbit_palette's arrays); the test hooks listed once, asked from
+  memory (in an inner system every IP frame had asked GEMDOS for three:
+  IP frames ~0.7 ms quicker here, three directory searches a frame fewer
+  on a real disk) (STAGE-49). **UQM.PAK changed** (copy it with the PRG).
 - Not yet: real hardware (border constants, BLiTTER self-test, disk
   timing).
 
-## Next (after stage 48)
-David: copy UQM.PRG **and UQM.PAK** (the pack now holds the aliens' frames
-converted for the comm bands; an older pack still works, slower). In
-Steem: nothing should look different; a conversation should start sooner
-(most of all an alien with many frames: the Arilou, the Orz, the VUX) and
-its subtitle pages hold the alien's animation for less time. Still open
-from stage 41: New Game with the intro - the music to the end of the
-slideshow; Setup: "Atari STE Options". From stage 40: the 60 Hz picture
-(the title, the main menu, a conversation (Hayes), the IP view with a
-status-panel menu open, an orbit, a melee; then back to 50 Hz) and anyone
-with a 60 Hz-only display (NTSC TV, a scaler): is it steady? Whoever runs
-it on a **real STE with a hard disk**: UQM.LOG's two "disk:" lines and the
+## Next (after stage 49)
+David: copy UQM.PRG **and UQM.PAK** (the pack now also holds every world's
+orbit palette and shade searches; an older pack still works, slower). In
+Steem: nothing should look different; an orbit entry should be shorter
+before the fly-in (most of all a gas giant or a world with many colours),
+a system entry and a conversation's start a little. Still open from stage
+41: New Game with the intro - the music to the end of the slideshow;
+Setup: "Atari STE Options". From stage 40: the 60 Hz picture (the title,
+the main menu, a conversation (Hayes), the IP view with a status-panel
+menu open, an orbit, a melee; then back to 50 Hz) and anyone with a 60
+Hz-only display (NTSC TV, a scaler): is it steady? Whoever runs it on a
+**real STE with a hard disk**: UQM.LOG's two "disk:" lines and the
 "border:" / "bands:" lines after a session, how long a save and a load
-take, and how a conversation's start feels (its frames now come from the
-disk at their first draw). Then: the conversation start's frame loads
-(Hayes: 96 frames, _GetCelData 2.7M - atari_scan_ani's atol parsing 0.36M,
-ani_gets 0.39M, new_idx_z 0.59M, the reads 0.32M, TFB_DrawImage_New 0.28M;
-atari_comm_begin's own C ~1.0M); the orbit entry (~2.7 s before the
-fly-in: the palette fit 355 ms and the shade table 795 ms depend only on
-the world's map colours - a version per world made offline next to
-SURF.PAK's terrain and checked at run time as `_cbpl` is would take most of
-1.1 s off; mksurf.py would need plangen.c's map colours, e.g. aplanet.c
-compiled for the host as tools/hostcheck/sphgen.c is; ap_shade's pair
-searches ~0.5 s, SURF.PAK's decode and light map ~0.4 s each, the texture
-array 0.35 s), a subtitle page's remaining ~1.6M (the trace pass's C ~3.6k
-cycles a glyph of the comm font, ste_sub_stamp 0.33M), malloc's best-fit
-walk (~5k cycles a call in a ship's load), the first outfit visit
-(DeltaSISGauges in the outfit's palette 3.3M: the flagship picture's
-conversion 1.3M; the modules' planar conversions, DrawFlagshipStats' text
-1.8M), the load screen's lander picture (2.1M at each opening: 60 small
-frames' overheads), a ship's load, the last battle (81 ms a frame: the
-BLiTTER's own time in astamp); known issues 0c, 0d.
+take, how a conversation's start and an orbit entry feel. Then: a system
+entry (~1.4 s: LoadIPData 4.8M - the IP graphics read again at every
+entry, ~31k cycles a frame: new_idx_z's and TFB_DrawImage_New's mallocs
+~5k, the pack reads and their copies ~9k, atari_canvas_from_aimg ~9k;
+DeltaSISGauges 2.7M - probed but not put back there); the orbit entry's
+remaining ~1.9-2.1 s (SURF.PAK's decode 3.4M, the light map ~3M on a topo
+world, ap_setup_fast 2.7M, atexrow 1.65M, ap_shade's levels 1.6M with
+every search known, the map's adither_c2p 1.3M); the conversation start
+(atari_comm_begin 1.65M - cb_scan / cb_pens / cb_colours' C ~1M;
+_GetConversationData 1.0M, the string tables 1.1M, the font 0.6M); a
+subtitle page's ~1.6M; malloc's best-fit walk (~2-5k cycles a call, two
+a frame at a load); the first outfit visit (3.3M); the load screen's
+lander picture (2.1M at each opening); UQM.LOG written a line at a time
+(a GEMDOS write each - on a real disk ~8 lines at each conversation's
+end; a buffer flushed at exit and every 2 KB would save them, at the cost
+of a crash's last lines - David's call); known issues 0c, 0d.
 
 ## Stage index
 | Stage | Date | What |
@@ -209,6 +221,7 @@ BLiTTER's own time in astamp); known issues 0c, 0d.
 | 46 | 3 Dec | the starbase: the outfit's / shipyard's pictures kept for the stay, one screen's at a time (2nd visit 1.6 -> 0.8 s / 1.5 -> 0.6 s; NOSBKEEP); four palettes remembered; free()'s search back from its hint; afill's one-group rows (DrawSISFrame's frame -0.12M); t_sbase2 |
 | 47 | 4 Dec | a subtitle page ~1/3 quicker (apkey, atrace, aglyph; the masked version by rows; the trace pass's TextRect kept); image files of 4-8 KB and the pack's planar versions read into their places (the starbase's menu -0.19 s a return); cb_planar's band divide; uncleared planar blocks |
 | 48 | 4 Dec | the aliens' frames converted for the comm bands by mkpack (`_cbpl`, cbplan.py; checked pen by pen, read into place: a conversation's start -0.6 to -1.0 s); cb_pens in asm (acb_moves, acb_pm); a traced string as one mask (aglor, atrline), its text pass from the trace's mask; getLineWithinWidth without TextRect at each word (a subtitle page ~1/5 quicker); a font's glyphs in its block; UQM.PAK changed |
+| 49 | 5 Dec | every world's orbit palette, shade searches and map dither pairs made offline (`_orbt/all`, mkorbit.py + orbgen.c, the oracle's orbdump; checked input by input: an orbit entry -0.9 to -1.1 s on a world with many colours); the .ani lines in asm and in place (aani_scan); 56 KB of BSS to the heap (2239 KB at start); the test hooks listed once (three GEMDOS calls an inner-system IP frame gone); UQM.PAK changed |
 
 ## Running it (Steem / Hatari / real STE)
 `game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
@@ -232,7 +245,9 @@ orbit sphere's tables are in UQM.PAK - copy the new one with the PRG; an
 older pack works, orbit entries ~1 s slower. Stage 29: UQM.PAK also holds
 the parsed conversation tables and the base/nav bundles - copy it with the
 PRG; an older one works, slower. Stage 30: and the start-up sigil - an
-older UQM.PAK starts without it.) **Planet
+older UQM.PAK starts without it. Stage 49: and every world's orbit
+palette and shade searches - with an older one orbit entries take ~1 s
+longer.) **Planet
 surfaces** (optional, stage 27; stage 29: format SRF3 with the gas giants,
 36.4 MB - an SRF2 pack still works; stage 36: 50.4 MB with the final
 terrain, orbit entries 0.16-0.36 s shorter - the 36 MB one still works): `SURF.PAK` (`tools/mksurf.py`)
@@ -277,6 +292,9 @@ python3 -I tools/mkpack.py game/UQM.PAK uqm-0.8.0-content.uqm uqm-0.8.0-3domusic
 #   (stage 30: + _sigil/anim, the start-up sigil (NOSIGIL=1: none))
 #   (stage 48: + _cbpl/<race>, the aliens' frames through the comm bands,
 #    tools/cbplan.py, 1.5 MB (NOCBPL=1: none - then the pack is stage 43's))
+#   (stage 49: + _orbt/all, every world's orbit palette and shade searches,
+#    tools/mkorbit.py from tools/orbraw.gz (the oracle's orbdump:
+#    tools/autoplay/orbdump.txt), 3.6 MB (NOORBT=1: none))
 # SURF.PAK (optional; stage 29: SRF3 + gas giants): build the oracle
 #   (tools/autoplay/build-oracle.sh uqm-0.8.0-src.tgz; its branch has the
 #   gas-giant surfdump), put the content zip in /home/claude/oracle/content/packages/,
@@ -301,7 +319,8 @@ cp port/dist/UQM.PRG game/ ; ROM=.../tos162us.img tools/hrun.sh game UQM.PRG 50 
 stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
-stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
+stage 49: 0d92dd7), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -362,12 +381,40 @@ is UQM's log (flushed per line).
 | (stage 46) | ablit.s afill `.fone` (one group a row: its own loop), `afill_no1`; starbase.c `ste_sb_get` / `_put` / `_release` (the outfit's / shipyard's kept pictures; amain.c's squeeze calls the release); agfx.c atari_set_palette's `seen[5]`; tc/cmini free.c the back walk (`__mfree_nobackwalk`); autoplay.c TPROF200.TST |
 | (stage 47) | amisc.s `apkey` (pkey_canvas's loop), `atrace` (a glyph's trace mask), `aglyph` (glyph_mask's loop); agfx.c `pkr_*` / `KDR` / `atari_pkey_rows` (a colour-keyed canvas's masked version by the rows written: comm.c's subtitle cache), `aimg_pln_stream`, `new_planar_zero`; auio.c `auio_pack_read_in` / `_raw` / `auio_pack_in_window`; font.c `atari_tr_memo` |
 | (stage 48) | agfx.c `cbp_fill` / `atari_cb_tag` / `cbt` (an alien frame's banded conversion from UQM.PAK's `_cbpl/<race>`: gfxload.c tags an AANP bundle's frames), `atari_text_line_begin` / `_end` / `_memo`, `tl_add` (a traced string as one mask on font_DrawTracedText's stack: `atari_tl_keep`, `atari_tl_pass`); amisc.s `acbp_pens`, `acbp_mask`, `acb_moves`, `acb_pm`, `aglor`, `atrline`; font.c `atari_char_box` (comm.c getLineWithinWidth's running width); gfxload.c a font's glyph data in its block (font.h `atari_inl`) |
+| (stage 49) | plangen.c `ste_orbt_find` (a world's `_orbt/all` record: inputs compared, palette, `ap_shade_memo` prefilled, the map's dither pairs), aplanet.c `ap_shade_memo` / `ap_shade_prefilled`, agfx.c `atari_dith_hint_pr` / `_hw` / `_haspr`, `atari_orbt_chk`; amisc.s `aani_scan` (gfxload.c's .ani lines, in place); amain.c atari_flag_present's *.TST list (`flag_83`); uqmlog.c `MAX_LOG_ENTRIES` 8, `LOG_MSGBUF` 2 KB on the STE |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 49) **A temporary buffer's size can move the heap for the rest
+  of the game**: the .ani text read into a buffer one byte longer (a NUL
+  after it) - malloc's rounding made some of those blocks 4 bytes bigger,
+  and the frames' canvases are allocated while it is held - took s03's
+  largest free block from 534 to ~300 KB from its third conversation on
+  (a lander arena then had no room for its copy: 150 full redraws). A
+  buffer freed before anything else is allocated is harmless; one held
+  across long-lived allocations is part of the layout. Compare the "heap
+  at" lines against a reference with the same heap at start (the 8 KB
+  steps hide everything else: build the reference with the same BSS).
+- (Stage 49) **Work that depends only on data the pack already decides
+  can be done offline exactly**: an orbit's palette fit and shade
+  searches are functions of the map's colours and counts - the oracle
+  (pristine UQM + autoplay) can enumerate every world's map and the
+  STE's own C, compiled for the host, can do the work; store the inputs
+  with the outputs and take a record only where the inputs match
+  (stage 48's rule). The run-time check mode (ORBCHK.TST) proves the
+  host and the STE agree.
+- (Stage 49) **A test hook check was a GEMDOS Fopen**: atari_flag_present
+  is called at many screens, not only at start, and atari_test_flag of a
+  missing file asked GEMDOS at every call - CheckShipLocation's three
+  inner-system hooks did it at every IP frame since stage 11 (three
+  Fopen calls a frame; ~0.7 ms of libcmini code, a directory search each
+  on a real disk). Hatari's GEMDOS drive makes the trap free, a real disk
+  does not: count the GEMDOS calls of a per-frame path. The *.TST names are now listed
+  once (8.3 form, as GEMDOS truncates: "ANISCANCHK.TST" is
+  "ANISCANC.TST" - keep hook names 8.3).
 - (Stage 48) **An offline conversion can be exact without replaying every
   run-time choice**: store the inputs it was made for (here each band's
   pens of the indices a frame uses) and let the run time make its own

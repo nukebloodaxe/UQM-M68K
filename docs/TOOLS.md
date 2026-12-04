@@ -27,6 +27,15 @@ tools/
                  for the kept pens the sessions show (CBCONV.TST's
                  "cbconv window" line; env CBPL_RESV, CBPL_TPENS,
                  CBPL_WX, CBPL_WY to make it for others)
+  mkorbit.py     (stage 49) every world's orbit palette, shade searches and
+                 map dither pairs (_orbt/all; mkpack calls it, NOORBT=1:
+                 without) by aplanet.c's own code on the host
+                 (hostcheck/orbgen.c) from tools/orbraw.gz (the oracle's
+                 orbdump, autoplay/orbdump.txt; ORBRAW=file: another);
+                 alone: `python3 -I tools/mkorbit.py [ORB.RAW] OUT`
+  orbraw.gz      (stage 49) the oracle's orbdump: each generated world's
+                 orbit map colours and counts (seed, type, shielded, the
+                 temperature's colour map), mkorbit.py's input
   mkmusic.py     content zips -> sound pack: MUSIC.PAK (every .mod rendered
                  + every .wav effect) or MUSIC3DO.PAK (3domusic zip,
                  --nosfx). env RATE=12517|6258, CH=1|2, SEP (MOD stereo
@@ -148,6 +157,9 @@ tools/autoplay/  (stage 14) scripted play: oracle.sh, strun.sh, check.sh,
                t_setup (the setup page with Lander Speed, a shot);
                stage 28's: t_chmmr (SAVES= s03's save: the Sun Device in
                orbit of Procyon II, the Chmmr's two talks);
+               stage 49's: orbdump.txt (oracle only: ORB.RAW for
+               mkorbit.py and SURF.RAW, every star system's worlds - autoplay
+               command `orbdump ORBPATH SURFPATH`);
                stage 46's: t_sbase2 (s03 with a second visit of the outfit
                and of the shipyard: no oracle run needed, compare two PRGs
                with prgcmp.sh; TPROF200.TST shows every 200 ms+ frame);

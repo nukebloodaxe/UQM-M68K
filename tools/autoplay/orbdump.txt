@@ -1,0 +1,14 @@
+# orbdump (stage 49, oracle only): every star system's worlds -> ORB.RAW
+# (the orbit map's colours and counts) for tools/mkorbit.py (UQM.PAK's
+# _orbt/all: the orbit palettes and shade searches made offline) and
+# SURF.RAW as surfdump writes it:
+#   tools/autoplay/oracle.sh tools/autoplay/orbdump.txt /tmp/od/out 900
+#   python3 -I tools/mkorbit.py /tmp/od/ORB.RAW tools/orbit.dat
+until DoRestart
+seed 12345
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+orbdump /tmp/od/ORB.RAW /tmp/od/SURF.RAW
+quit
