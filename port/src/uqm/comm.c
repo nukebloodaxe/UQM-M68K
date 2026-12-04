@@ -453,6 +453,74 @@ getLineWithinWidth(TEXT *pText, const char **startNext,
 	charCount = 0;
 	ch = '\0';
 	ptr = pText->pStr;
+#ifdef __ATARI__
+	{	/* (stage 48) TextRect's width kept up as the characters come, not
+		 * measured again from the line's start at each word (~0.03 s a
+		 * subtitle page); past MAX_DELTAS characters TextRect itself
+		 * (it clamps the count). NOLWINC.TST: TextRect at each word. */
+		extern int atari_char_box (UniChar, int *, int *, int *);
+		static int nolwinc = -1;
+		int W = 0, top = 0, bot = 0, last = 0, dw, ty, by, k;
+		if (nolwinc < 0)
+		{
+			extern int atari_flag_present (const char *);
+			nolwinc = atari_flag_present ("NOLWINC.TST");
+		}
+		if (nolwinc || atari_char_box (' ', &dw, &ty, &by) < 0)
+			goto pc_way;
+#define LW_ACC(c) do { last = 0; \
+		if ((k = atari_char_box ((c), &dw, &ty, &by)) > 0) { \
+			if (ty < top) top = ty; \
+			if (by > bot) bot = by; \
+			W += dw; last = dw; } } while (0)
+		for (;;)
+		{
+			SIZE width;
+			wordStart = ptr;
+			for (;;)
+			{
+				if (*ptr == '\0')
+				{
+					eol = TRUE;
+					done = TRUE;
+					break;
+				}
+				ch = getCharFromString (&ptr);
+				eol = ch == '\0' || ch == '\n' || ch == '\r';
+				done = eol || charCount >= maxChars;
+				if (done || ch == ' ')
+					break;
+				charCount++;
+				LW_ACC (ch);
+			}
+			oldCount = pText->CharCount;
+			pText->CharCount = charCount;
+			if (charCount > 100)	/* (font.h MAX_DELTAS) */
+			{
+				TextRect (pText, &rect, NULL);
+				width = rect.extent.width;
+			}
+			else
+				width = charCount && W > 0 && bot - top > 0
+						? W - (last > 0) : 0;
+			if (width >= maxWidth)
+			{
+				pText->CharCount = oldCount;
+				*startNext = wordStart;
+				return FALSE;
+			}
+			if (done)
+			{
+				*startNext = ptr;
+				return eol;
+			}
+			charCount++;
+			LW_ACC (ch);	/* (the space) */
+		}
+#undef LW_ACC
+	}
+pc_way:
+#endif
 	for (;;)
 	{
 		wordStart = ptr;

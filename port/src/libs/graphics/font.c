@@ -181,15 +181,23 @@ font_DrawTracedText (TEXT *pText, Color text, Color trace)
 	if (!atari_notrace)
 	{	/* (stage 19) the four trace passes as one: each glyph's four
 		 * copies in a single mask (_text_blt, atari_text_char_trace) */
+		extern unsigned short *atari_tl_keep;
+		extern int atari_tl_pass;
+		unsigned short keep[(40 + 2) * 22];
 		atari_text_trace = 1;
 		atari_tr_memo = !atari_notrmemo;
 		atari_tr_have = 0;
+		atari_tl_keep = keep;	/* (stage 48) both passes' string mask */
+		atari_tl_pass = 1;
 		font_DrawText (pText);
 		atari_text_trace = 0;
 		SetContextForeGroundColor (text);
 		if (atari_tr_memo)
 			atari_tr_memo = 2;
+		atari_tl_pass = 2;
 		font_DrawText (pText);
+		atari_tl_pass = 0;
+		atari_tl_keep = NULL;
 		atari_tr_memo = 0;
 		SetContextForeGroundColor (oldfg);
 		return;
@@ -409,6 +417,18 @@ _text_blt (RECT *pClipRect, TEXT *TextPtr, POINT ctxOrigin)
 		if (atari_fast)
 			_CurFramePtr->image->dirty = TRUE;
 	}
+	/* (stage 48) the fast path's glyphs ORed into one mask, drawn at
+	 * the end (agfx.c atari_text_line_*) */
+	extern void atari_text_line_begin (unsigned short *, int);
+	extern void atari_text_line_end (void);
+	unsigned short atari_tlbuf[(40 + 2) * 22];
+	if (atari_fast)
+	{
+		extern int atari_text_line_memo (int);
+		atari_text_line_begin (atari_tlbuf, origin.y + ctxOrigin.y);
+		if (atari_text_line_memo (origin.y + ctxOrigin.y))
+			return;	/* (the trace pass's glyphs, in this pen) */
+	}
 #endif
 	next_ch = ATARI_NEXTCH (pStr);
 	if (next_ch == '\0')
@@ -494,6 +514,10 @@ _text_blt (RECT *pClipRect, TEXT *TextPtr, POINT ctxOrigin)
 #endif
 		}
 	}
+#ifdef __ATARI__
+	if (atari_fast)
+		atari_text_line_end ();
+#endif
 }
 
 static inline TFB_Char *
@@ -527,3 +551,23 @@ getCharFrame (FONT_DESC *fontPtr, UniChar ch)
 	}
 }
 
+#ifdef __ATARI__
+/* (stage 48) one character's part of TextRect, for comm.c
+ * getLineWithinWidth (which measured every line again from its start at
+ * each word): -1 no font, 0 no frame (or none wide), 1 dw / ty / by =
+ * its advance and its rows from and to the baseline */
+int
+atari_char_box (UniChar ch, int *dw, int *ty, int *by)
+{
+	TFB_Char *f;
+	if (_CurFontPtr == NULL)
+		return -1;
+	f = getCharFrame (_CurFontPtr, ch);
+	if (f == NULL || !f->disp.width)
+		return 0;
+	*dw = f->disp.width;
+	*ty = -f->HotSpot.y;
+	*by = *ty + f->disp.height;
+	return 1;
+}
+#endif

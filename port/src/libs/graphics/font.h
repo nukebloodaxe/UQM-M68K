@@ -53,6 +53,10 @@ struct font_desc
 	UWORD Leading;
 	UWORD LeadingWidth;
 	FONT_PAGE *fontPages;
+#ifdef __ATARI__
+	long atari_inl;	/* (stage 48) bytes of glyph data after this struct
+			 * (gfxload.c: one block, not one HMalloc a glyph) */
+#endif
 };
 
 #define CHAR_DESCPTR PCHAR_DESC
