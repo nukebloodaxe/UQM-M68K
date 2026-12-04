@@ -1570,6 +1570,13 @@ atari_park_squeeze (void)
  * (plangen.c: the orbit's map), for its next dithered conversion only */
 const unsigned char *atari_dith_hint_idx;
 unsigned char atari_dith_hint_used[256];
+/* (stage 49) and its pen pairs where plangen.c had them from UQM.PAK's
+ * _orbt/all (ap_pair_n's k, p1, p2 by palette index), good while the
+ * hardware palette is atari_dith_hint_hw; atari_orbt_chk (ORBCHK.TST):
+ * the searches too, compared */
+unsigned char atari_dith_hint_pr[3][256];
+int atari_dith_hint_haspr, atari_orbt_chk;
+Color atari_dith_hint_hw[16];
 
 static void
 free_canvas (Canvas *c)
@@ -2315,6 +2322,37 @@ again:
 					{	/* plangen.c counted them already (once) */
 						memcpy (used, atari_dith_hint_used, sizeof used);
 						atari_dith_hint_idx = NULL;
+						if (atari_dith_hint_haspr && !memcmp (atari_dith_hint_hw,
+								atari_pal, sizeof atari_dith_hint_hw))
+						{	/* (stage 49) and their pairs */
+							int bad = 0;
+							for (i = 0; i < nc; i++)
+								if (used[i] && !mdone[i])
+								{
+									if (atari_orbt_chk)
+									{
+										extern void ap_pair_n (const Color *,
+												int, int (*) (int, int, int),
+												const Color *, unsigned char *,
+												unsigned char *,
+												unsigned char *);
+										unsigned char q[3];
+										ap_pair_n (&c->pal[i], 1, atari_pen_of,
+												atari_pal, q, q + 1, q + 2);
+										bad += q[0] != atari_dith_hint_pr[0][i]
+												|| q[1] != atari_dith_hint_pr[1][i]
+												|| q[2] != atari_dith_hint_pr[2][i];
+									}
+									mk[i] = atari_dith_hint_pr[0][i];
+									mp1[i] = atari_dith_hint_pr[1][i];
+									mp2[i] = atari_dith_hint_pr[2][i];
+									mdone[i] = 1;
+								}
+							if (atari_orbt_chk)
+								log_add (log_Info, "orbit table check: map "
+										"pairs %d differ", bad);
+						}
+						atari_dith_hint_haspr = 0;
 					}
 					else
 					{

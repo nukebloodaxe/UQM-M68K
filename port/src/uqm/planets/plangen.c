@@ -1609,7 +1609,7 @@ static int ste_orb_type = -1;
 long atari_orbt_hits, atari_orbt_miss;	/* (UQM.LOG at exit) */
 static int
 ste_orbt_find (const Color *cpal, const long *cnt, int nc,
-		BOOLEAN shielded, Color *op)
+		BOOLEAN shielded, Color *op, unsigned char *pr)
 {
 	extern long auio_pack_locate (void *, const char *, unsigned long *);
 	extern long auio_pack_read (unsigned long, void *, long);
@@ -1633,7 +1633,7 @@ ste_orbt_find (const Color *cpal, const long *cnt, int nc,
 			return 0;
 		size = auio_pack_locate (contentDir, "_orbt/all", &base);
 		if (size < 1080 || auio_pack_read (base, h, 56) != 56
-				|| memcmp (h, "ORBT", 4) || h[4] || h[5] != 1)
+				|| memcmp (h, "ORBT", 4) || h[4] || h[5] != 2)
 			return 0;
 		for (i = 0; i < 16; i++)
 			if (h[8 + i * 3] != d[i].r || h[9 + i * 3] != d[i].g
@@ -1695,12 +1695,14 @@ ste_orbt_find (const Color *cpal, const long *cnt, int nc,
 		q += 2;
 		{	/* the searches: straight into the memo */
 			unsigned long mo = base + off + (q - rec);
-			unsigned char *m = nm > 0 ? HMalloc (nm * 4) : NULL;
-			if (nm > 0 && (!m || auio_pack_read (mo, m, nm * 4) != nm * 4))
+			long ml = nm * 4 + 3L * nc;	/* + the map's dither pairs */
+			unsigned char *m = HMalloc (ml);
+			if (!m || auio_pack_read (mo, m, ml) != ml)
 			{
 				HFree (m);
 				continue;
 			}
+			memcpy (pr, m + nm * 4, 3 * nc);
 			memset (ap_shade_memo, 0, 4096 * 2);
 			for (k = 0; k < nm; k++)
 				ap_shade_memo[((m[k * 4] << 8) | m[k * 4 + 1]) & 4095] =
@@ -1733,6 +1735,7 @@ ste_sphere_texture (BOOLEAN shielded)
 	Color cpal[256];
 	unsigned short rawcnt[256];
 	int orbt = 0;	/* (stage 49) the world's _orbt record: 1, 2 (moved) */
+	unsigned char orbt_pr[3 * 256];	/* its dither pairs (k, p1, p2) */
 	static int orbt_chk = -1;
 	extern void acount (const BYTE *s, long n, unsigned short *cnt);
 	extern void atexrow (const BYTE *s, const SBYTE *lv, unsigned short *t,
@@ -1756,9 +1759,11 @@ ste_sphere_texture (BOOLEAN shielded)
 	{	/* (stage 44) for the map's dither (agfx.c): its colours */
 		extern const unsigned char *atari_dith_hint_idx;
 		extern unsigned char atari_dith_hint_used[256];
+		extern int atari_dith_hint_haspr;
 		for (x = 0; x < 256; x++)
 			atari_dith_hint_used[x] = rawcnt[x] != 0;
 		atari_dith_hint_idx = idx;
+		atari_dith_hint_haspr = 0;
 	}
 	for (x = 0, nc = 0; x < 256; x++)
 		if (rawcnt[x] && x < n)
@@ -1822,7 +1827,10 @@ ste_sphere_texture (BOOLEAN shielded)
 		}
 		TLOG ("texture array");
 		if (orbt_chk < 0)
-			orbt_chk = atari_flag_present ("ORBCHK.TST");
+		{
+			extern int atari_orbt_chk;
+			atari_orbt_chk = orbt_chk = atari_flag_present ("ORBCHK.TST");
+		}
 		if (!off)
 		{
 			long cnt[256];
@@ -1830,7 +1838,7 @@ ste_sphere_texture (BOOLEAN shielded)
 			memset (cnt, 0, sizeof cnt);
 			for (x = 0; x < 256; x++)
 				cnt[cmap[x]] += rawcnt[x];
-			orbt = ste_orbt_find (cpal, cnt, nc, shielded, op);
+			orbt = ste_orbt_find (cpal, cnt, nc, shielded, op, orbt_pr);
 			if (orbt && orbt_chk)
 			{	/* ORBCHK.TST: the palette as before too */
 				Color o2[16];
@@ -1869,6 +1877,21 @@ ste_sphere_texture (BOOLEAN shielded)
 		ap_shade_prefilled = orbt != 0;
 		ap_shade (shade, cpal, nc, NULL, shielded, atari_pen_of, atari_pal);
 		ap_shade_prefilled = 0;
+		if (orbt)
+		{	/* the map's dither pairs, by its palette index (agfx.c) */
+			extern unsigned char atari_dith_hint_pr[3][256];
+			extern int atari_dith_hint_haspr;
+			extern Color atari_dith_hint_hw[16];
+			for (x = 0; x < 256; x++)
+				if (rawcnt[x] && x < n)
+				{
+					atari_dith_hint_pr[0][x] = orbt_pr[cmap[x] * 3];
+					atari_dith_hint_pr[1][x] = orbt_pr[cmap[x] * 3 + 1];
+					atari_dith_hint_pr[2][x] = orbt_pr[cmap[x] * 3 + 2];
+				}
+			memcpy (atari_dith_hint_hw, atari_pal, sizeof atari_dith_hint_hw);
+			atari_dith_hint_haspr = 1;
+		}
 		if (orbt && orbt_chk)
 		{	/* ORBCHK.TST: the searches as before too */
 			unsigned short *s2 = HMalloc ((long) nc * AP_Q * 2);
