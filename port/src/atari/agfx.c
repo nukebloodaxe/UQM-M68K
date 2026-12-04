@@ -2598,7 +2598,7 @@ static struct
 } cb;
 static long cb_ser_next = 1;
 void atari_comm_end (void);
-int cb_logflag, cb_bltflag;	/* CBLOG.TST, CBBLT.TST */
+int cb_logflag, cb_bltflag, cb_convlog;	/* ..., CBCONV.TST */	/* CBLOG.TST, CBBLT.TST */
 
 static int
 pen_at (const unsigned short *pl, int x)
@@ -2763,6 +2763,11 @@ cb_pens_c (void)
 	}
 }
 
+extern void acb_moves (const unsigned short *, long, unsigned char *, long,
+		long);
+extern void acb_pm (const unsigned short *, long, const unsigned char *,
+		unsigned char *, unsigned char *);
+
 static void
 cb_pens (void)
 {
@@ -2807,18 +2812,12 @@ cb_pens (void)
 			unsigned short nm = r[1], f = fp[k];
 			const unsigned short *e = r + 2 + nm;
 			cb.rep[b][f] = mem[r[0]];
-			for (r += 2; r < e; r++)
-				if (*r < (unsigned short) M)
-					pen[*r] = (unsigned char) f;
+			/* (stage 48) the loops in assembler (amisc.s; ~0.1 s of a
+			 * conversation's start in C) */
+			acb_moves (r + 2, nm, pen, M, f);
+			r = e;
 		}
-		for (i = 0; i < M; i++)
-		{
-			unsigned short v = mem[i];
-			if (!(v & 0x100))
-				pm0[v & 255] = pen[i];
-			else if (cb.ncm > 1)
-				pm1[v & 255] = pen[i];
-		}
+		acb_pm (mem, M, pen, pm0, cb.ncm > 1 ? pm1 : NULL);
 	}
 done:
 	cb.ser = cb_ser_next++;
@@ -3262,7 +3261,7 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 	{	/* (the file is ours: walk it, checking only its length) */
 		int M = rd16 (q), nrep;
 		cb.band[b] = q;
-		for (i = 0; i < M; i++)
+		for (i = 0; i < M && cb.ncm == 1; i++)
 			if (q[2 + i * 2] & 1)
 				cb.ncm = 2;	/* (colormap 11 members: Ur-Quan) */
 		q += 2 + M * 3 + (M & 1);
@@ -3294,6 +3293,15 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 	cb.splits0 = hw_cb_splits;
 	log_add (log_Info, "comm bands: %s, %d bands of %d lines (t %ld)", name,
 			cb.nb, cb.H, *(volatile long *) 0x4baL);
+	if (cb_convlog)
+	{
+		char t[CB_MAXB * 5 + 8];
+		int n = 0;
+		for (b = 0; b < cb.nb; b++)
+			n += sprintf (t + n, " %04x", cb.resv[b]);
+		log_add (log_Info, "cbconv window %d,%d w %d tpens %04x resv%s",
+				wx, wy, ww, cb.tpens, t);
+	}
 	return;
 bad:
 	log_add (log_Warning, "comm bands: %s unusable", name);
@@ -3386,6 +3394,16 @@ atari_comm_end (void)
 	atari_overlay_drop ();
 	if (cb.loaded)
 	{
+		extern long cbp_hits, cbp_miss, cbp_chk_bad;
+		extern void atari_cbp_drop (void);
+		log_add (log_Info, "comm bands: frames from the pack %ld, checked"
+				" and converted %ld%s", cbp_hits, cbp_miss,
+				cbp_chk_bad ? " (CBPLCHK: some DIFFER)" : "");
+		cbp_hits = cbp_miss = 0;
+		atari_cbp_drop ();
+	}
+	if (cb.loaded)
+	{
 		extern volatile short hw_cb_lhist[72], hw_cb_ld;
 		char b[300];
 		int i, n = 0;
@@ -3468,6 +3486,248 @@ int cb_nodirect;	/* NOCBDIRECT.TST: rows copied to line up first (stage 41) */
 
 extern void amark (const unsigned char *s, long n, unsigned char *used);
 
+/* (stage 48) the aliens' frames already converted (tools/cbplan.py:
+ * _cbpl/<race> in UQM.PAK, for the pens the sessions keep out of the
+ * window). gfxload.c tags each frame of an alien's "AANP" bundle with its
+ * cel number (atari_cb_tag); cb_planar finds a tagged frame's record, makes
+ * the same pen lookups the conversion would (cb_nearest for indices the
+ * fit never saw there, so cb.pm ends as it would have), checks each pen
+ * the image uses against the file's and reads the planes (and a mask)
+ * straight into the planar version. Anything else - another position,
+ * other kept pens, an older pack - is converted as before. NOCBPL.TST:
+ * never; CBPLCHK.TST: both, compared (log "cbpl check"). */
+#define CBT_MAX 192
+static struct { const Canvas *c; long born; short k; } cbt[CBT_MAX];
+static int cbt_n;
+static char cbt_race[24];
+static unsigned char *cbp_ix;	/* the file's head and record offsets */
+static unsigned long cbp_off;	/* its place in the pack */
+static int cbp_state;		/* 0 not looked for, 1 cbp_ix, -1 none */
+int atari_nocbpl, atari_cbplchk;
+long cbp_hits, cbp_miss, cbp_chk_bad;
+
+static void
+cbp_drop (void)
+{
+	if (cbp_ix)
+		free (cbp_ix);
+	cbp_ix = NULL;
+	cbp_state = 0;
+}
+
+void
+atari_cbp_drop (void)
+{
+	cbp_drop ();
+}
+
+void
+atari_cb_tag (TFB_Canvas cv, const char *ani, int k)
+{
+	static const char *last;	/* (the same name for all its cels:
+					 * parsed at the first) */
+	static int last_ok, last_k = -2;
+	const char *r, *e;
+	int n;
+	if (k > 0 && ani == last && k == last_k + 1)
+	{
+		last_k = k;
+		if (last_ok && cv && cbt_n < CBT_MAX)
+		{
+			cbt[cbt_n].c = (const Canvas *) cv;
+			cbt[cbt_n].born = ((const Canvas *) cv)->born;
+			cbt[cbt_n].k = (short) k;
+			cbt_n++;
+		}
+		return;
+	}
+	last = ani;
+	last_ok = 0;
+	last_k = k;
+	if (!ani || strncmp (ani, "base/comm/", 10))
+		return;
+	r = ani + 10;
+	e = strchr (r, '/');
+	n = e ? (int) (e - r) : 0;
+	if (!n || n >= (int) sizeof cbt_race || strncmp (e + 1, r, n)
+			|| strcmp (e + 1 + n, ".ani"))
+		return;
+	if (k == 0 || strncmp (cbt_race, r, n) || cbt_race[n])
+	{	/* a new load of an alien's frames */
+		cbt_n = 0;
+		memcpy (cbt_race, r, n);
+		cbt_race[n] = 0;
+		cbp_drop ();
+	}
+	last_ok = 1;
+	if (cv && cbt_n < CBT_MAX)
+	{
+		cbt[cbt_n].c = (const Canvas *) cv;
+		cbt[cbt_n].born = ((const Canvas *) cv)->born;
+		cbt[cbt_n].k = (short) k;
+		cbt_n++;
+	}
+}
+
+static unsigned long
+rd32b (const unsigned char *q)
+{
+	return ((unsigned long) q[0] << 24) | ((unsigned long) q[1] << 16)
+			| ((unsigned long) q[2] << 8) | q[3];
+}
+
+static int cb_nearest (int b, Color c);
+extern long acbp_pens (const unsigned char *, long, const unsigned char *);
+extern void acbp_mask (unsigned short *, long, long, long);
+
+/* 1: p's planes and mask are the frame's banded conversion */
+static int
+cbp_fill (Canvas *c, Canvas *p, int xs, int ys, int xo, int cmi,
+		TFB_ColorMap *cmap, Color *cols, int *have_cols, int *opq)
+{
+	extern long auio_pack_locate (void *, const char *, unsigned long *);
+	extern long auio_pack_read (unsigned long, void *, long);
+	extern long auio_pack_read_in (unsigned long, void *, long);
+	extern uio_DirHandle *contentDir;
+	unsigned char h18[18], *hb, *q;
+	unsigned long roff;
+	int i, k = -1, ncel, ncm, hlen, flags, nseg, wpl, ok = 1;
+	long np;
+	if (atari_nocbpl)
+		return 0;
+	for (i = 0; i < cbt_n; i++)
+		if (cbt[i].c == c && cbt[i].born == c->born)
+		{
+			k = cbt[i].k;
+			break;
+		}
+	if (k < 0)
+		return 0;
+	if (!cbp_state)
+	{
+		char name[40];
+		long sz;
+		unsigned char h20[20];
+		cbp_state = -1;
+		strcpy (name, "_cbpl/");
+		strcat (name, cbt_race);
+		sz = auio_pack_locate (contentDir, name, &cbp_off);
+		if (sz >= 20 && auio_pack_read (cbp_off, h20, 20) == 20
+				&& !memcmp (h20, "ACBP", 4) && rd16 (h20 + 4) == 1)
+		{
+			long n = 20 + 4L * rd16 (h20 + 16) * rd16 (h20 + 14);
+			if (n <= sz && (cbp_ix = malloc (n)) != NULL)
+			{
+				memcpy (cbp_ix, h20, 20);
+				if (auio_pack_read (cbp_off + 20, cbp_ix + 20, n - 20)
+						== n - 20)
+					cbp_state = 1;
+				else
+					cbp_drop (), cbp_state = -1;
+			}
+		}
+	}
+	if (cbp_state < 0)
+		return 0;
+	if (rd16 (cbp_ix + 6) != cb.wx || rd16 (cbp_ix + 8) != cb.wy
+			|| rd16 (cbp_ix + 10) != cb.H || rd16 (cbp_ix + 12) != cb.nb)
+		return 0;
+	ncm = rd16 (cbp_ix + 14);
+	ncel = rd16 (cbp_ix + 16);
+	if (k >= ncel || cmi >= ncm)
+		return 0;
+	roff = rd32b (cbp_ix + 20 + 4 * (k * ncm + cmi));
+	if (!roff || auio_pack_read (cbp_off + roff, h18, 18) != 18)
+		return 0;
+	hlen = rd16 (h18);
+	flags = rd16 (h18 + 14);
+	nseg = rd16 (h18 + 16);
+	wpl = rd16 (h18 + 12);
+	if (rd16 (h18 + 2) != xs || rd16 (h18 + 4) != ys || rd16 (h18 + 6) != c->w
+			|| rd16 (h18 + 8) != c->h || rd16 (h18 + 10) != xo
+			|| wpl != p->wpl || hlen < 18)
+		return 0;
+	hb = malloc (hlen);
+	if (!hb)
+		return 0;
+	if (auio_pack_read (cbp_off + roff, hb, hlen) != hlen)
+	{
+		free (hb);
+		return 0;
+	}
+	q = hb + 18;
+	for (i = 0; i < nseg && ok; i++)
+	{	/* the pens, looked up as the conversion would */
+		int b = q[0], n = q[1], j;
+		unsigned char *pm = cb.pm + ((long) cmi * cb.nb + b) * 256;
+		q += 6;
+		for (j = 0; j < n; j++, q += 2)
+		{
+			int ix, pn, done = (int) acbp_pens (q, n - j, pm);
+			j += done;
+			q += done * 2;
+			if (j >= n)
+				break;
+			ix = q[0];
+			pn = pm[ix];
+			if (pn == 0xff)
+			{
+				if (!*have_cols)
+				{
+					GetColorMapColors (cols, cmap);
+					*have_cols = 1;
+				}
+				pn = pm[ix] = cb_nearest (b, cols[ix]);
+			}
+			if ((q[1] & 0x80) && (q[1] & 15) != pn)
+			{
+				ok = 0;
+				break;
+			}
+		}
+	}
+	np = MUL16 (c->h, wpl) * 8L;
+	if (ok && auio_pack_read_in (cbp_off + roff + hlen, p->pl, np) != np)
+		ok = 0;
+	if (ok && !(flags & 1) && auio_pack_read_in (cbp_off + roff + hlen + np,
+			p->mask, np >> 2) != np >> 2)
+		ok = 0;
+	if (ok && (flags & 1))
+	{	/* opaque: the mask is all ones but the last group's padding */
+		int rem = (c->w + xo) & 15, y, g;
+		unsigned short last = rem ? 0xffff << (16 - rem) : 0xffff;
+		acbp_mask (p->mask, c->h, wpl, last);
+		(void) y;
+		(void) g;
+	}
+	if (ok && (flags & 2))
+	{	/* the xo pixels left of the image: index 0's pen of each band */
+		unsigned short mm = 0xffff << (16 - xo);
+		q = hb + 18;
+		for (i = 0; i < nseg; i++)
+		{
+			int b = q[0], n = q[1], r0 = rd16 (q + 2), r1 = rd16 (q + 4), y;
+			int pn = cb.pm[((long) cmi * cb.nb + b) * 256] & 15;
+			q += 6 + n * 2;
+			for (y = r0; y < r1; y++)
+			{
+				unsigned short *d = p->pl + MUL16 (y, wpl) * 4;
+				d[0] = (d[0] & ~mm) | (pn & 1 ? mm : 0);
+				d[1] = (d[1] & ~mm) | (pn & 2 ? mm : 0);
+				d[2] = (d[2] & ~mm) | (pn & 4 ? mm : 0);
+				d[3] = (d[3] & ~mm) | (pn & 8 ? mm : 0);
+			}
+		}
+	}
+	free (hb);
+	if (ok)
+		cbp_hits++;
+	else
+		cbp_miss++;
+	*opq = flags & 1;
+	return ok;
+}
+
 /* an alien frame's planar version, each row through its band's pens;
  * the image's top is at screen line ys */
 static Canvas *
@@ -3492,6 +3752,7 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 	Color cols[256];
 	int have_cols = 0, opaque, nidx;
 	unsigned char *rowb = NULL;
+	unsigned short *chk = NULL;
 	if (p && c->bc_ser == cb.ser && c->bc_y == ys && c->bc_xo == xo)
 		return p;
 	if (p && p->w != pw)
@@ -3504,6 +3765,22 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 		p = c->cache = new_planar (pw, c->h, 1);
 	if (!p || !p->pl || !p->mask)
 		return NULL;
+	if (cbp_fill (c, p, xs, ys, xo, cmi, cmap, cols, &have_cols, &opaque))
+	{
+		if (!atari_cbplchk)
+		{
+			if (p->pre)
+				drop_pre (p);
+			atari_stat_rebuild++;
+			p->solid = -1;
+			goto made;
+		}
+		chk = malloc (MUL16 (c->h, p->wpl) * 10L);
+		if (chk)
+			memcpy (chk, p->pl, MUL16 (c->h, p->wpl) * 8L),
+			memcpy (chk + MUL16 (c->h, p->wpl) * 4L, p->mask,
+					MUL16 (c->h, p->wpl) * 2L);
+	}
 	ptab = malloc (256 * 4 + 1024 + (xo ? pw + 16 : 0));
 	if (!ptab)
 		return NULL;
@@ -3639,10 +3916,25 @@ cb_planar (Canvas *c, int xs, int ys, TFB_ColorMap *cmap)
 			m[0] &= keep;
 		}
 	}
+	if (cb_convlog)
+		log_add (log_Info, "cbconv %dx%d at %d,%d xo %d ser %ld cm %d op %d",
+				c->w, c->h, xs, ys, xo, cb.ser, cmap->index, opaque);
 	if (atari_c2plog && MUL16 (c->w, c->h) >= 8000)
 		log_add (log_Info, "c2p banded %dx%d at %d,%d (t %ld)", c->w, c->h,
 				xs, ys, *(volatile long *) 0x4baL);
 	free (ptab);
+	if (chk)
+	{	/* CBPLCHK.TST: the file's against the conversion */
+		long n = MUL16 (c->h, p->wpl) * 4L;
+		int bad = memcmp (chk, p->pl, n * 2)
+				|| memcmp (chk + n, p->mask, n >> 1);
+		if (bad)
+			cbp_chk_bad++;
+		log_add (log_Info, "cbpl check %dx%d at %d,%d cm %d: %s", c->w, c->h,
+				xs, ys, cmap->index, bad ? "DIFFERS" : "same");
+		free (chk);
+	}
+made:
 	/* no transparent pixel: the blit needs no mask (its edge masks keep
 	 * it off the xo pixels left of the image - they are never asked for) */
 	p->mask_full = opaque && !cb_noalign;
@@ -5977,6 +6269,191 @@ atari_text_begin (TFB_Image *backing, DrawMode mode, int y)
 	return atari_text_begin_on (NULL, backing, mode, y);
 }
 
+/* (stage 48) a string's glyphs as one mask (font.c _text_blt hands a
+ * buffer on its stack): each glyph of the fast path is ORed into the
+ * string's mask (amisc.s aglor) where it was drawn (atext) one by one,
+ * and at the string's end the mask - for a trace pass its four copies,
+ * amisc.s atrline - is drawn by one atext over the screen's own groups.
+ * The same pixels: every glyph of a pass is one pen. Rows outside the
+ * buffer, gradient strings and menu probes: glyph by glyph as before.
+ * NOTLINE.TST: always glyph by glyph. */
+#define TL_RW 40	/* rows of the string's mask (base .. base + 39) */
+#define TL_WS 22	/* words a row: up to 20 groups, a zero word each side */
+static struct { unsigned short *L; int on, base, ws, g0, r0, r1, c0, c1;
+		int k0, k1, all, memo; Canvas *mt; int mx0, my0, mx1, my1, mr0, mr1;
+		} tl;
+int atari_notline;
+/* (stage 48) font_DrawTracedText: its buffer for both passes, and which
+ * pass this is (1 the trace, 2 the text): a trace pass whose glyphs all
+ * went into the string's mask leaves it for the text pass - the same
+ * glyphs at the same places - which then is that mask in its own pen */
+unsigned short *atari_tl_keep;
+int atari_tl_pass;
+extern void aglor (unsigned short *, const unsigned short *, long, long,
+		long, long);
+extern void atrline (const unsigned short *, unsigned short *, long, long,
+		long);
+
+void
+atari_text_line_begin (unsigned short *buf, int y)
+{
+	int g1;
+	tl.on = 0;
+	if (atari_notline || !txt.t || txt.rowmode || txt.pen < 0
+			|| PROBING (txt.t) || txt.x1 <= txt.x0)
+		return;
+	if (atari_tl_pass != 2)
+		tl.memo = 0;
+	tl.g0 = txt.x0 >> 4;
+	g1 = (txt.x1 - 1) >> 4;
+	tl.ws = g1 - tl.g0 + 3;
+	if (tl.ws > TL_WS || g1 >= txt.t->wpl)
+	{
+		tl.memo = 0;
+		return;
+	}
+	tl.all = 1;
+	tl.L = atari_tl_keep ? atari_tl_keep : buf;
+	tl.base = y - 30;
+	tl.r0 = tl.c0 = TL_RW;
+	tl.r1 = tl.c1 = 0;
+	tl.k0 = TL_WS;
+	tl.k1 = -1;
+	tl.on = 1;
+}
+
+/* the glyph's mask m (h rows of wpl words) with its top left at gx, gy:
+ * 1 = in the string's mask */
+static int
+tl_add (const unsigned short *m, int gx, int gy, int h, int wpl)
+{
+	int r = gy - tl.base, lo = r - 2, hi = r + h + 2;
+	if (r < 1 || r + h + 1 > TL_RW)
+		return 0;
+	/* (logical rows -1 .. TL_RW are buffer rows 0 .. TL_RW + 1; the
+	 * rows from two above to two below the glyphs are zero or mask) */
+	if (tl.c1 <= tl.c0)
+	{
+		memset (tl.L + MUL16 (lo + 1, tl.ws), 0, MUL16 (hi - lo, tl.ws) * 2);
+		tl.c0 = lo;
+		tl.c1 = hi;
+	}
+	else
+	{
+		if (lo < tl.c0)
+		{
+			memset (tl.L + MUL16 (lo + 1, tl.ws), 0,
+					MUL16 (tl.c0 - lo, tl.ws) * 2);
+			tl.c0 = lo;
+		}
+		if (hi > tl.c1)
+		{
+			memset (tl.L + MUL16 (tl.c1 + 1, tl.ws), 0,
+					MUL16 (hi - tl.c1, tl.ws) * 2);
+			tl.c1 = hi;
+		}
+	}
+	aglor (tl.L + MUL16 (r + 1, tl.ws) + 1 + ((gx >> 4) - tl.g0), m, h, wpl,
+			gx & 15, tl.ws * 2L);
+	if (r < tl.r0)
+		tl.r0 = r;
+	if (r + h > tl.r1)
+		tl.r1 = r + h;
+	r = (gx >> 4) - tl.g0;	/* (the words it reaches) */
+	if (r < tl.k0)
+		tl.k0 = r;
+	if (r + wpl > tl.k1)
+		tl.k1 = r + wpl;
+	return 1;
+}
+
+/* the text pass of a traced string: 1 = drawn from the trace pass's mask */
+int
+atari_text_line_memo (int y)
+{
+	Canvas *t = txt.t;
+	int ya, yb;
+	if (!tl.memo || atari_tl_pass != 2 || !tl.on)
+		return tl.memo = 0;
+	tl.memo = 0;
+	if (t != tl.mt || txt.x0 != tl.mx0 || txt.y0 != tl.my0
+			|| txt.x1 != tl.mx1 || txt.y1 != tl.my1 || y - 30 != tl.base)
+		return 0;
+	tl.on = 0;
+	ya = tl.base + tl.mr0;
+	yb = tl.base + tl.mr1;
+	if (ya < txt.y0)
+		ya = txt.y0;
+	if (yb > txt.y1)
+		yb = txt.y1;
+	if (yb <= ya)
+		return 1;
+	KDR (t, ya, yb);
+	t->solid = -1;
+	atext (t->pl + (MUL16 (ya, t->wpl) + tl.g0 - 1) * 4,
+			tl.L + MUL16 (ya - tl.base + 1, tl.ws), yb - ya, tl.ws, 0,
+			t->wpl * 8L, txt.pen);
+	return 1;
+}
+
+void
+atari_text_line_end (void)
+{
+	Canvas *t = txt.t;
+	const unsigned short *src;
+	unsigned short tb[(TL_RW + 2) * TL_WS];
+	int a, b, ya, yb, ws = tl.ws, g = tl.g0 - 1;
+	if (!tl.on)
+		return;
+	tl.on = 0;
+	if (tl.r1 <= tl.r0)
+		return;
+	if (atari_text_trace && atari_tl_pass == 1 && tl.all && atari_tl_keep
+			&& tl.L == atari_tl_keep && (t != mainc || !mark_rows))
+	{	/* kept for the text pass */
+		tl.memo = 1;
+		tl.mr0 = tl.r0;
+		tl.mr1 = tl.r1;
+		tl.mt = t;
+		tl.mx0 = txt.x0;
+		tl.my0 = txt.y0;
+		tl.mx1 = txt.x1;
+		tl.my1 = txt.y1;
+	}
+	if (atari_text_trace)
+	{	/* the four copies: rows r0 - 1 .. r1 */
+		int k0 = tl.k0 - 1, k1 = tl.k1 + 1;	/* (the words it can reach) */
+		if (k0 < 0)
+			k0 = 0;
+		if (k1 > tl.ws - 3)
+			k1 = tl.ws - 3;
+		a = tl.r0 - 1;
+		b = tl.r1 + 1;
+		atrline (tl.L + MUL16 (a, tl.ws) + 1 + k0, tb, b - a, k1 - k0 + 1,
+				tl.ws);
+		src = tb;
+		ws = k1 - k0 + 3;
+		g += k0;
+	}
+	else
+	{
+		a = tl.r0;
+		b = tl.r1;
+		src = tl.L + MUL16 (a + 1, tl.ws);
+	}
+	ya = tl.base + a;
+	yb = tl.base + b;
+	if (ya < txt.y0)
+		ya = txt.y0;
+	if (yb > txt.y1)
+		yb = txt.y1;
+	if (yb <= ya)
+		return;
+	atext (t->pl + (MUL16 (ya, t->wpl) + g) * 4,
+			src + MUL16 (ya - tl.base - a, ws), yb - ya, ws, 0,
+			t->wpl * 8L, txt.pen);
+}
+
 /* A trace pass (font_DrawTracedText: the string in the trace colour one
  * pixel left, right, up and down, then the text itself over it): the
  * four copies of a glyph as one mask of (w + 2) x (h + 2), one atext.
@@ -6003,6 +6480,7 @@ atari_text_char_trace (TFB_Char *fc, TFB_Image *backing, int x, int y,
 			|| PROBING (t))
 	{	/* clipped sideways (or a menu probe): the four copies, each by
 		 * the general path */
+		tl.all = 0;
 		TFB_DrawCanvas_FontChar (fc, backing, x - 1, y, mode, t);
 		TFB_DrawCanvas_FontChar (fc, backing, x + 1, y, mode, t);
 		TFB_DrawCanvas_FontChar (fc, backing, x, y - 1, mode, t);
@@ -6018,6 +6496,20 @@ atari_text_char_trace (TFB_Char *fc, TFB_Image *backing, int x, int y,
 	}
 	if (!m)
 		return;
+	if (tl.on && !tl_add (m, gx + 1, gy + 1, h, wpl))
+		tl.all = 0;
+	else if (tl.on)
+	{	/* (stage 48) in the string's mask: the rest as below */
+		if (gy < txt.y0) { sy = txt.y0 - gy; hd -= sy; gy = txt.y0; }
+		if (gy + hd > txt.y1) hd = txt.y1 - gy;
+		if (hd <= 0)
+			return;
+		KDR (t, gy, gy + hd);
+		if (t == mainc && mark_rows)
+			mark (gx, gy, w + 2, hd);
+		t->solid = -1;
+		return;
+	}
 	if (!atari_notrasm)
 	{	/* (stage 47) the loop in assembler (dm cleared there) */
 		extern void atrace (const unsigned short *, unsigned short *, long,
@@ -6083,6 +6575,18 @@ atari_text_char (TFB_Char *fc, TFB_Image *backing, int x, int y, DrawMode mode)
 	}
 	if (!m)
 		return;
+	if (tl.on && tl_add (m, gx, gy, h, wpl))
+	{	/* (stage 48) in the string's mask */
+		if (gy < txt.y0) { sy = txt.y0 - gy; h -= sy; gy = txt.y0; }
+		if (gy + h > txt.y1) h = txt.y1 - gy;
+		if (h <= 0)
+			return;
+		KDR (t, gy, gy + h);
+		if (t == mainc && mark_rows)
+			mark (gx, gy, w, h);
+		t->solid = -1;
+		return;
+	}
 	if (gy < txt.y0) { sy = txt.y0 - gy; h -= sy; gy = txt.y0; }
 	if (gy + h > txt.y1) h = txt.y1 - gy;
 	if (h <= 0)
@@ -8596,7 +9100,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_plnchk = atari_test_flag ("PLNCHK.TST");
 	atari_memlog = atari_flag_present ("MEMMAP.TST");
 	{ extern int atari_noanib; atari_noanib = atari_test_flag ("NOANIB.TST"); }
-	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); atari_nopark = atari_flag_present ("NOPARK.TST"); atari_park1 = atari_flag_present ("PARK1.TST"); c2p1_off = atari_flag_present ("NOC2P1.TST"); c2p1_chk = atari_flag_present ("C2P1CHK.TST"); }
+	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); cb_convlog = atari_flag_present ("CBCONV.TST"); atari_notline = atari_flag_present ("NOTLINE.TST"); atari_nocbpl = atari_flag_present ("NOCBPL.TST"); atari_cbplchk = atari_flag_present ("CBPLCHK.TST"); atari_nopark = atari_flag_present ("NOPARK.TST"); atari_park1 = atari_flag_present ("PARK1.TST"); c2p1_off = atari_flag_present ("NOC2P1.TST"); c2p1_chk = atari_flag_present ("C2P1CHK.TST"); }
 	{	/* stage 12 test flags, read once (a GEMDOS call each) */
 		extern int pb_noflag, cb_logflag, cb_bltflag;
 		pb_noflag = atari_flag_present ("NOPBANDS.TST");

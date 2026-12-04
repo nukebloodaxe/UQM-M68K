@@ -464,6 +464,11 @@ _GetCelData (uio_Stream *fp, DWORD length)
 			{
 				img[cel_index] = atari_canvas_from_aanp (&bstr, bend,
 						bprev_ok, filename);
+				{	/* (stage 48) agfx.c cb_planar's precomputed frames */
+					extern void atari_cb_tag (TFB_Canvas, const char *, int);
+					atari_cb_tag (img[cel_index], _cur_resfile_name,
+							cel_index);
+				}
 				bprev_ok = img[cel_index] != NULL;
 				{
 					extern void asnd_poll (void);
@@ -663,7 +668,7 @@ typedef struct BuildCharDesc
  * indexed canvas) and hot spot - without making and deleting a canvas
  * per glyph (~20k cycles each: ~0.2 s at a conversation's start) */
 static void
-processFontCharAimg (TFB_Char* CharPtr, const unsigned char *f)
+processFontCharAimg (TFB_Char* CharPtr, const unsigned char *f, BYTE **inl)
 {
 	int w = (f[4] << 8) | f[5], h = (f[6] << 8) | f[7], x, y;
 	short trans = (short) ((f[8] << 8) | f[9]);
@@ -677,13 +682,33 @@ processFontCharAimg (TFB_Char* CharPtr, const unsigned char *f)
 	t = (unsigned char) trans;
 	CharPtr->extent.width = w;
 	CharPtr->extent.height = h;
-	d = HMalloc (w * h * sizeof (BYTE));
+	if (*inl)
+	{	/* (stage 48) in the font's own block */
+		d = *inl;
+		*inl += w * h;
+	}
+	else
+		d = HMalloc (w * h * sizeof (BYTE));
 	CharPtr->data = d;
 	CharPtr->pitch = w;
 	if (d)
-		for (y = 0; y < h; y++, d += w, s += w)
-			for (x = 0; x < w; x++)
-				d[x] = (tr && s[x] == t) ? 0 : 255;
+	{	/* (stage 48) through a table, in assembler (amisc.s axlat; the
+		 * C loop was ~65 cycles a pixel) */
+		extern void axlat (const void *, void *, long, const unsigned char *);
+		static unsigned char tab[256];
+		static int tab_t = -3;
+		int tt = tr ? t : -1;
+		if (tt != tab_t)
+		{
+			memset (tab, 255, 256);
+			if (tt >= 0)
+				tab[tt] = 0;
+			tab_t = tt;
+		}
+		axlat (s, d, (long) w * h, tab);
+		(void) x;
+		(void) y;
+	}
 	CharPtr->disp.width = w + 1;
 	CharPtr->disp.height = h + 1;
 	CharPtr->HotSpot = MAKE_HOT_SPOT (0, h + (h == 8 ? -1 : h == 9 ? -2
@@ -908,9 +933,38 @@ _GetFontData (uio_Stream *fp, DWORD length)
 atari_have_glyphs:
 #endif
 	// sort on the character index
+#ifdef __ATARI__
+	{	/* (stage 48) a bundle's glyphs come in order: no qsort when
+		 * they are strictly increasing (the same order it would give) */
+		size_t i;
+		for (i = 1; i < numBCDs && bcds[i - 1].index < bcds[i].index; i++)
+			;
+		if (i < numBCDs)
+			qsort (bcds, numBCDs, sizeof (BuildCharDesc), compareBCDIndex);
+	}
+#else
 	qsort (bcds, numBCDs, sizeof (BuildCharDesc), compareBCDIndex);
+#endif
 
+#ifdef __ATARI__
+	BYTE *font_inl = NULL;
+	{	/* (stage 48) the glyphs' data in the font's block */
+		long tot = 0;
+		size_t i;
+		for (i = 0; i < numBCDs; i++)
+			if (bcds[i].aimg)
+				tot += (long) ((bcds[i].aimg[4] << 8) | bcds[i].aimg[5])
+						* ((bcds[i].aimg[6] << 8) | bcds[i].aimg[7]);
+		fontPtr = AllocFont (tot);
+		if (fontPtr && tot)
+		{
+			fontPtr->atari_inl = tot;
+			font_inl = (BYTE *) (fontPtr + 1);
+		}
+	}
+#else
 	fontPtr = AllocFont (0);
+#endif
 	if (fontPtr == NULL)
 		goto err;
 	
@@ -964,7 +1018,7 @@ atari_have_glyphs:
 #ifdef __ATARI__
 					if (bcd->aimg)
 					{
-						processFontCharAimg (destChar, bcd->aimg);
+						processFontCharAimg (destChar, bcd->aimg, &font_inl);
 						goto atari_char_done;
 					}
 #endif
@@ -1047,6 +1101,12 @@ _ReleaseFontData (void *handle)
 				
 				if (c->data == NULL)
 					continue;
+#ifdef __ATARI__
+				if (font->atari_inl && (BYTE *) c->data >= (BYTE *) (font + 1)
+						&& (BYTE *) c->data
+						< (BYTE *) (font + 1) + font->atari_inl)
+					continue;	/* (stage 48: in the font's block) */
+#endif
 				
 				// XXX: fix this if fonts get per-page data
 				//  rather than per-char

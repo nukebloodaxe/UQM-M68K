@@ -915,3 +915,187 @@ aglyph:
 	dbra	d5,.agrow
 .agout:	movem.l	(sp)+,d2-d7/a2
 	rts
+
+; ---------------------------------------------------------------- stage 48
+; long acbp_pens (const unsigned char *ent, long n, const unsigned char *pm)
+; agfx.c cbp_fill: a segment's entries (index, pen | 0x80 = check) against
+; the band's pen table. Returns how many entries passed: n = all; less =
+; the entry there needs the C side (a pen not known yet: 0xff, or a pen
+; that differs from the file's).
+	xdef	acbp_pens
+acbp_pens:
+	move.l	4(sp),a0
+	move.l	8(sp),d1
+	move.l	12(sp),a1
+	move.l	d1,d0
+	subq.w	#1,d1
+	bmi.s	.cpend
+	movem.l	d2-d3,-(sp)
+	moveq	#0,d2
+.cpent:	move.b	(a0)+,d2	; index
+	move.b	(a1,d2.w),d3	; its pen
+	cmp.b	#$ff,d3
+	beq.s	.cpstop
+	move.b	(a0)+,d2	; the file's
+	bpl.s	.cpnext		; (not checked)
+	and.b	#15,d2
+	cmp.b	d2,d3
+	bne.s	.cpstop
+.cpnext:	moveq	#0,d2
+	dbra	d1,.cpent
+	movem.l	(sp)+,d2-d3
+.cpend:	rts
+.cpstop:	sub.l	d1,d0		; d0 = n - (left - 1) - 1
+	subq.l	#1,d0
+	movem.l	(sp)+,d2-d3
+	rts
+
+; void acbp_mask (unsigned short *m, long rows, long wpl, long last)
+; an opaque frame's mask: wpl - 1 words of ones, then `last', each row
+	xdef	acbp_mask
+acbp_mask:
+	move.l	4(sp),a0
+	move.l	8(sp),d0
+	move.l	12(sp),d1
+	move.l	16(sp),a1
+	subq.w	#1,d0
+	bmi.s	.cmend
+	move.l	d2,-(sp)
+	subq.w	#2,d1		; full words - 1
+	moveq	#-1,d2
+.cmrow:	move.w	d1,-(sp)
+	bmi.s	.cmlast
+.cmw:	move.w	d2,(a0)+
+	dbra	d1,.cmw
+.cmlast:	move.w	a1,(a0)+
+	move.w	(sp)+,d1
+	dbra	d0,.cmrow
+	move.l	(sp)+,d2
+.cmend:	rts
+
+; void aglor (unsigned short *d, const unsigned short *m, long h, long wpl,
+;	long sh, long dstride)
+; (stage 48) agfx.c's string mask: a glyph's 1-bit mask (h rows of wpl
+; words) ORed in at bit offset sh (0-15) of d's first word; d's rows are
+; dstride bytes apart and have a spare word on the right.
+	xdef	aglor
+aglor:
+	movem.l	d2-d5/a2,-(sp)
+	move.l	24(sp),a0
+	move.l	28(sp),a1
+	move.l	32(sp),d2
+	move.l	36(sp),d3
+	move.l	40(sp),d4
+	move.l	44(sp),d5
+	subq.w	#1,d2
+	bmi.s	.goout
+	subq.w	#1,d3
+	bmi.s	.goout
+.gorow:	move.l	a0,a2
+	move.w	d3,d1
+.gow:	moveq	#0,d0
+	move.w	(a1)+,d0
+	beq.s	.goz
+	swap	d0
+	lsr.l	d4,d0
+	or.l	d0,(a2)
+.goz:	addq.l	#2,a2
+	dbra	d1,.gow
+	add.l	d5,a0
+	dbra	d2,.gorow
+.goout:	movem.l	(sp)+,d2-d5/a2
+	rts
+
+; void atrline (const unsigned short *l, unsigned short *t, long rows,
+;	long wl, long ws)
+; (stage 48) the trace of a string mask: l = the first inner word of the
+; row above t's first row's, rows of ws words (a zero word each side, wl
+; inner); t gets rows of ws words (zero ends): each pixel set where l has
+; one above, below, left or right of it.
+	xdef	atrline
+atrline:
+	movem.l	d2-d5/a2-a4,-(sp)
+	move.l	32(sp),a0
+	move.l	36(sp),a1
+	move.l	40(sp),d2
+	move.l	44(sp),d3
+	move.l	48(sp),d4
+	add.l	d4,d4		; row bytes
+	lea	(a0,d4.l),a0	; the row itself
+	subq.w	#1,d2
+	bmi.s	.tlout
+	subq.w	#1,d3
+	bmi.s	.tlout
+.tlrow:	move.l	a0,a4
+	move.l	a0,a2
+	sub.l	d4,a2		; up
+	lea	(a0,d4.l),a3	; down
+	clr.w	(a1)+
+	move.w	d3,d5
+.tlw:	move.l	-2(a4),d0	; l[k-1]:l[k]
+	lsr.l	#1,d0		; .w: one pixel right
+	move.l	(a4),d1		; l[k]:l[k+1]
+	lsl.l	#1,d1
+	swap	d1		; .w: one pixel left
+	or.w	d1,d0
+	or.w	(a2)+,d0
+	or.w	(a3)+,d0
+	move.w	d0,(a1)+
+	addq.l	#2,a4
+	dbra	d5,.tlw
+	clr.w	(a1)+
+	add.l	d4,a0
+	dbra	d2,.tlrow
+.tlout:	movem.l	(sp)+,d2-d5/a2-a4
+	rts
+
+; (stage 48) agfx.c cb_pens' loops:
+; void acb_moves (const unsigned short *s, long n, unsigned char *pen,
+;	long M, long f): pen[s[i]] = f for the n slots s[i] < M
+	xdef	acb_moves
+acb_moves:
+	move.l	4(sp),a0
+	move.l	8(sp),d1
+	move.l	12(sp),a1
+	move.l	16(sp),d0
+	subq.w	#1,d1
+	bmi.s	.cmvo
+	move.l	d2,-(sp)
+	move.l	24(sp),d2
+.cmv:	move.w	(a0)+,d0	; (M in d0's high word? no: compare words)
+	cmp.w	22(sp),d0	; M (low word of the argument)
+	bcc.s	.cmvn
+	move.b	d2,(a1,d0.w)
+.cmvn:	dbra	d1,.cmv
+	move.l	(sp)+,d2
+.cmvo:	rts
+
+; void acb_pm (const unsigned short *mem, long M, const unsigned char *pen,
+;	unsigned char *pm0, unsigned char *pm1): member i ((cm - 10) << 8 |
+;	index) -> pm0[index] = pen[i] (cm 10), pm1[index] (cm 11; pm1 NULL:
+;	left out)
+	xdef	acb_pm
+acb_pm:
+	movem.l	d2-d3/a2-a3,-(sp)
+	move.l	20(sp),a0
+	move.l	24(sp),d1
+	move.l	28(sp),a1
+	move.l	32(sp),a2
+	move.l	36(sp),a3
+	subq.w	#1,d1
+	bmi.s	.cpmo
+	moveq	#0,d0
+.cpm:	move.w	(a0)+,d0
+	move.b	(a1)+,d2
+	btst	#8,d0
+	bne.s	.cpm1
+	move.b	d2,(a2,d0.w)
+	dbra	d1,.cpm
+	bra.s	.cpmo
+.cpm1:	move.l	a3,d3
+	beq.s	.cpmn
+	and.w	#255,d0
+	move.b	d2,(a3,d0.w)
+.cpmn:	dbra	d1,.cpm
+.cpmo:	movem.l	(sp)+,d2-d3/a2-a3
+	rts
