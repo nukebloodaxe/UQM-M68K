@@ -277,6 +277,7 @@ atari_heap_map (const char *where)
 	}
 }
 
+int atari_flag_present (const char *name);
 /* Test hooks: a file of this name in the game folder triggers a one-shot
  * shortcut (used by the Hatari scripts). */
 int
@@ -288,10 +289,9 @@ atari_test_flag (const char *name)
 	for (i = 0; i < 16; i++)
 		if (!strcmp (used[i], name))
 			return 0;
-	f = fopen (name, "rb");
-	if (!f)
+	if (!atari_flag_present (name))	/* (stage 49: the listed *.TST) */
 		return 0;
-	fclose (f);
+	(void) f;
 	for (i = 0; i < 16; i++)
 		if (!used[i][0])
 		{
@@ -301,15 +301,80 @@ atari_test_flag (const char *name)
 	return 1;
 }
 
-/* a test hook's file exists (asked any number of times) */
+/* (stage 49) GEMDOS's 8.3 form of a name: upper case, the name part cut
+ * to 8 characters, the extension to 3 (as Fopen would look it up) */
+static void
+flag_83 (const char *s, char *o)
+{
+	int n = 0, k;
+	while (*s && *s != '.' && n < 8)
+	{
+		*o++ = (*s >= 'a' && *s <= 'z') ? *s - 32 : *s;
+		s++, n++;
+	}
+	while (*s && *s != '.')
+		s++;
+	if (*s == '.')
+	{
+		*o++ = '.';
+		s++;
+		for (k = 0; k < 3 && *s; k++, s++)
+			*o++ = (*s >= 'a' && *s <= 'z') ? *s - 32 : *s;
+	}
+	*o = 0;
+}
+
+/* a test hook's file exists (asked any number of times). (stage 49) The
+ * *.TST files are listed once (Fsfirst / Fsnext) and asked from memory:
+ * this was an Fopen and an Fclose at every call - many at each orbit,
+ * conversation and screen, and on a real disk each is a trip through
+ * GEMDOS's directory search (Hatari's GEMDOS drive answers them on the
+ * host, so no profile showed them). Other names: GEMDOS as before. */
 int
 atari_flag_present (const char *name)
 {
-	FILE *f = fopen (name, "rb");
-	if (!f)
-		return 0;
-	fclose (f);
-	return 1;
+	static char tst[24][13];
+	static int ntst = -1;
+	const char *dot = strrchr (name, '.');
+	if (dot && (dot[1] == 'T' || dot[1] == 't') && (dot[2] == 'S'
+			|| dot[2] == 's') && (dot[3] == 'T' || dot[3] == 't') && !dot[4]
+			&& !strchr (name, '\\') && !strchr (name, ':'))
+	{
+		char q[13];
+		int i;
+		if (ntst < 0)
+		{
+			_DTA dta, *old = Fgetdta ();
+			Fsetdta (&dta);
+			ntst = 0;
+			if (Fsfirst ("*.TST", 0) == 0)
+				do
+				{
+					if (ntst >= 24)
+					{	/* (more than this: GEMDOS for every call) */
+						ntst = 99;
+						break;
+					}
+					flag_83 (dta.dta_name, tst[ntst++]);
+				} while (Fsnext () == 0);
+			Fsetdta (old);
+		}
+		if (ntst <= 24)
+		{
+			flag_83 (name, q);
+			for (i = 0; i < ntst; i++)
+				if (!strcmp (tst[i], q))
+					return 1;
+			return 0;
+		}
+	}
+	{
+		FILE *f = fopen (name, "rb");
+		if (!f)
+			return 0;
+		fclose (f);
+		return 1;
+	}
 }
 
 /* any file matching a GEMDOS wildcard (e.g. "FRZ*.TST") */
