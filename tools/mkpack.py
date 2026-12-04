@@ -572,6 +572,12 @@ def main():
             files['_bundle/' + n] = bytes(b)
             npb += 1
     print('alien bundles (AANP):', npb)
+    # (stage 48) the aliens' frames already through the comm bands
+    # (tools/cbplan.py): _cbpl/<race>, read by agfx.c cb_planar. NOCBPL=1:
+    # none.
+    if not os.environ.get('NOCBPL') and not os.environ.get('NOCOMMFIT'):
+        import cbplan
+        files.update(cbplan.build(files))
     # directory entries: content = NUL-separated child names, size flag bit 31
     dirs = {}
     for n in list(files):

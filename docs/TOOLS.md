@@ -22,6 +22,11 @@ tools/
                  (stage 36: PLN1 also for the starbase's and the save
                  screen's pictures - NOSBPLN=1: not; "PLNP" for the outfit's
                  and shipyard's - NOPLNP=1: not)
+  cbplan.py      (stage 48) the aliens' frames converted through the comm
+                 bands (_cbpl/<race>; mkpack calls it, NOCBPL=1: without):
+                 for the kept pens the sessions show (CBCONV.TST's
+                 "cbconv window" line; env CBPL_RESV, CBPL_TPENS,
+                 CBPL_WX, CBPL_WY to make it for others)
   mkmusic.py     content zips -> sound pack: MUSIC.PAK (every .mod rendered
                  + every .wav effect) or MUSIC3DO.PAK (3domusic zip,
                  --nosfx). env RATE=12517|6258, CH=1|2, SEP (MOD stereo
