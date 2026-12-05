@@ -25,7 +25,7 @@ compile() {
     # for size: -Os (~110 KB less text, the heap at start
     # that much bigger); NOOS=1: everything -O2 as before
     cf="$CFLAGS"
-    if [ -z "$NOOS" ]; then case $s in uqm/comm/*|uqm/setupmenu.c|uqm/gameopt.c|uqm/load.c|uqm/save.c|uqm/intro.c|uqm/credits.c|uqm/restart.c|uqm/fmv.c|uqm/starbase.c|uqm/shipyard.c|uqm/outfit.c|uqm/supermelee/loadmele.c|uqm/supermelee/meleesetup.c|uqm/supermelee/pickmele.c|uqm/supermelee/melee.c|uqm/planets/report.c|uqm/planets/devices.c|uqm/planets/roster.c|uqm/planets/cargo.c|uqm/cons_res.c|uqm/gameev.c|uqm/encount.c|uqm/uqmdebug.c|uqm/demo.c|uqm/build.c)
+    if [ -z "$NOOS" ]; then case $s in uqm/comm/*|uqm/setupmenu.c|uqm/gameopt.c|uqm/load.c|uqm/save.c|uqm/intro.c|uqm/credits.c|uqm/restart.c|uqm/fmv.c|uqm/starbase.c|uqm/shipyard.c|uqm/outfit.c|uqm/supermelee/loadmele.c|uqm/supermelee/meleesetup.c|uqm/supermelee/pickmele.c|uqm/supermelee/melee.c|uqm/planets/report.c|uqm/planets/devices.c|uqm/planets/roster.c|uqm/planets/cargo.c|uqm/cons_res.c|uqm/gameev.c|uqm/encount.c|uqm/uqmdebug.c|uqm/demo.c|uqm/build.c|uqm/planets/generate/*|uqm/globdata.c|uqm/setup.c|uqm/init.c|uqm/starcon.c|uqm/commglue.c)
       cf="$(echo "$CFLAGS" | sed 's/-O2/-Os/')";; esac; fi
     $CC68 $cf $extra -c $s -o $o || { echo "FAILED: $s"; return 1; }
   fi

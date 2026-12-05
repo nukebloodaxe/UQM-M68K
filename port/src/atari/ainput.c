@@ -331,12 +331,21 @@ void
 BeginInputFrame (void)
 {
 	int i;
+	/* (stage 53) the high words cleared as words (big-endian): clr.w a
+	 * control, not an and.l through a C loop - ~3.7k -> ~1.7k cycles a
+	 * frame */
 	if (menu_vec)
-		for (i = 0; i < num_menu; i++)
-			menu_vec[i] &= 0xffff;
+	{
+		volatile short *q = (volatile short *) menu_vec;
+		for (i = num_menu; --i >= 0; q += 2)
+			*q = 0;
+	}
 	if (flight_vec)
-		for (i = 0; i < num_templ * num_flight; i++)
-			flight_vec[i] &= 0xffff;
+	{
+		volatile short *q = (volatile short *) flight_vec;
+		for (i = num_templ * num_flight; --i >= 0; q += 2)
+			*q = 0;
+	}
 }
 
 void

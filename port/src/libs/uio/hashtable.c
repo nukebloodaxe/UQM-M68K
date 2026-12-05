@@ -169,6 +169,27 @@ static void
 HASHTABLE_(setup)(HASHTABLE_(HashTable) *hashTable, uio_uint32 initialSize) {
 	if (initialSize < 4)
 		initialSize = 4;
+#ifdef __ATARI__
+	{	/* (UQM-M68K stage 53) the string tables' quotients, 0.85 and 0.9:
+		 * the same sizes in integers (ceil (n / 0.9) = ceil (10 n / 9),
+		 * checked on the host for every n up to 2 million) - the doubles
+		 * were ~56k cycles a table, two a conversation start */
+		union { double d; unsigned long l[2]; } qa, qb;
+		qa.d = hashTable->minFillQuotient;
+		qb.d = hashTable->maxFillQuotient;
+		if (qa.l[0] == 0x3FEB3333UL && qa.l[1] == 0x33333333UL
+				&& qb.l[0] == 0x3FECCCCCUL && qb.l[1] == 0xCCCCCCCDUL
+				&& initialSize < 2000000UL)
+		{
+			uio_uint32 sz = nextPower2 ((10UL * initialSize + 8) / 9);
+			hashTable->size = sz;
+			hashTable->hashMask = sz - 1;
+			hashTable->minSize = (17UL * (sz >> 1) + 19) / 20;
+			hashTable->maxSize = (9UL * sz) / 10;
+			goto sized;
+		}
+	}
+#endif
 	hashTable->size = nextPower2(ceil(((double) initialSize) /
 			hashTable->maxFillQuotient));
 	hashTable->hashMask = hashTable->size - 1;
@@ -176,6 +197,9 @@ HASHTABLE_(setup)(HASHTABLE_(HashTable) *hashTable, uio_uint32 initialSize) {
 			* hashTable->minFillQuotient);
 	hashTable->maxSize = floor(((double) hashTable->size)
 			* hashTable->maxFillQuotient);
+#ifdef __ATARI__
+sized:
+#endif
 	hashTable->entries = uio_calloc(hashTable->size,
 			sizeof (HASHTABLE_(HashEntry) *));
 	hashTable->numEntries = 0;

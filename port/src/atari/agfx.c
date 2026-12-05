@@ -7309,8 +7309,6 @@ arena_erase (int x, int y, int w, int h, long key)
 				q[1] = p[1];
 			}
 		}
-		int zg0 = prist_zg0, zg1 = prist_zg1, nz = 0;
-		static struct drect zl[RECT_MAX];
 		for (k = drect_n[back]; --k >= 0; d++)
 		{
 			struct drect c = *d;
