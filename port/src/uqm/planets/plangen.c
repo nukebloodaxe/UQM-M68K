@@ -33,6 +33,7 @@
 #ifdef __ATARI__
 #include "atari/agfx.h"
 #include "atari/aplanet.h"
+#include "atari/amath.h"
 /* The STE's orbit view (atari/aplanet.c, aplan.s): the topography is a
  * palette image, the sphere a planar image rendered from a texture of
  * palette indices + light variance. Orbit->TopoColors holds that texture
@@ -648,6 +649,10 @@ CreateSphereTiltMap (int angle)
 #define SHIELD_HALO_GLOW     (SHIELD_GLOW_COMP + SHIELD_REFLECT_COMP)
 #define SHIELD_HALO_GLOW_MIN (SHIELD_HALO_GLOW >> 2)
 
+#ifdef __ATARI__
+static int ste_shield_dbl;	/* SHIELDDB.TST (stage 52) */
+#endif
+
 static FRAME
 CreateShieldMask (void)
 {
@@ -663,7 +668,9 @@ CreateShieldMask (void)
 
 #ifdef __ATARI__
 	{
+		extern int atari_flag_present (const char *);
 		Color *scratch = HMalloc (sizeof (Color) * SHIELD_DIAM * SHIELD_DIAM);
+		ste_shield_dbl = atari_flag_present ("SHIELDDB.TST");
 		if (!scratch)
 			return ShieldFrame;
 		pix = scratch;
@@ -678,7 +685,11 @@ CreateShieldMask (void)
 	{
 		for (x = -SHIELD_RADIUS; x <= SHIELD_RADIUS; ++x, ++pix)
 		{
+#ifdef __ATARI__
+			int rad_2 = atari_muls16 (x, x) + atari_muls16 (y, y);
+#else
 			int rad_2 = x * x + y * y;
+#endif
 			// This is a non-transparent red for the halo
 			int red = SHIELD_HALO_GLOW;
 			int alpha = 255;
@@ -698,6 +709,34 @@ CreateShieldMask (void)
 			
 			// The halo itself
 #ifdef __ATARI__
+			if (!ste_shield_dbl)
+			{	/* (stage 52) the same pixels without doubles (~5 s of
+				 * soft-float at a shielded world's orbit entry): r8 =
+				 * rad * 256 exactly as below; RADIUS + 0.8 is 256 R +
+				 * 204.8; red * (r8 - 256 R) / 256.0 and (red - min) *
+				 * (...) / 256.0 / 7 are positive rationals whose
+				 * truncation is the integer quotient (a denominator of
+				 * 256 or 1792 never rounds a double up to an integer).
+				 * SHIELDDB.TST: the doubles as before. */
+				long d = (long) square_root ((DWORD) rad_2 << 16)
+						- 256L * RADIUS;
+				/* (d < 2048: 16-bit multiplies, a divu.w) */
+				if (d <= 204)
+				{
+					alpha = (int) (atari_mulu16 (red, d) >> 8);
+					red = 255;
+				}
+				else
+				{
+					red -= (int) atari_divs16 ((long) atari_mulu16
+							(red - SHIELD_HALO_GLOW_MIN, d),
+							256 * SHIELD_HALO);
+					if (red < 0)
+						red = 0;
+				}
+				*pix = BUILD_COLOR_RGBA (red, 0, 0, alpha);
+				continue;
+			}
 			{	/* (doubles from an integer square root) */
 				rad = square_root ((DWORD) rad_2 << 16) / 256.0;
 			}
@@ -1606,6 +1645,95 @@ planet_orbit_init (void)
  * NOORBT.TST: never; ORBCHK.TST: both, compared. */
 static unsigned long ste_orb_seed;
 static int ste_orb_type = -1;
+/* (stage 52) a defined world (Earth: its map and elevations are a picture
+ * in the content): type 254 in _orbt/all - mkorbit.py takes its inputs
+ * from tools/deforb.gz (DEFDUMP.TST's DEFORB.RAW: the oracle's orbdump
+ * never orbits Earth) - and its light map in _orbt/defd (DEFLMAP.RAW),
+ * each taken only where its inputs are this map's */
+#define STE_ORB_DEFINED 254
+static int ste_defdump = -1;	/* DEFDUMP.TST */
+
+static void
+ste_def_append (const char *fn, const void *a, long na, const void *b,
+		long nb)
+{
+	FILE *f = fopen (fn, "ab");
+	if (!f)
+		return;
+	fwrite (a, 1, na, f);
+	if (nb)
+		fwrite (b, 1, nb, f);
+	fclose (f);
+}
+
+/* the defined world's light map from _orbt/defd: "ODEF", u16 version 1,
+ * u16 count, then per record u32 seed, u16 w, u16 h, the elevations it
+ * was made from (w * h), the light map (w * h). 1: *topo is the light map
+ * now. NODEFLM.TST: never; DEFLMCHK.TST: compared with ap_light_map. */
+long atari_defd_hits;
+static int __attribute__ ((optimize ("Os")))	/* (once an orbit) */
+ste_defd_light (SBYTE *topo, int w, int h)
+{
+	extern long auio_pack_locate (void *, const char *, unsigned long *);
+	extern long auio_pack_read (unsigned long, void *, long);
+	extern int atari_flag_present (const char *);
+	static signed char off = -1;
+	unsigned long base, at;
+	unsigned char hd[8], buf[1024];
+	long size, n, i, k, len = (long) w * h;
+	if (off < 0)
+		off = atari_flag_present ("NODEFLM.TST");
+	if (off || ste_orb_type != STE_ORB_DEFINED)
+		return 0;
+	size = auio_pack_locate (contentDir, "_orbt/defd", &base);
+	if (size < 8 || auio_pack_read (base, hd, 8) != 8
+			|| memcmp (hd, "ODEF", 4) || hd[4] || hd[5] != 1)
+		return 0;
+	n = (hd[6] << 8) | hd[7];
+	for (at = base + 8, i = 0; i < n; i++, at += 8 + 2 * len)
+	{
+		unsigned long sd;
+		if (auio_pack_read (at, hd, 8) != 8)
+			return 0;
+		sd = ((unsigned long) hd[0] << 24) | ((unsigned long) hd[1] << 16)
+				| ((unsigned) hd[2] << 8) | hd[3];
+		if (((hd[4] << 8) | hd[5]) != w || ((hd[6] << 8) | hd[7]) != h)
+			return 0;	/* (records of one size: no walking past) */
+		if (sd != ste_orb_seed)
+			continue;
+		for (k = 0; k < len; k += sizeof buf)
+		{	/* the elevations, a KB at a time */
+			long m = len - k < (long) sizeof buf ? len - k : (long) sizeof buf;
+			if (auio_pack_read (at + 8 + k, buf, m) != m
+					|| memcmp (buf, topo + k, m))
+				break;
+		}
+		if (k < len)
+			continue;
+		if (atari_flag_present ("DEFLMCHK.TST"))
+		{
+			SBYTE *ref = HMalloc (len);
+			if (ref)
+			{
+				memcpy (ref, topo, len);
+				ap_light_map (ref, w, h);
+			}
+			if (auio_pack_read (at + 8 + len, topo, len) != len)
+				memcpy (topo, ref, len);
+			log_add (log_Info, "defined world's light map check: %s",
+					!ref ? "not checked (memory)" : memcmp (ref, topo, len)
+					? "DIFFER" : "same");
+			HFree (ref);
+			atari_defd_hits++;
+			return 1;
+		}
+		if (auio_pack_read (at + 8 + len, topo, len) != len)
+			return 0;	/* (cannot happen: topo half read - give up) */
+		atari_defd_hits++;
+		return 1;
+	}
+	return 0;
+}
 long atari_orbt_hits, atari_orbt_miss;	/* (UQM.LOG at exit) */
 
 static int
@@ -1843,6 +1971,20 @@ ste_sphere_texture (BOOLEAN shielded)
 			memset (cnt, 0, sizeof cnt);
 			for (x = 0; x < 256; x++)
 				cnt[cmap[x]] += rawcnt[x];
+			if (ste_orb_type == STE_ORB_DEFINED && ste_defdump > 0)
+			{	/* DEFDUMP.TST: orbdump's record (tools/deforb.gz) */
+				unsigned char r[10 + 5 * 256], *q = r + 10;
+				r[0] = ste_orb_seed >> 24; r[1] = ste_orb_seed >> 16;
+				r[2] = ste_orb_seed >> 8; r[3] = ste_orb_seed;
+				r[4] = STE_ORB_DEFINED; r[5] = shielded ? 1 : 0;
+				r[6] = r[7] = 0;
+				r[8] = nc >> 8; r[9] = nc;
+				for (x = 0; x < nc; x++, q += 3)
+					q[0] = cpal[x].r, q[1] = cpal[x].g, q[2] = cpal[x].b;
+				for (x = 0; x < nc; x++, q += 2)
+					q[0] = cnt[x] >> 8, q[1] = cnt[x];
+				ste_def_append ("DEFORB.RAW", r, q - r, NULL, 0);
+			}
 			orbt = ste_orbt_find (cpal, cnt, nc, shielded, op, orbt_pr);
 			if (orbt && orbt_chk)
 			{	/* ORBCHK.TST: the palette as before too */
@@ -3675,7 +3817,12 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 #ifdef __ATARI__
 	/* (stage 49) the world's key in UQM.PAK's _orbt/all */
 	ste_orb_seed = pPlanetDesc->rand_seed;
-	ste_orb_type = SurfDefFrame ? -1
+	if (ste_defdump < 0)
+	{
+		extern int atari_flag_present (const char *);
+		ste_defdump = atari_flag_present ("DEFDUMP.TST");
+	}
+	ste_orb_type = SurfDefFrame ? STE_ORB_DEFINED
 			: (int) (pPlanetDesc->data_index & ~PLANET_SHIELDED);
 #endif
 
@@ -3920,6 +4067,23 @@ GeneratePlanetSurface (PLANET_DESC *pPlanetDesc, FRAME SurfDefFrame)
 						? "DIFFER" : "same");
 				HFree (pk);
 			}
+			else if (ste_defdump > 0 && ste_orb_type == STE_ORB_DEFINED)
+			{	/* DEFDUMP.TST: the elevations and their light map
+				 * (tools/deflmap.gz) */
+				unsigned char hd[8];
+				long len = MAP_WIDTH * MAP_HEIGHT;
+				hd[0] = ste_orb_seed >> 24; hd[1] = ste_orb_seed >> 16;
+				hd[2] = ste_orb_seed >> 8; hd[3] = ste_orb_seed;
+				hd[4] = MAP_WIDTH >> 8; hd[5] = MAP_WIDTH;
+				hd[6] = MAP_HEIGHT >> 8; hd[7] = MAP_HEIGHT;
+				ste_def_append ("DEFLMAP.RAW", hd, 8, Orbit->lpTopoData, len);
+				ap_light_map (Orbit->lpTopoData, MAP_WIDTH, MAP_HEIGHT);
+				ste_def_append ("DEFLMAP.RAW", Orbit->lpTopoData, len, NULL,
+						0);
+			}
+			else if (ste_defd_light (Orbit->lpTopoData, MAP_WIDTH,
+					MAP_HEIGHT))
+				;	/* (stage 52) a defined world's, made offline */
 			else if (!ste_surf_pack
 					|| !atari_surf_light (Orbit->lpTopoData, MAP_WIDTH,
 					MAP_HEIGHT))
