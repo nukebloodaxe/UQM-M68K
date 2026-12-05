@@ -73,6 +73,37 @@ static Mutex qmutex;
 static void exitCallback (void);
 static void displayLog (bool isError);
 
+#ifdef __ATARI__
+/* (stage 51) a conversation's lines held in msgBuf (only used for the
+ * fatal-error box at exit, which the STE does not show) and written in
+ * one GEMDOS call at its end: a write a line was ~8 Fwrite calls at a
+ * conversation's end on a real disk. A crash inside a conversation loses
+ * its held lines (David's call). log_hold (1) / log_hold (0). */
+static int held_on, held_n;
+
+static void
+held_flush (void)
+{
+	if (held_n && streamOut)
+	{
+		fwrite (msgBuf, 1, held_n, streamOut);
+		fflush (streamOut);
+	}
+	held_n = 0;
+}
+
+void
+log_hold (int on)
+{
+	extern int atari_flag_present (const char *);
+	if (on && atari_flag_present ("NOLOGHLD.TST"))
+		return;	/* (a write a line, as before) */
+	if (!on)
+		held_flush ();
+	held_on = on;
+}
+#endif
+
 static void
 lockQueue (void)
 {
@@ -214,6 +245,17 @@ log_addV (log_Level level, const char *fmt, va_list list)
 			 * an fwrite a character (~1200 cycles each) */
 			size_t n = strlen (full_msg);
 			full_msg[n] = '\n';
+			if (held_on && (int)level > maxLevel
+					&& n + 1 < sizeof (msgBuf))
+			{	/* (stage 51) held: copied, written at the hold's end */
+				if (held_n + n + 1 > sizeof (msgBuf))
+					held_flush ();
+				memcpy (msgBuf + held_n, full_msg, n + 1);
+				held_n += n + 1;
+				return;	/* (an error is never held: written at
+						 * once and queued, below) */
+			}
+			held_flush ();	/* (order kept) */
 			fwrite (full_msg, 1, n + 1, streamOut);
 			full_msg[n] = '\0';
 		}
@@ -256,6 +298,9 @@ log_add_nothreadV (log_Level level, const char *fmt, va_list list)
 	
 	if ((int)level <= maxStreamLevel)
 	{
+#ifdef __ATARI__
+		held_flush ();
+#endif
 		fprintf (streamOut, "%s\n", full_msg);
 	}
 
@@ -303,6 +348,10 @@ log_captureLines (int num)
 static void
 exitCallback (void)
 {
+#ifdef __ATARI__
+	held_flush ();	/* (a quit inside a conversation) */
+	held_on = 0;
+#endif
 	if (showBox)
 		displayLog (errorBox);
 

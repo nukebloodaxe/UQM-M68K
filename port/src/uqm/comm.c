@@ -1464,6 +1464,9 @@ HailAlien (void)
 	memset (pCurInputState, 0, sizeof (*pCurInputState));
 
 	TalkingFinished = FALSE;
+#ifdef __ATARI__
+	log_hold (1);	/* (stage 51) the conversation's lines: one write */
+#endif
 
 	ES.InputFunc = DoCommunication; AP_NAME (DoCommunication);
 #ifdef __ATARI__
@@ -1645,6 +1648,7 @@ HailAlien (void)
 		atari_heap_log ("comm end");
 		if (atari_flag_present ("MEMMAP.TST"))
 			atari_heap_map ("comm end");
+		log_hold (0);
 	}
 #endif
 }

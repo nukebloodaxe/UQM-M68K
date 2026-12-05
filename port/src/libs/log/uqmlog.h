@@ -31,6 +31,9 @@ extern FILE * log_setOutput (FILE *out);
 extern void log_setLevel (int level);
 extern void log_showBox (bool show, bool err);
 extern void log_captureLines (int num);
+#ifdef __ATARI__
+extern void log_hold (int on);
+#endif
 #define LOG_CAPTURE_ALL 1000000  // unreasonably big number
 
 typedef enum
