@@ -10249,6 +10249,15 @@ atari_snap_hit (void)
 				&& snap[i].x1 == snap_rx1 && snap[i].y0 == y0
 				&& snap[i].y1 == y1)
 			break;
+	{	/* (stage 50) SNAPLOG.TST: each probe's key and outcome */
+		static int lg = -1;
+		if (lg < 0)
+			lg = atari_flag_present ("SNAPLOG.TST");
+		if (lg)
+			log_add (log_Info, "sis snap: key %08lx pal %ld rows %d-%d"
+					" slots %08lx %08lx: %s", h, atari_pal_version, y0, y1,
+					snap[0].key, snap[1].key, i < SNAP_N ? "hit" : "miss");
+	}
 	if (i < SNAP_N)
 	{
 		snap_buf = snap_mem[i];
