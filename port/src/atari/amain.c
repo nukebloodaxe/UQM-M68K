@@ -156,6 +156,8 @@ atari_squeeze (void)
 			|| ste_surf_squeeze () || atari_pre_squeeze ();
 }
 
+long atari_free_at_start;
+
 void
 atari_startup (void)
 {
@@ -177,8 +179,13 @@ atari_startup (void)
 		__mfree_nobackwalk = atari_flag_present ("NOBACKWALK.TST");
 	}
 	free_mem = (long) Malloc (-1L);
+	/* (stage 52) 60 KB, not 64: malloc rounds the chunk up to 8 KB, so
+	 * what TOS keeps is 52-60 KB (the stack is in the program's own
+	 * memory, _stksize) - stage 52's 5 KB of code had cost 8 KB of heap.
+	 * The "start:" line in UQM.LOG gives both figures. */
 	if (free_mem > 128 * 1024L)
-		__mallocChunkSize (free_mem - 64 * 1024L);
+		__mallocChunkSize (free_mem - 60 * 1024L);
+	atari_free_at_start = free_mem;	/* (stage 52: logged with the heap) */
 
 	{	/* the planet views' big buffers (plangen.c ste_pool_alloc): taken
 		 * now, while the heap is one block - by the time a planet is
@@ -237,13 +244,18 @@ atari_heap_free (long *largest)
 	return tot;
 }
 
-void
+extern long atari_free_at_start;
+
+void __attribute__ ((optimize ("Os")))	/* (stage 52: size) */
 atari_heap_log (const char *where)
 {
 	long big, tot = atari_heap_free (&big);
 	long t = (*(volatile long *) 0x4baL - atari_t0) / 2;
 	log_add (log_Info, "heap at %s: %ld KB free, largest block %ld KB (t %ld.%02ld s)",
 			where, tot >> 10, big >> 10, t / 100, t % 100);
+	if (!strcmp (where, "start"))
+		log_add (log_Info, "start: TOS had %ld bytes free, the heap %ld"
+				" (60 KB kept back, rounded up to 8 KB)", atari_free_at_start, tot);
 	{
 		extern int atari_plnchk;
 		extern long atari_plnchk_n, atari_plnchk_bad;

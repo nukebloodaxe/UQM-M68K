@@ -23,7 +23,7 @@
 #include "uqm/autoplay.h"
 #include "atari.h"
 
-void
+void __attribute__ ((optimize ("Os")))	/* (stage 52: size) */
 autoplay_platform_shot (const char *name)
 {
 	char fn[16];
@@ -41,6 +41,30 @@ autoplay_platform_shot (const char *name)
 	fwrite ("UQMS", 1, 4, f);
 	fwrite (hw_pal_shadow, 2, 16, f);
 	fwrite ((void *) base, 1, 38400, f);
+	{	/* (stage 52) the raster bands' table that shows (or is about to):
+		 * "BAND", u16 count, then per entry u16 line (0x8000: the plain
+		 * palette from there on), 16 palette words - shot2png.py applies
+		 * them line by line */
+		extern void * volatile hw_cb_pend, * volatile hw_cb_active;
+		const unsigned short *t = hw_cb_pend ? hw_cb_pend : hw_cb_active;
+		if (t == (const unsigned short *) -1L)
+			t = NULL;	/* (-1: going off) */
+		if (t)
+		{
+			int k, cnt = t[0];
+			const unsigned char *e = (const unsigned char *) (t + 1);
+			fwrite ("BAND", 1, 4, f);
+			fwrite (t, 2, 1, f);
+			for (k = 0; k < cnt; k++, e += 40)
+			{
+				unsigned short ln = *(const unsigned short *) (e + 4);
+				if (*(const unsigned long *) e & 0x80000000UL)
+					ln |= 0x8000;
+				fwrite (&ln, 2, 1, f);
+				fwrite (e + 8, 2, 16, f);
+			}
+		}
+	}
 	fclose (f);
 }
 
