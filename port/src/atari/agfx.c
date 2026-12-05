@@ -299,6 +299,7 @@ static long prist_key = -1;
  * PRISTCOPY.TST: always copied, as stage 34. */
 static short prist_zg0, prist_zg1;
 static int prist_nozero = -1;
+static int prist_c = -1;	/* (stage 53) PRISTC.TST: arena_erase's C path */
 extern void acopy_rects (const void *list, long n, unsigned short *dst,
 		const unsigned short *src);
 extern void acopy_list (void **list, long n, long delta);
@@ -7236,10 +7237,56 @@ arena_erase (int x, int y, int w, int h, long key)
 	{	/* only what lies in the window's groups and rows: prist holds
 		 * nothing else (records past it - a sprite clipped at the window's
 		 * edge, the lander's group 16 - copied stray memory in) */
+		/* (stage 53) the star entries in assembler; the rectangles
+		 * clipped into two lists, copied and cleared in one call each
+		 * (were ~27k cycles a hyperspace frame in C, a call a rectangle;
+		 * PRISTC.TST: the C as before) */
+		extern void aprist_pts (void **, long, unsigned short *,
+				const unsigned short *, const long *);
 		void **sl = star_list[back];
 		struct drect *d = drects[back];
 		int k, g0 = aw_ax0 >> 4, g1 = aw_ax1 >> 4;
 		long lo = (long) aw_y0 * 160, hi = (long) aw_y1 * 160;
+		int zg0 = prist_zg0, zg1 = prist_zg1, nz = 0;
+		static struct drect zl[RECT_MAX], cl[RECT_MAX * 2];
+		if (prist_c < 0)
+		{
+			extern int atari_flag_present (const char *);
+			prist_c = atari_flag_present ("PRISTC.TST");
+		}
+		if (!prist_c && drect_n[back] >= 10)
+		{	/* (only for many rectangles - hyperspace has ~26 a frame; the
+			 * IP view's few cost more set-up than they saved) */
+			long lim[4];	/* lo, hi; g0, g1, zg0, zg1 */
+			short *ls = (short *) (lim + 2);
+			int nc = 0, ay0 = aw_y0, ay1 = aw_y1;
+			lim[0] = lo;
+			lim[1] = hi;
+			ls[0] = g0;
+			ls[1] = g1;
+			ls[2] = zg0;
+			ls[3] = zg1;
+			aprist_pts (sl, star_n[back], t->pl, prist, lim);
+			{
+				extern long aclip_rects (const struct drect *, long,
+						const short *, struct drect *, struct drect *);
+				short cl6[6];
+				long r;
+				cl6[0] = g0; cl6[1] = g1; cl6[2] = ay0; cl6[3] = ay1;
+				cl6[4] = zg1 > zg0 ? zg0 : 0x7fff;
+				cl6[5] = zg1 > zg0 ? zg1 : 0x7fff;
+				r = aclip_rects (d, drect_n[back], cl6, cl, zl);
+				nc = (unsigned short) r;
+				nz = (unsigned short) (r >> 16);
+				(void) k;
+			}
+			if (nc)
+				acopy_rects (cl, nc, t->pl, prist);
+			if (nz)
+				aerase_rects (zl, nz, t->pl, atari_blitter);
+		}
+		else
+		{
 		for (k = star_n[back]; --k >= 0; sl++)
 		{
 			long o = (char *) *sl - (char *) t->pl;
@@ -7308,6 +7355,7 @@ arena_erase (int x, int y, int w, int h, long key)
 		}
 		if (nz)
 			aerase_rects (zl, nz, t->pl, atari_blitter);
+		}
 	}
 	full_clear[back] = 0;
 	arena_lists_reset ();

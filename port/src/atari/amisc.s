@@ -1398,3 +1398,167 @@ arm_out:
 	and.l	#$80000000,d0
 	movem.l	(sp)+,d2-d7/a2-a4
 	rts
+
+; void aprist_pts (void **sl, long n, unsigned short *pl,
+;                  const unsigned short *prist, const long *lim)
+;
+; (stage 53) agfx.c arena_erase's pristine path, the star list: each entry
+; (a group of 4 plane words in the back buffer pl) at offset o = entry - pl
+; with lim[0] <= o < lim[1] (the window's rows) and group g = (o mod 160)
+; / 8: cleared if zg0 <= g < zg1 (the black groups), else copied from the
+; pristine copy (prist + o) if g0 <= g < g1. lim: long lo, hi; short g0,
+; g1, zg0, zg1. ~100 cycles an entry (the C: ~600).
+	xdef	aprist_pts
+aprist_pts:
+	movem.l	d2-d7/a2-a5,-(sp)
+	move.l	44(sp),a0
+	move.l	48(sp),d7
+	move.l	52(sp),a1
+	move.l	56(sp),a2
+	move.l	60(sp),a3
+	move.l	(a3)+,d4
+	move.l	(a3)+,d5
+	move.w	(a3)+,d2
+	move.w	(a3)+,d3
+	move.w	(a3)+,d6
+	move.w	(a3),a5
+	subq.w	#1,d7
+	bmi.s	apr_out
+apr_lp:
+	move.l	(a0)+,a4
+	move.l	a4,d0
+	sub.l	a1,d0
+	cmp.l	d4,d0
+	blt.s	apr_nx
+	cmp.l	d5,d0
+	bge.s	apr_nx
+	move.l	d0,d1
+	divu.w	#160,d1
+	swap	d1
+	lsr.w	#3,d1
+	cmp.w	d6,d1
+	blt.s	apr_nz
+	cmp.w	a5,d1
+	bge.s	apr_nz
+	clr.l	(a4)+
+	clr.l	(a4)
+	dbra	d7,apr_lp
+	bra.s	apr_out
+apr_nz:
+	cmp.w	d2,d1
+	blt.s	apr_nx
+	cmp.w	d3,d1
+	bge.s	apr_nx
+	move.l	0(a2,d0.l),(a4)+
+	move.l	4(a2,d0.l),(a4)
+apr_nx:
+	dbra	d7,apr_lp
+apr_out:
+	movem.l	(sp)+,d2-d7/a2-a5
+	rts
+
+; long aclip_rects (const short *d, long n, const short *lim, short *cl,
+;                   short *zl)
+;
+; (stage 53) agfx.c arena_erase's pristine path, the rectangles: each of
+; the n records {g0, ng, y, h} clipped to the window (lim: g0, g1, y0, y1,
+; zg0, zg1 - no black groups: zg0 = zg1 = $7fff); its part in the black
+; groups zg0..zg1 - 1 goes to zl, the rest (up to two pieces) to cl.
+; Returns the records written: cl's | zl's << 16. ~90 cycles a record.
+	xdef	aclip_rects
+aclip_rects:
+	movem.l	d2-d7/a2-a5,-(sp)
+	move.l	44(sp),a0
+	move.l	48(sp),d7
+	move.l	52(sp),a3
+	move.l	56(sp),a1
+	move.l	60(sp),a2
+	movem.w	(a3),d2-d5
+	move.w	8(a3),a3
+	move.l	52(sp),a4
+	move.w	10(a4),a4
+	subq.w	#1,d7
+	bmi	acr_end
+acr_lp:
+	movem.w	(a0)+,d0-d1/d6/a5	; g0, ng, y, h
+	add.w	d0,d1			; e
+	cmp.w	d2,d0
+	bge.s	acr_1
+	move.w	d2,d0
+acr_1:
+	cmp.w	d3,d1
+	ble.s	acr_2
+	move.w	d3,d1
+acr_2:
+	cmp.w	d1,d0
+	bge.s	acr_nx			; (e <= a)
+	adda.w	d6,a5			; ye
+	cmp.w	d4,d6
+	bge.s	acr_3
+	move.w	d4,d6
+acr_3:
+	cmp.w	a5,d5
+	bge.s	acr_4
+	move.w	d5,a5
+acr_4:
+	cmp.w	a5,d6
+	bge.s	acr_nx			; (ye <= yy)
+	suba.w	d6,a5			; h
+	cmp.w	a4,d0
+	bge.s	acr_nz
+	cmp.w	a3,d1
+	ble.s	acr_nz
+	movem.l	d2-d3,-(sp)		; in the black groups: m0, m1
+	move.w	d0,d2
+	cmp.w	a3,d2
+	bge.s	acr_z1
+	move.w	a3,d2
+acr_z1:
+	move.w	d1,d3
+	cmp.w	a4,d3
+	ble.s	acr_z2
+	move.w	a4,d3
+acr_z2:
+	cmp.w	d2,d0
+	bge.s	acr_z3
+	move.w	d0,(a1)+		; a .. m0 copied
+	move.w	d2,(a1)
+	sub.w	d0,(a1)+
+	move.w	d6,(a1)+
+	move.w	a5,(a1)+
+acr_z3:
+	cmp.w	d3,d1
+	ble.s	acr_z4
+	move.w	d3,(a1)+		; m1 .. e copied
+	move.w	d1,(a1)
+	sub.w	d3,(a1)+
+	move.w	d6,(a1)+
+	move.w	a5,(a1)+
+acr_z4:
+	move.w	d2,(a2)+		; m0 .. m1 cleared
+	move.w	d3,(a2)
+	sub.w	d2,(a2)+
+	move.w	d6,(a2)+
+	move.w	a5,(a2)+
+	movem.l	(sp)+,d2-d3
+	dbra	d7,acr_lp
+	bra.s	acr_end
+acr_nz:
+	move.w	d0,(a1)+
+	move.w	d1,(a1)
+	sub.w	d0,(a1)+
+	move.w	d6,(a1)+
+	move.w	a5,(a1)+
+acr_nx:
+	dbra	d7,acr_lp
+acr_end:
+	move.l	a1,d0
+	sub.l	56(sp),d0
+	lsr.l	#3,d0
+	move.l	a2,d1
+	sub.l	60(sp),d1
+	lsl.l	#5,d1			; (/ 8 << 16)
+	lsl.l	#8,d1
+	or.l	d1,d0
+	movem.l	(sp)+,d2-d7/a2-a5
+	rts
