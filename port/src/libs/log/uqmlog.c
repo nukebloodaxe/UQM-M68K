@@ -351,6 +351,8 @@ exitCallback (void)
 #ifdef __ATARI__
 	held_flush ();	/* (a quit inside a conversation) */
 	held_on = 0;
+	showBox = false;	/* (no message box on the STE: msgbox_stub.c
+						 * would only log that it has none) */
 #endif
 	if (showBox)
 		displayLog (errorBox);

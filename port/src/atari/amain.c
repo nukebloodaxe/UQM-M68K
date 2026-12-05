@@ -107,7 +107,23 @@ atari_shutdown (void)
 	hw_border (0);
 	hw_exit ();
 	if (old_ssp)
-		Super (old_ssp);
+	{	/* (stage 51) back to user mode on THIS stack: TOS's Super (ssp)
+		 * returns with the USP the start-up's Super (0L) left behind -
+		 * the stack depth of atari_startup, not of exit ()'s handlers.
+		 * Since stage 1 every quit's rts here popped a stray address
+		 * (a bus error, TOS's bombs, Pterm (-1)) and the atexit
+		 * handlers after this one (the log's) never ran. */
+		register void *ssp __asm__ ("d3") = old_ssp;
+		__asm__ volatile (
+			"move.l %0,-(%%sp)\n\t"
+			"move.w #32,-(%%sp)\n\t"
+			"move.l %%sp,%%a0\n\t"
+			"move.l %%a0,%%usp\n\t"
+			"trap #1\n\t"
+			"addq.l #6,%%sp"
+			: : "d" (ssp) : "d0", "d1", "d2", "a0", "a1", "a2", "cc",
+			"memory");
+	}
 	old_ssp = NULL;
 }
 
