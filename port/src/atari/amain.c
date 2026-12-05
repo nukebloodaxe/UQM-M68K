@@ -183,8 +183,11 @@ atari_startup (void)
 	 * what TOS keeps is 52-60 KB (the stack is in the program's own
 	 * memory, _stksize) - stage 52's 5 KB of code had cost 8 KB of heap.
 	 * The "start:" line in UQM.LOG gives both figures. */
+	/* (stage 53) taken exactly now (tc/cmini malloc.c): TOS keeps 52 KB,
+	 * the low end of stage 52's 52-60, and the program's size moves the
+	 * heap byte for byte, with no 8 KB steps */
 	if (free_mem > 128 * 1024L)
-		__mallocChunkSize (free_mem - 60 * 1024L);
+		__mallocChunkSize ((free_mem - 52 * 1024L) & -16L);
 	atari_free_at_start = free_mem;	/* (stage 52: logged with the heap) */
 
 	{	/* the planet views' big buffers (plangen.c ste_pool_alloc): taken
@@ -255,7 +258,7 @@ atari_heap_log (const char *where)
 			where, tot >> 10, big >> 10, t / 100, t % 100);
 	if (!strcmp (where, "start"))
 		log_add (log_Info, "start: TOS had %ld bytes free, the heap %ld"
-				" (60 KB kept back, rounded up to 8 KB)", atari_free_at_start, tot);
+				" (52 KB kept back)", atari_free_at_start, tot);
 	{
 		extern int atari_plnchk;
 		extern long atari_plnchk_n, atari_plnchk_bad;

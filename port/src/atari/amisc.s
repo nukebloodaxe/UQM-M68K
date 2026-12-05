@@ -1189,3 +1189,212 @@ aani_cls:
 	dc.b	1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 	dcb.b	256-48,0
 	even
+
+; void acb_count (const unsigned short *row, const unsigned char *gx,
+;                 const unsigned short *gm, long ngx, unsigned short *cnt)
+;
+; (stage 53) agfx.c atari_comm_panel_pens' count: for each of the ngx
+; groups gx[i] of a screen row (4 plane words at row + gx[i] * 8 bytes),
+; the pixels of mask gm[gx[i]] added to cnt[pen] (16 words). A group in
+; one pen (each plane 0 or $ffff: the panel's background) costs ~150
+; cycles, a mixed one ~1100 (the C, with cb_group_pens: ~5000).
+	xdef	acb_count
+acb_count:
+	movem.l	d2-d7/a2-a4,-(sp)
+	move.l	40(sp),a0
+	move.l	44(sp),a2
+	move.l	48(sp),a3
+	move.l	52(sp),d6
+	move.l	56(sp),a1
+	subq.w	#1,d6
+	bmi	acc_out
+acc_g:
+	moveq	#0,d0
+	move.b	(a2)+,d0
+	move.w	d0,d1
+	add.w	d1,d1
+	move.w	0(a3,d1.w),d5
+	lsl.w	#3,d0
+	lea	0(a0,d0.w),a4
+	movem.w	(a4),d0-d3
+	move.w	d0,d4
+	addq.w	#1,d4
+	cmp.w	#1,d4
+	bhi.s	acc_mix
+	move.w	d1,d4
+	addq.w	#1,d4
+	cmp.w	#1,d4
+	bhi.s	acc_mix
+	move.w	d2,d4
+	addq.w	#1,d4
+	cmp.w	#1,d4
+	bhi.s	acc_mix
+	move.w	d3,d4
+	addq.w	#1,d4
+	cmp.w	#1,d4
+	bhi.s	acc_mix
+	moveq	#0,d4			; one pen: its number from the planes
+	add.w	d3,d3
+	addx.w	d4,d4
+	add.w	d2,d2
+	addx.w	d4,d4
+	add.w	d1,d1
+	addx.w	d4,d4
+	add.w	d0,d0
+	addx.w	d4,d4
+	moveq	#16,d7
+	cmp.w	#-1,d5
+	beq.s	acc_add
+	moveq	#0,d7			; the mask's pixels
+	tst.w	d5
+	beq.s	acc_nxt
+acc_pc:
+	move.w	d5,d1
+	subq.w	#1,d1
+	and.w	d1,d5
+	addq.w	#1,d7
+	tst.w	d5
+	bne.s	acc_pc
+acc_add:
+	add.w	d4,d4
+	add.w	d7,0(a1,d4.w)
+	bra.s	acc_nxt
+acc_mix:
+	moveq	#15,d7
+acc_px:
+	moveq	#0,d4
+	add.w	d3,d3
+	addx.w	d4,d4
+	add.w	d2,d2
+	addx.w	d4,d4
+	add.w	d1,d1
+	addx.w	d4,d4
+	add.w	d0,d0
+	addx.w	d4,d4
+	add.w	d5,d5
+	bcc.s	acc_skip
+	add.w	d4,d4
+	addq.w	#1,0(a1,d4.w)
+acc_skip:
+	dbra	d7,acc_px
+acc_nxt:
+	dbra	d6,acc_g
+acc_out:
+	movem.l	(sp)+,d2-d7/a2-a4
+	rts
+
+; long acb_remap (unsigned short *row, const unsigned char *gx,
+;                 const unsigned short *gm, long ngx, const unsigned char *xr)
+;
+; (stage 53) agfx.c atari_comm_panel_fix's full pass: in each of the ngx
+; groups gx[i] of a screen row, every pixel of mask gm[gx[i]] whose pen p
+; has xr[p] != 0 (p ^ the nearest kept pen) gets that pen (the planes'
+; bits of xr[p] toggled). 0: nothing changed. A group in one pen ~150
+; cycles, a mixed one ~1300 (the C with cb_group_pens: ~4000).
+	xdef	acb_remap
+acb_remap:
+	movem.l	d2-d7/a2-a4,-(sp)
+	move.l	40(sp),a0
+	move.l	44(sp),a2
+	move.l	48(sp),a3
+	move.l	52(sp),d6
+	move.l	56(sp),a1
+	and.l	#$ffff,d6
+	subq.w	#1,d6
+	bmi	arm_out
+arm_g:
+	moveq	#0,d0
+	move.b	(a2)+,d0
+	move.w	d0,d1
+	add.w	d1,d1
+	move.w	0(a3,d1.w),d5
+	beq	arm_nxt
+	lsl.w	#3,d0
+	lea	0(a0,d0.w),a4
+	movem.w	(a4),d0-d3
+	move.w	d0,d4
+	addq.w	#1,d4
+	cmp.w	#1,d4
+	bhi.s	arm_mix
+	move.w	d1,d4
+	addq.w	#1,d4
+	cmp.w	#1,d4
+	bhi.s	arm_mix
+	move.w	d2,d4
+	addq.w	#1,d4
+	cmp.w	#1,d4
+	bhi.s	arm_mix
+	move.w	d3,d4
+	addq.w	#1,d4
+	cmp.w	#1,d4
+	bhi.s	arm_mix
+	moveq	#0,d4			; one pen: its number from the planes
+	add.w	d3,d3
+	addx.w	d4,d4
+	add.w	d2,d2
+	addx.w	d4,d4
+	add.w	d1,d1
+	addx.w	d4,d4
+	add.w	d0,d0
+	addx.w	d4,d4
+	move.b	0(a1,d4.w),d4
+	beq	arm_nxt
+	bset	#31,d6
+	lsr.b	#1,d4
+	bcc.s	arm_u1
+	eor.w	d5,(a4)
+arm_u1:
+	lsr.b	#1,d4
+	bcc.s	arm_u2
+	eor.w	d5,2(a4)
+arm_u2:
+	lsr.b	#1,d4
+	bcc.s	arm_u3
+	eor.w	d5,4(a4)
+arm_u3:
+	lsr.b	#1,d4
+	bcc.s	arm_nxt
+	eor.w	d5,6(a4)
+	bra.s	arm_nxt
+arm_mix:
+	move.w	#$8000,d7
+arm_px:
+	moveq	#0,d4
+	add.w	d3,d3
+	addx.w	d4,d4
+	add.w	d2,d2
+	addx.w	d4,d4
+	add.w	d1,d1
+	addx.w	d4,d4
+	add.w	d0,d0
+	addx.w	d4,d4
+	add.w	d5,d5
+	bcc.s	arm_skip
+	move.b	0(a1,d4.w),d4
+	beq.s	arm_skip
+	bset	#31,d6
+	lsr.b	#1,d4
+	bcc.s	arm_p1
+	eor.w	d7,(a4)
+arm_p1:
+	lsr.b	#1,d4
+	bcc.s	arm_p2
+	eor.w	d7,2(a4)
+arm_p2:
+	lsr.b	#1,d4
+	bcc.s	arm_p3
+	eor.w	d7,4(a4)
+arm_p3:
+	lsr.b	#1,d4
+	bcc.s	arm_skip
+	eor.w	d7,6(a4)
+arm_skip:
+	lsr.w	#1,d7
+	bne.s	arm_px
+arm_nxt:
+	dbra	d6,arm_g
+arm_out:
+	move.l	d6,d0
+	and.l	#$80000000,d0
+	movem.l	(sp)+,d2-d7/a2-a4
+	rts

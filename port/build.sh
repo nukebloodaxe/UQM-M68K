@@ -21,10 +21,16 @@ compile() {
   s=$1; o=$OBJ/$(echo ${s%.c} | tr / _).o
   if [ ! -f $o ] || [ $s -nt $o ] || [ -n "$FORCE" ]; then
     extra=""; case $s in regex/*) extra="-Iregex -DMB_CUR_MAX=1";; esac
-    $CC68 $CFLAGS $extra -c $s -o $o || { echo "FAILED: $s"; return 1; }
+    # (stage 53) cold code - the conversations' scripts, menus, save / load,
+    # for size: -Os (~110 KB less text, the heap at start
+    # that much bigger); NOOS=1: everything -O2 as before
+    cf="$CFLAGS"
+    if [ -z "$NOOS" ]; then case $s in uqm/comm/*|uqm/setupmenu.c|uqm/gameopt.c|uqm/load.c|uqm/save.c|uqm/intro.c|uqm/credits.c|uqm/restart.c|uqm/fmv.c|uqm/starbase.c|uqm/shipyard.c|uqm/outfit.c|uqm/supermelee/loadmele.c|uqm/supermelee/meleesetup.c|uqm/supermelee/pickmele.c|uqm/supermelee/melee.c|uqm/planets/report.c|uqm/planets/devices.c|uqm/planets/roster.c|uqm/planets/cargo.c|uqm/cons_res.c|uqm/gameev.c|uqm/encount.c|uqm/uqmdebug.c|uqm/demo.c|uqm/build.c)
+      cf="$(echo "$CFLAGS" | sed 's/-O2/-Os/')";; esac; fi
+    $CC68 $cf $extra -c $s -o $o || { echo "FAILED: $s"; return 1; }
   fi
 }
-export -f compile; export CC68 CFLAGS OBJ
+export -f compile; export CC68 CFLAGS OBJ NOOS
 rm -f ../dist/UQM.PRG   # (a failed build must not leave the old one)
 echo "$LIST" | xargs -P $JOBS -I{} bash -c 'compile {}'
 vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_hw.o atari/hw.s || exit 1

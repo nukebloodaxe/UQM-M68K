@@ -3386,6 +3386,8 @@ bad:
  * the nearest pen it does keep (the elements' small icons).
  * NOCOMMRS.TST: neither (the panel in the alien's colours, as before). */
 #define CB_PANEL_FREE 8
+static void cbp_drop (void);
+static int cbp_sale;
 static struct cbfix
 {	/* (malloc'ed while a conversation keeps panel pens) */
 	unsigned short gm[20];		/* each group's pixels outside the window */
@@ -3463,8 +3465,20 @@ cb_pmap_make (void)
 	int b, p, q, n;
 	if (!cbf && !(cbf = malloc (sizeof *cbf)))
 		return;
+	long dd[16][16];	/* (stage 53: the pens' distances once, not
+				 * per band - ~1M cycles) */
 	cb_outside_groups (cbf->gm, cbf->gx, &n);
 	cbf->ngx = n;
+	for (p = 0; p < 16; p++)
+		for (q = 0; q < 16; q++)
+		{
+			long dr, dg, db;
+			dr = atari_pal[p].r - atari_pal[q].r;
+			dg = atari_pal[p].g - atari_pal[q].g;
+			db = atari_pal[p].b - atari_pal[q].b;
+			dd[p][q] = MUL16 (dr, dr) * 3 + MUL16 (dg, dg) * 4
+					+ MUL16 (db, db) * 2;
+		}
 	for (b = 0; b < cb.nb; b++)
 	{
 		unsigned short k = cb_kept (b);
@@ -3479,20 +3493,11 @@ cb_pmap_make (void)
 				continue;
 			}
 			for (q = 0; q < 16; q++)
-			{
-				long dr, dg, db, d;
-				if (!(k & (1 << q)))
-					continue;
-				dr = atari_pal[p].r - atari_pal[q].r;
-				dg = atari_pal[p].g - atari_pal[q].g;
-				db = atari_pal[p].b - atari_pal[q].b;
-				d = MUL16 (dr, dr) * 3 + MUL16 (dg, dg) * 4 + MUL16 (db, db) * 2;
-				if (d < bd)
+				if ((k & (1 << q)) && dd[p][q] < bd)
 				{
-					bd = d;
+					bd = dd[p][q];
 					best = q;
 				}
-			}
 			cbf->pmap[b][p] = best;
 		}
 	}
@@ -3511,22 +3516,44 @@ cb_panel_off (void)
 int __attribute__ ((optimize ("Os")))	/* (once a sale) */
 atari_comm_panel_pens (const Color *wish, int nwish)
 {
+	extern void acb_count (const unsigned short *, const unsigned char *,
+			const unsigned short *, long, unsigned short *);
+	static signed char cchk = -1;
 	unsigned short gm[20];
+	unsigned short (*cnt)[16];
 	unsigned char gx[20];
-	long (*cnt)[16];
 	int ngx, y, b, x, grew = 0;
 	if (cb_panel_off () || !cb.loaded || !cb.draw || !cb.pm)
 		return 0;
+	if (cchk < 0)
+		cchk = atari_flag_present ("PCNTCHK.TST");
 	/* (freed before anything else is allocated) */
 	if (!(cnt = calloc (cb.nb, sizeof *cnt)))
 		return 0;
 	cb_outside_groups (gm, gx, &ngx);
+	/* (stage 53) the count in assembler (the C below: PCNTCHK.TST counts
+	 * both ways and logs any difference) - a band's pixels fit a word */
+	for (y = cb.wy, b = 0, x = 0; y < cb.wy + cb.ih && y < 240; y++)
+	{
+		if (x == cb.H)
+			b++, x = 0;
+		x++;
+		acb_count (mainc->pl + MUL16 (y, 80), gx, gm, ngx, cnt[b]);
+	}
+	if (cchk)
 	for (y = cb.wy, b = 0, x = 0; y < cb.wy + cb.ih && y < 240; y++)
 	{
 		const unsigned short *pr = mainc->pl + MUL16 (y, 80);
 		int i;
 		if (x == cb.H)
+		{
+			int k, bad = 0;
+			for (k = 0; k < 16; k++)
+				bad += cnt[b][k] != 0;
+			if (bad)
+				log_add (log_Info, "pcntchk: band %d differs", b);
 			b++, x = 0;
+		}
 		x++;
 		for (i = 0; i < ngx; i++)
 		{
@@ -3541,10 +3568,20 @@ atari_comm_panel_pens (const Color *wish, int nwish)
 					while (v)
 					{
 						v &= v - 1;
-						cnt[b][k]++;
+						cnt[b][k]--;
 					}
 				}
 		}
+	}
+	if (cchk)
+	{	/* (the C counted down from the assembler's counts: all zero) */
+		int k, bad = 0;
+		for (k = 0; k < 16; k++)
+			bad += cnt[b][k] != 0;
+		log_add (log_Info, "pcntchk: %s", bad ? "last band differs" : "done");
+		free (cnt);
+		cchk = 0;	/* (once: then count again for real) */
+		return atari_comm_panel_pens (wish, nwish);
 	}
 	cb_wish = 0;
 	for (b = 0; b < nwish; b++)
@@ -3630,6 +3667,18 @@ atari_comm_panel_pens (const Color *wish, int nwish)
 				q += 4 + rd16 (q + 2) * 2;
 		}
 		cb_pens ();	/* (cb.ser moves: every frame converts again) */
+		/* (stage 53) from the sale's set of the pack's frames, where its
+		 * pens are these (each record checked as before) */
+		{
+			static signed char nocbps = -1;
+			if (nocbps < 0)
+				nocbps = atari_flag_present ("NOCBPS.TST");
+			if (!nocbps)
+			{
+				cbp_drop ();
+				cbp_sale = 1;
+			}
+		}
 		for (b = 0; b < cb.nb; b++)
 			cb.band[b] = NULL;
 		free (f);
@@ -3727,33 +3776,26 @@ atari_comm_panel_fix (int y0, int y1)
 		}
 		return;
 	}
-	for (y = y0; y < ye; y++)
-	{	/* every pixel outside the window: its pen found */
-		unsigned short *pr = mainc->pl + MUL16 (y, 80);
-		int i;
-		if (x == cb.H)
-			b++, x = 0;
-		x++;
-		for (i = 0; i < ngx; i++)
+	{	/* every pixel outside the window: its pen found (stage 53: in
+		 * assembler, the pens of a band as p ^ the kept pen it gets) */
+		extern long acb_remap (unsigned short *, const unsigned char *,
+				const unsigned short *, long, const unsigned char *);
+		unsigned char xr[16];
+		int lb = -1, k;
+		for (y = y0; y < ye; y++)
 		{
-			unsigned short *pl = pr + (gx[i] << 2);
-			unsigned short m[16], acc;
-			int k, chg = 0;
-			acc = cb_group_pens (pl[0], pl[1], pl[2], pl[3], gm[gx[i]], m)
-					& bad[b];
-			for (k = 0; acc; k++, acc >>= 1)
-				if (acc & 1)
-				{
-					unsigned short v = m[k], nv = ~v;
-					int t = cbf->pmap[b][k];
-					pl[0] = (t & 1) ? (pl[0] | v) : (pl[0] & nv);
-					pl[1] = (t & 2) ? (pl[1] | v) : (pl[1] & nv);
-					pl[2] = (t & 4) ? (pl[2] | v) : (pl[2] & nv);
-					pl[3] = (t & 8) ? (pl[3] | v) : (pl[3] & nv);
-					chg = 1;
-				}
-			if (chg && mark_rows)
-				mark (gx[i] << 4, y, 16, 1);
+			if (x == cb.H)
+				b++, x = 0;
+			x++;
+			if (b != lb)
+			{
+				lb = b;
+				for (k = 0; k < 16; k++)
+					xr[k] = (bad[b] >> k) & 1 ? k ^ cbf->pmap[b][k] : 0;
+			}
+			if (acb_remap (mainc->pl + MUL16 (y, 80), gx, gm, ngx, xr)
+					&& mark_rows)	/* (NULL: nothing records draws) */
+				mark (gx[0] << 4, y, (gx[ngx - 1] + 1 - gx[0]) << 4, 1);
 		}
 	}
 }
@@ -3958,6 +4000,8 @@ static char cbt_race[24];
 static unsigned char *cbp_ix;	/* the file's head and record offsets */
 static unsigned long cbp_off;	/* its place in the pack */
 static int cbp_state;		/* 0 not looked for, 1 cbp_ix, -1 none */
+static int cbp_sale;	/* (stage 53) 1: _cbps/<race>, the frames for the
+			 * pens kept once a sale's cargo display shows */
 int atari_nocbpl, atari_cbplchk;
 long cbp_hits, cbp_miss, cbp_chk_bad;
 
@@ -3974,6 +4018,7 @@ void
 atari_cbp_drop (void)
 {
 	cbp_drop ();
+	cbp_sale = 0;
 }
 
 void
@@ -4064,7 +4109,7 @@ cbp_fill (Canvas *c, Canvas *p, int xs, int ys, int xo, int cmi,
 		long sz;
 		unsigned char h20[20];
 		cbp_state = -1;
-		strcpy (name, "_cbpl/");
+		strcpy (name, cbp_sale ? "_cbps/" : "_cbpl/");
 		strcat (name, cbt_race);
 		sz = auio_pack_locate (contentDir, name, &cbp_off);
 		if (sz >= 20 && auio_pack_read (cbp_off, h20, 20) == 20
