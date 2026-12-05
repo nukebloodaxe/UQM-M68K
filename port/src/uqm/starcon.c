@@ -316,7 +316,13 @@ while (--ac > 0)
 					|| GLOBAL_SIS (CrewEnlisted) == (COUNT)~0))
 			{
 				if (GET_GAME_STATE (KOHR_AH_KILLED_ALL))
+				{
+#ifdef __ATARI__
+					extern int ste_ip_release (void);
+					ste_ip_release ();	/* (stage 50) */
+#endif
 					InitCommunication (BLACKURQ_CONVERSATION);
+				}
 						// surrendered to Ur-Quan
 				else if (GLOBAL (CurrentActivity) & CHECK_RESTART)
 					GLOBAL (CurrentActivity) &= ~CHECK_RESTART;
