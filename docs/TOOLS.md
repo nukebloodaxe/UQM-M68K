@@ -93,6 +93,11 @@ tools/
    hatari.log - every GEMDOS call of a session, to count a path's disk
    calls; prgcmp.sh GAMEOLD=dir = OLD's game folder, so an old UQM.PAK
    can be compared with a new one)
+  (stage 51: autoplay/rt_hyper.txt = t_hyper on the real clock (no
+   vtime; SAVES= s03's save): with FPSLOG.TST UQM.LOG's "battle:" lines
+   give hyperspace's frames run and drawn every 5 s - Real Time pacing
+   skips drawing when behind, which the virtual clock never shows;
+   LOGIC.TST under profx.sh profiles a frame not shown)
   (stage 20: autoplay/rtburst.sh + rt_probe.txt / rt_orbit.txt = real-time
    screenshot bursts, see "Stage 20")
   hplay.sh       scripted Hatari session via --cmd-fifo: wait/key/ff/shot/send

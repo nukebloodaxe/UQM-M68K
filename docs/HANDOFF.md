@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 50)
+## Where things stand (after stage 51)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -75,7 +75,9 @@ Goal now: something **playable** first (Super Melee), then grow.
   in assembler), a system entry (above),
   the shipyard / outfit screens ~1.5-2.7 s, a battle ship's load 0.6-1.3
   s (image decoding, pre-shifted copies, mallocs); frame rates:
-  hyperspace ~19 fps by the cycles (stage 42), the lander ~19 fps
+  hyperspace 14-16 frames drawn a second on the real clock (stage 51: was
+  9-10.5 - its Real Time pacing skips drawing when behind, and a frame
+  not shown still cost the radar; logic at 24), the lander ~19 fps
   (Smooth), the last battle ~13.7 fps (81 ms a frame of work under
   autoplay).
 - **60 Hz** (stage 40): Setup -> Display -> 60 Hz keeps the bottom border
@@ -149,38 +151,46 @@ Goal now: something **playable** first (Super Melee), then grow.
   1.26 -> 0.73 s); a streamed frame read in place in the pack's window;
   the .ani lines in place for a text of any size (STAGE-50). **UQM.PAK
   changed** (copy it with the PRG).
+- **Stage 51**: David's log call - a conversation's UQM.LOG lines held
+  and written in one GEMDOS call (s03: 235 -> 168 writes); every quit
+  since stage 1 ended in a bus error (TOS's Super (ssp) returns with the
+  USP of the start-up's Super (0L): atari_shutdown's rts popped $18 -
+  bombs, Pterm (-1), the log's atexit handler never ran) - fixed;
+  hyperspace's frames not shown skip the radar's drawing, the radar's memo
+  redrawn whole, the twinkles deferred, the radar's stars in one call
+  (real clock: 9.0-10.5 -> 14.1-15.7 frames drawn a second); malloc's
+  large requests walk a list of the big free blocks only (the same
+  choices: the heap byte for byte as before; a conversation start's malloc
+  -25 %) (STAGE-51). **UQM.PRG only.**
 - Not yet: real hardware (border constants, BLiTTER self-test, disk
   timing).
 
-## Next (after stage 50)
-David: copy UQM.PRG **and UQM.PAK** (the pack now also holds the flagship's
-hyperspace frames pre-converted and the big ship animations as bundles; an
-older pack still works, slower). In Steem: nothing should look different; a
-system entry from hyperspace and the jump into hyperspace should be
-noticeably shorter, a battle's, a conversation's and an orbit's loads a
-little. Stage 41's two items (the intro's music to the last slide, "Atari
-STE Options") are checked in Hatari (STAGE-50 item 1) - a listen in Steem
-when convenient. From stage 40: the 60 Hz picture (the title, the main menu,
-a conversation (Hayes), the IP view with a status-panel menu open, an orbit,
-a melee; then back to 50 Hz) and anyone with a 60 Hz-only display (NTSC TV,
-a scaler): is it steady? Whoever runs it on a **real STE with a hard
-disk**: UQM.LOG's two "disk:" lines and the "border:" / "bands:" lines after
-a session, how long a save and a load take, how a conversation's start, an
-orbit entry and a system entry feel. David's call: UQM.LOG buffered (a
-GEMDOS write a line now - ~8 at a conversation's end; a 2 KB buffer flushed
-at exit and when full would save them, at the cost of a crash's last
-lines). Then: the conversation start (atari_comm_begin 1.64M - its C 0.93M,
-spread; the alien's frames 1.39M; the string tables 0.95M; the font
-0.57M); the hyperspace frame (~423k cycles, ~19 fps, skipped to keep the
-game's speed: the radar's memo replays ~55k a frame, the star field
-~107k, the arena's erase ~52k); the orbit entry's ~1.9-2.1 s (every part
-in assembler: SURF.PAK's decode 3.4M, the light map ~3M on a topo world,
-ap_setup_fast 2.7M, atexrow 1.65M, ap_shade's levels 1.6M, adither_c2p
-1.3M); a load's per-frame costs (malloc ~2-3k a call, new_planar 3.7k, the
-copies into the canvas; the battle sprites' indexed copies - 410 KB in a
-battle - are read by scaling, colormaps and collisions); a subtitle page's
-~1.6M; the first outfit visit (3.3M); the load screen's lander picture
-(2.1M at each opening); known issues 0c, 0d.
+## Next (after stage 51)
+David: copy **UQM.PRG** (the packs are stage 50's). In Steem: hyperspace
+should look smoother (about half as many frames again drawn; the radar,
+the stars and the coordinates as before); a quit (Ctrl+Alt+Undo, or Quit
+from the main menu) goes back to the desktop cleanly - since stage 1 it
+ended in a bus error that TOS caught (bombs on a real STE, perhaps in
+Steem). From stage 40: the 60 Hz picture (the title, the main menu, a
+conversation (Hayes), the IP view with a status-panel menu open, an
+orbit, a melee; then back to 50 Hz) and anyone with a 60 Hz-only display
+(NTSC TV, a scaler): is it steady? Whoever runs it on a **real STE with a
+hard disk**: UQM.LOG's two "disk:" lines and the "border:" / "bands:"
+lines after a session, how long a save and a load take, how a
+conversation's start, an orbit entry and a system entry feel, and that
+the quit is clean. Then: hyperspace's drawn frame (~430k cycles without
+autoplay: the stars ~94k, the elements' stamps ~72k - BLiTTER time ~37k,
+the flagship 39 x 39 and the giant stars -, the arena's erase ~58k; a
+frame not shown ~110k: input, collisions, the radar's logic); the
+conversation start (atari_comm_begin's C ~0.9M spread; the alien's
+frames; the string tables ~1.2M - StringHashTable 0.32M, the copies
+0.26M; the font 0.46M); a subtitle page's ~1.6M (~7k a glyph in the
+trace pass, ste_sub_stamp 0.32M); malloc's small requests (the walk from
+the top past small pieces, ~1.1-1.7k a call); the comm bands' splits
+(~15 % of the CPU while a conversation shows: each split polls about a
+line in Timer B - real hardware first); the orbit entry's ~1.9-2.1 s
+(every part in assembler); the first outfit visit (3.3M); the load
+screen's lander picture (2.1M at each opening); known issues 0c, 0d.
 
 ## Stage index
 | Stage | Date | What |
@@ -235,6 +245,7 @@ battle - are read by scaling, colormaps and collisions); a subtitle page's
 | 48 | 4 Dec | the aliens' frames converted for the comm bands by mkpack (`_cbpl`, cbplan.py; checked pen by pen, read into place: a conversation's start -0.6 to -1.0 s); cb_pens in asm (acb_moves, acb_pm); a traced string as one mask (aglor, atrline), its text pass from the trace's mask; getLineWithinWidth without TextRect at each word (a subtitle page ~1/5 quicker); a font's glyphs in its block; UQM.PAK changed |
 | 49 | 5 Dec | every world's orbit palette, shade searches and map dither pairs made offline (`_orbt/all`, mkorbit.py + orbgen.c, the oracle's orbdump; checked input by input: an orbit entry -0.9 to -1.1 s on a world with many colours); the .ani lines in asm and in place (aani_scan); 56 KB of BSS to the heap (2239 KB at start); the test hooks listed once (three GEMDOS calls an inner-system IP frame gone); UQM.PAK changed |
 | 50 | 5 Dec | David's two items checked (the intro's music to its end, "Atari STE Options"; the main menu silent on the PC too); the IP graphics kept between systems (a system entry 1.43 -> 0.86 s; NOIPKEEP); the flagship's hyperspace frames PLN1 + ship bundles to 256 KB streamed (a hyperspace entry 1.26 -> 0.73 s; NOHSPLN); streamed frames read in the pack's window (auio_pack_peek; NOPEEK); the .ani lines in place for any size; CAPEND, SNAPLOG; UQM.PAK changed |
+| 51 | 5 Dec | a conversation's UQM.LOG lines in one write (log_hold; NOLOGHLD); the quit's bus error since stage 1 fixed (Super's USP); hyperspace 9.0-10.5 -> 14.1-15.7 frames drawn a second on the real clock (the radar not drawn in frames not shown, its memo redrawn whole - RADARBOX, the twinkles deferred - NOTWDEFER, the stars in one call; rt_hyper); malloc's big blocks' list (the same choices, MALLOCCHK); UQM.PRG only |
 
 ## Running it (Steem / Hatari / real STE)
 `game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
@@ -261,7 +272,8 @@ PRG; an older one works, slower. Stage 30: and the start-up sigil - an
 older UQM.PAK starts without it. Stage 49: and every world's orbit
 palette and shade searches - with an older one orbit entries take ~1 s
 longer. Stage 50: and the flagship's hyperspace frames pre-converted -
-with an older one a hyperspace entry takes ~0.5 s longer.) **Planet
+with an older one a hyperspace entry takes ~0.5 s longer. Stage 51: no
+change - the PRG only.) **Planet
 surfaces** (optional, stage 27; stage 29: format SRF3 with the gas giants,
 36.4 MB - an SRF2 pack still works; stage 36: 50.4 MB with the final
 terrain, orbit entries 0.16-0.36 s shorter - the 36 MB one still works): `SURF.PAK` (`tools/mksurf.py`)
@@ -337,7 +349,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -349,7 +361,8 @@ after a fresh unpack if tc/lib is older than tc/cmini. Stage 39: malloc.c,
 free.c, realloc.c and mallint.h keep the size bins - run it again after
 any change there, then `FORCE=1 port/build.sh`. Stage 42: calloc.c's
 mulu.w - the same. Stage 43: malloc.c, free.c, mallint.h - the fast
-bins - the same.)
+bins - the same. Stage 51: mallint.h, malloc.c - the big blocks' list -
+the same.)
 TOS image: David's `TOS_v1.62_1990Atari_CorpSTEUS.img` (attach; tools expect
 `/home/claude/rom/tos162us.img`, override with `ROM=`). The game reaches the
 title at about VBL 2400 in Hatari fast-forward. `UQM.LOG` in the game folder
@@ -400,12 +413,40 @@ is UQM's log (flushed per line).
 | (stage 48) | agfx.c `cbp_fill` / `atari_cb_tag` / `cbt` (an alien frame's banded conversion from UQM.PAK's `_cbpl/<race>`: gfxload.c tags an AANP bundle's frames), `atari_text_line_begin` / `_end` / `_memo`, `tl_add` (a traced string as one mask on font_DrawTracedText's stack: `atari_tl_keep`, `atari_tl_pass`); amisc.s `acbp_pens`, `acbp_mask`, `acb_moves`, `acb_pm`, `aglor`, `atrline`; font.c `atari_char_box` (comm.c getLineWithinWidth's running width); gfxload.c a font's glyph data in its block (font.h `atari_inl`) |
 | (stage 49) | plangen.c `ste_orbt_find` (a world's `_orbt/all` record: inputs compared, palette, `ap_shade_memo` prefilled, the map's dither pairs), aplanet.c `ap_shade_memo` / `ap_shade_prefilled`, agfx.c `atari_dith_hint_pr` / `_hw` / `_haspr`, `atari_orbt_chk`; amisc.s `aani_scan` (gfxload.c's .ani lines, in place); amain.c atari_flag_present's *.TST list (`flag_83`); uqmlog.c `MAX_LOG_ENTRIES` 8, `LOG_MSGBUF` 2 KB on the STE |
 | (stage 50) | solarsys.c `ste_ip_kept` / `ste_ip_release` (the IP graphics kept from a system's exit to the next entry; starcon.c's START_ENCOUNTER branch and amain.c's atari_squeeze give them up), hyper.c "heap at hyperspace"; auio.c `auio_pack_peek` (a range in place in the pack's window) for agfx.c atari_canvas_from_pack; gfxload.c the .ani text's line count and longest line (`ainpl`); agfx.c SNAPLOG.TST; asnd_dma.c CAPEND.TST (`cap_roll`) |
+| (stage 51) | uqmlog.c `log_hold` (comm.c HailAlien: a conversation's lines in msgBuf, one write; exitCallback flushes them); amain.c atari_shutdown's return to user mode (USP set before the Super trap), the "memo:" line; battle.c the Real Time skip decided before the frame callback; hyper.c SeedUniverse `ste_draw`, frame.c `atari_memo_abandon` / `atari_memo_begin_whole`; galaxy.c `ste_tw_steps` / `ste_tw_pending`; starmap.c `ste_find_stars`; sis.c ste_coord_str by divu.w; tc/cmini mallint.h / malloc.c the big blocks' list (`_mchunk_big`, `bigfit`) |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 51) **TOS's Super (ssp) does not give user mode the stack you
+  are on**: from supervisor mode it sets SSP = ssp and returns with the
+  USP register as the start-up's Super (0L) left it. A program that goes
+  back to user mode at another stack depth than it left (atari_shutdown,
+  an atexit handler, v atari_startup) must set USP first (`move.l sp,a0;
+  move.l a0,usp` before the trap). Hatari's TOS caught the stray rts
+  quietly (Pterm (-1) in a GEMDOS trace); only the missing log lines of
+  the handlers after it showed it.
+- (Stage 51) **Measure a frame rate on the real clock where the game
+  paces itself**: hyperspace's Real Time pacing skips drawing when behind,
+  so "cycles a drawn frame" said ~19 fps while ~10 were drawn - each
+  frame not shown still cost its logic and the radar (the frame callback
+  ran before the skip was decided). `rt_hyper.txt` with FPSLOG.TST gives
+  the frames drawn; LOGIC.TST profiles a frame not shown.
+- (Stage 51) **A partial redraw can cost more than a whole one**: the draw
+  memo's changed boxes (made for the lander's scan map, whose stamps are
+  expensive) cost hyperspace's radar ~176k cycles a changed frame more
+  than one whole replay - each box replays every entry clipped, with its
+  own clear. Count what each path does on the screen that uses it
+  (`memo:` line at exit).
+- (Stage 51) **A cache that turns itself off by a threshold may never be
+  on where it is needed**: stage 39's size bins were dropped under 16 big
+  free blocks - and a heap of ~100 free blocks is mostly small pieces, so
+  the large requests walked every piece. A list of only the blocks that
+  can answer (n >= MB_MIN: a free block under MB_MIN never fits) gives
+  the same choice exactly; MALLOCCHK.TST proves it per request, the "heap
+  at" lines (identical) for the whole run.
 - (Stage 50) **Which temporary buffers are part of the heap's layout,
   again**: a small image file's malloc'ed buffer, held while its canvas is
   allocated, removed (the file read in place in the pack's window) - free

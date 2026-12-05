@@ -122,105 +122,54 @@ bestfit (struct mem_chunk *head, size_t n)
 	return best;
 }
 
-/* (stage 39) the bins' choice: the smallest block of n or more, the lowest
- * of equals - the walk's (MALLOCCHK.TST: both, compared, the walk's used) */
-struct mem_chunk *_mchunk_bins[MB_N];
-#define L4(n) n, n, n, n
-#define L8(n) L4 (n), L4 (n)
-#define L16(n) L8 (n), L8 (n)
-#define L32(n) L16 (n), L16 (n)
-const unsigned char _mlog2[256] = { 0, 0, 1, 1, L4 (2), L8 (3), L16 (4),
-		L32 (5), L32 (6), L32 (6), L32 (7), L32 (7), L32 (7), L32 (7) };
+/* (stage 51) the big blocks' list (mallint.h) */
+struct mbig_head _mchunk_big = { { VAL_FREE, 0, 0, 0 }, MBIG, MBIG };
+long _mchunk_nbig;
 int __malloc_check;
 long __malloc_check_bad, __malloc_check_n;
 
-unsigned long _mchunk_bmap[(MB_N + 31) >> 5];
-long _mchunk_nbig;
-int _mchunk_binson;
-static int mb_count;
-
-/* the bins from the free list as it stands */
-static void bins_build (struct mem_chunk *head)
+/* the walk's choice from the big blocks alone (n >= MB_MIN): the smallest
+ * that fits, the lowest of equals, the first exact one at once. The
+ * sentinel's size (0, never read otherwise) ends the walk past blocks too
+ * small, as bestfit's head does: ~44 cycles a block passed */
+static inline struct mem_chunk *bigfit (struct mem_chunk *head, size_t n)
 {
-	struct mem_chunk *q;
-	memset (_mchunk_bins, 0, sizeof _mchunk_bins);
-	memset (_mchunk_bmap, 0, sizeof _mchunk_bmap);
-	_mchunk_nbig = 0;
-	_mchunk_binson = 1;
-	for (q = head->next; q != head; q = q->next)
-		if (q->valid == VAL_FREE)
-			_mbin_add (q);
-}
-
-/* more than lim blocks on the free list? */
-static int list_longer (struct mem_chunk *head, int lim)
-{
-	struct mem_chunk *q;
-	for (q = head->next; q != head; q = q->next)
-		if (--lim < 0)
-			return 1;
-	return 0;
-}
-
-/* the lowest set bit of a nonzero byte */
-static const unsigned char mlow[256] = {
-	0, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	4, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	5, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	4, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	6, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	4, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	5, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	4, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	7, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	4, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	5, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	4, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	6, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	4, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	5, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0,
-	4, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0 };
-
-#define MB_ON 96	/* free blocks: the bins built */
-#define MB_OFF 16	/* big ones in them: dropped */
-static struct mem_chunk *binfit (struct mem_chunk *head, size_t n)
-{
-	int b = _mbin (n), k;
-	struct mem_chunk *q, *best = 0;
-	unsigned long w;
-	for (q = _mchunk_bins[b]; q; q = MB_NEXT (q))
-		if (q->size >= n && (!best || q->size < best->size
-				|| (q->size == best->size && q < best)))
-			best = q;
-	if (best)
-		return best;
-	/* the next non-empty bin: every block there is larger than n */
-	b++;
-	for (k = b >> 5; k < ((MB_N + 31) >> 5); k++, b = k << 5)
-	{
-		w = _mchunk_bmap[k] & (~0UL << (b & 31));
-		if (w)
-		{
-			b = k << 5;
-			if (!(w & 0xffff))
-			{
-				w >>= 16;
-				b += 16;
-			}
-			if (!(w & 0xff))
-			{
-				w >>= 8;
-				b += 8;
-			}
-			b += mlow[w & 0xff];
-			for (q = _mchunk_bins[b]; q; q = MB_NEXT (q))
-				if (!best || q->size < best->size
-						|| (q->size == best->size && q < best))
-					best = q;
-			return best;
-		}
+	struct mem_chunk *q = MB_NEXT (MBIG), *best;
+	unsigned long bs, t;
+	__asm__ (	/* the first that fits (the sentinel's 0 never does) */
+	"	cmp.l %0,%2\n"
+	"	jeq 2f\n"
+	"1:	cmp.l 12(%0),%1\n"
+	"	jls 2f\n"
+	"	move.l 16(%0),%0\n"
+	"	cmp.l %0,%2\n"
+	"	jne 1b\n"
+	"2:\n"
+	: "+a" (q) : "d" (n), "a" (MBIG) : "cc", "memory");
+	if (q == MBIG)
+		return head;
+	best = q;
+	bs = q->size;
+	while (bs != n)
+	{	/* a smaller one: size - n (unsigned) under bs - n */
+		unsigned long lim = bs - n;
+		__asm__ (
+		"1:	move.l 16(%0),%0\n"
+		"	cmp.l %0,%3\n"
+		"	jeq 2f\n"
+		"	move.l 12(%0),%1\n"
+		"	sub.l %2,%1\n"
+		"	cmp.l %4,%1\n"
+		"	jcc 1b\n"
+		"2:\n"
+		: "+a" (q), "=&d" (t) : "d" (n), "a" (MBIG), "d" (lim)
+		: "cc", "memory");
+		if (q == MBIG)
+			break;
+		best = q;
+		bs = q->size;
 	}
-	return head;
+	return best;
 }
 
 void *malloc(size_t n)
@@ -273,20 +222,10 @@ retry:
 	}
 	else
 	{
-		if (_mchunk_binson && _mchunk_nbig < MB_OFF)
-			_mchunk_binson = 0;	/* (a short list again: the walk) */
-		else if (!_mchunk_binson && ++mb_count >= 64)
-		{
-			mb_count = 0;
-			if (list_longer (head, MB_ON))
-				bins_build (head);
-		}
-		if (!_mchunk_binson)
-			q = bestfit (head, n);
-		else if (__malloc_check)
-		{
+		if (__malloc_check)
+		{	/* (MALLOCCHK.TST) the whole walk, compared */
 			struct mem_chunk *w = bestfit (head, n);
-			q = binfit (head, n);
+			q = bigfit (head, n);
 			__malloc_check_n++;
 			if (q != w)
 			{
@@ -295,7 +234,7 @@ retry:
 			}
 		}
 		else
-			q = binfit (head, n);
+			q = bigfit (head, n);
 	}
 
 	/* if not enough memory, get more from the system */
@@ -370,9 +309,8 @@ retry:
 	{
 		/* split, leave part of free list (the bins: only if the rest
 		 * belongs in another one) */
-		if (!_mchunk_binson || (q->size >= MB_MIN && q->size - n >= MB_MIN
-				&& _mbin (q->size) == _mbin (q->size - n)))
-			q->size -= n;
+		if (q->size - n >= MB_MIN)
+			q->size -= n;	/* (still big: in its place on the list) */
 		else
 		{
 			_mbin_del (q);

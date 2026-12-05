@@ -31,52 +31,66 @@ extern struct mem_chunk *_mchunk_hint;	/* free.c */
 
 void __mallocChunkSize(size_t siz);
 
-/* (UQM port, stage 39) size bins over the free blocks of MB_MIN bytes or
- * more: malloc's large requests (MB_MIN and up) look only at the bins of
- * their size and above instead of walking the whole address-ordered free
- * list (~100 blocks a call late in a session: ~14 % of a ship's load or
- * the outfit screen's start). The choice is the walk's: the smallest
- * block that fits, the lowest of equals. A block's bin links sit in its
- * first 8 bytes after the header (free blocks only); the list itself is
- * unchanged (coalescing, the small requests' walk from the top).
+/* (UQM port, stage 51) the big blocks' list: every free block of MB_MIN
+ * bytes or more is also on a second doubly linked list, in address order
+ * like the free list itself, its links in the block's first 8 bytes after
+ * the header. malloc's large requests (n >= MB_MIN: a free block under
+ * MB_MIN can never hold one) walk only that list - the same choice as the
+ * walk of the whole free list (the smallest block that fits, the lowest
+ * of equals), past ~15 blocks instead of ~100 (most free blocks are small
+ * pieces; stage 39's size bins switched themselves off on such a list).
  * Every change of a free block's size or membership goes through
- * _mbin_del (before) and _mbin_add (after). The bins are kept only while
- * the free list is long (malloc.c: built from the list when a count every
- * 64 large requests finds more than 96 blocks, dropped under 16 big
- * ones): on a short list the walk is cheaper than keeping them. */
+ * _mbin_del (before) and _mbin_add (after); _mbin_add finds the block's
+ * place from its free-list neighbours, both ways at once (the nearest
+ * big block before or after it). MALLOCCHK.TST: the whole walk too,
+ * compared (the walk's block used). */
 #define MB_MIN (ALLOC_EXTRA + 96 + 4)
-#define MB_N 32
-extern struct mem_chunk *_mchunk_bins[MB_N];
-extern unsigned long _mchunk_bmap[(MB_N + 31) >> 5];	/* non-empty bins */
-extern long _mchunk_nbig;	/* blocks in the bins */
-extern int _mchunk_binson;	/* the bins are kept (a long free list) */
+struct mbig_head { struct mem_chunk h; struct mem_chunk *next, *prev; };
+extern struct mbig_head _mchunk_big;	/* malloc.c: the list's sentinel */
+#define MBIG ((struct mem_chunk *) &_mchunk_big)
+extern long _mchunk_nbig;	/* blocks on it */
 extern int __malloc_check;		/* nonzero: the walk too, compared */
 extern long __malloc_check_bad, __malloc_check_n;
 #define MB_NEXT(q) (((struct mem_chunk **) ((char *) (q) + ALLOC_EXTRA))[0])
 #define MB_PREV(q) (((struct mem_chunk **) ((char *) (q) + ALLOC_EXTRA))[1])
-
-extern const unsigned char _mlog2[256];	/* malloc.c: floor (log2 i) */
-static inline __attribute__ ((always_inline)) int _mbin (unsigned long s)
-{	/* one bin an octave: floor (log2 s) */
-	if (s >> 16)
-		return s >> 24 ? 24 + _mlog2[s >> 24] : 16 + _mlog2[s >> 16];
-	return s >> 8 ? 8 + _mlog2[s >> 8] : _mlog2[s];
-}
+#define MB_BIG(q) ((q)->size >= MB_MIN && (q)->valid == VAL_FREE)
 
 static inline __attribute__ ((always_inline)) void
 _mbin_add (struct mem_chunk *q)
 {
-	if (_mchunk_binson && q->size >= MB_MIN)
+	if (q->size >= MB_MIN)
 	{
-		int b = _mbin (q->size);
-		struct mem_chunk **h = &_mchunk_bins[b];
-		MB_NEXT (q) = *h;
-		MB_PREV (q) = 0;
-		if (*h)
-			MB_PREV (*h) = q;
-		else
-			_mchunk_bmap[b >> 5] |= 1UL << (b & 31);
-		*h = q;
+		struct mem_chunk *head = &_mchunk_free_list, *s = q->next,
+				*p = q->prev, *at;
+		for (;;)
+		{	/* at: the big block q goes before */
+			if (s == head)
+			{
+				at = MBIG;
+				break;
+			}
+			if (MB_BIG (s))
+			{
+				at = s;
+				break;
+			}
+			if (p == head)
+			{
+				at = MB_NEXT (MBIG);
+				break;
+			}
+			if (MB_BIG (p))
+			{
+				at = MB_NEXT (p);
+				break;
+			}
+			s = s->next;
+			p = p->prev;
+		}
+		MB_NEXT (q) = at;
+		MB_PREV (q) = MB_PREV (at);
+		MB_NEXT (MB_PREV (at)) = q;
+		MB_PREV (at) = q;
 		_mchunk_nbig++;
 	}
 }
@@ -84,20 +98,11 @@ _mbin_add (struct mem_chunk *q)
 static inline __attribute__ ((always_inline)) void
 _mbin_del (struct mem_chunk *q)
 {
-	if (_mchunk_binson && q->size >= MB_MIN)
+	if (q->size >= MB_MIN)
 	{
 		struct mem_chunk *n = MB_NEXT (q), *p = MB_PREV (q);
-		if (p)
-			MB_NEXT (p) = n;
-		else
-		{
-			int b = _mbin (q->size);
-			_mchunk_bins[b] = n;
-			if (!n)
-				_mchunk_bmap[b >> 5] &= ~(1UL << (b & 31));
-		}
-		if (n)
-			MB_PREV (n) = p;
+		MB_NEXT (p) = n;
+		MB_PREV (n) = p;
 		_mchunk_nbig--;
 	}
 }
