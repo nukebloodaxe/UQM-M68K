@@ -103,6 +103,16 @@ atari_shutdown (void)
 					hw_tb_ltgt, hw_tb_larm);
 		}
 	}
+	{	/* (stage 51) the draw memo (frame.c): captures not drawn, drawn
+		 * whole, drawn in part (something drew over the panel), by
+		 * changed boxes */
+		extern long atari_memo_skips, atari_memo_draws, atari_memo_parts,
+				atari_memo_moves;
+		if (atari_memo_skips + atari_memo_draws)
+			log_add (log_Info, "memo: %ld skipped, %ld drawn whole, %ld in"
+					" part, %ld by changed boxes", atari_memo_skips,
+					atari_memo_draws, atari_memo_parts, atari_memo_moves);
+	}
 	{ extern void asnd_exit (void); asnd_exit (); }
 	hw_border (0);
 	hw_exit ();

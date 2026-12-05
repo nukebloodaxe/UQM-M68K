@@ -1143,12 +1143,33 @@ memo_boxes (const RECT *r)
 	return 1;
 }
 
+static int memo_whole;	/* (stage 51) this capture: no changed-box replays */
 void
 atari_memo_begin (void)
 {
 	memo_on = 1;
 	memo_n = 0;
 	memo_ovf = 0;
+	memo_whole = 0;
+}
+
+/* (stage 51) a capture whose changes are redrawn whole, not box by box:
+ * hyperspace's radar - its grid moves with the ship, so most frames
+ * changed several boxes, each replayed clipped with its own clear (a
+ * frame 61.3 -> 58.5 ms of work in t_hyper: NOMEMOBOX.TST's result).
+ * The lander's scan map keeps the boxes (its stamps are what a whole
+ * replay would cost). */
+void
+atari_memo_begin_whole (void)
+{
+	static int boxes = -1;	/* RADARBOX.TST: the boxes as before */
+	if (boxes < 0)
+	{
+		extern int atari_flag_present (const char *);
+		boxes = atari_flag_present ("RADARBOX.TST");
+	}
+	atari_memo_begin ();
+	memo_whole = !boxes;
 }
 
 /* (stage 51) the capture ended without drawing: a frame that is not shown
@@ -1219,7 +1240,8 @@ atari_memo_end (const RECT *r)
 		atari_memo_skips++;
 		return 1;
 	}
-	if (atari_memo_valid && memo_n == memo_n_last && memo_boxes (r))
+	if (atari_memo_valid && memo_n == memo_n_last && !memo_whole
+			&& memo_boxes (r))
 	{
 		memcpy (memo_last, memo_cur, memo_n * sizeof memo_cur[0]);
 		atari_memo_watch (r);

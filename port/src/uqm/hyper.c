@@ -1147,6 +1147,7 @@ AddEncounterElement (ENCOUNTER *EncounterPtr, POINT *puniverse)
 
 #ifdef __ATARI__
 extern void atari_memo_begin (void);
+extern void atari_memo_begin_whole (void);
 extern int atari_memo_end (const RECT *r);
 #endif
 
@@ -1433,7 +1434,7 @@ SeedUniverse (void)
 #ifdef __ATARI__
 	/* the radar is the same picture for many frames: captured, drawn only
 	 * when it changes (tfb_prim.c "draw memo") */
-	atari_memo_begin ();
+	atari_memo_begin_whole ();	/* (stage 51: no box replays) */
 #endif
 	
 	ox = RAD_X (universe.x)
