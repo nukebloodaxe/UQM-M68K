@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 52)
+## Where things stand (after stage 53)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -177,32 +177,47 @@ Goal now: something **playable** first (Super Melee), then grow.
   UQM.PAK `_orbt/defd` / type 254); shots with the raster bands
   (BANDS=1); 60 KB kept back from malloc, not 64 (the heap at start as
   before) (STAGE-52). **UQM.PRG and UQM.PAK.**
+- **Stage 53**: cold code (the conversations' scripts, menus, save /
+  load, the starbase screens' logic, Super Melee's menus, start-up) built
+  -Os - 116 KB less text, the heap at start 2239 -> 2349 KB; the heap's
+  first chunk taken exactly (52 KB kept for TOS): no more 8 KB steps, code
+  costs the heap byte for byte; a sale's start 1.53 -> 0.64 s (the panel's
+  pens counted and fixed in assembler, the commander's and the Melnorme's
+  frames for the sale's pens in UQM.PAK `_cbps/<race>`); hyperspace's
+  erase in assembler (-2.3 % a frame); every frame with input ~2k cycles
+  cheaper, and in real play with a key held and nothing new from the IKBD
+  the input state's copies skipped (NOSTILL.TST: not); a conversation's
+  string tables' hash set-up in integers; DrawSISFrame's frame (every big
+  transition) put back from its 7 distinct rows, -47 ms a transition
+  (STAGE-53). **UQM.PRG and UQM.PAK.**
 - Not yet: real hardware (border constants, BLiTTER self-test, disk
   timing).
 
-## Next (after stage 52)
-David: copy **UQM.PRG and UQM.PAK** (the pack has Earth's light map and
-orbit record). In Steem: sell minerals to Hayes - the cargo window in its
-own colours with Hayes as before beside it (the sale starts ~1.4 s later:
-the alien is converted again for the panel's pens; a key press still ends
-the sale at once); Earth's orbit (~5 s from arrival, was ~18). From stage
-40: the 60 Hz picture and anyone with a 60 Hz-only display. Whoever runs
-it on a **real STE with a hard disk**: UQM.LOG's two "disk:" lines and the
-"border:" / "bands:" lines after a session, how long a save and a load
-take, how a conversation's start, an orbit entry and a system entry feel,
-and that the quit is clean. Then: **the heap step first** - the PRG is
-~40 bytes under one of malloc's 8 KB steps (UQM.LOG "start:"; STAGE-52
-item 5): before adding code, take some out (cold code -Os, a test hook's
-C path) or the heap at start drops 8 KB; the sale's start (the alien
-converted again in C ~0.85 s, the pens counted ~0.5 s); hyperspace's
-drawn frame (~430k cycles without autoplay: the stars ~94k, the elements'
-stamps ~72k - BLiTTER time ~37k -, the arena's erase ~58k); the
-conversation start (string tables ~1.2M, the font 0.46M); a subtitle
-page's ~1.6M; malloc's small requests; the comm bands' splits (~15 % of
-the CPU while a conversation shows - real hardware first); the orbit
-entry's ~1.9-2.1 s, Earth's 3.1 s (texture array, shade rows for 254
-colours, the sphere set-up, the halo's frame); the first outfit visit
-(3.3M); the load screen's lander picture (2.1M); known issues 0c, 0d.
+## Next (after stage 53)
+David: copy **UQM.PRG and UQM.PAK** (the pack has the commander's and the
+Melnorme's frames for a sale's pens; with stage 52's pack the sale starts
+~0.5 s later). In Steem: sell minerals to Hayes (~0.9 s sooner than stage
+52); hold thrust in a battle and in hyperspace - it should feel exactly as
+before (item 5 of STAGE-53: NOSTILL.TST turns its real-play part off; the
+sessions cannot drive the real IKBD path, STILLAP.TST checks the same
+shortcut under autoplay). From stage 40: the 60 Hz picture and anyone
+with a 60 Hz-only display. Whoever runs it on a **real STE with a hard
+disk**: UQM.LOG's two "disk:" lines and the "border:" / "bands:" lines
+after a session, how long a save and a load take, how a conversation's
+start, an orbit entry and a system entry feel, and that the quit is
+clean. Then: hyperspace's drawn frame (~395k cycles without autoplay: the
+radar 95k - its memo's replay 28k, the coordinates 15k -, the stamps
+~65k, the stars' C ~30k); a frame not shown (~85k without autoplay:
+SeedUniverse's logic 19k, MoveSIS 10k - six __divsi3 -, RedrawQueue
+35k); the conversation start (~6.3M: the status panel's probe and gauges
+0.7M, the frames 1.3M, the string tables 0.8M, the font 0.56M, cb_pens
+0.58M); the frame copy's restore (0.22M: most rows are runs of one
+pattern - fills from registers could halve it); the orbit
+entry (SURF.PAK's decode ~117 cycles a point, near its floor - a faster
+format needs a new SURF.PAK); malloc's small requests; the comm bands'
+splits (~15 % of the CPU while a conversation shows - real hardware
+first); known issues 0c, 0d. The heap now moves byte for byte with the
+program's size (UQM.LOG "start:"): BSS and code are heap.
 
 ## Stage index
 | Stage | Date | What |
@@ -259,6 +274,7 @@ colours, the sphere set-up, the halo's frame); the first outfit visit
 | 50 | 5 Dec | David's two items checked (the intro's music to its end, "Atari STE Options"; the main menu silent on the PC too); the IP graphics kept between systems (a system entry 1.43 -> 0.86 s; NOIPKEEP); the flagship's hyperspace frames PLN1 + ship bundles to 256 KB streamed (a hyperspace entry 1.26 -> 0.73 s; NOHSPLN); streamed frames read in the pack's window (auio_pack_peek; NOPEEK); the .ani lines in place for any size; CAPEND, SNAPLOG; UQM.PAK changed |
 | 51 | 5 Dec | a conversation's UQM.LOG lines in one write (log_hold; NOLOGHLD); the quit's bus error since stage 1 fixed (Super's USP); hyperspace 9.0-10.5 -> 14.1-15.7 frames drawn a second on the real clock (the radar not drawn in frames not shown, its memo redrawn whole - RADARBOX, the twinkles deferred - NOTWDEFER, the stars in one call; rt_hyper); malloc's big blocks' list (the same choices, MALLOCCHK); UQM.PRG only |
 | 52 | 5 Dec | David's findings: the cargo display beside the comm bands (the panel's pens kept per band, the alien drawn again, the rest to the nearest kept pen; NOCOMMRS, CARGOSHT, SLOWSALE; t_sell); Earth's orbit 18.7 -> 5.9 s real clock (the halo in integers - SHIELDDB, its frame a group at a time, Earth's light map and orbit record offline - `_orbt/defd`, type 254, DEFDUMP, NODEFLM, DEFLMCHK; t_earth, rt_earth); shots with the bands (BANDS=1); 60 KB kept back from malloc; UQM.PAK changed |
+| 53 | 6 Dec | cold code -Os (-116 KB text, the heap at start 2239 -> 2349 KB; NOOS=1); the heap's first chunk exact (52 KB kept: no 8 KB steps); a sale's start 1.53 -> 0.64 s (acb_count, acb_remap, the distance table, `_cbps/<race>` - NOCBPS, PCNTCHK); hyperspace's erase in asm (aprist_pts, aclip_rects - PRISTC: -2.3 %); input: BeginInputFrame by words, held keys' still frames (NOSTILL, STILLAP); the string tables' hash sizes in integers; DrawSISFrame's frame from its rows (FSCHK, NOFSNAP: -47 ms a transition); UQM.PAK changed |
 
 ## Running it (Steem / Hatari / real STE)
 `game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
@@ -338,6 +354,9 @@ python3 -I tools/mkpack.py game/UQM.PAK uqm-0.8.0-content.uqm uqm-0.8.0-3domusic
 #   (stage 50: + PLN1 for base/ships/flagship/hyperspace-*, umgah/spritz-*,
 #    vux/slime-*, and base/ships .ani bundles up to 256 KB (streamed), 0.5 MB
 #    (NOHSPLN=1: neither - then the pack is stage 49's, byte for byte))
+#   (stage 53: + _cbps/<race>, the commander's and the Melnorme's frames
+#    for a sale's kept pens, 75 KB (NOCBPS=1: none - then the pack is
+#    stage 52's, byte for byte))
 #   (stage 52: + Earth's orbit record in _orbt/all (tools/deforb.gz) and
 #    _orbt/defd, Earth's light map (tools/deflmap.gz), 40 KB (NODEFORB=1
 #    NODEFLM=1: neither - then the pack is stage 50's, byte for byte); both
@@ -367,7 +386,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -380,7 +399,9 @@ free.c, realloc.c and mallint.h keep the size bins - run it again after
 any change there, then `FORCE=1 port/build.sh`. Stage 42: calloc.c's
 mulu.w - the same. Stage 43: malloc.c, free.c, mallint.h - the fast
 bins - the same. Stage 51: mallint.h, malloc.c - the big blocks' list -
-the same.)
+the same. Stage 53: malloc.c - the first chunk exact - the same. Stage
+53: port/build.sh builds cold files -Os (its list; NOOS=1: all -O2) and
+does not see a change to an #included .c - FORCE=1 for a stage's PRG.)
 TOS image: David's `TOS_v1.62_1990Atari_CorpSTEUS.img` (attach; tools expect
 `/home/claude/rom/tos162us.img`, override with `ROM=`). The game reaches the
 title at about VBL 2400 in Hatari fast-forward. `UQM.LOG` in the game folder
@@ -433,12 +454,49 @@ is UQM's log (flushed per line).
 | (stage 50) | solarsys.c `ste_ip_kept` / `ste_ip_release` (the IP graphics kept from a system's exit to the next entry; starcon.c's START_ENCOUNTER branch and amain.c's atari_squeeze give them up), hyper.c "heap at hyperspace"; auio.c `auio_pack_peek` (a range in place in the pack's window) for agfx.c atari_canvas_from_pack; gfxload.c the .ani text's line count and longest line (`ainpl`); agfx.c SNAPLOG.TST; asnd_dma.c CAPEND.TST (`cap_roll`) |
 | (stage 51) | uqmlog.c `log_hold` (comm.c HailAlien: a conversation's lines in msgBuf, one write; exitCallback flushes them); amain.c atari_shutdown's return to user mode (USP set before the Super trap), the "memo:" line; battle.c the Real Time skip decided before the frame callback; hyper.c SeedUniverse `ste_draw`, frame.c `atari_memo_abandon` / `atari_memo_begin_whole`; galaxy.c `ste_tw_steps` / `ste_tw_pending`; starmap.c `ste_find_stars`; sis.c ste_coord_str by divu.w; tc/cmini mallint.h / malloc.c the big blocks' list (`_mchunk_big`, `bigfit`) |
 | (stage 52) | agfx.c `atari_comm_panel_pens` / `atari_comm_panel_fix` / `atari_comm_rescan_done` (`cbf`, `cb_wish`, `cb_hold`, `cb_name`: the panel's pens kept beside the comm bands, the fit read again), TFB_DrawCanvas_SetPixelColors's planar path; comm.c `ste_comm_panel_drawn` (cargo.c DrawCargoStrings / ShowRemainingCapacity call it); plangen.c CreateShieldMask's integer path, `ste_defd_light` (`_orbt/defd`), `STE_ORB_DEFINED` (254), DEFDUMP.TST; aautoplay.c the shot's "BAND" trailer; amain.c the 60 KB kept back, "start:" line |
+| (stage 53) | amisc.s `acb_count` / `acb_remap` (atari_comm_panel_pens' count and atari_comm_panel_fix's full pass), `aprist_pts` / `aclip_rects` (arena_erase's pristine path); agfx.c `cbp_sale` (`_cbps/<race>` after a sale's panel pens grew), the panel's 16 x 16 pen distances; ainput.c BeginInputFrame by words, atari_input_quiet's 1 / 2; gameinp.c the still frames (`ste_input_reset`); libs/uio/hashtable.c the 0.85 / 0.9 sizes in integers; tc/cmini malloc.c the first chunk exact; port/build.sh's -Os list; agfx.c `atari_fsnap_try` / `_take`, amisc.s `arows_put`, border.c `sis_frame_part` (DrawSISFrame's frame from its rows) |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 53) **-Os pays on cold code, and the test driver is not cold**:
+  the conversations' scripts, menus and save / load built -Os gave 116 KB
+  of heap and no measurable cost - but uqm/autoplay.c at -Os made every
+  session ~0.2 % slower under the virtual clock (it runs every frame and
+  its work is counted). Bisect a timing change by building halves of the
+  file list; keep the measuring code's speed fixed.
+- (Stage 53) **Rounding a heap chunk to 8 KB makes code cost 8 KB at a
+  time**: the first chunk (__mallocChunkSize) is now taken exactly and TOS
+  keeps 52 KB - the program's size moves the heap byte for byte. BSS too:
+  a static array is heap (two rectangle lists cost 3.8 KB until shared).
+- (Stage 53) **A probed snapshot needs a cheap probe**: DrawSISFrame's
+  frame (~0.6M of fills) put back from 7 distinct rows - but the probe
+  walks the whole C draw chain (~0.38M for ~45 primitives) and the restore
+  through libcmini's memcpy (160-byte rows: ~1k cycles each) cost 0.25M:
+  a hit cost more than drawing. Stage 45's panel snapshot works because
+  the panel's text and stamps cost far more than their probe. The frame's
+  drawing has fixed inputs, so it is keyed on them instead (palette
+  version, canvas, the context's clip and draw mode), checked by FSCHK.TST
+  in every session (draw and compare); a movem row copy restores it.
+  FSLOG.TST showed the canvas's scissor flag varying with no effect - a
+  key part that varies with no effect on the pixels only costs hits.
+- (Stage 53) **A loop moved to assembler can lose where the count is
+  small**: arena_erase's rectangles in one aclip_rects call saved ~10k a
+  hyperspace frame (~26 rectangles) and cost ~600 cycles an IP frame (a
+  few): the call's set-up outweighed the C it replaced. A threshold (10)
+  keeps both.
+- (Stage 53) **port/build.sh does not see #included .c files**:
+  libs/uio/hashtable.c is compiled through stringhashtable.c and
+  charhashtable.c - a change to it alone rebuilt nothing (the first test
+  "measured" an unchanged PRG). Touch the includers, and make the stage's
+  PRG with FORCE=1.
+- (Stage 53) **Autoplay can check a real-play-only path**: the held keys'
+  shortcut depends on the IKBD's events, which autoplay never sends;
+  STILLAP.TST applies the same rule where autoplay set the same controls
+  as the frame before (a memcmp) - the sessions then exercise it
+  (s02's battles -7.8 s of work, dumps identical).
 - (Stage 52) **The comm bands' kept pens are read once**: the pens the
   frame and the status panel use on the window's lines are found when the
   window opens (cb_scan) - anything drawn there later in another pen

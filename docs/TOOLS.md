@@ -31,6 +31,11 @@ tools/
                  for the kept pens the sessions show (CBCONV.TST's
                  "cbconv window" line; env CBPL_RESV, CBPL_TPENS,
                  CBPL_WX, CBPL_WY to make it for others)
+                 (stage 53: build_sale - _cbps/<race>, the commander's and
+                 the Melnorme's frames for the pens kept once a sale's
+                 cargo display shows: cbplan.SALE, from CBCONV.TST's "the
+                 panel's pens (grew), resv ..." in t_sell / s14_trade;
+                 mkpack NOCBPS=1: without)
   mkorbit.py     (stage 49) every world's orbit palette, shade searches and
                  map dither pairs (_orbt/all; mkpack calls it, NOORBT=1:
                  without) by aplanet.c's own code on the host
@@ -169,7 +174,9 @@ tools/
                  PICBAND=8 band height, PICBAND=0 = stage 8's one palette)
   (eval tools from stage 0: colours.py stequant.py bandquant.py meleepal.py)
 port/          git repo: pristine UQM 0.8.0 src + Atari commits
-  build.sh       incremental build -> port/dist/UQM.PRG
+  build.sh       incremental build -> port/dist/UQM.PRG (stage 53: a list
+                 of cold files built -Os, NOOS=1: all -O2; a changed
+                 #included .c is not seen - FORCE=1)
   src/atari/     the platform layer (see below)
 eval/          stage-0 colour test sheets, stage screenshots
 tools/autoplay/  (stage 14) scripted play: oracle.sh, strun.sh, check.sh,

@@ -187,9 +187,23 @@ def aimg_parse(g):
     return w, h, t, idx
 
 
-def build(files):
-    """mkpack: {'_cbpl/<race>': data} for each race with a _comm fit"""
-    resv = [int(x, 16) for x in os.environ.get('CBPL_RESV', RESV).split()]
+# (stage 53) the kept pens once a sale's cargo display has been drawn in
+# the status panel (agfx.c atari_comm_panel_pens: "the panel's pens (grew),
+# resv ..." with CBCONV.TST; t_sell for the commander, s14_trade for the
+# Melnorme): _cbps/<race>, the frames the STE draws again for them
+SALE = {
+    'commander': ('120d 120d 0e1d 0e2d 12cd 861d 0e1d 0e1d 0e1d 0e8d 078d '
+                  '0e1d 0e0d 4e0f 0e0f 078f 22af 861d 861d 0f0d 078d 358d '
+                  '20bd 861d 861d 0f0d 0e8d'),
+}
+SALE['melnorme'] = SALE['commander']
+
+
+def build(files, resv_s=None, prefix='_cbpl/', only=None):
+    """mkpack: {'_cbpl/<race>': data} for each race with a _comm fit
+    (stage 53: resv_s / prefix / only - another set of kept pens for some
+    races, e.g. build_sale)"""
+    resv = [int(x, 16) for x in (resv_s or os.environ.get('CBPL_RESV', RESV)).split()]
     tpens = int(os.environ.get('CBPL_TPENS', str(TPENS)), 0)
     wx = int(os.environ.get('CBPL_WX', WX))
     wy = int(os.environ.get('CBPL_WY', WY))
@@ -199,6 +213,8 @@ def build(files):
         if not n.startswith('_comm/'):
             continue
         race = n[6:]
+        if only is not None and race not in only:
+            continue
         ani = files.get('base/comm/%s/%s.ani' % (race, race))
         if ani is None:
             continue
@@ -242,7 +258,15 @@ def build(files):
                     body += rec
                     if len(body) & 1:
                         body += b'\0'
-        out['_cbpl/' + race] = bytes(hd) + struct.pack('>%dI' % len(offs), *offs) + bytes(body)
-    print('comm band planes (_cbpl):', len(out), sum(len(v) for v in out.values()),
+        out[prefix + race] = bytes(hd) + struct.pack('>%dI' % len(offs), *offs) + bytes(body)
+    print('comm band planes (%s):' % prefix[:-1], len(out), sum(len(v) for v in out.values()),
           'bytes,', nrec, 'records,', nskip, 'left to the STE')
+    return out
+
+
+def build_sale(files):
+    """(stage 53) _cbps/<race>: the frames for a sale's kept pens"""
+    out = {}
+    for race, r in sorted(SALE.items()):
+        out.update(build(files, r, '_cbps/', [race]))
     return out

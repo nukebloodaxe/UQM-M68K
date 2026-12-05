@@ -597,6 +597,11 @@ def main():
     if not os.environ.get('NOCBPL') and not os.environ.get('NOCOMMFIT'):
         import cbplan
         files.update(cbplan.build(files))
+        # (stage 53) and for the pens kept once a sale's cargo display
+        # shows (the commander's, the Melnorme's): _cbps/<race>. NOCBPS=1:
+        # none
+        if not os.environ.get('NOCBPS'):
+            files.update(cbplan.build_sale(files))
     # directory entries: content = NUL-separated child names, size flag bit 31
     dirs = {}
     for n in list(files):

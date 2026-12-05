@@ -257,7 +257,13 @@ retry:
 				MINHUNK <<= 1;
 		}
 
-		sz = (sz + page_size - 1) & -page_size;
+		/* (UQM-M68K stage 53) the first chunk, of the size the program
+		 * set (__mallocChunkSize): taken exactly - rounded up to 8 KB, a
+		 * few bytes more of program cost 8 KB of heap */
+		if (sz == MAXHUNK)
+			sz = (sz + 15) & -16L;
+		else
+			sz = (sz + page_size - 1) & -page_size;
 
 		q = (struct mem_chunk *) Malloc(sz);
 		if (q == NULL) /* can't alloc any more? */
