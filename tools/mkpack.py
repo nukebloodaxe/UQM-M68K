@@ -118,6 +118,13 @@ def planar_wanted(path):
     if p in ('base/ui/playmenu-060.png', 'base/ui/playmenu-063.png') \
             and not os.environ.get('NOSBPLN'):
         return True
+    # (stage 50) the flagship in hyperspace (load_ship at every entry to
+    # hyperspace: 32 frames, ~0.5 s of c2p each time); NOHSPLN=1: not
+    # and the two weapons whose frames have no size in their names (the
+    # Umgah's spritz, the VUX's slime: load_animation converts them too)
+    if re.match(r'base/ships/(flagship/hyperspace|umgah/spritz|vux/slime)'
+                r'-\d+\.png$', p) and not os.environ.get('NOHSPLN'):
+        return True
     return p.startswith('base/ships/') and re.search(r'-(big|med|sml)-\d+\.png$', p) is not None
 
 
@@ -531,10 +538,17 @@ def main():
                 b += b'\0'
         # (stage 29) base/nav's up to 256 KB: the STE reads a bundle over
         # 64 KB frame by frame from the pack (planets.ani, 96 frames)
-        big = n.startswith('base/nav/') and not os.environ.get('NOBIGANIB')
+        # (stage 50) and the ships' (the flagship's hyperspace frames with
+        # their planar versions, the Sa-Matra, the Shofixti's destruct, the
+        # Umgah's cone: 67-146 KB, a file lookup and read a frame before)
+        big = (n.startswith('base/nav/') or (n.startswith('base/ships/')
+               and not os.environ.get('NOHSPLN'))) \
+            and not os.environ.get('NOBIGANIB')
         if ok and len(b) <= (262144 if big else ANI_BUNDLE_MAX):
             files['_bundle/' + n] = bytes(b)
             nab += 1
+        elif ok and os.environ.get('ANIBLOG'):
+            print('ani bundle left out (%d bytes): %s' % (len(b), n))
     print('ani bundles:', nab)
     # (stage 33) "AANP" bundles for the aliens (base/comm/*.ani): as AANB,
     # but a frame whose palette is the previous frame's leaves it out (bit

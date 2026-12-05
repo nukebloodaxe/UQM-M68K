@@ -12,12 +12,13 @@
 # save of this run's s03_starbase (run it first). (Stage 42) ALT=- : no
 # third run (ALT's columns then say "-"); SAVES=dir: that s03 save instead.
 # (Stage 43) R=dir: the output folder (default /tmp/prgcmp).
+# (Stage 50) GAMEOLD=dir: OLD's game folder (its UQM.PAK) - NEW runs in GAME.
 A=$(cd $(dirname $0); pwd); OLD=$(readlink -f $1); NEW=$(readlink -f $2); shift 2
 ALT=${ALT:-60HZ.TST}; R=${R:-/tmp/prgcmp}
 for n in "$@"; do
   n=${n%.txt}; O=$R/$n; rm -rf $O; mkdir -p $O; s=""
   case $n in s01*|s02*|s03*|t_menus|t_intro|b_*) ;; *) s=${SAVES:-$R/s03_starbase/a/g/SAVE};; esac
-  PRG=$OLD SAVES=$s $A/strun.sh $A/$n.txt $O/a ${ST:-3000} > $O/a.out 2>&1 &
+  GAME=${GAMEOLD:-$GAME} PRG=$OLD SAVES=$s $A/strun.sh $A/$n.txt $O/a ${ST:-3000} > $O/a.out 2>&1 &
   PRG=$NEW SAVES=$s $A/strun.sh $A/$n.txt $O/b ${ST:-3000} > $O/b.out 2>&1 &
   wait
   [ "$ALT" != "-" ] && PRG=$NEW SAVES=$s FLAGS="$ALT" $A/strun.sh $A/$n.txt $O/c ${ST:-3000} > $O/c.out 2>&1

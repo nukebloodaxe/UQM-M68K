@@ -21,7 +21,11 @@ tools/
                  DMA rate, dir listings; .mod left out). env RATE=12517|6258
                  (stage 36: PLN1 also for the starbase's and the save
                  screen's pictures - NOSBPLN=1: not; "PLNP" for the outfit's
-                 and shipyard's - NOPLNP=1: not)
+                 and shipyard's - NOPLNP=1: not; stage 50: PLN1 also for
+                 the flagship's hyperspace frames and the Umgah's / VUX's
+                 weapons, and every base/ships .ani bundle up to 256 KB
+                 streamed - NOHSPLN=1: neither, the pack is stage 49's;
+                 ANIBLOG=1 lists the .ani files left out of bundles)
   cbplan.py      (stage 48) the aliens' frames converted through the comm
                  bands (_cbpl/<race>; mkpack calls it, NOCBPL=1: without):
                  for the kept pens the sessions show (CBCONV.TST's
@@ -48,6 +52,8 @@ tools/
   modflow.py     (stage 41) FILE.mod...: how each MOD ends - off its order
                  list, or with a jump back (then MikMod never ends it, even
                  played once: asnd_dma.c self_loop[] for those played once)
+  (stage 50: SNDCAP.TST + CAPEND.TST = the last ~400 KB before the exit,
+   a ring: rt_intro's end, the tune still playing at the last slide)
   (stage 41: SNDCAP.TST + CAPLATE.TST = the capture from 125 s after the
    first tune; autoplay/rt_intro.txt runs the whole intro for it)
   sndcheck.py    SNDCAP.RAW PACK path [out.wav]: the capture against the
@@ -83,6 +89,10 @@ tools/
   textbase.sh    where TOS loads the program's text -> /tmp/uqm.base, read
                  by the profiling/crash tools (0x12576 here)
   hrun.sh        Hatari headless run + screenshot at VBL n (logs hrun.log)
+  (stage 50: autoplay/strun.sh HTRACE=gemdos = Hatari's trace classes into
+   hatari.log - every GEMDOS call of a session, to count a path's disk
+   calls; prgcmp.sh GAMEOLD=dir = OLD's game folder, so an old UQM.PAK
+   can be compared with a new one)
   (stage 20: autoplay/rtburst.sh + rt_probe.txt / rt_orbit.txt = real-time
    screenshot bursts, see "Stage 20")
   hplay.sh       scripted Hatari session via --cmd-fifo: wait/key/ff/shot/send
