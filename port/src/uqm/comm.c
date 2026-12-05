@@ -1940,6 +1940,45 @@ RaceCommunication (void)
 	}
 }
 
+#ifdef __ATARI__
+/* (stage 52) cargo.c: the status panel beside the window drew something
+ * new (the cargo display of a mineral / bio sale). pens: it opened (wish:
+ * its own colours, the most needed first) - if
+ * the bands keep more pens for it (agfx.c atari_comm_panel_pens), the
+ * alien whole again, converted for the new pens, and the subtitle over
+ * it, then the new band colours (atari_comm_rescan_done). Every time: the
+ * panel's pixels in pens a band does not keep to the nearest kept one
+ * (screen rows y0 to y1 - 1 when not pens; -1, -1: all). */
+void __attribute__ ((optimize ("Os")))	/* (stage 52: size) */
+ste_comm_panel_drawn (int pens, const Color *wish, int nwish, int y0,
+		int y1)
+{
+	extern int atari_comm_panel_pens (const Color *wish, int nwish);
+	extern void atari_comm_panel_fix (int y0, int y1);
+	extern void atari_comm_rescan_done (void);
+	extern void ste_DrawAlienBand (COORD yofs);
+	CONTEXT OldContext;
+	if (!pens)
+	{
+		atari_comm_panel_fix (y0, y1);
+		return;
+	}
+	if (!atari_comm_panel_pens (wish, nwish))
+	{
+		atari_comm_panel_fix (-1, -1);
+		return;
+	}
+	OldContext = SetContext (AnimContext);
+	BatchGraphics ();
+	ste_DrawAlienBand (0);
+	RedrawSubtitles ();
+	UnbatchGraphics ();
+	SetContext (OldContext);
+	atari_comm_panel_fix (-1, -1);
+	atari_comm_rescan_done ();
+}
+#endif
+
 static void
 RedrawSubtitles (void)
 {

@@ -1762,6 +1762,17 @@ SellMinerals (RESPONSE_REF R)
 			total += amount * GLOBAL (ElementWorth[i]);
 			do
 			{
+#ifdef __ATARI__
+				/* (stage 52) SLOWSALE.TST: the sale a unit at a time even
+				 * with autoplay's key held (the cargo display's redraws) */
+				extern int atari_flag_present (const char *);
+				static signed char slow = -1;
+				if (slow < 0)
+					slow = atari_flag_present ("SLOWSALE.TST");
+				if (slow && Sleepy)
+					;
+				else
+#endif
 				if (!Sleepy || AnyButtonPress (TRUE) ||
 						(GLOBAL (CurrentActivity) & CHECK_ABORT))
 				{
@@ -1787,6 +1798,15 @@ SellMinerals (RESPONSE_REF R)
 		}
 	}
 	SleepThread (ONE_SECOND / 2);
+#ifdef __ATARI__
+	{	/* (stage 52) CARGOSHT.TST: the cargo display at the sale's end */
+		extern int autoplay_on;
+		extern int atari_flag_present (const char *);
+		extern void autoplay_platform_shot (const char *);
+		if (autoplay_on && atari_flag_present ("CARGOSHT.TST"))
+			autoplay_platform_shot ("CRGEND");
+	}
+#endif
 
 	ClearSISRect (DRAW_SIS_DISPLAY);
 // DrawStorageBays (FALSE);

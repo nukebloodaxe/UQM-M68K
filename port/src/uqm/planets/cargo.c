@@ -55,6 +55,9 @@ ShowRemainingCapacity (void)
 	TEXT t;
 	CONTEXT OldContext;
 	UNICODE buf[40];
+#ifdef __ATARI__
+	int ste_y0 = 0;
+#endif
 
 	OldContext = SetContext (StatusContext);
 	SetContextFont (TinyFont);
@@ -81,8 +84,22 @@ ShowRemainingCapacity (void)
 	SetContextForeGroundColor (CARGO_WORTH_COLOR);
 	font_DrawText (&t);
 	UnbatchGraphics ();
+#ifdef __ATARI__
+	{	/* (the screen row: the context's origin is its clip corner) */
+		RECT cr;
+		GetContextClipRect (&cr);
+		ste_y0 = cr.corner.y + r.corner.y;
+	}
+#endif
 	
 	SetContext (OldContext);
+#ifdef __ATARI__
+	{	/* (stage 52) in a conversation: see DrawCargoStrings */
+		extern void ste_comm_panel_drawn (int pens, const Color *wish,
+				int nwish, int y0, int y1);
+		ste_comm_panel_drawn (0, NULL, 0, ste_y0, ste_y0 + r.extent.height);
+	}
+#endif
 }
 
 static void
@@ -240,6 +257,11 @@ void
 DrawCargoStrings (BYTE OldElement, BYTE NewElement)
 {
 	CONTEXT OldContext;
+#ifdef __ATARI__
+	BOOLEAN ste_first = OldElement > NUM_ELEMENT_CATEGORIES;
+	BOOLEAN ste_moved = OldElement != NewElement;
+	int ste_ya, ste_yb;
+#endif
 
 	OldContext = SetContext (StatusContext);
 	SetContextFont (TinyFont);
@@ -264,8 +286,70 @@ DrawCargoStrings (BYTE OldElement, BYTE NewElement)
 		DrawElementAmount (NewElement, true);
 	}
 
+#ifdef __ATARI__
+	{	/* (the screen rows of the elements drawn: the context's origin
+		 * is its clip corner) */
+		RECT cr;
+		int e, k;
+		GetContextClipRect (&cr);
+		ste_ya = 32767;
+		ste_yb = -1;
+		for (k = 0; k < 2; k++)
+		{
+			e = k ? NewElement : OldElement;
+			if (e > NUM_ELEMENT_CATEGORIES)
+				continue;
+			e = e == NUM_ELEMENT_CATEGORIES ? BIO_ORG_Y
+					: ELEMENT_ORG_Y + e * ELEMENT_SPACING_Y;
+			if (cr.corner.y + e < ste_ya)
+				ste_ya = cr.corner.y + e;
+			if (cr.corner.y + e + ELEMENT_SPACING_Y > ste_yb)
+				ste_yb = cr.corner.y + e + ELEMENT_SPACING_Y;
+		}
+	}
+#endif
 	UnbatchGraphics ();
 	SetContext (OldContext);
+#ifdef __ATARI__
+	{	/* (stage 52) in a conversation (Hayes', the Melnorme's sales)
+		 * the comm bands keep the cargo display's own colours and its
+		 * most used pens, counted when it opens; the rest of its pixels
+		 * to the nearest kept pen after every draw (comm.c) */
+		extern void ste_comm_panel_drawn (int pens, const Color *wish,
+				int nwish, int y0, int y1);
+		extern int autoplay_on;
+		static int chk;
+		Color wish[6];
+		wish[0] = CARGO_BACK_COLOR;
+		wish[1] = CARGO_SELECTED_BACK_COLOR;
+		wish[2] = CARGO_SELECTED_WORTH_COLOR;
+		wish[3] = CARGO_AMOUNT_COLOR;
+		wish[4] = CARGO_WORTH_COLOR;
+		wish[5] = CARGO_SELECTED_AMOUNT_COLOR;
+		if (ste_first)
+			chk = 1;
+		if (ste_first || ste_yb < 0)
+			ste_ya = -1, ste_yb = -1;	/* (all of it) */
+		ste_comm_panel_drawn (chk > 0, wish, 6, ste_ya, ste_yb);
+		if (chk > 0 || ste_moved)
+		{
+			if (chk > 0)
+				chk--;
+			if (autoplay_on)
+			{	/* CARGOSHT.TST: a shot each time (CRGnn.SHT) */
+				extern int atari_flag_present (const char *);
+				extern void autoplay_platform_shot (const char *);
+				static int n;
+				char nm[8];
+				if (n < 40 && atari_flag_present ("CARGOSHT.TST"))
+				{
+					sprintf (nm, "CRG%02d", n++);
+					autoplay_platform_shot (nm);
+				}
+			}
+		}
+	}
+#endif
 }
 
 static void

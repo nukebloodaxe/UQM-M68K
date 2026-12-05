@@ -2654,6 +2654,8 @@ static struct
 	long late0, splits0;
 } cb;
 static long cb_ser_next = 1;
+static int cb_hold;	/* (stage 52) new pens' colours wait for the redraw */
+static char cb_name[48];	/* (stage 52) the fit's name in UQM.PAK */
 void atari_comm_end (void);
 int cb_logflag, cb_bltflag, cb_convlog;	/* ..., CBCONV.TST */	/* CBLOG.TST, CBBLT.TST */
 
@@ -2825,7 +2827,7 @@ extern void acb_moves (const unsigned short *, long, unsigned char *, long,
 extern void acb_pm (const unsigned short *, long, const unsigned char *,
 		unsigned char *, unsigned char *);
 
-static void
+static void __attribute__ ((noinline))	/* (two callers: one copy) */
 cb_pens (void)
 {
 	int b, i, k;
@@ -3249,7 +3251,7 @@ void
 atari_cb_fade (int fade)
 {
 	cb.fade = fade;
-	if (cb.hw)
+	if (cb.hw && !cb_hold)
 		cb_push ();
 }
 
@@ -3300,6 +3302,7 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 	cb.fit = auio_load (contentDir, name, &cb.fitlen);
 	if (!cb.fit)
 		return;
+	strcpy (cb_name, name);	/* (stage 52: atari_comm_panel_pens reloads it) */
 	q = cb.fit;
 	if (cb.fitlen < 16 || memcmp (q, "ACBF", 4) || rd16 (q + 4) != 1)
 		goto bad;
@@ -3363,6 +3366,396 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 bad:
 	log_add (log_Warning, "comm bands: %s unusable", name);
 	atari_comm_end ();
+}
+
+/* (stage 52) Something new drawn beside the window while the bands show
+ * (the cargo display of Hayes' or the Melnorme's sales, in the status
+ * panel): its pens were not in the panel when the window opened, so on
+ * the window's lines they showed the alien's band colours. Two parts:
+ * atari_comm_panel_pens (when the display opens) counts the pens outside
+ * the window band by band and keeps, where the panel drew, the caller's
+ * colours (the cargo display's background, selection and text: pens
+ * 9-11) and then the most used new pens (its icons), as many as leave
+ * a band CB_PANEL_FREE free pens for the alien - never taken away while
+ * the conversation lasts; if a band gained one its free pens are dealt
+ * out again and 1 is returned: the caller draws the alien whole
+ * (converted for the new pens) and calls atari_comm_rescan_done, which
+ * shows the new band colours (so the picture is never in the plain
+ * colour of a pen it lost). atari_comm_panel_fix (after each draw there)
+ * gives every pixel outside the window whose pen a band does not keep
+ * the nearest pen it does keep (the elements' small icons).
+ * NOCOMMRS.TST: neither (the panel in the alien's colours, as before). */
+#define CB_PANEL_FREE 8
+static struct cbfix
+{	/* (malloc'ed while a conversation keeps panel pens) */
+	unsigned short gm[20];		/* each group's pixels outside the window */
+	unsigned char gx[20];		/* the groups with any */
+	short ngx;
+	unsigned short bad[CB_MAXB];	/* per band: the pens it does not keep */
+	unsigned char pmap[CB_MAXB][16];	/* pen -> the nearest kept pen */
+} *cbf;
+static int cb_pmap_on;
+static unsigned short cb_wish;	/* the caller's colours' pens */
+
+/* the pens present among a group's pixels (planes p0-p3, rem = the
+ * pixels to look at): per present pen its pixel mask in m[pen] */
+static unsigned short
+cb_group_pens (unsigned short p0, unsigned short p1, unsigned short p2,
+		unsigned short p3, unsigned short rem, unsigned short *m)
+{
+	unsigned short acc = 0;
+	if ((unsigned short) (p0 + 1) <= 1 && (unsigned short) (p1 + 1) <= 1
+			&& (unsigned short) (p2 + 1) <= 1 && (unsigned short) (p3 + 1) <= 1)
+	{	/* one pen in the whole group (a background) */
+		int k = (p0 & 1) | (p1 & 2) | (p2 & 4) | (p3 & 8);
+		m[k] = rem;
+		return rem ? 1 << k : 0;
+	}
+	while (rem)
+	{
+		unsigned short bit = rem & -rem, s = rem;
+		int k = 0;
+		if (p0 & bit) k = 1, s &= p0; else s &= ~p0;
+		if (p1 & bit) k |= 2, s &= p1; else s &= ~p1;
+		if (p2 & bit) k |= 4, s &= p2; else s &= ~p2;
+		if (p3 & bit) k |= 8, s &= p3; else s &= ~p3;
+		acc |= 1 << k;
+		m[k] = s;
+		rem &= ~s;
+	}
+	return acc;
+}
+
+static void __attribute__ ((optimize ("Os")))	/* (once a sale) */
+cb_outside_groups (unsigned short *gm, unsigned char *gx, int *ngx)
+{
+	int x;
+	*ngx = 0;
+	for (x = 0; x < 20; x++)
+	{
+		unsigned short w = 0xffff;
+		int g0 = x << 4, g1 = g0 + 16, a = cb.wx, z = cb.wx + cb.ww;
+		if (a < g1 && z > g0)
+		{
+			int lo = a > g0 ? a - g0 : 0, hi = z < g1 ? z - g0 : 16;
+			w &= ~((unsigned short) (0xffffu >> lo)
+					& (unsigned short) (0xffffu << (16 - hi)));
+		}
+		gm[x] = w;
+		if (w)
+			gx[(*ngx)++] = (unsigned char) x;
+	}
+}
+
+static unsigned short
+cb_kept (int b)
+{
+	unsigned short k = cb.resv[b] | cb.tpens;
+	int i;
+	for (i = 0; i < cb.nS; i++)
+		k |= 1 << cb.S[i];
+	return k;
+}
+
+static void __attribute__ ((optimize ("Os")))	/* (once a sale) */
+cb_pmap_make (void)
+{
+	int b, p, q, n;
+	if (!cbf && !(cbf = malloc (sizeof *cbf)))
+		return;
+	cb_outside_groups (cbf->gm, cbf->gx, &n);
+	cbf->ngx = n;
+	for (b = 0; b < cb.nb; b++)
+	{
+		unsigned short k = cb_kept (b);
+		cbf->bad[b] = ~k;
+		for (p = 0; p < 16; p++)
+		{
+			long bd = 0x7fffffffL;
+			int best = 0;
+			if (k & (1 << p))
+			{
+				cbf->pmap[b][p] = p;
+				continue;
+			}
+			for (q = 0; q < 16; q++)
+			{
+				long dr, dg, db, d;
+				if (!(k & (1 << q)))
+					continue;
+				dr = atari_pal[p].r - atari_pal[q].r;
+				dg = atari_pal[p].g - atari_pal[q].g;
+				db = atari_pal[p].b - atari_pal[q].b;
+				d = MUL16 (dr, dr) * 3 + MUL16 (dg, dg) * 4 + MUL16 (db, db) * 2;
+				if (d < bd)
+				{
+					bd = d;
+					best = q;
+				}
+			}
+			cbf->pmap[b][p] = best;
+		}
+	}
+	cb_pmap_on = 1;
+}
+
+static int
+cb_panel_off (void)
+{
+	static signed char off = -1;
+	if (off < 0)
+		off = atari_flag_present ("NOCOMMRS.TST");
+	return off;
+}
+
+int __attribute__ ((optimize ("Os")))	/* (once a sale) */
+atari_comm_panel_pens (const Color *wish, int nwish)
+{
+	unsigned short gm[20];
+	unsigned char gx[20];
+	long (*cnt)[16];
+	int ngx, y, b, x, grew = 0;
+	if (cb_panel_off () || !cb.loaded || !cb.draw || !cb.pm)
+		return 0;
+	/* (freed before anything else is allocated) */
+	if (!(cnt = calloc (cb.nb, sizeof *cnt)))
+		return 0;
+	cb_outside_groups (gm, gx, &ngx);
+	for (y = cb.wy, b = 0, x = 0; y < cb.wy + cb.ih && y < 240; y++)
+	{
+		const unsigned short *pr = mainc->pl + MUL16 (y, 80);
+		int i;
+		if (x == cb.H)
+			b++, x = 0;
+		x++;
+		for (i = 0; i < ngx; i++)
+		{
+			const unsigned short *pl = pr + (gx[i] << 2);
+			unsigned short m[16], acc;
+			int k;
+			acc = cb_group_pens (pl[0], pl[1], pl[2], pl[3], gm[gx[i]], m);
+			for (k = 0; acc; k++, acc >>= 1)
+				if (acc & 1)
+				{
+					unsigned short v = m[k];
+					while (v)
+					{
+						v &= v - 1;
+						cnt[b][k]++;
+					}
+				}
+		}
+	}
+	cb_wish = 0;
+	for (b = 0; b < nwish; b++)
+		cb_wish |= 1 << pen (wish[b]);
+	for (b = 0; b < cb.nb; b++)
+	{
+		unsigned short kept = cb_kept (b);
+		int nfree = 0, allow, p;
+		for (p = 0; p < 16; p++)
+			nfree += !(kept & (1 << p));
+		allow = nfree - CB_PANEL_FREE;
+		for (p = 0; p < 16; p++)
+			if (!(kept & (1 << p)) && cnt[b][p])
+				break;
+		if (p < 16)
+		{	/* the panel drew here: its own colours first (in the caller's
+			 * order: the cargo display's background, selection, text),
+			 * then the most used */
+			int w;
+			for (w = 0; w < nwish && allow > 0; w++)
+			{
+				int q = pen (wish[w]);
+				if (kept & (1 << q))
+					continue;
+				kept |= 1 << q;
+				cb.resv[b] |= 1 << q;
+				grew = 1;
+				allow--;
+			}
+		}
+		while (allow-- > 0)
+		{	/* the most used pen not kept yet */
+			int best = -1;
+			for (p = 0; p < 16; p++)
+				if (!(kept & (1 << p)) && cnt[b][p]
+						&& (best < 0 || cnt[b][p] > cnt[b][best]))
+					best = p;
+			if (best < 0)
+				break;
+			kept |= 1 << best;
+			cb.resv[b] |= 1 << best;
+			grew = 1;
+		}
+	}
+	if (cb_convlog)
+	{
+		char t[CB_MAXB * 5 + 8];
+		int n = 0;
+		for (b = 0; b < cb.nb; b++)
+			n += sprintf (t + n, " %04x", cb.resv[b]);
+		log_add (log_Info, "comm bands: the panel's pens%s, resv%s",
+				grew ? " (grew)" : "", t);
+	}
+	free (cnt);
+	cb_pmap_make ();
+	if (!grew)
+		return 0;
+	{	/* cb.band[] pointed into the fit, freed once the pens were made
+		 * (atari_comm_begin): read again for the new deal, freed before
+		 * anything else is allocated */
+		extern void *auio_load (uio_DirHandle *, const char *, long *);
+		extern uio_DirHandle *contentDir;
+		long len;
+		unsigned char *f = auio_load (contentDir, cb_name, &len);
+		const unsigned char *q;
+		if (!f || len != cb.fitlen || memcmp (f, "ACBF", 4))
+		{	/* (the pens stay as they were: the panel's pixels go to the
+			 * nearest kept pen anyway) */
+			free (f);
+			return 0;
+		}
+		q = f + 13 + cb.nS;
+		if ((q - f) & 1)
+			q++;
+		for (b = 0; b < cb.nb; b++)
+		{
+			int M = rd16 (q), nrep, i;
+			cb.band[b] = q;
+			q += 2 + M * 3 + (M & 1);
+			nrep = rd16 (q);
+			q += 2;
+			for (i = 0; i < nrep; i++)
+				q += 4 + rd16 (q + 2) * 2;
+		}
+		cb_pens ();	/* (cb.ser moves: every frame converts again) */
+		for (b = 0; b < cb.nb; b++)
+			cb.band[b] = NULL;
+		free (f);
+	}
+	cb_hold = 1;
+	return 1;
+}
+
+void __attribute__ ((optimize ("Os")))	/* (once a sale) */
+atari_comm_rescan_done (void)
+{
+	if (!cb_hold)
+		return;
+	cb_hold = 0;
+	cb_colours ();
+	if (cb.hw)
+		cb_push ();
+	log_add (log_Info, "comm bands: the panel's pens kept, the alien drawn"
+			" again (t %ld)", *(volatile long *) 0x4baL);
+}
+
+/* the pixels outside the window whose pen their band does not keep: the
+ * nearest kept one (cb_pmap) */
+void
+atari_comm_panel_fix (int y0, int y1)
+{	/* (rows y0 to y1 - 1 of the screen; -1, -1: all the window's) */
+	const unsigned short *gm, *bad;
+	const unsigned char *gx;
+	int ngx, y, b, x, ye;
+	if (!cb_pmap_on || !cbf || !cb.loaded || !cb.draw)
+		return;
+	gm = cbf->gm;
+	gx = cbf->gx;
+	ngx = cbf->ngx;
+	bad = cbf->bad;
+	if (y0 < cb.wy)
+		y0 = cb.wy;
+	ye = cb.wy + cb.ih;
+	if (y1 >= 0 && y1 < ye)
+		ye = y1;
+	if (ye > 240)
+		ye = 240;
+	if (y0 >= ye)
+		return;
+	b = (y0 - cb.wy) / cb.H;
+	x = (y0 - cb.wy) - b * cb.H;
+	if (y1 >= 0)
+	{	/* a redraw in the caller's colours only (the cargo display's
+		 * amounts, its selection): per row only the pens of those a band
+		 * does not keep, found by plane logic, in the panel's groups */
+		unsigned char kl[16];
+		int nk = 0, lb = -1, g0 = (cb.wx + cb.ww) >> 4;
+		for (y = y0; y < ye; y++)
+		{
+			unsigned short *pr = mainc->pl + MUL16 (y, 80);
+			int i;
+			if (x == cb.H)
+				b++, x = 0;
+			x++;
+			if (b != lb)
+			{
+				unsigned short bs = bad[b] & cb_wish;
+				int k;
+				lb = b;
+				for (nk = 0, k = 0; bs; k++, bs >>= 1)
+					if (bs & 1)
+						kl[nk++] = (unsigned char) k;
+			}
+			if (!nk)
+				continue;
+			for (i = 0; i < ngx; i++)
+			{
+				unsigned short *pl = pr + (gx[i] << 2);
+				unsigned short q0 = pl[0], q1 = pl[1], q2 = pl[2], q3 = pl[3];
+				int j, chg = 0;
+				if (gx[i] < g0)
+					continue;
+				for (j = 0; j < nk; j++)
+				{
+					int k = kl[j], t = cbf->pmap[b][k];
+					unsigned short v = gm[gx[i]]
+							& ((k & 1) ? q0 : ~q0) & ((k & 2) ? q1 : ~q1)
+							& ((k & 4) ? q2 : ~q2) & ((k & 8) ? q3 : ~q3);
+					if (!v)
+						continue;
+					pl[0] = (t & 1) ? (pl[0] | v) : (pl[0] & ~v);
+					pl[1] = (t & 2) ? (pl[1] | v) : (pl[1] & ~v);
+					pl[2] = (t & 4) ? (pl[2] | v) : (pl[2] & ~v);
+					pl[3] = (t & 8) ? (pl[3] | v) : (pl[3] & ~v);
+					chg = 1;
+				}
+				if (chg && mark_rows)	/* (NULL: nothing records draws) */
+					mark (gx[i] << 4, y, 16, 1);
+			}
+		}
+		return;
+	}
+	for (y = y0; y < ye; y++)
+	{	/* every pixel outside the window: its pen found */
+		unsigned short *pr = mainc->pl + MUL16 (y, 80);
+		int i;
+		if (x == cb.H)
+			b++, x = 0;
+		x++;
+		for (i = 0; i < ngx; i++)
+		{
+			unsigned short *pl = pr + (gx[i] << 2);
+			unsigned short m[16], acc;
+			int k, chg = 0;
+			acc = cb_group_pens (pl[0], pl[1], pl[2], pl[3], gm[gx[i]], m)
+					& bad[b];
+			for (k = 0; acc; k++, acc >>= 1)
+				if (acc & 1)
+				{
+					unsigned short v = m[k], nv = ~v;
+					int t = cbf->pmap[b][k];
+					pl[0] = (t & 1) ? (pl[0] | v) : (pl[0] & nv);
+					pl[1] = (t & 2) ? (pl[1] | v) : (pl[1] & nv);
+					pl[2] = (t & 4) ? (pl[2] | v) : (pl[2] & nv);
+					pl[3] = (t & 8) ? (pl[3] | v) : (pl[3] & nv);
+					chg = 1;
+				}
+			if (chg && mark_rows)
+				mark (gx[i] << 4, y, 16, 1);
+		}
+	}
 }
 
 /* the conversation summary covers the window with text: plain pens */
@@ -3490,6 +3883,11 @@ atari_comm_end (void)
 	}
 	cb_hw_off ();
 	cb.loaded = cb.draw = 0;
+	cb_hold = 0;
+	cb_pmap_on = 0;
+	cb_wish = 0;
+	free (cbf);
+	cbf = NULL;
 	free (cb.fit);
 	free (cb.pm);
 	free (cb.rep);
@@ -4012,7 +4410,8 @@ cb_stamp (Canvas *src, int xs, int ys, TFB_ColorMap *cmap)
 		return NULL;
 	if (ys + src->h <= cb.wy || ys >= cb.wy + cb.ih)
 		return NULL;
-	if (cb_colours () && cb.hw && (!cb.hwsame || cb.fade != 255))
+	if (cb_colours () && cb.hw && !cb_hold
+			&& (!cb.hwsame || cb.fade != 255))
 		cb_push ();	/* a colormap step: new band colours only */
 	if (src->w >= 200 && src->h >= 100 && cb_logflag)
 	{
@@ -4041,7 +4440,7 @@ atari_comm_recolour (void)
 {
 	if (!cb.draw || !cb.hw)
 		return 0;
-	if (cb_colours () && (!cb.hwsame || cb.fade != 255))
+	if (cb_colours () && !cb_hold && (!cb.hwsame || cb.fade != 255))
 		cb_push ();
 	return 1;
 }
@@ -8198,6 +8597,61 @@ TFB_DrawCanvas_SetPixelColors (TFB_Canvas canvas, const Color *pixels,
 	KD (canvas);
 	Canvas *c = canvas;
 	int x, y;
+	if (c->kind == CV_PLANAR && c->pl)
+	{	/* (stage 52) put_any's planar cases a 16-pixel group at a time
+		 * (the four plane words and the mask made in registers, written
+		 * once), the last colour's pen remembered (the shield halo:
+		 * 7921 pixels, ~1.4 s through put_any) */
+		Color lc = { 0, 0, 0, 0 };
+		int lp = -1, any = 0, clr = 0;
+		int ww = w < c->w ? w : c->w, hh = h < c->h ? h : c->h;
+		for (y = 0; y < hh; y++)
+		{
+			unsigned short *pp = c->pl + MUL16 (y, c->wpl) * 4;
+			unsigned short *mp = c->mask ? c->mask + MUL16 (y, c->wpl)
+					: NULL;
+			const Color *px = pixels + MUL16 (y, w);
+			for (x = 0; x < ww; x += 16, pp += 4, px += 16)
+			{
+				unsigned short a0 = 0, a1 = 0, a2 = 0, a3 = 0, mk = 0;
+				unsigned short b = 0x8000, cm;
+				int i, n = ww - x < 16 ? ww - x : 16;
+				cm = (unsigned short) (0xffff0000UL >> n);
+				for (i = 0; i < n; i++, b >>= 1)
+				{
+					Color q = px[i];
+					if (q.a < 128 && mp)
+					{
+						clr = 1;
+						continue;	/* (planes and mask 0) */
+					}
+					if (lp < 0 || q.r != lc.r || q.g != lc.g || q.b != lc.b)
+					{
+						lc = q;
+						lp = pen (q);
+					}
+					if (lp & 1) a0 |= b;
+					if (lp & 2) a1 |= b;
+					if (lp & 4) a2 |= b;
+					if (lp & 8) a3 |= b;
+					mk |= b;
+				}
+				any = 1;
+				pp[0] = (pp[0] & ~cm) | a0;
+				pp[1] = (pp[1] & ~cm) | a1;
+				pp[2] = (pp[2] & ~cm) | a2;
+				pp[3] = (pp[3] & ~cm) | a3;
+				if (mp)
+					mp[x >> 4] = (mp[x >> 4] & ~cm) | mk;
+			}
+		}
+		if (any)
+			c->solid = -1;
+		if (clr)
+			c->mask_full = 0;
+		invalidate (c);
+		return TRUE;
+	}
 	for (y = 0; y < h && y < c->h; y++)
 		for (x = 0; x < w && x < c->w; x++)
 		{
