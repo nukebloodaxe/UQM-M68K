@@ -298,7 +298,8 @@ TFB_ProcessEvents (void)
  * (UpdateInputState then skips its work) */
 int
 atari_input_quiet (void)
-{
+{	/* 0: input since the last call; (stage 53) 2: none and every control
+	 * up, 1: none but some held */
 	extern volatile long hw_input_seq;
 	static long last_gen = -1;
 	if (hw_input_seq != proc_seen)
@@ -308,7 +309,7 @@ atari_input_quiet (void)
 		last_gen = proc_gen;
 		return 0;		/* something was processed: a normal frame */
 	}
-	return vec_zero;
+	return vec_zero ? 2 : 1;
 }
 
 void

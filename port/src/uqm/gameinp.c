@@ -72,10 +72,18 @@ volatile BOOLEAN GamePaused;
 
 static InputFrameCallback *inputCallback;
 
+#ifdef __ATARI__
+static int ste_input_reset;	/* (stage 53) the states changed here: the
+				 * next frames copy them again */
+#endif
+
 static void
 _clear_menu_state (void)
 {
 	int i, j;
+#ifdef __ATARI__
+	ste_input_reset = 1;
+#endif
 	for (i = 0; i < NUM_TEMPLATES; i++)
 	{
 		for (j = 0; j < NUM_KEYS; j++)
@@ -249,8 +257,25 @@ UpdateInputState (void)
 	{	/* nothing from the IKBD and every control up for two frames:
 		 * this frame's states would come out exactly the same */
 		extern int atari_input_quiet (void);
-		static int quiet_frames;
-		if (!autoplay_on && atari_input_quiet ())
+		static int quiet_frames, still_frames;
+		int q = autoplay_on ? 0 : atari_input_quiet ();
+		static signed char stillap = -1;
+		if (stillap < 0)
+		{
+			extern int atari_flag_present (const char *);
+			stillap = atari_flag_present ("STILLAP.TST");
+		}
+		if (autoplay_on && stillap)
+		{	/* (stage 53) STILLAP.TST: the still frames' shortcut under
+			 * autoplay too, where it set no control differently from
+			 * the last frame (so the sessions check it) */
+			static CONTROLLER_INPUT_STATE prev;
+			static int have;
+			q = have && !memcmp (&prev, &ImmediateInputState, sizeof prev);
+			prev = ImmediateInputState;
+			have = 1;
+		}
+		if (q == 2)
 		{
 			if (quiet_frames >= 2)
 				goto checks;
@@ -258,12 +283,37 @@ UpdateInputState (void)
 		}
 		else
 			quiet_frames = 0;
+		/* (stage 53) nothing from the IKBD for two frames, some control
+		 * held (thrust): the three copies and BeginInputFrame would
+		 * change nothing - the held controls' repeat pulses still run */
+		static signed char nostill = -1;
+		if (nostill < 0)
+		{
+			extern int atari_flag_present (const char *);
+			nostill = atari_flag_present ("NOSTILL.TST");
+		}
+		if (ste_input_reset)
+		{
+			ste_input_reset = 0;
+			q = 0;
+		}
+		if (q && !nostill)
+		{
+			if (still_frames >= 2)
+				goto pulses;
+			still_frames++;
+		}
+		else
+			still_frames = 0;
 	}
 #endif
 	CurrentInputState = ImmediateInputState;
 	OldInputState = CachedInputState;
 	CachedInputState = ImmediateInputState;
 	BeginInputFrame ();
+#ifdef __ATARI__
+pulses:
+#endif
 	NewTime = GetTimeCounter ();
 	if (_gestalt_keys)
 	{
