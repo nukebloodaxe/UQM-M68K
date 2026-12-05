@@ -1433,6 +1433,31 @@ auio_pack_read_raw (unsigned long off, void *buf, long n)
 	return pack_read_raw (off, buf, n);
 }
 
+/* (stage 50) off .. off + n in place in the pack's window (refilled for
+ * it if need be, as pack_read would): the caller reads it there instead
+ * of copying it out - until the next pack read. NULL: not through the
+ * window (n of 4 KB or more, or a read failed). */
+const unsigned char *
+auio_pack_peek (unsigned long off, long n)
+{
+	extern void asnd_poll (void);
+	asnd_poll ();	/* (as pack_read: music read-ahead during loads) */
+	if (n >= PC_SIZE / 2 || n <= 0)
+		return NULL;
+	if (pc_len <= 0 || off < pc_off || off + n > pc_off + pc_len)
+	{
+		unsigned long a = off & ~511UL;
+		pc_len = pack_read_raw (a, pc_buf, PC_SIZE);
+		pc_off = a;
+		if (pc_len <= 0 || off + n > pc_off + pc_len)
+		{
+			pc_len = 0;
+			return NULL;
+		}
+	}
+	return pc_buf + (off - pc_off);
+}
+
 /* (stage 47) the pack's window holds all of off .. off + n */
 int
 auio_pack_in_window (unsigned long off, long n)

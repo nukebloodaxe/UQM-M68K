@@ -8440,6 +8440,8 @@ int atari_noistream;	/* NOISTRM.TST: whole-file image reads */
 static const unsigned char *aimg_stream_tg;	/* (stage 47) streamed with
 					 * a planar block: its tag (PLN1 / PLNP + palette) */
 int atari_nostrpln;	/* NOSTRPLN.TST: such files read whole, as before */
+int atari_nopeek;	/* (stage 50) NOPEEK.TST: small files copied out of
+			 * the pack's window first, as before */
 int atari_nopackpln;	/* NOPACKPLN.TST: a streamed bundle's frames too */
 extern int atari_nopln1;
 
@@ -8528,6 +8530,14 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 		}
 		if (hok && (c = aimg_pln_stream (off, size, hd, fileName)) != NULL)
 			return c;
+		if (size >= 12 && size < 8192 && !(off & 1) && !atari_nopeek)
+		{	/* (stage 50) in place in the pack's window: no buffer */
+			extern const unsigned char *auio_pack_peek (unsigned long,
+					long);
+			const unsigned char *w = auio_pack_peek (off, size);
+			if (w)
+				return atari_canvas_from_aimg (w, size, fileName);
+		}
 		if (size >= 12 && size < 8192)
 		{	/* (stage 29) small: read from where the lookup found it
 			 * (auio_load would look it up again) */
@@ -8590,11 +8600,22 @@ atari_canvas_from_pack (unsigned long off, long size, int same_pal,
 	{	/* (stage 36) a small file into a buffer kept for it (a malloc
 		 * and a free a file: ~12k cycles in a fragmented heap) */
 		static unsigned char small[4096];
-		f = size <= (long) sizeof small ? small : malloc (size);
-		if (f && auio_pack_read (off, f, size) == size)
-			c = atari_canvas_from_aimg (f, size, fileName);
-		if (f != small)
-			free (f);
+		extern const unsigned char *auio_pack_peek (unsigned long, long);
+		const unsigned char *w;
+		/* (stage 50) or read where it is in the pack's window (the copy
+		 * into small was ~1/4 of a small frame's load); an even offset
+		 * keeps the copies out of it word-aligned, as from small */
+		if (!(off & 1) && !atari_nopeek
+				&& (w = auio_pack_peek (off, size)) != NULL)
+			c = atari_canvas_from_aimg (w, size, fileName);
+		else
+		{
+			f = size <= (long) sizeof small ? small : malloc (size);
+			if (f && auio_pack_read (off, f, size) == size)
+				c = atari_canvas_from_aimg (f, size, fileName);
+			if (f != small)
+				free (f);
+		}
 	}
 	atari_aimg_same_pal = 0;
 	return c;
@@ -9156,6 +9177,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	}
 	atari_nopreconv = atari_test_flag ("NOPRECONV.TST");
 	atari_nopln1 = atari_test_flag ("NOPLN1.TST");
+	atari_nopeek = atari_test_flag ("NOPEEK.TST");
 	atari_plnchk = atari_test_flag ("PLNCHK.TST");
 	atari_memlog = atari_flag_present ("MEMMAP.TST");
 	{ extern int atari_noanib; atari_noanib = atari_test_flag ("NOANIB.TST"); }
