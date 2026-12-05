@@ -6262,16 +6262,22 @@ atari_text_begin_on (TFB_Canvas target, TFB_Image *backing, DrawMode mode,
 		short bh = atari_text_box.extent.height, i, j, n = 0, bg = -1;
 		BYTE cnt[16];
 		memset (cnt, 0, sizeof cnt);
-		for (j = 1; j <= 3; j++)
+		{	/* (stage 51) the 4 columns and 3 rows once, not 24 divides */
+			short pxs[4], pys[3];
 			for (i = 1; i <= 4; i++)
-			{
-				short px = bx + atari_divs16 (MUL16 (bw, i), 5);
-				short py = by + atari_divs16 (MUL16 (bh, j), 4);
-				if (px < 0 || py < 0 || px >= t->w || py >= t->h)
-					continue;
-				n++;
-				cnt[pget (t, px, py) & 15]++;
-			}
+				pxs[i - 1] = bx + atari_divs16 (MUL16 (bw, i), 5);
+			for (j = 1; j <= 3; j++)
+				pys[j - 1] = by + atari_divs16 (MUL16 (bh, j), 4);
+			for (j = 0; j < 3; j++)
+				for (i = 0; i < 4; i++)
+				{
+					short px = pxs[i], py = pys[j];
+					if (px < 0 || py < 0 || px >= t->w || py >= t->h)
+						continue;
+					n++;
+					cnt[pget (t, px, py) & 15]++;
+				}
+		}
 		/* (stage 24) the background = the pen under 3/4 of the points;
 		 * text too near it (the same pen, or a pen that only differs a
 		 * little: the PC menus' selected item, cyan on light blue) takes

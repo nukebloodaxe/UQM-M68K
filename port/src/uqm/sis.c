@@ -182,13 +182,22 @@ DrawSISTitle (UNICODE *pStr)
  * full draw. */
 static void
 ste_coord_str (UNICODE *o, unsigned v)
-{
-	unsigned w = v / 10;
-	o[0] = '0' + (w / 100) % 10;
-	o[1] = '0' + (w / 10) % 10;
-	o[2] = '0' + w % 10;
+{	/* (stage 51) v <= 9999 (the caller's test): four divu.w, not ten
+	 * __udivsi3 / __umodsi3 calls (~800 cycles each) */
+	unsigned long t = v;
+	unsigned short d[4];
+	int i;
+	for (i = 3; i >= 0; i--)
+	{
+		__asm__ ("divu.w #10,%0" : "+d" (t) : : "cc");
+		d[i] = t >> 16;		/* the remainder */
+		t &= 0xffff;		/* the quotient */
+	}
+	o[0] = '0' + d[0];
+	o[1] = '0' + d[1];
+	o[2] = '0' + d[2];
 	o[3] = '.';
-	o[4] = '0' + v % 10;
+	o[4] = '0' + d[3];
 }
 
 void
