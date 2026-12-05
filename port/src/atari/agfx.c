@@ -8530,14 +8530,10 @@ TFB_DrawCanvas_LoadFromFile (void *dir, const char *fileName)
 		}
 		if (hok && (c = aimg_pln_stream (off, size, hd, fileName)) != NULL)
 			return c;
-		if (size >= 12 && size < 8192 && !(off & 1) && !atari_nopeek)
-		{	/* (stage 50) in place in the pack's window: no buffer */
-			extern const unsigned char *auio_pack_peek (unsigned long,
-					long);
-			const unsigned char *w = auio_pack_peek (off, size);
-			if (w)
-				return atari_canvas_from_aimg (w, size, fileName);
-		}
+		/* (stage 50: not read in place here - this buffer is held
+		 * while the canvas is allocated, so it is part of the heap's
+		 * layout: without it s03's largest free block was 590 -> 325
+		 * KB from its third conversation on) */
 		if (size >= 12 && size < 8192)
 		{	/* (stage 29) small: read from where the lookup found it
 			 * (auio_load would look it up again) */
