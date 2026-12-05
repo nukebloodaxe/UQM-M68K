@@ -44,24 +44,11 @@ InitSISContexts (void)
 	SetContextClipRect (&r);
 }
 
-void
-DrawSISFrame (void)
+static void
+sis_frame_part (void)
 {
 	RECT r;
 
-	SetContext (ScreenContext);
-#ifdef __ATARI__
-	{	/* (stage 40) 60 Hz: the title bar to the status panel's menu */
-		extern void atari_view60_sis (void);
-		atari_view60_sis ();
-	}
-	{	/* (stage 39) the title box is drawn again: sis.c */
-		extern int ste_title_gen;
-		ste_title_gen++;
-	}
-#endif
-
-	BatchGraphics ();
 	{
 		SetContextForeGroundColor (
 				BUILD_COLOR (MAKE_RGB15 (0x0A, 0x0A, 0x0A), 0x08));
@@ -202,6 +189,47 @@ DrawSISFrame (void)
 		r.extent.height = SCREEN_HEIGHT - r.corner.y;
 		DrawFilledRectangle (&r);
 	}
+}
+
+void
+DrawSISFrame (void)
+{
+	RECT r;
+
+	SetContext (ScreenContext);
+#ifdef __ATARI__
+	{	/* (stage 40) 60 Hz: the title bar to the status panel's menu */
+		extern void atari_view60_sis (void);
+		atari_view60_sis ();
+	}
+	{	/* (stage 39) the title box is drawn again: sis.c */
+		extern int ste_title_gen;
+		ste_title_gen++;
+	}
+#endif
+
+	BatchGraphics ();
+#ifdef __ATARI__
+	{	/* (stage 53) the frame is the same full screen each time: put
+		 * back from agfx.c's copy of its rows while the palette, the
+		 * canvas, the clip and the draw mode are as they were */
+		extern int atari_fsnap_try (const RECT *, int, int);
+		extern void atari_fsnap_take (void);
+		RECT cr;
+		DrawMode dm = GetContextDrawMode ();
+		GetContextClipRect (&cr);
+		if (atari_fsnap_try (&cr, dm.kind, dm.factor))
+			SetContextForeGroundColor (	/* (the frame's last colour) */
+					BUILD_COLOR (MAKE_RGB15 (0x08, 0x08, 0x08), 0x1F));
+		else
+		{
+			sis_frame_part ();
+			atari_fsnap_take ();
+		}
+	}
+#else
+	sis_frame_part ();
+#endif
 
 	InitSISContexts ();
 	ClearSISRect (DRAW_SIS_DISPLAY);

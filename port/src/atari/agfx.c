@@ -10899,9 +10899,145 @@ atari_snap_take (void)
 	atari_snap_takes++;
 }
 
+/* (stage 53) DrawSISFrame's frame (border.c sis_frame_part) draws the
+ * same full screen at every big transition (a conversation, a system,
+ * hyperspace, an orbit's exit, the starbase's screens): ~0.6M cycles of
+ * fills and boxes over 7 distinct rows. Its rows are kept (FS_MAXU of 160
+ * bytes, allocated at start) and put back (arows_put, ~0.17M) when what
+ * the drawing depends on is as it was: the palette version (its colours'
+ * pens), the canvas, ScreenContext's clip rectangle and draw mode. Only
+ * on the plain screen (snap_usable). Stage 45's probe was too dear here
+ * (~0.38M for the frame's ~45 primitives): FSCHK.TST draws every time and
+ * compares with what would have been put back ("frame snapshot: ...
+ * checked, N differ" at exit); NOFSNAP.TST: drawn every time. */
+#define FS_MAXU 16
+static unsigned short *fs_mem;
+static unsigned short fs_sum[FS_MAXU];
+static unsigned char fs_idx[240];
+static long fs_key[6], fs_pkey[6];
+static short fs_ok, fs_pend, fs_chkpend, fs_nu;
+static int fs_off = -1, fs_chk;
+long atari_fs_hits, atari_fs_takes, atari_fs_bad, atari_fs_checked;
+
+int
+atari_fsnap_try (const RECT *cr, int kind, int factor)
+{
+	extern void arows_put (unsigned short *, const unsigned short *,
+			const unsigned char *, long);
+	if (fs_off < 0)
+	{
+		fs_off = atari_flag_present ("NOFSNAP.TST");
+		fs_chk = atari_flag_present ("FSCHK.TST");
+	}
+	fs_pend = fs_chkpend = 0;
+	if (fs_off || !fs_mem || !snap_usable () || mainc->wpl != 20
+			|| mainc->h != 240)
+		return 0;
+	fs_pkey[0] = atari_pal_version;
+	fs_pkey[1] = (long) mainc;
+	fs_pkey[2] = ((long) cr->corner.x << 16) | (cr->corner.y & 0xffff);
+	fs_pkey[3] = ((long) cr->extent.width << 16) | (cr->extent.height & 0xffff);
+	fs_pkey[4] = ((long) kind << 16) | (factor & 0xffff);
+	fs_pkey[5] = 0;	/* (the canvas's scissor: synced from the context's
+			 * clip - in the key - at each draw) */
+	fs_pend = 1;
+	{
+		static signed char lg = -1;
+		if (lg < 0)
+			lg = atari_flag_present ("FSLOG.TST");
+		if (lg)
+			log_add (log_Info, "fsnap key %ld %lx %lx %lx %lx %ld",
+					fs_pkey[0], fs_pkey[1], fs_pkey[2], fs_pkey[3], fs_pkey[4],
+					fs_pkey[5]);
+	}
+	if (!fs_ok || memcmp (fs_key, fs_pkey, sizeof fs_key))
+		return 0;	/* drawn, then taken */
+	if (fs_chk)
+	{	/* drawn, then compared (atari_fsnap_take) */
+		fs_chkpend = 1;
+		return 0;
+	}
+	fs_pend = 0;
+	atari_sync_scissor ();
+	arows_put (mainc->pl, fs_mem, fs_idx, 240);
+	if (mark_rows)
+		mark (0, 0, 320, 240);
+	mainc->solid = -1;
+	atari_dcq_dirty = 1;
+	atari_fs_hits++;
+	return 1;
+}
+
+static unsigned short
+fs_rowsum (const unsigned short *r)
+{
+	unsigned short h = 0;
+	int k;
+	for (k = 0; k < 80; k++)
+		h = (unsigned short) (((h << 3) | (h >> 13)) ^ r[k]);
+	return h;
+}
+
+void
+atari_fsnap_take (void)
+{
+	int y, k, nu = 0;
+	if (!fs_pend || !snap_usable ())
+	{
+		fs_pend = fs_chkpend = 0;
+		return;
+	}
+	fs_pend = 0;
+	if (fs_chkpend)
+	{	/* FSCHK.TST: the drawing against the copy */
+		int bad = 0;
+		fs_chkpend = 0;
+		for (y = 0; y < 240; y++)
+			if (memcmp (mainc->pl + MUL16 (y, 80),
+					fs_mem + MUL16 (fs_idx[y], 80), 160))
+				bad++;
+		atari_fs_checked++;
+		if (bad)
+		{
+			atari_fs_bad++;
+			log_add (log_Warning, "frame snapshot: DIFFERS in %d rows", bad);
+		}
+		return;
+	}
+	fs_ok = 0;
+	for (y = 0; y < 240; y++)
+	{
+		const unsigned short *r = mainc->pl + MUL16 (y, 80);
+		unsigned short h = fs_rowsum (r);
+		for (k = 0; k < nu; k++)
+			if (fs_sum[k] == h && !memcmp (fs_mem + MUL16 (k, 80), r, 160))
+				break;
+		if (k == nu)
+		{
+			if (nu == FS_MAXU)
+				return;	/* (too many distinct rows: not kept) */
+			memcpy (fs_mem + MUL16 (nu, 80), r, 160);
+			fs_sum[nu++] = h;
+		}
+		fs_idx[y] = (unsigned char) k;
+	}
+	fs_nu = nu;
+	memcpy (fs_key, fs_pkey, sizeof fs_key);
+	fs_ok = 1;
+	atari_fs_takes++;
+}
+
+int
+atari_fs_rows (void)
+{
+	return fs_nu;
+}
+
 void
 atari_snap_init (void)
 {
 	if (!snap_mem)
 		snap_mem = malloc (sizeof *snap_mem * SNAP_N);
+	if (!fs_mem)	/* (stage 53) */
+		fs_mem = malloc (FS_MAXU * 160L);
 }

@@ -77,6 +77,15 @@ atari_shutdown (void)
 			log_add (log_Info, "sis snapshot: %ld put back, %ld taken, %ld"
 					" checked, %ld differ", atari_snap_hits, atari_snap_takes,
 					atari_snap_checked, atari_snap_bad);
+			{	/* (stage 53) DrawSISFrame's frame */
+				extern long atari_fs_hits, atari_fs_takes, atari_fs_bad,
+						atari_fs_checked;
+				extern int atari_fs_rows (void);
+				log_add (log_Info, "frame snapshot: %ld put back, %ld taken"
+						" (%d distinct rows), %ld checked, %ld differ",
+						atari_fs_hits, atari_fs_takes, atari_fs_rows (),
+						atari_fs_checked, atari_fs_bad);
+			}
 		}
 		{	/* (stage 38) raster band splits over the whole run */
 			extern volatile long hw_cb_splits, hw_cb_late;

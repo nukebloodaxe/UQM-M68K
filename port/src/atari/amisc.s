@@ -1562,3 +1562,41 @@ acr_end:
 	or.l	d1,d0
 	movem.l	(sp)+,d2-d7/a2-a5
 	rts
+
+; void arows_put (unsigned short *dst, const unsigned short *rows,
+;                 const unsigned char *idx, long n)
+;
+; (stage 53) DrawSISFrame's frame put back (agfx.c atari_fsnap_try): n
+; screen rows of 160 bytes from dst on, row i a copy of rows' row idx[i]
+; (3 movems of 13 registers and a long: ~700 cycles a row - libcmini's
+; memcpy ~1000).
+	xdef	arows_put
+arows_put:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	48(sp),a1		; dst
+	move.l	56(sp),a4		; idx
+	move.l	60(sp),d0
+	subq.w	#1,d0
+	bmi.s	arp_out
+	move.w	d0,-(sp)
+arp_lp:
+	moveq	#0,d0
+	move.b	(a4)+,d0
+	mulu.w	#160,d0
+	move.l	52+2(sp),a0		; rows
+	add.l	d0,a0
+	movem.l	(a0)+,d0-d7/a2-a3/a5-a6
+	movem.l	d0-d7/a2-a3/a5-a6,(a1)
+	movem.l	(a0)+,d0-d7/a2-a3/a5-a6
+	movem.l	d0-d7/a2-a3/a5-a6,48(a1)
+	movem.l	(a0)+,d0-d7/a2-a3/a5-a6
+	movem.l	d0-d7/a2-a3/a5-a6,96(a1)
+	movem.l	(a0)+,d0-d3
+	movem.l	d0-d3,144(a1)
+	lea	160(a1),a1
+	subq.w	#1,(sp)
+	bpl.s	arp_lp
+	addq.l	#2,sp
+arp_out:
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
