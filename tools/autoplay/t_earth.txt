@@ -1,0 +1,22 @@
+# t_earth (stage 52): New Game -> Earth's orbit (a shielded world): the
+# orbit entry's time (tprof), shots of the orbit.
+until DoRestart
+seed 12345
+vtime
+trace
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+ipgo -1
+until DoLastReplay
+until DoIpFlight
+ipgo -1
+until DoPlanetOrbit
+dump earth
+wait 60
+shot earth1
+wait 400
+shot earth2
+quit

@@ -1,0 +1,22 @@
+# rt_earth (stage 52): t_earth on the real clock (no vtime): the wait from
+# arriving at Earth to its orbit on the real clock (tprof, PLANLOG.TST).
+until DoRestart
+seed 12345
+
+trace
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+ipgo -1
+until DoLastReplay
+until DoIpFlight
+ipgo -1
+until DoPlanetOrbit
+dump earth
+wait 60
+shot earth1
+wait 400
+shot earth2
+quit

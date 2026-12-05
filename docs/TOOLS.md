@@ -37,6 +37,13 @@ tools/
                  (hostcheck/orbgen.c) from tools/orbraw.gz (the oracle's
                  orbdump, autoplay/orbdump.txt; ORBRAW=file: another);
                  alone: `python3 -I tools/mkorbit.py [ORB.RAW] OUT`
+  deforb.gz      (stage 52) Earth's (a defined world's) orbit map colours
+                 and counts as an orbdump record, type 254 - the STE's
+                 DEFDUMP.TST at Earth (DEFORB.RAW, t_earth.txt); mkorbit.py
+                 adds it to orbgen's input (NODEFORB=1: not)
+  deflmap.gz     (stage 52) Earth's elevations and their light map (the
+                 STE's DEFDUMP.TST: DEFLMAP.RAW); mkorbit.py makes UQM.PAK's
+                 _orbt/defd from it (NODEFLM=1: not)
   orbraw.gz      (stage 49) the oracle's orbdump: each generated world's
                  orbit map colours and counts (seed, type, shielded, the
                  temperature's colour map), mkorbit.py's input
@@ -98,6 +105,14 @@ tools/
    give hyperspace's frames run and drawn every 5 s - Real Time pacing
    skips drawing when behind, which the virtual clock never shows;
    LOGIC.TST under profx.sh profiles a frame not shown)
+  (stage 52: autoplay/t_earth.txt = New Game -> Earth's orbit (PLANLOG.TST
+   for its phases; DEFDUMP.TST writes tools/deforb.gz's and deflmap.gz's
+   inputs), rt_earth.txt = the same on the real clock; t_sell.txt (SAVES=
+   s03's save) = Hayes' mineral sale - CARGOSHT.TST shots CRGnn / CRGEND,
+   SLOWSALE.TST a unit at a time though autoplay holds a key, CBCONV.TST
+   the kept pens; shot2png.py with env BANDS=1 applies a shot's raster
+   bands' table (stage 52 shots carry it): comm screens as the STE shows
+   them - strun.sh passes BANDS through)
   (stage 20: autoplay/rtburst.sh + rt_probe.txt / rt_orbit.txt = real-time
    screenshot bursts, see "Stage 20")
   hplay.sh       scripted Hatari session via --cmd-fifo: wait/key/ff/shot/send
