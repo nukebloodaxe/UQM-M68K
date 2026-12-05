@@ -1453,17 +1453,36 @@ SeedUniverse (void)
 			DrawHyperGrid (universe.x, universe.y, ox, oy);
 
 		{
+#ifdef __ATARI__
+			/* (stage 51) the stars in one call (FindStar's repeats) */
+			extern int ste_find_stars (POINT *, SIZE, SIZE, STAR_DESC **,
+					int);
+			int ste_k = 0, ste_n = ste_find_stars (&universe, XOFFS, YOFFS,
+					ste_vis, STE_VIS_MAX);
+			if (ste_n >= 0)
+				ste_nvis = ste_n;
+#endif
 			SDPtr = 0;
+#ifdef __ATARI__
+			while (ste_n >= 0
+					? (SDPtr = ste_k < ste_n ? ste_vis[ste_k++] : NULL) != NULL
+					: (SDPtr = FindStar (SDPtr, &universe, XOFFS, YOFFS))
+					!= NULL)
+#else
 			while ((SDPtr = FindStar (SDPtr, &universe, XOFFS, YOFFS)))
+#endif
 			{
 				BYTE star_type;
 
 #ifdef __ATARI__
 				/* (stage 19) kept for the elements' loop below: the
 				 * same search again was ~13k cycles a frame */
-				if (ste_nvis < STE_VIS_MAX)
-					ste_vis[ste_nvis] = SDPtr;
-				ste_nvis++;
+				if (ste_n < 0)
+				{
+					if (ste_nvis < STE_VIS_MAX)
+						ste_vis[ste_nvis] = SDPtr;
+					ste_nvis++;
+				}
 #endif
 				if (!ste_draw)
 					continue;

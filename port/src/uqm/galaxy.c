@@ -108,6 +108,30 @@ static void SortStarBlock (STAR_BLOCK *pStarBlock);
  * of a hyperspace frame). NOHQSTARS.TST: stage 41's way. */
 static int hq_lazy = -1;
 static int ste_noframeptr;	/* NOFRAMEPTR.TST: GetFrameIndex a star */
+static int ste_tw_pending, ste_tw_defer = -1;	/* (stage 51) twinkles not yet made */
+extern int atari_norender;
+
+/* (stage 51) the big and medium stars' twinkle, k frames on (k single
+ * steps of hyperspace's twinkle: the next of a star's 32 frames) */
+static void
+ste_tw_steps (int k)
+{
+	FRAME f0 = stars_in_space - GetFrameIndex (stars_in_space);
+	FRAME f25 = f0 + 25, f57 = f0 + 57, f89 = f0 + 89;
+	PRIMITIVE *pprim = DisplayArray;
+	COUNT i;
+	for (i = BIG_STAR_COUNT + MED_STAR_COUNT; i > 0; --i, ++pprim)
+	{
+		FRAME f = pprim->Object.Stamp.frame;
+		int j;
+		for (j = k; j > 0; j--)
+			if (f != f25 && f != f57 && f != f89)
+				f++;
+			else
+				f -= 31;
+		pprim->Object.Stamp.frame = f;
+	}
+}
 static FRAME hq_known;	/* the drawable the margins are for */
 
 static void
@@ -488,6 +512,15 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 	};
 	static const COUNT star_frame_ofs[] = { 32 + 26, 26, 0 };
 
+#ifdef __ATARI__
+	if (view_state == VIEW_STABLE && ste_tw_pending && !atari_norender
+			&& inHQSpace ())
+	{	/* (stage 51) a drawn frame that moves nothing: the twinkles of the
+		 * frames not shown before it */
+		ste_tw_steps (ste_tw_pending);
+		ste_tw_pending = 0;
+	}
+#endif
 	if (view_state != VIEW_STABLE)
 	{
 		COUNT reduction;
@@ -498,6 +531,10 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 
 		reduction = zoom_out;
 
+#ifdef __ATARI__
+		if (view_state == VIEW_CHANGE)
+			ste_tw_pending = 0;	/* (stage 51: the frames are set anew) */
+#endif
 		if (view_state == VIEW_CHANGE)
 		{
 			if (inHQSpace ())
@@ -565,19 +602,24 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 			 * alone: (index - 26) & 31 == 31 only for frames 25, 57, 89
 			 * (frames of a drawable are consecutive; GetFrameIndex was a
 			 * call a star) */
-			if (!ste_noframeptr)
+			/* (stage 51) a frame that will not be shown (Real Time
+			 * pacing behind its schedule): the twinkles are counted and
+			 * made at the next drawn frame, each star k frames on (the
+			 * same frames as k single steps; ~10k cycles a frame not
+			 * shown). NOTWDEFER.TST: every frame. */
+			if (ste_tw_defer < 0)
 			{
-				FRAME f0 = stars_in_space - GetFrameIndex (stars_in_space);
-				FRAME f25 = f0 + 25, f57 = f0 + 57, f89 = f0 + 89;
-				for (i = BIG_STAR_COUNT + MED_STAR_COUNT, pprim = DisplayArray;
-						i > 0; --i, ++pprim)
-				{
-					FRAME f = pprim->Object.Stamp.frame;
-					if (f != f25 && f != f57 && f != f89)
-						pprim->Object.Stamp.frame = f + 1;
-					else
-						pprim->Object.Stamp.frame = f - 31;
-				}
+				extern int atari_flag_present (const char *);
+				ste_tw_defer = !atari_flag_present ("NOTWDEFER.TST");
+			}
+			if (!ste_noframeptr && atari_norender && ste_tw_defer
+					&& ste_tw_pending < 31)
+				ste_tw_pending++;
+			else if (!ste_noframeptr)
+			{
+				int k = ste_tw_pending + 1;
+				ste_tw_pending = 0;
+				ste_tw_steps (k);
 			}
 			else
 #endif

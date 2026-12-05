@@ -98,6 +98,61 @@ FindStar (STAR_DESC *LastSDPtr, POINT *puniverse, SIZE xbounds,
 	return (0);
 }
 
+#ifdef __ATARI__
+/* (stage 51) every star FindStar (NULL ...) and its repeated calls would
+ * return, in their order, in one call (hyperspace's radar: ~8 calls a
+ * frame, each with its own game-state read and set-up, ~10k cycles a
+ * frame). xbounds, ybounds > 0. Returns the count, or -1 if more than max
+ * (the caller then calls FindStar as before). */
+int
+ste_find_stars (POINT *puniverse, SIZE xbounds, SIZE ybounds,
+		STAR_DESC **out, int max)
+{
+	COORD min_y, max_y, min_x, max_x;
+	SIZE lo, hi;
+	STAR_DESC *BaseSDPtr, *p, *last;
+	int n = 0;
+
+	if (GET_GAME_STATE (ARILOU_SPACE_SIDE) <= 1)
+	{
+		BaseSDPtr = star_array;
+		hi = NUM_SOLAR_SYSTEMS - 1;
+	}
+	else
+	{
+		BaseSDPtr = &star_array[NUM_SOLAR_SYSTEMS + 1];
+		hi = (NUM_HYPER_VORTICES + 1) - 1;
+	}
+	last = &BaseSDPtr[hi];	/* a match past it ends the repeated calls */
+	lo = 0;
+	min_y = puniverse->y - ybounds;
+	max_y = puniverse->y + ybounds;
+	min_x = puniverse->x - xbounds;
+	max_x = puniverse->x + xbounds;
+	while (lo < hi)
+	{
+		SIZE mid = (lo + hi) >> 1;
+		if (BaseSDPtr[mid].star_pt.y >= min_y)
+			hi = mid - 1;
+		else
+			lo = mid + 1;
+	}
+	for (p = &BaseSDPtr[lo]; p->star_pt.y <= max_y; p++)
+	{
+		if (p->star_pt.y >= min_y && p->star_pt.x >= min_x
+				&& p->star_pt.x <= max_x)
+		{
+			if (n == max)
+				return -1;
+			out[n++] = p;
+			if (p >= last)
+				break;	/* (FindStar's next call returns 0) */
+		}
+	}
+	return n;
+}
+#endif
+
 void
 GetClusterName (const STAR_DESC *pSD, UNICODE buf[])
 {
