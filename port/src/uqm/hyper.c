@@ -1413,6 +1413,14 @@ SeedUniverse (void)
 #define STE_VIS_MAX 48
 	STAR_DESC *ste_vis[STE_VIS_MAX];
 	int ste_nvis = 0;
+	/* (stage 51) a frame that will not be shown (Real Time pacing behind
+	 * its schedule, battle.c): the radar's game logic only - its drawing
+	 * (the grid, the blips, the border) is left out of the capture, which
+	 * is then abandoned (~23k cycles of recording a frame) */
+	extern int atari_norender;
+	int ste_draw = !atari_norender;
+#else
+#	define ste_draw 1
 #endif
 
 	universe.x = LOGX_TO_UNIVERSE (GLOBAL_SIS (log_x));
@@ -1440,7 +1448,8 @@ SeedUniverse (void)
 
 //    if (ox != ex || oy != ey)
 	{
-		DrawHyperGrid (universe.x, universe.y, ox, oy);
+		if (ste_draw)
+			DrawHyperGrid (universe.x, universe.y, ox, oy);
 
 		{
 			SDPtr = 0;
@@ -1455,6 +1464,8 @@ SeedUniverse (void)
 					ste_vis[ste_nvis] = SDPtr;
 				ste_nvis++;
 #endif
+				if (!ste_draw)
+					continue;
 				ex = SDPtr->star_pt.x;
 				ey = SDPtr->star_pt.y;
 				star_type = STAR_TYPE (SDPtr->Type);
@@ -1636,8 +1647,10 @@ SeedUniverse (void)
 	s.origin.x = RADAR_WIDTH >> 1;
 	s.origin.y = RADAR_HEIGHT >> 1;
 	s.frame = blip_frame;
+	if (ste_draw)
 	DrawStamp (&s);
 
+	if (ste_draw)
 	{
 		// draws borders to mini-map
 		
@@ -1676,8 +1689,13 @@ SeedUniverse (void)
 #ifdef __ATARI__
 	{
 		RECT mr;
+		extern int atari_norender;
+		extern void atari_memo_abandon (void);
 		GetContextClipRect (&mr);
-		atari_memo_end (&mr);
+		if (atari_norender)
+			atari_memo_abandon ();	/* (stage 51) a frame not shown */
+		else
+			atari_memo_end (&mr);
 	}
 #endif
 
@@ -1697,8 +1715,10 @@ SeedUniverse (void)
 			GLOBAL (ShipStamp.origin) = universe;
 		if (ste_coord_lag < 255)
 			ste_coord_lag++;
+		extern int atari_norender;
 		if ((universe.x != ste_coord_shown.x
-				|| universe.y != ste_coord_shown.y) && ste_coord_lag >= 6)
+				|| universe.y != ste_coord_shown.y) && ste_coord_lag >= 6
+				&& !atari_norender)	/* (stage 51: not in a frame not shown) */
 		{
 			ste_coord_lag = 0;
 			ste_coord_shown = universe;

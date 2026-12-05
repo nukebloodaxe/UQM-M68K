@@ -539,13 +539,11 @@ DoBattle (BATTLE_STATE *bs)
 	}
 	BatchGraphics ();
 
-	// Call the callback function, if set
-	if (bs->frame_cb)
-		bs->frame_cb ();
-
 #ifdef __ATARI__
 	/* real-time mode: logic keeps a fixed 24 Hz schedule; the drawing is
-	 * skipped (at most 2 frames running) while behind it */
+	 * skipped (at most 2 frames running) while behind it. (Stage 51:
+	 * decided before the frame callback - hyperspace's radar, ~140k
+	 * cycles, is then not drawn in a frame that is not shown either) */
 	/* (stage 17) hyperspace always runs like that: travel at the game's
 	 * speed matters more than every frame of it. Not under autoplay's
 	 * virtual clock (nothing is ever behind there). */
@@ -565,6 +563,11 @@ DoBattle (BATTLE_STATE *bs)
 	if (!atari_norender)
 		rt_drawn++;
 #endif
+
+	// Call the callback function, if set
+	if (bs->frame_cb)
+		bs->frame_cb ();
+
 	RedrawQueue (TRUE);
 #ifdef __ATARI__
 	atari_norender = 0;

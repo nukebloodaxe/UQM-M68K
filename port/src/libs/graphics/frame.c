@@ -1151,6 +1151,21 @@ atari_memo_begin (void)
 	memo_ovf = 0;
 }
 
+/* (stage 51) the capture ended without drawing: a frame that is not shown
+ * (hyperspace in Real Time pacing, behind its schedule). The list last
+ * drawn stays the one compared with at the next atari_memo_end - what the
+ * screen still shows. */
+void
+atari_memo_abandon (void)
+{
+	if (!memo_on)
+		return;
+	memo_on = 0;
+	memo_drew.extent.width = 0;
+	if (memo_ovf)
+		memo_n_last = -1;	/* (drawn directly past the list: all next time) */
+}
+
 /* r: the panel's rectangle on the screen. 1 = nothing had to be drawn */
 int
 atari_memo_end (const RECT *r)
