@@ -458,6 +458,8 @@ pack_read (unsigned long off, void *buf, long n)
 	return n;
 }
 
+extern void atari_set_fatal (const char *);
+
 int
 auio_pack_open (const char *packFile)
 {
@@ -467,6 +469,7 @@ auio_pack_open (const char *packFile)
 	if (pack_fh < 0)
 	{
 		log_add (log_Fatal, "Cannot open %s", packFile);
+		atari_set_fatal ("UQM.PAK cannot be opened.");
 		return -1;
 	}
 	pack_pos = 0;
@@ -475,18 +478,44 @@ auio_pack_open (const char *packFile)
 		log_add (log_Fatal, "%s is not a UQM pack%s", packFile,
 				memcmp (hdr, "UQMP", 4) ? "" : " of this version"
 				" (rebuild it with tools/mkpack.py)");
+		atari_set_fatal ("UQM.PAK is not this version's pack:\r\n"
+				" copy the UQM.PAK that came with\r\n this UQM.PRG.");
 		return -1;
 	}
 	pack_pos = 16;
 	memcpy (&pack_count, hdr + 4, 4);
 	memcpy (&pack_names_off, hdr + 8, 4);
 	memcpy (&pack_names_size, hdr + 12, 4);
-	pack_ents = malloc (pack_count * sizeof (PackEnt));
-	if (!pack_ents)
+	pack_ents = pack_count > 0 && pack_count < 100000L
+			? malloc (pack_count * sizeof (PackEnt)) : NULL;
+	if (!pack_ents || pack_read (16, pack_ents, pack_count
+			* sizeof (PackEnt)) != (long) (pack_count * sizeof (PackEnt)))
+	{
+		log_add (log_Fatal, "%s is damaged (its index cannot be read):"
+				" copy it again", packFile);
+		atari_set_fatal ("UQM.PAK is damaged: copy it again.");
 		return -1;
-	if (pack_read (16, pack_ents, pack_count * sizeof (PackEnt))
-			!= (long) (pack_count * sizeof (PackEnt)))
-		return -1;
+	}
+	{	/* (stage 55) a pack shorter than its index says - an incomplete
+		 * copy or download - would fail at some later screen: stop now
+		 * with the reason on the screen */
+		unsigned long end = pack_names_off + pack_names_size;
+		long size = Fseek (0, (short) pack_fh, 2);
+		for (i = 0; i < pack_count; i++)
+			if (pack_ents[i].offset + (pack_ents[i].size & 0x7fffffffUL)
+					> end)	/* (bit 31: a directory listing) */
+				end = pack_ents[i].offset + (pack_ents[i].size
+						& 0x7fffffffUL);
+		pack_pos = -1;	/* (pack_read seeks again) */
+		if (size >= 0 && (unsigned long) size < end)
+		{
+			log_add (log_Fatal, "%s is incomplete: %ld of %lu bytes."
+					" Copy it again.", packFile, size, end);
+			atari_set_fatal ("UQM.PAK is incomplete (shorter than\r\n"
+					" its index says): copy or download\r\n it again.");
+			return -1;
+		}
+	}
 	for (i = 1; i < pack_count; i++)
 		if (pack_ents[i].hash < pack_ents[i - 1].hash)
 			log_add (log_Warning, "pack index not sorted");

@@ -43,12 +43,16 @@ prepareConfigDir (const char *configDirName)
 void
 prepareSaveDir (void)
 {
+	/* (stage 55) a missing folder made (an archive tool may drop empty
+	 * folders): saves would fail; an existing one gives an error, ignored */
+	(void) Dcreate ("SAVE");
 	saveDir = uio_openDirRelative (configDir, "save", 0);
 }
 
 void
 prepareMeleeDir (void)
 {
+	(void) Dcreate ("TEAMS");	/* (stage 55) as SAVE */
 	meleeDir = uio_openDirRelative (configDir, "teams", 0);
 }
 

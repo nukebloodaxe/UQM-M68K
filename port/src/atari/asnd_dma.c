@@ -587,9 +587,41 @@ asnd_init (void)
 	{
 		int k, first = -1;
 		unsigned long rate0 = 0, ch0 = 0;
+		char mdir[64], mpath[80];
+		{	/* (stage 55) MUSIC.LOC: one line naming the folder of the
+			 * sound packs (e.g. D:\UQMMUS - MUSIC.PAK is 30-120 MB and
+			 * UQM.PAK 32 MB: a small partition cannot hold them all);
+			 * each pack is looked for there first, then next to the
+			 * program */
+			long lh = Fopen ("MUSIC.LOC", 0), n = 0;
+			if (lh >= 0)
+			{
+				n = Fread ((short) lh, sizeof mdir - 2, mdir);
+				Fclose ((short) lh);
+			}
+			if (n < 0)
+				n = 0;
+			mdir[n] = '\0';
+			n = strcspn (mdir, "\r\n");
+			while (n > 0 && mdir[n - 1] == ' ')
+				n--;
+			if (n > 0 && mdir[n - 1] != '\\')
+				mdir[n++] = '\\';
+			mdir[n] = '\0';
+			if (n)
+				log_add (log_Info, "sound: MUSIC.LOC names %s", mdir);
+		}
 		for (k = 0; k < NPACK; k++)
 		{
-			long fh = Fopen (pack_name[k], 0);
+			long fh = -1;
+			if (mdir[0])
+			{
+				strcpy (mpath, mdir);
+				strcat (mpath, pack_name[k]);
+				fh = Fopen (mpath, 0);
+			}
+			if (fh < 0)
+				fh = Fopen (pack_name[k], 0);
 			unsigned long rate, ch, n;
 			struct tune *t;
 			if (fh < 0)
@@ -619,6 +651,19 @@ asnd_init (void)
 				free (t);
 				Fclose (fh);
 				continue;
+			}
+			{	/* (stage 55) a pack shorter than its index says (an
+				 * incomplete download): the tunes past its end stop
+				 * early and those effects are silent - say so */
+				unsigned long i, end = 0;
+				long size = Fseek (0, fh, 2);
+				for (i = 0; i < n; i++)
+					if (t[i].off + t[i].total > end)
+						end = t[i].off + t[i].total;
+				if (size >= 0 && (unsigned long) size < end)
+					log_add (log_Warning, "sound: %s is %ld bytes, its index"
+							" needs %lu - an incomplete copy? (download it"
+							" again)", pack_name[k], size, end);
 			}
 			pack[k].fh = fh;
 			pack[k].t = t;
