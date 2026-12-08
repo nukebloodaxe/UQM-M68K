@@ -123,6 +123,11 @@ static signed char *sring;
 static volatile unsigned short st_r;	/* VBL */
 static volatile unsigned short st_w;	/* main */
 static volatile unsigned char st_on, st_eof, st_pause, st_usevol;
+/* (stage 55) the ring has been filled since the tune began: an empty ring
+ * before that is the start's silence, not a starved fill (known issue 6b:
+ * every "starved fill" a soak showed was a VBL during a tune's first
+ * reads) */
+static volatile unsigned char st_primed;
 static signed char st_vol[256];
 #define FXENT 0xffffffffUL	/* tune.loop of an effect entry */
 struct tune { unsigned long hash, off, total, loop, once; };
@@ -215,7 +220,7 @@ fill (signed char *d, long n)
 				asnd_zero (d + m, n - m);
 				if (st_eof)
 					st_on = 0;	/* the tune is over */
-				else
+				else if (st_primed)
 					asnd_starved++;
 			}
 			ms = d;
@@ -932,9 +937,13 @@ void
 asnd_log (void)
 {
 	if (snd_rate)
+	{
 		log_add (log_Info, "sound: %lu bytes played, %lu resyncs, %lu"
-				" starved fills (speech %lu)", asnd_filled, asnd_resyncs,
-				asnd_starved, asnd_spk_starved);
+				" starved fills (speech %lu); longest poll gap %lu ms (%p to"
+				" %p)", asnd_filled, asnd_resyncs, asnd_starved,
+				asnd_spk_starved, poll_gap * 5, poll_gap_from, poll_gap_at);
+		poll_gap = 0;	/* (stage 55: the longest since the last line) */
+	}
 }
 
 /* ------------------------------------------------------------ effects */
@@ -1646,6 +1655,7 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 	if (st_loop >= st_end)
 		st_looping = 0;
 	cap_go = 1;
+	st_primed = 0;
 	st_on = 1;	/* (the ring is empty: the VBL plays silence) */
 	if (rd_log)
 	{
@@ -1675,6 +1685,7 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 				break;
 		}
 	}
+	st_primed = 1;
 	mend = 0;
 }
 
