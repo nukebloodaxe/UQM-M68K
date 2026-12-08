@@ -129,6 +129,15 @@ DoRestart (MENU_STATE *pMS)
 			pMS->hMusic = 0;
 		}
 		pMS->hMusic = LoadMusic (MAINMENU_MUSIC);
+#ifdef __ATARI__
+		if (!pMS->hMusic)
+		{	/* (stage 54) 0.8.0 has no main-menu tune: the optional
+			 * drop-in MAINMENU.PAK's (tools/mkmenumus.py) */
+			extern long asnd_tune_find (const char *path);
+			if (asnd_tune_find ("ste/mainmenu"))
+				pMS->hMusic = LoadMusicFile ("ste/mainmenu");
+		}
+#endif
 		InactTimeOut = (pMS->hMusic ? 120 : 20) * ONE_SECOND;
 		pMS->flashContext = Flash_createOverlay (ScreenContext,
 				NULL, NULL);
@@ -348,6 +357,12 @@ RestartMenu (MENU_STATE *pMS)
 	{	/* the menu picture has its own colours: out to black, the default
 		 * colours back before the next screen draws anything */
 		extern void atari_pic_palette_leave (void);
+		/* (stage 54) the flash first: Flash_terminate puts the selected
+		 * item's own picture back, and after the leave's clear it stayed
+		 * on the black screen (in the plain colours) through the fade */
+		if (pMS->flashContext)
+			Flash_terminate (pMS->flashContext);
+		pMS->flashContext = 0;
 		atari_pic_palette_leave ();
 	}
 #endif
@@ -371,6 +386,16 @@ RestartMenu (MENU_STATE *pMS)
 	if (GLOBAL (CurrentActivity) & CHECK_ABORT)
 		return (FALSE); // quit
 
+#ifdef __ATARI__
+	{	/* (stage 54) MENUSHOT.TST under autoplay: the screen as the menu
+		 * leaves it (MNULEAVE.SHT: black - not the selected item) */
+		extern int autoplay_on;
+		extern int atari_flag_present (const char *);
+		extern void autoplay_platform_shot (const char *);
+		if (autoplay_on && atari_flag_present ("MENUSHOT.TST"))
+			autoplay_platform_shot ("MNULEAVE");
+	}
+#endif
 	TimeOut = FadeScreen (FadeAllToBlack, ONE_SECOND / 2);
 	
 	SleepThreadUntil (TimeOut);

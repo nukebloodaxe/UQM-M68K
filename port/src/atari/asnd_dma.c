@@ -30,7 +30,8 @@
  * goes through a pan table (asnd.s asnd_smix*), so positional effects
  * cost nothing extra. Effects come from the sound pack at its rate (from
  * UQM.PAK, 12517 Hz mono, only without one).
- * Sound packs: MUSIC.PAK, MUSIC3DO.PAK (3DO music addon); all must have
+ * Sound packs: MUSIC.PAK, MUSIC3DO.PAK (3DO music addon), MAINMENU.PAK
+ * (stage 54: the main menu's tune, a drop-in); all must have
  * the rate and channels of the first one found.
  * No Timer A, no GEMDOS call in an interrupt. Without MUSIC.PAK the game
  * has effects only and a tune that does not loop "plays" for 3 seconds.
@@ -125,14 +126,17 @@ static volatile unsigned char st_on, st_eof, st_pause, st_usevol;
 static signed char st_vol[256];
 #define FXENT 0xffffffffUL	/* tune.loop of an effect entry */
 struct tune { unsigned long hash, off, total, loop, once; };
-#define NPACK 2
+/* (stage 54) MAINMENU.PAK: the optional main-menu tune (tools/mkmenumus.py,
+ * content path "ste/mainmenu"; restart.c) */
+#define NPACK 3
 static struct spack
 {
 	long fh;
 	struct tune *t;
 	long n;
-} pack[NPACK] = { { -1, 0, 0 }, { -1, 0, 0 } };
-static const char *const pack_name[NPACK] = { "MUSIC.PAK", "MUSIC3DO.PAK" };
+} pack[NPACK] = { { -1, 0, 0 }, { -1, 0, 0 }, { -1, 0, 0 } };
+static const char *const pack_name[NPACK] = { "MUSIC.PAK", "MUSIC3DO.PAK",
+		"MAINMENU.PAK" };
 static long mus_fh = -1;	/* the streaming tune's pack */
 static long st_pos, st_end, st_loop, st_fpos = -1;
 static unsigned long st_base;
