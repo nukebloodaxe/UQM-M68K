@@ -1,0 +1,30 @@
+# rt_sell (stage 54; SAVES= s03's save): t_sell on the real clock - rtburst.sh key sale
+# display in the status panel beside the comm bands' window); with
+# CARGOSHT.TST a shot at each cargo display step (CRGnn), then goodbye.
+until DoRestart
+seed 4242
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+dump loaded
+ipgo 1
+until DoPlanetOrbit
+press down
+press down
+press down
+press down
+press select
+until DoIpFlight
+ipgo 0
+until DoStarBase
+press select
+until DoTalkSegue
+until DoCommunication
+dump sale
+wait 120
+talk 3 0,2
+dump sold
+wait 100
+quit

@@ -1,0 +1,12 @@
+# rt_menusel (stage 54): the main menu on the real clock, Super Melee
+# selected - rtburst.sh key menu: the transition out of the menu
+until DoRestart
+seed 31
+wait 60
+dump menu
+wait 200
+press down
+press down
+press select
+wait 150
+quit

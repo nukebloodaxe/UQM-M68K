@@ -15,7 +15,7 @@ S=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); T=${3:-600}
 GAME=$(readlink -f ${GAME:-$D/../../game}); ROM=${ROM:-/home/claude/rom/tos162us.img}
 G=$O/g; rm -rf $G; mkdir -p $G/SAVE $G/TEAMS
 cp ${PRG:-$GAME/UQM.PRG} $G/UQM.PRG
-for p in UQM.PAK MUSIC.PAK MUSIC3DO.PAK SURF.PAK; do [ -f $GAME/$p ] && ln -s $GAME/$p $G/$p; done
+for p in UQM.PAK MUSIC.PAK MUSIC3DO.PAK MAINMENU.PAK SURF.PAK; do [ -f $GAME/$p ] && ln -s $GAME/$p $G/$p; done
 cp $GAME/TEAMS/* $G/TEAMS/ 2>/dev/null
 [ -n "$SPEECH" ] && [ -d $GAME/SPEECH ] && ln -s $GAME/SPEECH $G/SPEECH
 [ -n "$SAVES" ] && cp $SAVES/* $G/SAVE/

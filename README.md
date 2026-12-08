@@ -32,6 +32,9 @@ Copy the game folder (`UQM.PRG` and `UQM.PAK`, plus the packs you want) to a par
   12517 Hz and 258 MB at 6258 Hz; copy only the races you want.
 - **Planet surfaces** (`SURF.PAK`, optional, 50 MB): every world's terrain precomputed, so entering
   a world's orbit is several seconds shorter. An older 36 MB SURF.PAK also works, a little slower.
+- **Main-menu tune** (`MAINMENU.PAK`, optional, the same variant as MUSIC.PAK): UQM 0.8.0 has no
+  main-menu music, so the menu is silent without it. Make it from any WAV or OGG with
+  `tools/mkmenumus.py` (it plays whole and loops).
 
 Controls: player 1 = arrows + Ctrl or Return (fire) + Right Shift (special); player 2 = a joystick in
 the joystick port (fire = weapon, pull back = special). Menus: arrows or joystick, Return or Space.
@@ -66,6 +69,7 @@ python3 -I tools/mkpack.py game/UQM.PAK uqm-0.8.0-content.uqm uqm-0.8.0-3domusic
 python3 -I tools/mkmusic.py game/MUSIC.PAK uqm-0.8.0-content.uqm            # RATE=6258 / CH=2: other variants
 python3 -I tools/mkmusic.py game/MUSIC3DO.PAK uqm-0.8.0-3domusic.uqm --nosfx
 python3 -I tools/mkspeech.py game/SPEECH uqm-0.8.0-voice.uqm
+python3 -I tools/mkmenumus.py TUNE.wav game/MAINMENU.PAK                # optional; RATE / CH as mkmusic
 ```
 `docs/HANDOFF.md` ("Build from scratch") has the details, including the optional SURF.PAK.
 

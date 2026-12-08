@@ -57,6 +57,12 @@ tools/
                  --nosfx). env RATE=12517|6258, CH=1|2, SEP (MOD stereo
                  separation %, 80); --only a,b = only tunes whose paths
                  contain these, --wav DIR = WAVs to listen to
+  mkmenumus.py   (stage 54) IN.wav|.ogg OUT.PAK: the optional main-menu
+                 tune, MAINMENU.PAK - one tune "ste/mainmenu" in the sound
+                 packs' layout, converted as the 3DO tracks (played whole,
+                 looped from its start); env RATE, CH as mkmusic.py (the
+                 variant of MUSIC.PAK). The stage tar's packs/mainmenu/
+                 <variant>/ hold it made from David's UQM-Main-Menu.wav
   sndconv.py     the conversions (levels, filters, loop points)
   sndcap.sh      OUTDIR [flags]: seeded battle with SNDCAP.TST -> the first
                  ~400 KB of what went to the DMA ring (SNDCAP.RAW: 32 s
@@ -118,6 +124,15 @@ tools/
    the kept pens; shot2png.py with env BANDS=1 applies a shot's raster
    bands' table (stage 52 shots carry it): comm screens as the STE shows
    them - strun.sh passes BANDS through)
+  (stage 54: autoplay/rt_menusel.txt = the main menu on the real clock,
+   Super Melee selected - rtburst.sh key menu; rt_sell.txt (SAVES= s03's
+   save) = t_sell on the real clock - key sale. The bursts' timing is
+   loose under fast-forward (a run can pass the key before the burst
+   starts, and a burst left running after the run blocks on the fifo:
+   pkill it): for a check that must hold use autoplay shots -
+   SALESHOT.TST (SALnn: the sale's black / message / reveal steps, shot2png
+   BANDS=1) and MENUSHOT.TST (MNULEAVE: the screen as the menu leaves it);
+   strun.sh links MAINMENU.PAK too when GAME has one)
   (stage 20: autoplay/rtburst.sh + rt_probe.txt / rt_orbit.txt = real-time
    screenshot bursts, see "Stage 20")
   hplay.sh       scripted Hatari session via --cmd-fifo: wait/key/ff/shot/send

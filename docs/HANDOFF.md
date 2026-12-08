@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 53)
+## Where things stand (after stage 54)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -190,34 +190,44 @@ Goal now: something **playable** first (Super Melee), then grow.
   string tables' hash set-up in integers; DrawSISFrame's frame (every big
   transition) put back from its 7 distinct rows, -47 ms a transition
   (STAGE-53). **UQM.PRG and UQM.PAK.**
+- **Stage 54**: David's three items - a sale's start (Hayes', the
+  Melnorme's) behind black: every comm band black while the cargo display
+  is drawn, then the window black with "Preparing to offload minerals" in
+  a pen the panel does not use on its lines while the pens are counted,
+  black for the alien's redraw, then everything at once in its colours;
+  the main menu's transition all black (the flash's end had put the
+  selected item back on the cleared screen); MAINMENU.PAK, an optional
+  main-menu tune (tools/mkmenumus.py; 0.8.0 has none); the status frame's
+  restore by runs of rows (~11 ms less every big transition) (STAGE-54).
+  **UQM.PRG only.**
 - Not yet: real hardware (border constants, BLiTTER self-test, disk
   timing).
 
-## Next (after stage 53)
-David: copy **UQM.PRG and UQM.PAK** (the pack has the commander's and the
-Melnorme's frames for a sale's pens; with stage 52's pack the sale starts
-~0.5 s later). In Steem: sell minerals to Hayes (~0.9 s sooner than stage
-52); hold thrust in a battle and in hyperspace - it should feel exactly as
-before (item 5 of STAGE-53: NOSTILL.TST turns its real-play part off; the
-sessions cannot drive the real IKBD path, STILLAP.TST checks the same
-shortcut under autoplay). From stage 40: the 60 Hz picture and anyone
-with a 60 Hz-only display. Whoever runs it on a **real STE with a hard
-disk**: UQM.LOG's two "disk:" lines and the "border:" / "bands:" lines
-after a session, how long a save and a load take, how a conversation's
-start, an orbit entry and a system entry feel, and that the quit is
-clean. Then: hyperspace's drawn frame (~395k cycles without autoplay: the
-radar 95k - its memo's replay 28k, the coordinates 15k -, the stamps
-~65k, the stars' C ~30k); a frame not shown (~85k without autoplay:
-SeedUniverse's logic 19k, MoveSIS 10k - six __divsi3 -, RedrawQueue
-35k); the conversation start (~6.3M: the status panel's probe and gauges
-0.7M, the frames 1.3M, the string tables 0.8M, the font 0.56M, cb_pens
-0.58M); the frame copy's restore (0.22M: most rows are runs of one
-pattern - fills from registers could halve it); the orbit
-entry (SURF.PAK's decode ~117 cycles a point, near its floor - a faster
-format needs a new SURF.PAK); malloc's small requests; the comm bands'
-splits (~15 % of the CPU while a conversation shows - real hardware
-first); known issues 0c, 0d. The heap now moves byte for byte with the
-program's size (UQM.LOG "start:"): BSS and code are heap.
+## Next (after stage 54)
+David: copy **UQM.PRG** (UQM.PAK is stage 53's). Optional: a MAINMENU.PAK
+from the tar's packs/mainmenu/<variant>/ - the variant of your MUSIC.PAK -
+next to UQM.PRG (the main menu's tune; another variant is ignored, UQM.LOG
+says so). In Steem: sell minerals to Hayes - black, "Preparing to offload
+minerals" for ~0.6 s, then Hayes and the cargo display together; select
+each main-menu item - the screen should go black with nothing left on
+it; the menu with MAINMENU.PAK (it loops; the menu now waits 120 s, not
+20, before the credits - as the PC with a menu tune). From stage 40: the
+60 Hz picture and anyone with a 60 Hz-only display. Whoever runs it on a
+**real STE with a hard disk**: UQM.LOG's two "disk:" lines and the
+"border:" / "bands:" lines after a session, how long a save and a load
+take, how a conversation's start, an orbit entry and a system entry feel,
+and that the quit is clean. Then: hyperspace's drawn frame (~395k cycles
+without autoplay: the radar 95k - its memo's replay 28k, the coordinates
+15k -, the stamps ~65k, the stars' C ~30k); a frame not shown (~85k
+without autoplay: SeedUniverse's logic 19k, MoveSIS 10k - six __divsi3 -,
+RedrawQueue 35k); the conversation start (~6.3M: the status panel's probe
+and gauges 0.7M, the frames 1.3M, the string tables 0.8M, the font 0.56M,
+cb_pens 0.58M); the orbit entry (SURF.PAK's decode ~117 cycles a point,
+near its floor - a faster format needs a new SURF.PAK); malloc's small
+requests; the comm bands' splits (~15 % of the CPU while a conversation
+shows - real hardware first); known issues 0c, 0d. The heap moves byte
+for byte with the program's size (UQM.LOG "start:"): BSS and code are
+heap.
 
 ## Stage index
 | Stage | Date | What |
@@ -275,6 +285,7 @@ program's size (UQM.LOG "start:"): BSS and code are heap.
 | 51 | 5 Dec | a conversation's UQM.LOG lines in one write (log_hold; NOLOGHLD); the quit's bus error since stage 1 fixed (Super's USP); hyperspace 9.0-10.5 -> 14.1-15.7 frames drawn a second on the real clock (the radar not drawn in frames not shown, its memo redrawn whole - RADARBOX, the twinkles deferred - NOTWDEFER, the stars in one call; rt_hyper); malloc's big blocks' list (the same choices, MALLOCCHK); UQM.PRG only |
 | 52 | 5 Dec | David's findings: the cargo display beside the comm bands (the panel's pens kept per band, the alien drawn again, the rest to the nearest kept pen; NOCOMMRS, CARGOSHT, SLOWSALE; t_sell); Earth's orbit 18.7 -> 5.9 s real clock (the halo in integers - SHIELDDB, its frame a group at a time, Earth's light map and orbit record offline - `_orbt/defd`, type 254, DEFDUMP, NODEFLM, DEFLMCHK; t_earth, rt_earth); shots with the bands (BANDS=1); 60 KB kept back from malloc; UQM.PAK changed |
 | 53 | 6 Dec | cold code -Os (-116 KB text, the heap at start 2239 -> 2349 KB; NOOS=1); the heap's first chunk exact (52 KB kept: no 8 KB steps); a sale's start 1.53 -> 0.64 s (acb_count, acb_remap, the distance table, `_cbps/<race>` - NOCBPS, PCNTCHK); hyperspace's erase in asm (aprist_pts, aclip_rects - PRISTC: -2.3 %); input: BeginInputFrame by words, held keys' still frames (NOSTILL, STILLAP); the string tables' hash sizes in integers; DrawSISFrame's frame from its rows (FSCHK, NOFSNAP: -47 ms a transition); UQM.PAK changed |
+| 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 
 ## Running it (Steem / Hatari / real STE)
 `game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
@@ -303,7 +314,12 @@ palette and shade searches - with an older one orbit entries take ~1 s
 longer. Stage 50: and the flagship's hyperspace frames pre-converted -
 with an older one a hyperspace entry takes ~0.5 s longer. Stage 51: no
 change - the PRG only. Stage 52: and Earth's light map and orbit record -
-with an older one Earth's orbit entry takes ~7 s longer.) **Planet
+with an older one Earth's orbit entry takes ~7 s longer. Stage 53: and
+the commander's and the Melnorme's frames for a sale. Stage 54: no change.)
+**Main-menu tune** (optional, stage 54): `MAINMENU.PAK` next to UQM.PRG,
+the same variant as MUSIC.PAK (`tools/mkmenumus.py TUNE.wav OUT.PAK`, env
+RATE / CH; the stage tar's packs/mainmenu/<variant>/ have David's) - 0.8.0
+has no main-menu music, so without it the menu is silent, as on the PC. **Planet
 surfaces** (optional, stage 27; stage 29: format SRF3 with the gas giants,
 36.4 MB - an SRF2 pack still works; stage 36: 50.4 MB with the final
 terrain, orbit entries 0.16-0.36 s shorter - the 36 MB one still works): `SURF.PAK` (`tools/mksurf.py`)
@@ -378,6 +394,8 @@ python3 -I tools/mkmusic.py game/MUSIC.PAK uqm-0.8.0-content.uqm --only base/bat
 python3 -I tools/mkmusic.py game/MUSIC3DO.PAK uqm-0.8.0-3domusic.uqm --nosfx
 python3 -I tools/mkspeech.py game/SPEECH uqm-0.8.0-voice.uqm
 #   (~1 min, 515 MB; RATE=6258: 258 MB; --only commander,spathi = some races)
+python3 -I tools/mkmenumus.py UQM-Main-Menu.wav game/MAINMENU.PAK
+#   (stage 54, optional: the main menu's tune; RATE / CH as mkmusic.py, ~10 s)
 cp port/dist/UQM.PRG game/ ; ROM=.../tos162us.img tools/hrun.sh game UQM.PRG 50 2500 shot.png
 ```
 (stage 42: David wants the repository as a tar.gz, not a bundle:
@@ -386,7 +404,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -455,12 +473,33 @@ is UQM's log (flushed per line).
 | (stage 51) | uqmlog.c `log_hold` (comm.c HailAlien: a conversation's lines in msgBuf, one write; exitCallback flushes them); amain.c atari_shutdown's return to user mode (USP set before the Super trap), the "memo:" line; battle.c the Real Time skip decided before the frame callback; hyper.c SeedUniverse `ste_draw`, frame.c `atari_memo_abandon` / `atari_memo_begin_whole`; galaxy.c `ste_tw_steps` / `ste_tw_pending`; starmap.c `ste_find_stars`; sis.c ste_coord_str by divu.w; tc/cmini mallint.h / malloc.c the big blocks' list (`_mchunk_big`, `bigfit`) |
 | (stage 52) | agfx.c `atari_comm_panel_pens` / `atari_comm_panel_fix` / `atari_comm_rescan_done` (`cbf`, `cb_wish`, `cb_hold`, `cb_name`: the panel's pens kept beside the comm bands, the fit read again), TFB_DrawCanvas_SetPixelColors's planar path; comm.c `ste_comm_panel_drawn` (cargo.c DrawCargoStrings / ShowRemainingCapacity call it); plangen.c CreateShieldMask's integer path, `ste_defd_light` (`_orbt/defd`), `STE_ORB_DEFINED` (254), DEFDUMP.TST; aautoplay.c the shot's "BAND" trailer; amain.c the 60 KB kept back, "start:" line |
 | (stage 53) | amisc.s `acb_count` / `acb_remap` (atari_comm_panel_pens' count and atari_comm_panel_fix's full pass), `aprist_pts` / `aclip_rects` (arena_erase's pristine path); agfx.c `cbp_sale` (`_cbps/<race>` after a sale's panel pens grew), the panel's 16 x 16 pen distances; ainput.c BeginInputFrame by words, atari_input_quiet's 1 / 2; gameinp.c the still frames (`ste_input_reset`); libs/uio/hashtable.c the 0.85 / 0.9 sizes in integers; tc/cmini malloc.c the first chunk exact; port/build.sh's -Os list; agfx.c `atari_fsnap_try` / `_take`, amisc.s `arows_put`, border.c `sis_frame_part` (DrawSISFrame's frame from its rows) |
+| (stage 54) | agfx.c `atari_comm_sale_black` / `_pen` / `_show` / `_dark` / `_end` (`sale_on`, `sale_bands`: a sale's start behind black, cb_push held meanwhile); comm.c `ste_comm_sale_black` / `ste_comm_sale_text` / `ste_sale_msg`, ste_comm_panel_drawn redraws the alien whenever the sale's black was shown; cargo.c DrawCargoStrings calls them; asnd_dma.c `pack_name[2]` = MAINMENU.PAK; restart.c the flash ended before atari_pic_palette_leave, LoadMusicFile ("ste/mainmenu"); amisc.s arows_put by runs |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 54) **A palette that hides drawing must hold every pusher**: the
+  sale's start is drawn behind band tables that are all black, but the
+  comm screen pushes its band colours from several places (colormap steps,
+  fades, the rescan's end); cb_push does nothing while the sale's black
+  shows, and the sale's own end pushes the colours. And a pen made visible
+  for a message shows wherever it is used on those lines: pick one the
+  rest of the line does not use (counted over whole bands - a band's
+  colours hold for all its lines, not only the message's rows).
+- (Stage 54) **Something drawn after a clear stays on the black**: UQM's
+  Flash_terminate restores the flashing item's own picture - after the
+  STE's picture leave had already faded and cleared the screen, so the
+  selected main-menu item stood alone in the plain colours through the
+  fade. Look at what runs between a screen's "clear" and the next screen
+  (a shot there: MENUSHOT.TST).
+- (Stage 54) **rtburst.sh's timing is loose under fast-forward**: the burst
+  polls DUMPS.TXT every 0.5 s of wall time, which can be many seconds of
+  game - a run can pass the key, or end, before the burst starts (and the
+  burst then blocks writing to the dead fifo: pkill it). Use it to see a
+  thing; check it with autoplay shots at fixed points (SALESHOT.TST,
+  MENUSHOT.TST, CARGOSHT.TST), converted with BANDS=1.
 - (Stage 53) **-Os pays on cold code, and the test driver is not cold**:
   the conversations' scripts, menus and save / load built -Os gave 116 KB
   of heap and no measurable cost - but uqm/autoplay.c at -Os made every
