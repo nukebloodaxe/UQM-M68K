@@ -1212,7 +1212,16 @@ DoSell (RESPONSE_REF R)
 			}
 			AlienTalkSegue (1);
 
+#ifdef __ATARI__
+			{	/* (stage 54) comm.c ste_comm_sale_text */
+				extern const char *ste_sale_msg;
+				ste_sale_msg = "Preparing to transfer life data";
+				DrawCargoStrings ((BYTE)~0, (BYTE)~0);
+				ste_sale_msg = NULL;
+			}
+#else
 			DrawCargoStrings ((BYTE)~0, (BYTE)~0);
+#endif
 			SleepThread (ONE_SECOND / 2);
 			TimeIn = GetTimeCounter ();
 			DrawCargoStrings (

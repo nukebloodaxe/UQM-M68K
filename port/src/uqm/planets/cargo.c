@@ -263,6 +263,14 @@ DrawCargoStrings (BYTE OldElement, BYTE NewElement)
 	int ste_ya, ste_yb;
 #endif
 
+#ifdef __ATARI__
+	if (ste_first)
+	{	/* (stage 54) in a conversation with the comm bands: all black
+		 * while the cargo display is drawn and its pens found (comm.c) */
+		extern int ste_comm_sale_black (void);
+		ste_comm_sale_black ();
+	}
+#endif
 	OldContext = SetContext (StatusContext);
 	SetContextFont (TinyFont);
 
@@ -327,7 +335,11 @@ DrawCargoStrings (BYTE OldElement, BYTE NewElement)
 		wish[4] = CARGO_WORTH_COLOR;
 		wish[5] = CARGO_SELECTED_AMOUNT_COLOR;
 		if (ste_first)
+		{	/* (stage 54) the message in the black window */
+			extern void ste_comm_sale_text (void);
+			ste_comm_sale_text ();
 			chk = 1;
+		}
 		if (ste_first || ste_yb < 0)
 			ste_ya = -1, ste_yb = -1;	/* (all of it) */
 		ste_comm_panel_drawn (chk > 0, wish, 6, ste_ya, ste_yb);

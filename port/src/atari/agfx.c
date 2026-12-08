@@ -2656,6 +2656,7 @@ static struct
 } cb;
 static long cb_ser_next = 1;
 static int cb_hold;	/* (stage 52) new pens' colours wait for the redraw */
+static signed char sale_on;	/* (stage 54) a sale's start: the bands black */
 static char cb_name[48];	/* (stage 52) the fit's name in UQM.PAK */
 void atari_comm_end (void);
 int cb_logflag, cb_bltflag, cb_convlog;	/* ..., CBCONV.TST */	/* CBLOG.TST, CBBLT.TST */
@@ -3221,7 +3222,7 @@ cb_push (void)
 {
 	short line[CB_MAXB];
 	int b;
-	if (!cb.hw)
+	if (!cb.hw || sale_on)	/* (stage 54: black until the sale's redraw) */
 		return;
 	for (b = 0; b < cb.nb; b++)
 		line[b] = cb.wy + b * cb.H;
@@ -3699,6 +3700,172 @@ atari_comm_rescan_done (void)
 		cb_push ();
 	log_add (log_Info, "comm bands: the panel's pens kept, the alien drawn"
 			" again (t %ld)", *(volatile long *) 0x4baL);
+}
+
+/* (stage 54) A sale's start (Hayes', the Melnorme's): the cargo display
+ * is drawn, its pens counted and kept, the alien converted and drawn again
+ * - ~0.6 s in which the panel showed in the alien's band colours and then
+ * the alien was redrawn in pieces (David, stage 53). Now every band is
+ * black first (the window and the panel on its lines); once the cargo
+ * display is drawn, the window is black with a message in a pen the panel
+ * does not use on the message's lines - that pen shows the text colour
+ * there, all else stays black - while the pens are counted; black again
+ * for the redraw; then the new colours at once. NOSALEBK.TST: not. */
+static signed char sale_p = -1;
+static long sale_t;
+
+static void
+sale_bands (int p, int ty0, int ty1)
+{	/* every band black; pen p (>= 0) light on the bands of rows ty0-ty1 */
+	Color (*bc)[16];
+	short line[CB_MAXB];
+	int b;
+	if (!(bc = calloc (cb.nb, sizeof *bc)))	/* (black) */
+		return;
+	for (b = 0; b < cb.nb; b++)
+	{
+		line[b] = cb.wy + b * cb.H;
+		if (p >= 0 && line[b] < ty1 && line[b] + cb.H > ty0)
+		{
+			bc[b][p].r = 0xff;
+			bc[b][p].g = 0xff;
+			bc[b][p].b = 0xb8;
+		}
+	}
+	hwb_push (1, cb.nb, line, bc, 255, cb.wy + cb.ih, NULL);
+	free (bc);
+}
+
+static void
+sale_shot (void)
+{	/* SALESHOT.TST under autoplay: a shot at each step (SALnn.SHT) */
+	extern int autoplay_on;
+	extern void autoplay_platform_shot (const char *);
+	static int n;
+	char nm[8];
+	if (autoplay_on && n < 40 && atari_flag_present ("SALESHOT.TST"))
+	{
+		sprintf (nm, "SAL%02d", n++);
+		autoplay_platform_shot (nm);
+	}
+}
+
+static void
+sale_wait (int vbls)
+{	/* (not under autoplay: its clock is virtual) */
+	extern int autoplay_on;
+	extern volatile long hw_vbl_count;
+	long v = hw_vbl_count;
+	if (!autoplay_on)
+		while (hw_vbl_count - v < vbls)
+			;
+}
+
+/* the bands black (1: done - a sale with the comm bands showing) */
+int __attribute__ ((optimize ("Os")))	/* (once a sale) */
+atari_comm_sale_black (void)
+{
+	extern volatile long hw_vbl_count;
+	sale_on = 0;
+	if (cb_panel_off () || !cb.loaded || !cb.draw || !cb.pm || !cb.hw
+			|| atari_flag_present ("NOSALEBK.TST"))
+		return 0;
+	sale_bands (-1, 0, 0);
+	sale_wait (1);
+	sale_on = 1;
+	sale_p = -1;
+	sale_t = hw_vbl_count;
+	sale_shot ();
+	return 1;
+}
+
+int
+atari_comm_sale_on (void)
+{
+	return sale_on;
+}
+
+/* a pen not used outside the window on screen rows ty0 to ty1 - 1 (the
+ * message's), not black's, that the plain palette draws exactly: -1 none;
+ * *c = the colour that draws in it */
+int __attribute__ ((optimize ("Os")))
+atari_comm_sale_pen (int ty0, int ty1, Color *c)
+{
+	extern void acb_count (const unsigned short *, const unsigned char *,
+			const unsigned short *, long, unsigned short *);
+	static const Color black;
+	unsigned short gm[20], cnt[16];
+	unsigned char gx[20];
+	int ngx, y, p, pb;
+	if (!sale_on)
+		return -1;
+	memset (cnt, 0, sizeof cnt);
+	cb_outside_groups (gm, gx, &ngx);
+	if (ty0 < cb.wy)
+		ty0 = cb.wy;
+	if (ty1 > cb.wy + cb.ih)
+		ty1 = cb.wy + cb.ih;
+	/* (whole bands: the pen shows on every line of the message's bands) */
+	ty0 = cb.wy + (ty0 - cb.wy) / cb.H * cb.H;
+	ty1 = cb.wy + (ty1 - cb.wy + cb.H - 1) / cb.H * cb.H;
+	for (y = ty0; y < ty1 && y < 240; y++)
+		acb_count (mainc->pl + MUL16 (y, 80), gx, gm, ngx, cnt);
+	pb = pen (black);
+	for (p = 15; p > 0; p--)
+		if (!cnt[p] && p != pb && pen (atari_pal[p]) == p)
+		{
+			*c = atari_pal[p];
+			return p;
+		}
+	return -1;
+}
+
+/* the message is drawn in pen p on rows ty0 to ty1 - 1: show it */
+void __attribute__ ((optimize ("Os")))
+atari_comm_sale_show (int p, int ty0, int ty1)
+{
+	extern volatile long hw_vbl_count;
+	if (!sale_on || p < 0)
+		return;
+	sale_bands (p, ty0, ty1);
+	sale_p = p;
+	sale_t = hw_vbl_count;
+	sale_shot ();
+}
+
+/* before the alien's redraw: the message stays at least 0.6 s, then black */
+void __attribute__ ((optimize ("Os")))
+atari_comm_sale_dark (void)
+{
+	extern volatile long hw_vbl_count;
+	if (!sale_on)
+		return;
+	if (sale_p >= 0)
+	{
+		long left = 30 - (hw_vbl_count - sale_t);
+		if (left > 0)
+			sale_wait ((int) left);
+		sale_bands (-1, 0, 0);
+		sale_wait (1);
+	}
+	sale_p = -1;
+}
+
+/* the redraw done: the bands' colours (new ones if the pens grew) */
+void __attribute__ ((optimize ("Os")))
+atari_comm_sale_end (void)
+{
+	if (!sale_on)
+		return;
+	sale_on = 0;
+	if (cb_hold)
+		atari_comm_rescan_done ();
+	else if (cb.hw)
+	{
+		cb_colours ();
+		cb_push ();
+	}
+	sale_shot ();
 }
 
 /* the pixels outside the window whose pen their band does not keep: the

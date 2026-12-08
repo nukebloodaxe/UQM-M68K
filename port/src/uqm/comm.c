@@ -1957,17 +1957,25 @@ ste_comm_panel_drawn (int pens, const Color *wish, int nwish, int y0,
 	extern void atari_comm_panel_fix (int y0, int y1);
 	extern void atari_comm_rescan_done (void);
 	extern void ste_DrawAlienBand (COORD yofs);
+	extern int atari_comm_sale_on (void);
+	extern void atari_comm_sale_dark (void);
+	extern void atari_comm_sale_end (void);
 	CONTEXT OldContext;
+	int sale;
 	if (!pens)
 	{
 		atari_comm_panel_fix (y0, y1);
 		return;
 	}
-	if (!atari_comm_panel_pens (wish, nwish))
+	/* (stage 54) after ste_comm_sale_black / _text: the window was made
+	 * black - drawn again whether the pens grew or not */
+	sale = atari_comm_sale_on ();
+	if (!atari_comm_panel_pens (wish, nwish) && !sale)
 	{
 		atari_comm_panel_fix (-1, -1);
 		return;
 	}
+	atari_comm_sale_dark ();
 	OldContext = SetContext (AnimContext);
 	BatchGraphics ();
 	ste_DrawAlienBand (0);
@@ -1975,7 +1983,65 @@ ste_comm_panel_drawn (int pens, const Color *wish, int nwish, int y0,
 	UnbatchGraphics ();
 	SetContext (OldContext);
 	atari_comm_panel_fix (-1, -1);
-	atari_comm_rescan_done ();
+	if (sale)
+		atari_comm_sale_end ();
+	else
+		atari_comm_rescan_done ();
+}
+
+/* (stage 54) a sale's start: every band black before the cargo display
+ * is drawn (cargo.c DrawCargoStrings), 1 if so */
+int
+ste_comm_sale_black (void)
+{
+	extern int atari_comm_sale_black (void);
+	return atari_comm_sale_black ();
+}
+
+/* ... and once it is drawn: the window black with msg at its centre in a
+ * pen the panel does not use on the message's lines (shown by itself
+ * while the pens are counted; ste_comm_panel_drawn draws the alien again) */
+const char *ste_sale_msg;	/* (melnorm.c: its own words) */
+
+void __attribute__ ((optimize ("Os")))
+ste_comm_sale_text (void)
+{
+	extern int atari_comm_sale_on (void);
+	extern int atari_comm_sale_pen (int ty0, int ty1, Color *c);
+	extern void atari_comm_sale_show (int p, int ty0, int ty1);
+	CONTEXT ctx, old;
+	RECT r = CommWndRect, tr;
+	TEXT t;
+	Color c;
+	int p, y0, y1;
+	if (!atari_comm_sale_on ())
+		return;
+	ctx = CreateContext ("CommSaleContext");
+	old = SetContext (ctx);
+	SetContextFGFrame (Screen);
+	SetContextClipRect (&r);
+	r.corner.x = r.corner.y = 0;
+	SetContextForeGroundColor (BLACK_COLOR);
+	DrawFilledRectangle (&r);
+	SetContextFont (ste_PlayerFont);
+	t.baseline.x = r.extent.width >> 1;
+	t.baseline.y = (r.extent.height >> 1) + 3;
+	t.align = ALIGN_CENTER;
+	t.pStr = ste_sale_msg ? ste_sale_msg : "Preparing to offload minerals";
+	t.CharCount = (COUNT)~0;
+	TextRect (&t, &tr, NULL);
+	y0 = CommWndRect.corner.y + tr.corner.y - 1;
+	y1 = y0 + tr.extent.height + 2;
+	p = atari_comm_sale_pen (y0, y1, &c);
+	if (p >= 0)
+	{
+		SetContextForeGroundColor (c);
+		font_DrawText (&t);
+	}
+	FlushGraphics ();
+	SetContext (old);
+	DestroyContext (ctx);
+	atari_comm_sale_show (p, y0, y1);
 }
 #endif
 
