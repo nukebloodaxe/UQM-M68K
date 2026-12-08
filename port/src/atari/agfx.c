@@ -11164,6 +11164,18 @@ atari_fsnap_take (void)
 					fs_mem + MUL16 (fs_idx[y], 80), 160))
 				bad++;
 		atari_fs_checked++;
+		{	/* (stage 54) and arows_put's own result against the drawing */
+			extern void arows_put (unsigned short *,
+					const unsigned short *, const unsigned char *, long);
+			unsigned short *t = malloc (240L * 160);
+			if (t)
+			{
+				arows_put (t, fs_mem, fs_idx, 240);
+				if (memcmp (t, mainc->pl, 240L * 160))
+					bad++;
+				free (t);
+			}
+		}
 		if (bad)
 		{
 			atari_fs_bad++;

@@ -1567,36 +1567,81 @@ acr_end:
 ;                 const unsigned char *idx, long n)
 ;
 ; (stage 53) DrawSISFrame's frame put back (agfx.c atari_fsnap_try): n
-; screen rows of 160 bytes from dst on, row i a copy of rows' row idx[i]
-; (3 movems of 13 registers and a long: ~700 cycles a row - libcmini's
-; memcpy ~1000).
+; screen rows of 160 bytes from dst on, row i a copy of rows' row idx[i].
+; (stage 54) By runs of rows with the same idx (most of the frame: the
+; window's rows are one row 200 times): each 48-byte part loaded once and
+; stored down the run - ~400 cycles a row, was ~700 (3 movems of 13
+; registers and a long a row, loaded and stored).
+; Locals: 0(sp) source row, 4(sp) rows left, 6(sp) the run, 8(sp) count.
 	xdef	arows_put
 arows_put:
 	movem.l	d2-d7/a2-a6,-(sp)
-	move.l	48(sp),a1		; dst
-	move.l	56(sp),a4		; idx
-	move.l	60(sp),d0
-	subq.w	#1,d0
-	bmi.s	arp_out
-	move.w	d0,-(sp)
-arp_lp:
+	lea	-12(sp),sp
+	move.l	48+12(sp),a1		; dst
+	move.l	56+12(sp),a4		; idx
+	move.l	60+12(sp),d0
+	ble	arp_out
+	move.w	d0,4(sp)
+arp_run:
 	moveq	#0,d0
 	move.b	(a4)+,d0
+	moveq	#1,d1
+arp_cnt:
+	cmp.w	4(sp),d1		; (the run: the next rows of this idx)
+	bge.s	arp_cnd
+	cmp.b	(a4),d0
+	bne.s	arp_cnd
+	addq.l	#1,a4
+	addq.w	#1,d1
+	bra.s	arp_cnt
+arp_cnd:
+	sub.w	d1,4(sp)
+	move.w	d1,6(sp)
 	mulu.w	#160,d0
-	move.l	52+2(sp),a0		; rows
-	add.l	d0,a0
-	movem.l	(a0)+,d0-d7/a2-a3/a5-a6
-	movem.l	d0-d7/a2-a3/a5-a6,(a1)
-	movem.l	(a0)+,d0-d7/a2-a3/a5-a6
-	movem.l	d0-d7/a2-a3/a5-a6,48(a1)
-	movem.l	(a0)+,d0-d7/a2-a3/a5-a6
-	movem.l	d0-d7/a2-a3/a5-a6,96(a1)
-	movem.l	(a0)+,d0-d3
-	movem.l	d0-d3,144(a1)
-	lea	160(a1),a1
-	subq.w	#1,(sp)
-	bpl.s	arp_lp
-	addq.l	#2,sp
+	add.l	52+12(sp),d0		; rows + idx * 160
+	move.l	d0,(sp)
+	move.l	d0,a0
+	movem.l	(a0),d0-d7/a2-a3/a5-a6
+	move.l	a1,a0
+	move.w	6(sp),8(sp)
+arp_c0:
+	movem.l	d0-d7/a2-a3/a5-a6,(a0)
+	lea	160(a0),a0
+	subq.w	#1,8(sp)
+	bne.s	arp_c0
+	move.l	(sp),a0
+	movem.l	48(a0),d0-d7/a2-a3/a5-a6
+	lea	48(a1),a0
+	move.w	6(sp),8(sp)
+arp_c1:
+	movem.l	d0-d7/a2-a3/a5-a6,(a0)
+	lea	160(a0),a0
+	subq.w	#1,8(sp)
+	bne.s	arp_c1
+	move.l	(sp),a0
+	movem.l	96(a0),d0-d7/a2-a3/a5-a6
+	lea	96(a1),a0
+	move.w	6(sp),8(sp)
+arp_c2:
+	movem.l	d0-d7/a2-a3/a5-a6,(a0)
+	lea	160(a0),a0
+	subq.w	#1,8(sp)
+	bne.s	arp_c2
+	move.l	(sp),a0
+	movem.l	144(a0),d0-d3
+	lea	144(a1),a0
+	move.w	6(sp),d4
+	subq.w	#1,d4
+arp_c3:
+	movem.l	d0-d3,(a0)
+	lea	160(a0),a0
+	dbra	d4,arp_c3
+	move.w	6(sp),d0
+	mulu.w	#160,d0
+	add.l	d0,a1
+	tst.w	4(sp)
+	bne	arp_run
 arp_out:
+	lea	12(sp),sp
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
