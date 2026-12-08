@@ -36,6 +36,9 @@ rm -rf tools tc assets eval docs
 mkdir -p docs; cp $R/HANDOFF.md $R/STAGE*-NOTE.md $R/UQM-STE-EVALUATION.md docs/
 [ -d $R/docs ] && cp -r $R/docs/stages $R/docs/TOOLS.md docs/
 cp $R/README-REPO.md README.md
+# (stage 55) the players' README of the game folder
+mkdir -p game; cp $R/game/README.TXT game/
+grep -qx 'game/\*' .gitignore || sed -i 's|^game/$|game/*\n!game/README.TXT|' .gitignore
 git add -A
 git diff --cached --quiet || git commit -q -m "$M"
 git gc -q --prune=now

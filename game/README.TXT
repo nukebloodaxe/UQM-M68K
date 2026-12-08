@@ -1,0 +1,93 @@
+THE UR-QUAN MASTERS for the ATARI STE
+=====================================
+Star Control II (1992, Toys for Bob) as The Ur-Quan Masters 0.8.0,
+ported to the Atari STE by Nuke Bloodaxe M68K Ports.
+
+WHAT YOU NEED
+-------------
+- An Atari STE with 4 MB of RAM. A Mega STE should also work: the game
+  runs it at 8 MHz with the cache off and puts it back when you quit.
+  (Not tried on a real Mega STE yet - reports welcome.) An ST, TT or
+  Falcon will not work: the game needs the STE's video, DMA sound and
+  timing.
+- A colour monitor or TV (low resolution). The game sets low resolution
+  itself and puts your desktop's resolution back when you quit.
+- A hard disk, SD-card adapter (UltraSatan, GigaFile...) or an
+  emulator's GEMDOS drive. The game does not fit on floppies.
+- In an emulator (Hatari, Steem SSE): an STE with 4 MB and TOS 1.62.
+  In Steem show the whole bottom border (Options -> Display ->
+  Borders: large) - the game uses 240 lines.
+
+INSTALLING
+----------
+Copy this folder to a partition and run UQM.PRG from it. Needed:
+  UQM.PRG     the program
+  UQM.PAK     the game's graphics, text and effects (the one that came
+              with this UQM.PRG)
+Optional, next to UQM.PRG (download the one variant you want):
+  MUSIC.PAK     music and effects. Four variants: 12517 Hz mono (the
+                default), 12517 Hz stereo, 6258 Hz mono, 6258 Hz
+                stereo. Without it there are effects but no music.
+  MUSIC3DO.PAK  the 3DO soundtrack (same variant as MUSIC.PAK);
+                Setup -> 3DO music on, then restart.
+  MAINMENU.PAK  a main-menu tune (same variant as MUSIC.PAK). UQM
+                0.8.0 has no main-menu music; without it the menu is
+                silent, as on the PC.
+  SURF.PAK      every planet's surface precomputed (50 MB): orbit
+                entries several seconds quicker. It can live elsewhere:
+                put its full path (e.g. D:\UQMDATA\SURF.PAK) in a
+                one-line text file SURF.LOC next to UQM.PRG.
+  SPEECH\       the 3DO voices, one .SPK file per race (copy only the
+                races you want). Or put them anywhere and name the
+                folder in a one-line SPEECH.LOC. A speech pack must be
+                the sound pack's rate, or half of it.
+The sound packs (MUSIC.PAK, MUSIC3DO.PAK, MAINMENU.PAK) may also live
+in another folder: put its path (e.g. D:\UQMMUSIC) in a one-line text
+file MUSIC.LOC next to UQM.PRG.
+Sizes: UQM.PAK is 32 MB, so UQM.PRG's partition needs about 34 MB
+free. The whole game's MUSIC.PAK is 60 MB at 12517 Hz mono, 120 MB in
+stereo, half that at 6258 Hz: a single file that size needs a partition
+larger than it (HDDRIVER and similar drivers make big partitions on TOS
+1.x); MUSIC.LOC, SURF.LOC and SPEECH.LOC let the packs sit elsewhere.
+The folders SAVE and TEAMS hold your saved games and Super Melee teams;
+the game makes them if they are missing.
+
+CONTROLS
+--------
+Menus: arrow keys or joystick; Return or Space selects; Esc backs out.
+Flying (player 1, also in the adventure): arrow keys, Ctrl or Return
+fires, Right Shift is the special. Player 2 in Super Melee: a joystick
+in the joystick port (fire = weapon, pull back = special).
+Ctrl+Alt+Undo quits to the desktop at once.
+
+OPTIONS (Setup -> Atari STE Options)
+------------------------------------
+Battle Speed: Smooth (default: every frame drawn) or Real Time (true
+  game speed, frames skipped when the STE falls behind).
+Lander Speed: the same choice for the planet lander.
+Display: 50 Hz (default, 240 lines) or 60 Hz (for displays that will not
+  take 50 Hz; 224 lines shown).
+
+IF SOMETHING GOES WRONG
+-----------------------
+At start the game checks the machine, the monitor, the memory and
+UQM.PAK and says on the screen what is missing. Programs in the AUTO
+folder and desk accessories take memory: if the game warns that less
+memory is free than it was tested with, try booting without them.
+UQM.LOG, written next to UQM.PRG, records each session. If the game
+stops with an error or crashes, it says so on the screen and UQM.LOG
+has the details: please send UQM.LOG with any bug report.
+
+CREDITS AND LICENCE
+-------------------
+Star Control II (c) 1992 Toys for Bob, Inc. The Ur-Quan Masters: the
+UQM team and contributors (https://sc2.sourceforge.net). "Star Control"
+is a trademark of its owner; this port is not affiliated with it.
+The port: Nuke Bloodaxe M68K Ports, github.com/nukebloodaxe/UQM-M68K,
+under the GNU General Public License version 2 or later, as UQM is.
+UQM's content (voiceovers, dialogue, graphics, sounds, music) is
+copyright (C) 1992, 1993, 2002 Toys for Bob, Inc. or its creators, and
+is used under the Creative Commons Attribution-NonCommercial-ShareAlike
+2.5 licence; it may also be copied freely as part of a distribution of
+The Ur-Quan Masters. The .PAK files are that content converted for the
+STE. COPYING (in this folder) has both licences in full.

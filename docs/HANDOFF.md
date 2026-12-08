@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 54)
+## Where things stand (after stage 55)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -200,34 +200,48 @@ Goal now: something **playable** first (Super Melee), then grow.
   main-menu tune (tools/mkmenumus.py; 0.8.0 has none); the status frame's
   restore by runs of rows (~11 ms less every big transition) (STAGE-54).
   **UQM.PRG only.**
+- **Stage 55** (release preparation, David: "tidying and making sure
+  nothing evil lurks"): a start-up guard - before the game touches the
+  hardware it checks the monitor (mono: refused), the machine (_MCH: STE
+  or Mega STE only), UQM.PAK and the memory (under ~1.7 MB free: refused
+  - a 2 MB STE had bombed; under ~2.4 MB: a warning, Esc quits), each
+  with a message on TOS's screen; low resolution set (a medium-res
+  desktop showed garbage before) and the desktop's put back; a Mega
+  STE at 8 MHz with the cache off (hw.s hw_mste_speed: the register
+  probed under a bus-error trap, whatever TOS's _MCH says); a crash
+  handler (hw.s cr_*: bus / address error, illegal, divide by zero,
+  privilege - the machine restored, the fault and registers in UQM.LOG,
+  the reason on the screen; before, a bomb hung the machine with the
+  game's interrupts installed); a fatal error's reason on the screen
+  (UQM.PAK missing, damaged, incomplete, of another version); an
+  incomplete sound pack logged; MUSIC.LOC (the sound packs' folder, as
+  SURF.LOC / SPEECH.LOC); SAVE and TEAMS made when missing;
+  game/README.TXT and game/COPYING for players; known issue 6b closed
+  (the "starved fills" were the opening silence of each tune counted
+  while its first reads ran - never a dropout: soak 21 -> 0); 73
+  sessions identical to stage 54 (STAGE-55). **UQM.PRG only.**
 - Not yet: real hardware (border constants, BLiTTER self-test, disk
-  timing).
+  timing); a real Mega STE.
 
-## Next (after stage 54)
-David: copy **UQM.PRG** (UQM.PAK is stage 53's). Optional: a MAINMENU.PAK
-from the tar's packs/mainmenu/<variant>/ - the variant of your MUSIC.PAK -
-next to UQM.PRG (the main menu's tune; another variant is ignored, UQM.LOG
-says so). In Steem: sell minerals to Hayes - black, "Preparing to offload
-minerals" for ~0.6 s, then Hayes and the cargo display together; select
-each main-menu item - the screen should go black with nothing left on
-it; the menu with MAINMENU.PAK (it loops; the menu now waits 120 s, not
-20, before the credits - as the PC with a menu tune). From stage 40: the
-60 Hz picture and anyone with a 60 Hz-only display. Whoever runs it on a
-**real STE with a hard disk**: UQM.LOG's two "disk:" lines and the
-"border:" / "bands:" lines after a session, how long a save and a load
-take, how a conversation's start, an orbit entry and a system entry feel,
-and that the quit is clean. Then: hyperspace's drawn frame (~395k cycles
-without autoplay: the radar 95k - its memo's replay 28k, the coordinates
-15k -, the stamps ~65k, the stars' C ~30k); a frame not shown (~85k
-without autoplay: SeedUniverse's logic 19k, MoveSIS 10k - six __divsi3 -,
-RedrawQueue 35k); the conversation start (~6.3M: the status panel's probe
-and gauges 0.7M, the frames 1.3M, the string tables 0.8M, the font 0.56M,
-cb_pens 0.58M); the orbit entry (SURF.PAK's decode ~117 cycles a point,
-near its floor - a faster format needs a new SURF.PAK); malloc's small
-requests; the comm bands' splits (~15 % of the CPU while a conversation
-shows - real hardware first); known issues 0c, 0d. The heap moves byte
-for byte with the program's size (UQM.LOG "start:"): BSS and code are
-heap.
+## Next (after stage 55)
+David: copy **UQM.PRG** (UQM.PAK is stage 53's), and game/README.TXT and
+game/COPYING into the folder players get. In Steem: start from a
+medium-resolution desktop (the game in low resolution, the desktop's back
+at the quit); Steem at 2 MB (the refusal); UQM.PAK renamed (the message).
+**Towards a release** (STAGE-55 "Next"): a real STE with a hard disk -
+UQM.LOG's "machine:", "disk:", "border:", "bands:" lines; a save, a load,
+a conversation, an orbit, a battle, the quit; a real Mega STE, or Hatari
+with a TOS 2.06 image ("machine:" should say "was 16 MHz, set 8 MHz");
+the 60 Hz picture (stage 40). Then, as after stage 54: hyperspace's drawn
+frame (~395k cycles without autoplay: the radar 95k, the stamps ~65k, the
+stars' C ~30k); a frame not shown (~85k); the conversation start (~6.3M:
+the status panel's probe and gauges 0.7M, the frames 1.3M, the string
+tables 0.8M, the font 0.56M, cb_pens 0.58M); the orbit entry (SURF.PAK's
+decode ~117 cycles a point - a faster format needs a new SURF.PAK);
+malloc's small requests; the comm bands' splits (~15 % of the CPU while a
+conversation shows - real hardware first); known issues 0c, 0d. The heap
+moves byte for byte with the program's size (UQM.LOG "start:"): BSS and
+code are heap.
 
 ## Stage index
 | Stage | Date | What |
@@ -286,6 +300,7 @@ heap.
 | 52 | 5 Dec | David's findings: the cargo display beside the comm bands (the panel's pens kept per band, the alien drawn again, the rest to the nearest kept pen; NOCOMMRS, CARGOSHT, SLOWSALE; t_sell); Earth's orbit 18.7 -> 5.9 s real clock (the halo in integers - SHIELDDB, its frame a group at a time, Earth's light map and orbit record offline - `_orbt/defd`, type 254, DEFDUMP, NODEFLM, DEFLMCHK; t_earth, rt_earth); shots with the bands (BANDS=1); 60 KB kept back from malloc; UQM.PAK changed |
 | 53 | 6 Dec | cold code -Os (-116 KB text, the heap at start 2239 -> 2349 KB; NOOS=1); the heap's first chunk exact (52 KB kept: no 8 KB steps); a sale's start 1.53 -> 0.64 s (acb_count, acb_remap, the distance table, `_cbps/<race>` - NOCBPS, PCNTCHK); hyperspace's erase in asm (aprist_pts, aclip_rects - PRISTC: -2.3 %); input: BeginInputFrame by words, held keys' still frames (NOSTILL, STILLAP); the string tables' hash sizes in integers; DrawSISFrame's frame from its rows (FSCHK, NOFSNAP: -47 ms a transition); UQM.PAK changed |
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
+| 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 
 ## Running it (Steem / Hatari / real STE)
 `game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
@@ -315,7 +330,13 @@ longer. Stage 50: and the flagship's hyperspace frames pre-converted -
 with an older one a hyperspace entry takes ~0.5 s longer. Stage 51: no
 change - the PRG only. Stage 52: and Earth's light map and orbit record -
 with an older one Earth's orbit entry takes ~7 s longer. Stage 53: and
-the commander's and the Melnorme's frames for a sale. Stage 54: no change.)
+the commander's and the Melnorme's frames for a sale. Stage 54: no change.
+Stage 55: no change.)
+(Stage 55) The game folder has **README.TXT** (for players: what is
+needed, the packs, controls, options, what to do when something goes
+wrong) and **COPYING** (the GPL). At start the game checks the monitor,
+the machine, UQM.PAK and the memory and says on the screen what is
+missing; a crash or fatal error is shown on the screen and logged.
 **Main-menu tune** (optional, stage 54): `MAINMENU.PAK` next to UQM.PRG,
 the same variant as MUSIC.PAK (`tools/mkmenumus.py TUNE.wav OUT.PAK`, env
 RATE / CH; the stage tar's packs/mainmenu/<variant>/ have David's) - 0.8.0
@@ -404,7 +425,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -474,12 +495,43 @@ is UQM's log (flushed per line).
 | (stage 52) | agfx.c `atari_comm_panel_pens` / `atari_comm_panel_fix` / `atari_comm_rescan_done` (`cbf`, `cb_wish`, `cb_hold`, `cb_name`: the panel's pens kept beside the comm bands, the fit read again), TFB_DrawCanvas_SetPixelColors's planar path; comm.c `ste_comm_panel_drawn` (cargo.c DrawCargoStrings / ShowRemainingCapacity call it); plangen.c CreateShieldMask's integer path, `ste_defd_light` (`_orbt/defd`), `STE_ORB_DEFINED` (254), DEFDUMP.TST; aautoplay.c the shot's "BAND" trailer; amain.c the 60 KB kept back, "start:" line |
 | (stage 53) | amisc.s `acb_count` / `acb_remap` (atari_comm_panel_pens' count and atari_comm_panel_fix's full pass), `aprist_pts` / `aclip_rects` (arena_erase's pristine path); agfx.c `cbp_sale` (`_cbps/<race>` after a sale's panel pens grew), the panel's 16 x 16 pen distances; ainput.c BeginInputFrame by words, atari_input_quiet's 1 / 2; gameinp.c the still frames (`ste_input_reset`); libs/uio/hashtable.c the 0.85 / 0.9 sizes in integers; tc/cmini malloc.c the first chunk exact; port/build.sh's -Os list; agfx.c `atari_fsnap_try` / `_take`, amisc.s `arows_put`, border.c `sis_frame_part` (DrawSISFrame's frame from its rows) |
 | (stage 54) | agfx.c `atari_comm_sale_black` / `_pen` / `_show` / `_dark` / `_end` (`sale_on`, `sale_bands`: a sale's start behind black, cb_push held meanwhile); comm.c `ste_comm_sale_black` / `ste_comm_sale_text` / `ste_sale_msg`, ste_comm_panel_drawn redraws the alien whenever the sale's black was shown; cargo.c DrawCargoStrings calls them; asnd_dma.c `pack_name[2]` = MAINMENU.PAK; restart.c the flash ended before atari_pic_palette_leave, LoadMusicFile ("ste/mainmenu"); amisc.s arows_put by runs |
+| (stage 55) | amain.c `atari_preflight` (before atari_startup: Getrez, `get_mch` - the _MCH cookie, Fopen UQM.PAK, Malloc (-1); `pf_say` / `pf_wait`), `restore_display` (the fatal text, then Setscreen back to the desktop's resolution), `atari_crash`, `atari_set_fatal`, `atari_fatal_msg`, the "machine:" line; hw.s `hw_crash_on` / `_off` (vectors 2, 3, 4, 5, 8; line-A / line-F are TOS's) and `cr_*` (the record, a stack at the planet pool's end, MFP in-service bits cleared, hw_exit, IPL 3, atari_crash), `hw_mste_speed`; auio.c auio_pack_open's index and size checks; asnd_dma.c the packs' size check; aoptions.inc Dcreate SAVE / TEAMS; uqmlog.c log_showBox's fallback text, no stream writes without UQM.LOG |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 55) **The game never set the resolution or checked the
+  machine**: TOS starts a .PRG in the desktop's resolution, and a colour
+  desktop is often medium - the game drew 4 planes into a 2-plane
+  mode. Hatari always booted low, so no session ever showed it. Before
+  anything touches the hardware, amain.c atari_preflight checks what a
+  player's machine can differ in (monitor, _MCH, memory, UQM.PAK) and
+  says so on TOS's screen; low resolution is set and put back.
+- (Stage 55) **A bomb with the game's interrupts installed hangs the
+  machine**: TOS's bomb handler returns to the desktop with the game's
+  VBL, Timer B, Timer C and ACIA handlers (and freed code under them).
+  hw.s's crash handler puts the vectors and the MFP back first, clears
+  the MFP's in-service bits (a fault inside a handler), then logs. The
+  log's "text + X" is the PC's offset in the text (addr2sym.sh X 0).
+- (Stage 55) **m68k-elf gcc reads an odd constant address a byte at a
+  time**: `*(volatile long *) 1` became four move.b (strict alignment) -
+  no address error. A deliberate fault needs inline asm.
+- (Stage 55) **Hatari refuses TOS 1.06 / 1.62 as a Mega STE**: a Mega STE
+  needs a TOS 2.0x image (or EmuTOS) to be tried in emulation; none here.
+  The speed register is probed under a bus-error trap, so the code does
+  not depend on TOS reporting a Mega STE in _MCH.
+- (Stage 55) UQM's log level log_User is log_Fatal: the start-up banner
+  is "fatal". A screen message keyed on the level showed the banner;
+  the reasons are set where they are known (atari_set_fatal).
+- (Stage 55) **A counter is only as good as its "when"**: known issue 6b
+  sat open for 45 stages as a rare music dropout; the starve counter ran
+  from the moment st_on was set, before the ring's first fill. Log the
+  cause next to the count (the longest poll gap and its call sites)
+  before hunting the effect.
+- (Stage 55) **UQM.PAK's index: bit 31 of an entry's size marks a
+  directory listing** (its offset + size is not a file range).
 - (Stage 54) **A palette that hides drawing must hold every pusher**: the
   sale's start is drawn behind band tables that are all black, but the
   comm screen pushes its band colours from several places (colormap steps,
@@ -1058,7 +1110,10 @@ UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 6. (Stage 40: a 60 Hz option - 224 of the 240 lines, by screen; the GLUE
    cannot show more at 60 Hz - stage 41: nor with the top border, which
    a 60 Hz frame does not have. Unseen on a real 60 Hz-only display.)
-6b. (Stage 10) Soak: one "starved fill" (music ring empty for a VBL) in
+6b. (**Closed in stage 55**: every "starved fill" was a VBL during a
+   tune's first reads - st_on was set before the ring was filled, so the
+   opening silence was counted; never a dropout. Soak 21 -> 0.)
+   (Stage 10) Soak: one "starved fill" (music ring empty for a VBL) in
    23000 unattended frames, after two ship loads; stage 9's 400 s soak
    had none. Not found yet (longest poll gap: SNDCAP's log line).
 7. Real STE: check the bottom border constants and the BLiTTER self-test

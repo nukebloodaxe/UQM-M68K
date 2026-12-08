@@ -10,16 +10,19 @@ The whole game runs: the intro, Super Melee, the starbase and Hayes, solar syste
 lander, hyperspace and QuasiSpace, conversations with every race (with optional 3DO speech), battles
 against every fleet, the devices, the last battle with the Sa-Matra and the ending. Game logic is
 checked against a Linux build of UQM 0.8.0, which serves as a reference oracle. The same scripted
-sessions (51 of them so far, from the first steps on Luna through the homeworlds to the victory)
+sessions (66 of them, from the first steps on Luna through the homeworlds to the victory)
 run on both, and every state dump matches.  This is indeed an AI-aided project, using Claude.
 
 By Nuke Bloodaxe M68K Ports.
 
 Running it
 ==========
-You need an **STE with 4 MB of RAM** (a Mega STE should do too; not tried yet), a colour monitor and a hard disk, SD-card adapter or
-emulated GEMDOS drive. It runs in Hatari and Steem SSE. The screen is 50 Hz PAL. A 60 Hz-only display
-loses the bottom 40 lines. In an emulator, show the whole bottom border (in Steem SSE: Options ->
+You need an **STE with 4 MB of RAM**, a colour monitor (or TV) and a hard disk, SD-card adapter or
+emulated GEMDOS drive. A Mega STE should work too: the game switches it to 8 MHz with the cache off
+while it runs (not yet tried on one). It runs in Hatari and Steem SSE. The screen is 50 Hz PAL by
+default; Setup -> Atari STE Options -> Display -> 60 Hz is for displays that will not take 50 Hz
+(224 of the 240 lines are shown). At start the game checks the machine, the monitor, the memory and
+UQM.PAK, and says on the screen what is missing. In an emulator, show the whole bottom border (in Steem SSE: Options ->
 Display -> Borders, large): the game's last rows hold the discovery report's "(MORE)" and the lander icons.
 
 Copy the game folder (`UQM.PRG` and `UQM.PAK`, plus the packs you want) to a partition and run `UQM.PRG`.
@@ -32,6 +35,7 @@ Copy the game folder (`UQM.PRG` and `UQM.PAK`, plus the packs you want) to a par
   12517 Hz and 258 MB at 6258 Hz; copy only the races you want.
 - **Planet surfaces** (`SURF.PAK`, optional, 50 MB): every world's terrain precomputed, so entering
   a world's orbit is several seconds shorter. An older 36 MB SURF.PAK also works, a little slower.
+- The sound packs can sit in another folder (a small partition): name it in a one-line `MUSIC.LOC`.
 - **Main-menu tune** (`MAINMENU.PAK`, optional, the same variant as MUSIC.PAK): UQM 0.8.0 has no
   main-menu music, so the menu is silent without it. Make it from any WAV or OGG with
   `tools/mkmenumus.py` (it plays whole and loops).
@@ -45,9 +49,9 @@ What is different on the STE
 - **Colours:** 16 on screen in battle. Conversations, the title, the menus and the intro's slides
   use raster bands of 16 colours each, fitted offline per picture. The orbit view picks its own pens for each world.
 - **Speed:** Super Melee runs at the true 24 frames a second on an 8 MHz STE (Smooth mode).
-  Setup -> PC/3DO Compatibility Options -> **Battle Speed**: *Smooth* (every frame drawn; the
+  Setup -> Atari STE Options -> **Battle Speed**: *Smooth* (every frame drawn; the
   default) or *Real Time* (true game speed, frames skipped when behind). **Lander Speed** works the
-  same way for the planet lander. Hyperspace keeps the game's speed and draws about 17 frames a second.
+  same way for the planet lander. Hyperspace keeps the game's speed and draws 14-16 frames a second.
 - Everything that decides the game - combat, AI, the universe, planets and their resources - is
   computed exactly as the PC version does, so saves and outcomes are the PC's.
 - **At start-up:** the Nuke Bloodaxe M68K Ports sigil turns while the game loads.
@@ -82,6 +86,8 @@ Testing
   `frzcmp.sh` compares battle frames pixel for pixel between two builds.
 - Test hooks: empty `*.TST` files next to UQM.PRG switch on checks and alternatives (listed in the
   handoff). Don't ship them.
+- If the game stops on a CPU exception it puts the machine back, writes the fault (PC, registers) to
+  `UQM.LOG` and says so on the screen; `tools/addr2sym.sh` maps the PC to a function.
 
 Repository layout
 =================
@@ -101,4 +107,7 @@ Star Control II (c) 1992 Toys for Bob, Inc. The Ur-Quan Masters: the UQM team an
 (https://sc2.sourceforge.net). "Star Control" is a trademark of its owner; this project is not affiliated
 with it. The port's code is released under the GNU General Public License, version 2 or later, as UQM's
 is (`COPYING`). UQM's content (graphics, music, speech, text) is not in this repository; it comes from
-the UQM project's content packages, under the licence the UQM project gives it.
+the UQM project's content packages: copyright Toys for Bob, Inc. or its creators, under the Creative
+Commons Attribution-NonCommercial-ShareAlike 2.5 licence (and free to copy as part of a distribution
+of The Ur-Quan Masters) - see `COPYING`. The packs made from it (UQM.PAK, MUSIC.PAK, ...) carry that
+licence; the game folder ships `COPYING` and `README.TXT` with them.

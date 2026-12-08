@@ -107,6 +107,13 @@ tools/
   textbase.sh    where TOS loads the program's text -> /tmp/uqm.base, read
                  by the profiling/crash tools (0x12576 here)
   hrun.sh        Hatari headless run + screenshot at VBL n (logs hrun.log)
+  hprobe.sh      (stage 55) NAME SECS VBL [hatari args]: a start-up probe in a
+                 fresh folder (/tmp/pr/NAME) - env FILES (test hooks), PREP
+                 (shell run in the folder: rm UQM.PAK, truncate a pack...),
+                 PRG; the shot at VBL n and UQM.LOG's start lines. Its
+                 header lists stage 55's checks (2 MB, no / incomplete
+                 UQM.PAK, incomplete MUSIC.PAK, no SAVE, medium res, crash,
+                 write-protected disk)
   (stage 50: autoplay/strun.sh HTRACE=gemdos = Hatari's trace classes into
    hatari.log - every GEMDOS call of a session, to count a path's disk
    calls; prgcmp.sh GAMEOLD=dir = OLD's game folder, so an old UQM.PAK

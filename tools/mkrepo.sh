@@ -38,9 +38,12 @@ mkdir -p docs; cp $R/HANDOFF.md $R/STAGE*-NOTE.md $R/UQM-STE-EVALUATION.md docs/
 # (stage 38) the handoff's per-stage records and the tools' page
 [ -d $R/docs ] && cp -r $R/docs/stages $R/docs/TOOLS.md docs/
 cp $R/README-REPO.md README.md
+# (stage 55) the players' README of the game folder
+mkdir -p game; cp $R/game/README.TXT game/
 t=$(mktemp -d); tar xzf $SRC -C $t uqm-0.8.0/COPYING; cp $t/uqm-0.8.0/COPYING COPYING; rm -rf $t
 cat > .gitignore <<'G'
-game/
+game/*
+!game/README.TXT
 packs/
 port/obj/
 tc/build/

@@ -165,3 +165,40 @@ rather than "Star Control" (trademark).
 3. Is the 8 MHz STE a must-hit target for melee at 25 fps, or is 12.5 fps there / 25 fps on a
    Mega STE acceptable?
 4. Speech pack: in scope as an optional extra, or dropped?
+
+## 11. Release readiness (stage 55, 8 Dec 2026)
+
+Written after stage 55's release sweep, as the answer to "how realistic is
+a release for people to try?".
+
+**Realistic now as a public beta, for emulator users and 4 MB STE owners
+with a hard disk.** The whole game plays from the intro to the credits; 66
+scripted sessions match the PC original's game state exactly, and 73
+sessions ran identical to stage 54 after the release fixes. Super Melee
+holds 24 fps on 8 MHz (36.4 fps in the uncapped benchmark). The failures a
+player's setup can bring - too little memory, the wrong machine, a medium-
+resolution desktop, a missing or half-downloaded pack, a crash - now end
+with a message instead of a hung machine (stage 55). A 4-hour unattended
+melee soak runs with a steady heap and no sound dropouts.
+
+**Not yet 1.0, because nobody has run it on a real STE.** Hatari and Steem
+are cycle-exact enough that the risk is small, but three things only real
+hardware can show: the bottom-border and raster-band timing (synced on the
+video counter, so tolerant, but unproven); a hard-disk driver holding
+interrupts during reads (handled in software since stage 38, measured on
+Iron Seed's machines, unproven here); and a Mega STE (the 8 MHz switch is
+untested). One or two testers with real machines and UQM.LOG's "machine:",
+"disk:", "border:" and "bands:" lines would settle it.
+
+**What a player must accept**: a 4 MB STE (most were sold with 512 KB or 1
+MB: the audience is enthusiasts with upgrades, and emulator users); a hard
+disk or SD adapter with room (UQM.PAK 32 MB, music 30-120 MB - MUSIC.LOC
+lets the packs sit on another partition); waits of about 1-2 s at screen
+changes (a conversation's start, an orbit entry, a system entry) and
+hyperspace at 14-16 frames a second; 16 colours in battle, banded colours
+elsewhere.
+
+**Suggested path**: release it labelled "beta" with README.TXT and COPYING
+(the content is CC BY-NC-SA 2.5: non-commercial, attributed, share-alike -
+fine for a free download); ask testers for UQM.LOG; fix what real hardware
+shows; then call a release 1.0.

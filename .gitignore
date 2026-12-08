@@ -1,4 +1,5 @@
-game/
+game/*
+!game/README.TXT
 packs/
 port/obj/
 tc/build/
