@@ -238,7 +238,8 @@ log_addV (log_Level level, const char *fmt, va_list list)
 	vsnprintf (full_msg, sizeof (full_msg) - 1, fmt, list);
 	full_msg[sizeof (full_msg) - 1] = '\0';
 	
-	if ((int)level <= maxStreamLevel)
+	if ((int)level <= maxStreamLevel && streamOut)	/* (stage 55: no
+			 * UQM.LOG on a write-protected disk) */
 	{
 #ifdef __ATARI__
 		{	/* (stage 25) one fwrite: fprintf's "%s\n" went through putc,
@@ -296,7 +297,8 @@ log_add_nothreadV (log_Level level, const char *fmt, va_list list)
 	vsnprintf (full_msg, sizeof (full_msg) - 1, fmt, list);
 	full_msg[sizeof (full_msg) - 1] = '\0';
 	
-	if ((int)level <= maxStreamLevel)
+	if ((int)level <= maxStreamLevel && streamOut)	/* (stage 55: no
+			 * UQM.LOG on a write-protected disk) */
 	{
 #ifdef __ATARI__
 		held_flush ();
@@ -326,6 +328,17 @@ log_showBox (bool show, bool err)
 {
 	showBox = show;
 	errorBox = err;
+#ifdef __ATARI__
+	if (show && err)
+	{	/* (stage 55) UQM asks for its fatal error box (none on the STE):
+		 * amain.c shows this after the machine is restored, unless a
+		 * more precise reason was set (atari_set_fatal) */
+		extern char atari_fatal_msg[256];
+		if (!atari_fatal_msg[0])
+			strcpy (atari_fatal_msg, "The game stopped with an error.\r\n"
+					" UQM.LOG (next to UQM.PRG) has the\r\n details.");
+	}
+#endif
 }
 
 // sets the maximum log lines captured for the final

@@ -281,6 +281,8 @@ main (int argc, char *argv[])
 	//   log to a file, and we'll only get the log file name after parsing
 	//   the options.
 #ifdef __ATARI__
+	if (atari_preflight ())	/* (stage 55) monitor, machine, UQM.PAK, memory */
+		return EXIT_FAILURE;
 	atari_startup ();
 	options.meleeScale.value = TFB_SCALE_STEP;
 	options.use3doMusic.value = false;

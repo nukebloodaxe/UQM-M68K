@@ -851,6 +851,122 @@ acia:
 	bclr	#6,ISRB.w
 	rte
 
+; ---------------------------------------------------------------- crash
+; (stage 55) A CPU exception in the game (bus / address error, illegal
+; instruction, divide by zero, privilege violation) used to go to TOS's
+; bombs with the game's VBL, Timer B, Timer C and keyboard handlers still
+; installed: the machine hung. Now: the exception vectors and the
+; hardware are put back (hw_exit), interrupts at TOS's level again, and
+; amain.c atari_crash logs the fault to UQM.LOG, shows it and quits
+; through exit () (the atexit handlers: the log, atari_shutdown).
+; Line-A and line-F ($28 / $2c) are TOS's own: not taken.
+	xdef	hw_crash_on,hw_crash_off,hw_crash_vec,hw_crash_pc,hw_crash_sr
+	xdef	hw_crash_addr,hw_crash_regs
+	xref	atari_crash,atari_planet_pool,atari_planet_pool_size
+hw_crash_on:
+	move.w	sr,-(sp)
+	move.w	#$2700,sr
+	move.l	$8.w,old_exc
+	move.l	$c.w,old_exc+4
+	move.l	$10.w,old_exc+8
+	move.l	$14.w,old_exc+12
+	move.l	$20.w,old_exc+16
+	move.l	#cr_bus,$8.w
+	move.l	#cr_adr,$c.w
+	move.l	#cr_ill,$10.w
+	move.l	#cr_div,$14.w
+	move.l	#cr_prv,$20.w
+	st	cr_hooked
+	move.w	(sp)+,sr
+	rts
+
+hw_crash_off:
+	tst.b	cr_hooked
+	beq.s	.x
+	move.w	sr,-(sp)
+	move.w	#$2700,sr
+	move.l	old_exc,$8.w
+	move.l	old_exc+4,$c.w
+	move.l	old_exc+8,$10.w
+	move.l	old_exc+12,$14.w
+	move.l	old_exc+16,$20.w
+	sf	cr_hooked
+	move.w	(sp)+,sr
+.x:	rts
+
+cr_bus:	move.w	#2,hw_crash_vec
+	bra.s	cr_g0
+cr_adr:	move.w	#3,hw_crash_vec
+cr_g0:	; bus / address error: function code, access address, IR, SR, PC
+	move.w	#$2700,sr
+	move.l	2(sp),hw_crash_addr
+	move.w	8(sp),hw_crash_sr
+	move.l	10(sp),hw_crash_pc
+	bra.s	cr_all
+cr_ill:	move.w	#4,hw_crash_vec
+	bra.s	cr_g1
+cr_div:	move.w	#5,hw_crash_vec
+	bra.s	cr_g1
+cr_prv:	move.w	#8,hw_crash_vec
+cr_g1:	; SR, PC
+	move.w	#$2700,sr
+	clr.l	hw_crash_addr
+	move.w	(sp),hw_crash_sr
+	move.l	2(sp),hw_crash_pc
+	bra	cr_all
+
+; (stage 55) long hw_mste_speed(int set): the Mega STE's speed / cache
+; register ($ffff8e21: bit 0 = 16 MHz, bit 1 = cache). Returns its old
+; value, or -1 where there is none (an STE: the read is a bus error,
+; caught here). set >= 0: written when present. The border and the band
+; splits are timed in 8 MHz cycles: a Mega STE must run at 8 MHz, cache
+; off. Supervisor mode.
+	xdef	hw_mste_speed
+hw_mste_speed:
+	move.w	sr,-(sp)
+	move.w	#$2700,sr
+	move.l	$8.w,a1
+	move.l	sp,a0
+	move.l	#.no,$8.w
+	moveq	#0,d0
+	move.b	$ffff8e21.w,d0
+	and.w	#3,d0
+	move.l	6(sp),d1		; (sr on the stack: set is 4 + 2)
+	bmi.s	.ok
+	move.b	d1,$ffff8e21.w
+	bra.s	.ok
+.no:	move.l	a0,sp
+	moveq	#-1,d0
+.ok:	move.l	a1,$8.w
+	move.w	(sp)+,sr
+	rts
+
+cr_all:
+	movem.l	d0-d7/a0-a7,hw_crash_regs
+	; (the game's stack may be the fault) a stack of our own: the end of
+	; the planet views' pool (amain.c: 120 KB taken at start, nothing
+	; in it is needed now), else 1 KB below the fault's stack
+	move.l	atari_planet_pool,d0
+	beq.s	.np
+	add.l	atari_planet_pool_size,d0
+	and.w	#-4,d0
+	move.l	d0,sp
+	bra.s	.sp
+.np:	lea	-1024(sp),sp
+.sp:
+	bsr	hw_crash_off		; a fault from here on: TOS's bombs
+	clr.b	$ffff8901.w		; DMA sound off
+	; a fault inside one of the game's handlers (VBL, Timer B, ACIA)
+	; leaves its MFP in-service bit set (software end of interrupt):
+	; TOS's Timer C, lower in priority, would never run again. Nothing
+	; else is in service at IPL 7 here: clear them all (0 clears).
+	clr.b	ISRA.w
+	clr.b	ISRB.w
+	bsr	hw_exit			; vectors, MFP, video, palette back
+	move.w	#$2300,sr		; TOS's VBL, Timer C, keyboard again
+	jsr	atari_crash		; (does not return)
+.h:	bra.s	.h
+
 	section	.data,data
 hw_tb_pmin:	dc.w	$7fff		; (stage 20) switch: bytes past the sync point, least
 	even
@@ -938,3 +1054,12 @@ old_imra:	ds.b	1
 old_tbcr:	ds.b	1
 old_tbdr:	ds.b	1
 old_sync:	ds.b	1
+	even
+; (stage 55) the crash handler's record
+old_exc:	ds.l	5
+hw_crash_regs:	ds.l	16
+hw_crash_pc:	ds.l	1
+hw_crash_addr:	ds.l	1
+hw_crash_sr:	ds.w	1
+hw_crash_vec:	ds.w	1
+cr_hooked:	ds.b	1

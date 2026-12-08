@@ -17,6 +17,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <mint/osbind.h>
+#include <mint/basepage.h>
+#include <mint/sysvars.h>
 #include "libs/graphics/gfx_common.h"
 #include "libs/inplib.h"
 #include "uqm/starcon.h"
@@ -27,6 +29,203 @@ extern void __mallocChunkSize (size_t);
 static void *old_ssp;
 long atari_t0;	/* $4ba at start: the heap lines give the time since */
 static int started;
+
+/* (stage 55) the machine as the game found it, put back at the end */
+static short old_rez = -1;	/* Getrez () when it was not low resolution */
+static long old_mste = -1;	/* a Mega STE's speed / cache register */
+long atari_mch = -1;		/* the _MCH cookie (-1: no cookie jar) */
+/* a fatal error's text (uqmlog.c) or a crash's: shown on the screen
+ * after the machine is restored, so a player sees why the game ended */
+char atari_fatal_msg[256];
+extern long hw_mste_speed (long set);
+extern void hw_crash_on (void), hw_crash_off (void);
+static void restore_display (void);
+int atari_dev_run (void);
+
+static long
+get_mch (void)
+{	/* (supervisor, Supexec) the cookie jar at $5a0 */
+	long *p = *(long **) 0x5a0L;
+	atari_mch = -1;
+	if (p)
+		for (; p[0]; p += 2)
+			if (p[0] == 0x5f4d4348L)	/* '_MCH' */
+			{
+				atari_mch = p[1];
+				break;
+			}
+	return 0;
+}
+
+/* (stage 55) the reason the game is about to stop, for the screen (the
+ * first one set wins; a crash's replaces it) */
+void
+atari_set_fatal (const char *s)
+{
+	if (!atari_fatal_msg[0])
+		snprintf (atari_fatal_msg, sizeof atari_fatal_msg, "%s", s);
+}
+
+/* messages before the game takes the machine: TOS's text screen, 38
+ * columns a line (low resolution has 40) */
+static void
+pf_say (const char *s)
+{
+	Cconws ("\033E\033e\r\n UQM-M68K - The Ur-Quan Masters\r\n"
+			" for the Atari STE\r\n\r\n");
+	Cconws (s);
+}
+
+static void
+pf_wait (void)
+{
+	Cconws ("\r\n Press a key.");
+	while (Cconis ())
+		(void) Cnecin ();
+	(void) Cnecin ();
+}
+
+/* (stage 55) before anything touches the hardware: is this a machine the
+ * game can run on? Returns 0 to go on. Each refusal says why on the
+ * screen and waits for a key; UQM.LOG is not open yet. */
+int
+atari_preflight (void)
+{
+	long fh, free_mem;
+	int any = atari_flag_present ("ANYMACH.TST");
+	if (atari_flag_present ("MEDRES.TST") && Getrez () == 0)
+		(void) Setscreen ((void *) -1L, (void *) -1L, 1);	/* (test:
+				 * as if started from a medium resolution desktop) */
+	if (Getrez () == 2 && !any)
+	{
+		pf_say (" This game needs a colour monitor\r\n"
+				" (or a TV): it uses low resolution,\r\n"
+				" which a monochrome monitor cannot\r\n"
+				" show.\r\n");
+		pf_wait ();
+		return 1;
+	}
+	(void) Supexec (get_mch);
+	/* STE (0x00010000) and Mega STE (0x00010010); an ST (no jar, or 0),
+	 * TT (0x0002xxxx) or Falcon (0x0003xxxx) lacks the STE's video
+	 * registers, DMA sound or the GLUE timing the border relies on */
+	if (atari_mch != 0x00010000L && atari_mch != 0x00010010L && !any)
+	{
+		pf_say (" This game needs an Atari STE or\r\n"
+				" Mega STE: it uses the STE's video,\r\n"
+				" DMA sound and BLiTTER hardware.\r\n");
+		pf_wait ();
+		return 1;
+	}
+	fh = Fopen ("UQM.PAK", 0);
+	if (fh < 0)
+	{
+		pf_say (" UQM.PAK was not found.\r\n\r\n"
+				" Put UQM.PAK in the same folder as\r\n"
+				" UQM.PRG and start UQM.PRG from that\r\n"
+				" folder.\r\n");
+		pf_wait ();
+		return 1;
+	}
+	Fclose ((short) fh);
+	/* memory: a 4 MB STE has ~2.7 MB free once the program is loaded
+	 * (its code and BSS are ~1.4 MB); the game is tested with that. A
+	 * 2 MB machine has ~0.6 MB: it would fail at once. */
+	free_mem = (long) Malloc (-1L);
+	if (free_mem < 1800000L)
+	{
+		char b[16];
+		pf_say (" This game needs a 4 MB STE.\r\n\r\n"
+				" Free memory now: ");
+		ltoa (free_mem / 1024, b, 10);
+		Cconws (b);
+		Cconws (" KB.\r\n");
+		pf_wait ();
+		return 1;
+	}
+	if (free_mem < 2500000L && !atari_flag_present ("LOWMEM.TST"))
+	{
+		char b[16];
+		int k;
+		pf_say (" Less memory is free than the game\r\n"
+				" was tested with (4 MB STE, about\r\n"
+				" 2650 KB free). Free now: ");
+		ltoa (free_mem / 1024, b, 10);
+		Cconws (b);
+		Cconws (" KB.\r\n\r\n"
+				" Programs in the AUTO folder and\r\n"
+				" desk accessories use memory; the\r\n"
+				" game may run out later on.\r\n\r\n"
+				" Esc: quit. Any other key: play.");
+		while (Cconis ())
+			(void) Cnecin ();
+		k = (int) (Cnecin () & 0xff);
+		if (k == 27)
+			return 1;
+	}
+	/* low resolution: a colour desktop is often in medium (put back at
+	 * the end, restore_display) */
+	if (Getrez () != 0)
+	{
+		old_rez = Getrez ();
+		(void) Setscreen ((void *) -1L, (void *) -1L, 0);
+	}
+	return 0;
+}
+
+/* (stage 55) a CPU exception (hw.s cr_*): the hardware is already put
+ * back and interrupts are TOS's again; log the fault, keep its text for
+ * the screen, quit through exit () (the log's and atari_shutdown's atexit
+ * handlers). */
+void
+atari_crash (void)
+{
+	extern volatile short hw_crash_vec, hw_crash_sr;
+	extern volatile long hw_crash_pc, hw_crash_addr, hw_crash_regs[16];
+	static const char *const what[] = { "", "", "bus error",
+			"address error", "illegal instruction", "division by zero",
+			"", "", "privilege violation" };
+	const char *w = (hw_crash_vec >= 2 && hw_crash_vec <= 8
+			&& what[hw_crash_vec][0]) ? what[hw_crash_vec] : "exception";
+	long tb = (long) _base->p_tbase;
+	long pc = hw_crash_pc;
+	int i;
+	char *m = atari_fatal_msg;
+	log_add (log_Fatal, "crash: %s at PC %06lx (text + %lx; ref atari_startup"
+			" = %lx), SR %04x, access address %06lx", w, pc, pc - tb,
+			(long) atari_startup, (unsigned short) hw_crash_sr,
+			hw_crash_addr);
+	for (i = 0; i < 16; i += 4)
+		log_add (log_Fatal, "crash: %c%d-%d %08lx %08lx %08lx %08lx",
+				i < 8 ? 'd' : 'a', i & 7, (i & 7) + 3, hw_crash_regs[i],
+				hw_crash_regs[i + 1], hw_crash_regs[i + 2],
+				hw_crash_regs[i + 3]);
+	/* (overrides a fatal text from before: this is what ended it) */
+	snprintf (m, sizeof atari_fatal_msg, "The game stopped: %s\r\n"
+			" at text + %lx. UQM.LOG (next to\r\n UQM.PRG) has the "
+			"details - please\r\n send it with a bug report.", w, pc - tb);
+	exit (3);
+}
+
+/* the screen as the game found it, and the reason it ended if it was not
+ * the player's choice (user mode, the hardware already restored) */
+static void
+restore_display (void)
+{
+	if (atari_fatal_msg[0])
+	{
+		pf_say (" ");
+		Cconws (atari_fatal_msg);
+		Cconws ("\r\n");
+		if (!atari_dev_run ())	/* (test runs: no one to press a key) */
+			pf_wait ();
+	}
+	if (old_rez >= 0)
+	{
+		(void) Setscreen ((void *) -1L, (void *) -1L, old_rez);
+		old_rez = -1;
+	}
+}
 
 void
 atari_shutdown (void)
@@ -124,7 +323,10 @@ atari_shutdown (void)
 	}
 	{ extern void asnd_exit (void); asnd_exit (); }
 	hw_border (0);
+	hw_crash_off ();	/* (stage 55) TOS's exception vectors back */
 	hw_exit ();
+	if (old_mste >= 0)	/* (stage 55) a Mega STE's speed and cache */
+		(void) hw_mste_speed (old_mste);
 	if (old_ssp)
 	{	/* (stage 51) back to user mode on THIS stack: TOS's Super (ssp)
 		 * returns with the USP the start-up's Super (0L) left behind -
@@ -144,6 +346,7 @@ atari_shutdown (void)
 			"memory");
 	}
 	old_ssp = NULL;
+	restore_display ();	/* (stage 55) resolution; a fatal error's text */
 }
 
 void *atari_planet_pool;
@@ -211,7 +414,11 @@ atari_startup (void)
 	__malloc_squeeze = atari_squeeze;
 	old_ssp = (void *) Super (0L);
 	atari_t0 = *(volatile long *) 0x4baL;
+	/* (stage 55) a Mega STE runs the game at 8 MHz with the cache off:
+	 * the border and the band splits are counted in 8 MHz cycles */
+	old_mste = hw_mste_speed (0);
 	hw_init ();
+	hw_crash_on ();	/* (stage 55) a CPU exception restores the machine */
 	started = 1;
 	atexit (atari_shutdown);
 }
@@ -219,6 +426,17 @@ atari_startup (void)
 void
 atari_main_pump (void)
 {
+	{	/* (stage 55) CRASHT.TST: an address error ~300 pumps in (the
+		 * crash handler's test: the machine restored, UQM.LOG's lines) */
+		static int n;
+		if (n >= 0 && ++n == 300)
+		{
+			n = -1;
+			if (atari_flag_present ("CRASHT.TST"))
+				__asm__ volatile ("move.l 1,%%d0" : : : "d0");	/* (gcc
+						 * would read an odd address a byte at a time) */
+		}
+	}
 	TFB_ProcessEvents ();
 	ProcessUtilityKeys ();
 	TFB_FlushGraphics ();
@@ -268,6 +486,14 @@ atari_heap_log (const char *where)
 	if (!strcmp (where, "start"))
 		log_add (log_Info, "start: TOS had %ld bytes free, the heap %ld"
 				" (52 KB kept back)", atari_free_at_start, tot);
+	if (!strcmp (where, "start"))	/* (stage 55) */
+		log_add (log_Info, "machine: _MCH %08lx (%s), TOS %x, Mega STE speed"
+				" register %s, desktop resolution %d", atari_mch,
+				atari_mch == 0x10010L ? "Mega STE" : atari_mch == 0x10000L
+				? "STE" : "other", (unsigned) ((OSHEADER *) *(long *) 0x4f2L)
+				->os_version, old_mste < 0 ? "none" : old_mste & 1
+				? "was 16 MHz, set 8 MHz" : "was 8 MHz", old_rez < 0 ? 0
+				: old_rez);
 	{
 		extern int atari_plnchk;
 		extern long atari_plnchk_n, atari_plnchk_bad;

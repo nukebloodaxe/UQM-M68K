@@ -90,6 +90,7 @@ void atari_stars_flush (void);
 
 /* amain.c */
 void atari_startup (void);
+int atari_preflight (void);	/* (stage 55) 0: the machine can run it */
 void atari_main_pump (void);
 void atari_shutdown (void);
 int atari_test_flag (const char *name);
