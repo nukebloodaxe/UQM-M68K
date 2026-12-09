@@ -54,11 +54,25 @@ the game makes them if they are missing.
 
 CONTROLS
 --------
-Menus: arrow keys or joystick; Return or Space selects; Esc backs out.
-Flying (player 1, also in the adventure): arrow keys, Ctrl or Return
-fires, Right Shift is the special. Player 2 in Super Melee: a joystick
-in the joystick port (fire = weapon, pull back = special).
-Ctrl+Alt+Undo quits to the desktop at once.
+Menus: arrow keys or either joystick; Return or Space selects; Esc
+backs out. Ctrl+Alt+Undo quits to the desktop at once.
+Flying: arrow keys, Ctrl or Return fires, Right Shift is the special;
+or a joystick: fire = weapon, pull back = special (and "down" in the
+Super Melee ship picker).
+Super Melee, two players (set both sides to Human in Super Melee):
+  - Keyboard v joystick: the bottom player uses the keys, the top
+    player the joystick in the joystick port.
+  - Joystick v joystick: unplug the mouse and plug the second joystick
+    into the mouse port - it flies the bottom player; the joystick port
+    stays the top player's.
+  Nothing needs setting up for either. Setup -> Controls Setup chooses
+  each player's controls: Keys+sticks (the bottom player's default:
+  the keys and any joystick the other human player does not use),
+  WASD keys, Arrow keys, Joystick (the joystick port: the top player's
+  default), Mouse port, Any stick (either port).
+In the adventure the bottom player's controls fly the flagship: with
+"Keys+sticks" the keys and both joysticks. If a mouse is plugged in,
+leave it still while flying (the mouse port is read as a joystick).
 
 OPTIONS (Setup -> Atari STE Options)
 ------------------------------------

@@ -143,7 +143,17 @@ tools/
   (stage 20: autoplay/rtburst.sh + rt_probe.txt / rt_orbit.txt = real-time
    screenshot bursts, see "Stage 20")
   hplay.sh       scripted Hatari session via --cmd-fifo: wait/key/ff/shot/send
-                 (play_melee.txt; profiling recipe in "Speed plan")
+                 (play_melee.txt; profiling recipe in "Speed plan");
+                 (stage 56) JOY=1: two real joysticks - `joy PORT HEX`
+                 lines (port 0 = mouse port, 1 = joystick port; bits 1 up
+                 2 down 4 left 8 right 80 fire) through Hatari's IKBD
+  joy/           (stage 56) fakejoy.c (LD_PRELOAD for Hatari: two SDL
+                 joysticks read from the 8-byte file $FAKEJOY; hplay.sh
+                 builds fakejoy.so with cc), hatari-joy.cfg (both ports
+                 "real": stick 0 -> port 0, stick 1 -> port 1). With
+                 game-folder hooks MELEE.TST HUM2.TST INPLOG.TST: a
+                 two-player melee driven by the sticks, UQM.LOG's "input:"
+                 lines
   dbench.sh      deterministic battle benchmark [test flags...] (~50 s,
                  ends when the result is logged); PRG=other.prg for another
                  build

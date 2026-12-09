@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 55)
+## Where things stand (after stage 56)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.4 fps seeded benchmark, 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -220,25 +220,33 @@ Goal now: something **playable** first (Super Melee), then grow.
   (the "starved fills" were the opening silence of each tune counted
   while its first reads ran - never a dropout: soak 21 -> 0); 73
   sessions identical to stage 54 (STAGE-55). **UQM.PRG only.**
+- **Stage 56** (David: two-player Super Melee "not mapping the joysticks
+  properly ... critical"): the bottom player's set "Keys+sticks" reads the
+  arrows and every joystick the other human player does not use -
+  keyboard v joystick and joystick v joystick (the second stick in the
+  mouse port) melees need no set-up, the adventure flies with keys or
+  either stick; a stick's pull-back is also "down" (the ship picker's
+  cursor could not go down); Setup -> Controls Setup names the six sets
+  (its choices were blank) with a help line, Edit Controls hidden; tested
+  with real IKBD joystick packets from two sticks in Hatari (tools/joy,
+  hplay.sh JOY=1) - no session had ever sent one (STAGE-56). **UQM.PRG
+  only** (and README.TXT).
 - Not yet: real hardware (border constants, BLiTTER self-test, disk
   timing); a real Mega STE.
 
-## Next (after stage 55)
-David: copy **UQM.PRG** (UQM.PAK is stage 53's), and game/README.TXT and
-game/COPYING into the folder players get. In Steem: start from a
-medium-resolution desktop (the game in low resolution, the desktop's back
-at the quit); Steem at 2 MB (the refusal); UQM.PAK renamed (the message).
-**Towards a release** (STAGE-55 "Next"): a real STE with a hard disk -
-UQM.LOG's "machine:", "disk:", "border:", "bands:" lines; a save, a load,
-a conversation, an orbit, a battle, the quit; a real Mega STE, or Hatari
-with a TOS 2.06 image ("machine:" should say "was 16 MHz, set 8 MHz");
-the 60 Hz picture (stage 40). Then, as after stage 54: hyperspace's drawn
-frame (~395k cycles without autoplay: the radar 95k, the stamps ~65k, the
-stars' C ~30k); a frame not shown (~85k); the conversation start (~6.3M:
-the status panel's probe and gauges 0.7M, the frames 1.3M, the string
-tables 0.8M, the font 0.56M, cb_pens 0.58M); the orbit entry (SURF.PAK's
-decode ~117 cycles a point - a faster format needs a new SURF.PAK);
-malloc's small requests; the comm bands' splits (~15 % of the CPU while a
+## Next (after stage 56)
+David: copy **UQM.PRG** and **game/README.TXT** (UQM.PAK is stage 53's). In
+Steem: Super Melee with both sides on Human Control - keys v a joystick in
+port 1, then two joysticks (ports 0 and 1): each ship answers its own stick
+only, the picker's cursor goes down with the stick pulled back; Setup ->
+Controls Setup lists the six sets. Then as after stage 55: a real STE
+with a hard disk - UQM.LOG's "machine:", "disk:", "border:", "bands:"
+lines; a save, a load, a conversation, an orbit, a battle, the quit; a
+real Mega STE, or Hatari with a TOS 2.06 image; the 60 Hz picture (stage
+40); hyperspace's drawn frame (~395k cycles without autoplay: the radar
+95k, the stamps ~65k, the stars' C ~30k); a frame not shown (~85k); the
+conversation start (~6.3M); the orbit entry (SURF.PAK's decode); malloc's
+small requests; the comm bands' splits (~15 % of the CPU while a
 conversation shows - real hardware first); known issues 0c, 0d. The heap
 moves byte for byte with the program's size (UQM.LOG "start:"): BSS and
 code are heap.
@@ -301,6 +309,7 @@ code are heap.
 | 53 | 6 Dec | cold code -Os (-116 KB text, the heap at start 2239 -> 2349 KB; NOOS=1); the heap's first chunk exact (52 KB kept: no 8 KB steps); a sale's start 1.53 -> 0.64 s (acb_count, acb_remap, the distance table, `_cbps/<race>` - NOCBPS, PCNTCHK); hyperspace's erase in asm (aprist_pts, aclip_rects - PRISTC: -2.3 %); input: BeginInputFrame by words, held keys' still frames (NOSTILL, STILLAP); the string tables' hash sizes in integers; DrawSISFrame's frame from its rows (FSCHK, NOFSNAP: -47 ms a transition); UQM.PAK changed |
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
+| 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
 
 ## Running it (Steem / Hatari / real STE)
 `game/` in the tar is a ready folder: copy it to the hard disk (e.g. C:\UQM)
@@ -331,7 +340,7 @@ with an older one a hyperspace entry takes ~0.5 s longer. Stage 51: no
 change - the PRG only. Stage 52: and Earth's light map and orbit record -
 with an older one Earth's orbit entry takes ~7 s longer. Stage 53: and
 the commander's and the Melnorme's frames for a sale. Stage 54: no change.
-Stage 55: no change.)
+Stage 55: no change. Stage 56: no change.)
 (Stage 55) The game folder has **README.TXT** (for players: what is
 needed, the packs, controls, options, what to do when something goes
 wrong) and **COPYING** (the GPL). At start the game checks the monitor,
@@ -347,9 +356,14 @@ terrain, orbit entries 0.16-0.36 s shorter - the 36 MB one still works): `SURF.P
 next to UQM.PRG, or a file `SURF.LOC` naming its full path: a landable
 world's orbit entry ~6 s shorter. Setup -> **Lander Speed**: Smooth
 (default) or Real Time. 4 MB STE, colour monitor, PAL 50 Hz is
-forced. Player 1 (top) = keyboard arrows + Ctrl/Return (fire) + Right Shift
-(special); player 2 (bottom) = joystick in the joystick port (fire = weapon,
-pull back = special). Menus: arrows/joystick, Return/Space. Esc backs out,
+forced. (Stage 56: corrected - before it this line had the sides swapped.)
+Bottom player (PlayerControls[0], also the adventure) = set 0 "Keys+sticks":
+arrows + Ctrl/Return (fire) + Right Shift (special) + every joystick the
+other human player's set does not read; top player (PlayerControls[1]) = set
+3 "Joystick" (the joystick port). Keyboard v joystick and joystick v
+joystick (the second in the mouse port) Super Melees need no set-up; Setup
+-> Controls Setup names the six sets (STAGE-56). A stick: fire = weapon,
+pull back = special and "down". Menus: arrows/either stick, Return/Space. Esc backs out,
 Ctrl+Alt+Undo quits to the desktop at once. (Stage 41: the setup page
 called "PC/3DO Compatibility Options" / "3do/PC Options" on the PC is
 **Atari STE Options** on the STE - Battle Speed, Lander Speed and Display
@@ -425,7 +439,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -460,7 +474,7 @@ is UQM's log (flushed per line).
 | aoptions.inc | Atari prepare*Dir (included by options.c) |
 | agfx.c/h | canvases PLANAR / IDX / RGB, 16-entry palette + 4096 LUT, planar blit (BLiTTER `blt_masked`/`blt_fill` with start-up self-test, else asm/C), fonts, mask-AND intersect, scale/rotate (nearest), fades via palette, triple-buffered battle arena, screens |
 | apal.c | stage-1 hand-picked default palette |
-| ainput.c | menu + 6 flight templates (KB arrows/WASD/ESDF, joystick port 1 / mouse port; one-button sticks: pull back = special), Ctrl+Alt+Undo quits; tap latches (kbd_latch/joy_latch from hw.s); `atari_input_quiet` for UpdateInputState |
+| ainput.c | menu + 6 flight templates (stage 56: Keys+sticks / WASD / Arrow keys / Joystick port / Mouse port / Any stick, named for the setup page; `auto_sticks`: the sticks no other human player uses; one-button sticks: pull back = special and down; INPLOG.TST), Ctrl+Alt+Undo quits; tap latches (kbd_latch/joy_latch from hw.s); `atari_input_quiet` for UpdateInputState |
 | asound.c/h | UQM's sound API: effect banks (from the sound pack, else ASFX from UQM.PAK in place), music = a tune handle (pack << 16 + index + 1), volumes (`levels`: LMC1992 master + software part), effects registry (re-read on a volume change), positional pan |
 | asnd_dma.c | the sound kernel's C side: DMA ring fill (`asnd_vbl`, called by hw.s's VBL), music read-ahead (`asnd_poll`, main code), voices, sound packs (MUSIC.PAK, MUSIC3DO.PAK), pan tables, LMC1992 (`asnd_master`), self-test, capture; (stage 38) "disk reads": every read timed (`rd_clock`, `rd_learn`), `rd_safe` / `rd_may` / `rd_wait` place reads for the raster timing on a slow drive, `atari_rd_begin` / `_end` for auio.c |
 | asnd.s | its loops: copy, zero, volume table, music + 1 / + 2 effects by long adds, saturating add; stereo: the same through pan tables (`asnd_smix1/2`, `asnd_saddsat`); DMA registers |
@@ -496,12 +510,23 @@ is UQM's log (flushed per line).
 | (stage 53) | amisc.s `acb_count` / `acb_remap` (atari_comm_panel_pens' count and atari_comm_panel_fix's full pass), `aprist_pts` / `aclip_rects` (arena_erase's pristine path); agfx.c `cbp_sale` (`_cbps/<race>` after a sale's panel pens grew), the panel's 16 x 16 pen distances; ainput.c BeginInputFrame by words, atari_input_quiet's 1 / 2; gameinp.c the still frames (`ste_input_reset`); libs/uio/hashtable.c the 0.85 / 0.9 sizes in integers; tc/cmini malloc.c the first chunk exact; port/build.sh's -Os list; agfx.c `atari_fsnap_try` / `_take`, amisc.s `arows_put`, border.c `sis_frame_part` (DrawSISFrame's frame from its rows) |
 | (stage 54) | agfx.c `atari_comm_sale_black` / `_pen` / `_show` / `_dark` / `_end` (`sale_on`, `sale_bands`: a sale's start behind black, cb_push held meanwhile); comm.c `ste_comm_sale_black` / `ste_comm_sale_text` / `ste_sale_msg`, ste_comm_panel_drawn redraws the alien whenever the sale's black was shown; cargo.c DrawCargoStrings calls them; asnd_dma.c `pack_name[2]` = MAINMENU.PAK; restart.c the flash ended before atari_pic_palette_leave, LoadMusicFile ("ste/mainmenu"); amisc.s arows_put by runs |
 | (stage 55) | amain.c `atari_preflight` (before atari_startup: Getrez, `get_mch` - the _MCH cookie, Fopen UQM.PAK, Malloc (-1); `pf_say` / `pf_wait`), `restore_display` (the fatal text, then Setscreen back to the desktop's resolution), `atari_crash`, `atari_set_fatal`, `atari_fatal_msg`, the "machine:" line; hw.s `hw_crash_on` / `_off` (vectors 2, 3, 4, 5, 8; line-A / line-F are TOS's) and `cr_*` (the record, a stack at the planet pool's end, MFP in-service bits cleared, hw_exit, IPL 3, atari_crash), `hw_mste_speed`; auio.c auio_pack_open's index and size checks; asnd_dma.c the packs' size check; aoptions.inc Dcreate SAVE / TEAMS; uqmlog.c log_showBox's fallback text, no stream writes without UQM.LOG |
+| (stage 56) | ainput.c `templ_sticks`, `auto_sticks` / `auto_sticks_update` (the sticks no other human player's set reads: PlayerControls[], PlayerControl[]'s HUMAN bit), `stick_down` / `arrows_down`, `templ_name` (input_templates[].name in TFB_InitInput), `atari_templ_help` (setupmenu.c's help lines for choices 18 / 19), `inp_log` (INPLOG.TST); setupmenu.c keyconfig_widgets without Edit Controls; melee.c HUM2.TST |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 56) **No session had ever sent a joystick packet**: autoplay
+  writes UQM's control arrays, the benchmarks run the computer, and hplay's
+  keys are IKBD key codes - so a whole player's path (a stick in the mouse
+  port, the sets, the picker's "down") was never exercised. tools/joy's
+  fakejoy.so gives Hatari two SDL sticks driven by a file: real $fe / $ff
+  packets. A feature with two players needs a test with two inputs.
+- (Stage 56) **The setup page's control-set names come from the PC's
+  uqm.key** (libs/input/sdl/input.c): a platform without that input
+  driver must fill input_templates[].name itself, or the page shows
+  blank choices that look like nothing to choose.
 - (Stage 55) **The game never set the resolution or checked the
   machine**: TOS starts a .PRG in the desktop's resolution, and a colour
   desktop is often medium - the game drew 4 planes into a 2-plane

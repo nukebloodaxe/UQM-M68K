@@ -40,9 +40,12 @@ Copy the game folder (`UQM.PRG` and `UQM.PAK`, plus the packs you want) to a par
   main-menu music, so the menu is silent without it. Make it from any WAV or OGG with
   `tools/mkmenumus.py` (it plays whole and loops).
 
-Controls: player 1 = arrows + Ctrl or Return (fire) + Right Shift (special); player 2 = a joystick in
-the joystick port (fire = weapon, pull back = special). Menus: arrows or joystick, Return or Space.
-Esc backs out. Ctrl+Alt+Undo quits to the desktop at once.
+Controls: the bottom player (and the adventure) = arrows + Ctrl or Return (fire) + Right Shift
+(special), plus any joystick the other human player does not use; the top player in Super Melee = a
+joystick in the joystick port. A stick: fire = weapon, pull back = special. Two-player Super Melee
+works with keyboard v joystick, or with two joysticks (the second one in the mouse port) - no set-up;
+Setup -> Controls Setup picks other sets. Menus: arrows or either joystick, Return or Space. Esc backs
+out. Ctrl+Alt+Undo quits to the desktop at once.
 
 What is different on the STE
 ============================
