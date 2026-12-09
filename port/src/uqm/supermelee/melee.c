@@ -1518,6 +1518,13 @@ StartMelee (MELEE_STATE *pMS)
 				PlayerControl[0] = COMPUTER_CONTROL | AWESOME_RATING;
 				PlayerControl[1] = COMPUTER_CONTROL | AWESOME_RATING;
 			}
+			/* (stage 56) both sides human: two-player tests with the
+			 * sticks (tools/hplay.sh JOYSO=, its "joy" command) */
+			if (atari_flag_present ("HUM2.TST"))
+			{
+				PlayerControl[0] = HUMAN_CONTROL | STANDARD_RATING;
+				PlayerControl[1] = HUMAN_CONTROL | STANDARD_RATING;
+			}
 		}
 #endif
 		if (!SetPlayerInputAll ())

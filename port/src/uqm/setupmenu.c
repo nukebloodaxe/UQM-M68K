@@ -197,8 +197,11 @@ static WIDGET *advanced_widgets[] = {
 static WIDGET *keyconfig_widgets[] = {
 	(WIDGET *)(&choices[18]),
 	(WIDGET *)(&choices[19]),
+#ifndef __ATARI__
+	/* (stage 56) the STE's control sets are fixed: no key editing */
 	(WIDGET *)(&labels[1]),
 	(WIDGET *)(&buttons[8]),
+#endif
 	(WIDGET *)(&buttons[1]),
 	NULL };
 
@@ -1085,6 +1088,17 @@ init_widgets (void)
 		choices[18].options[i].optname = input_templates[i].name;
 		choices[19].options[i].optname = input_templates[i].name;
 		choices[20].options[i].optname = input_templates[i].name;
+#ifdef __ATARI__
+		{	/* (stage 56) what each of the STE's control sets does */
+			extern const char *const atari_templ_help[6][3];
+			int k;
+			for (k = 0; k < 3; k++)
+			{
+				choices[18].options[i].tooltip[k] = atari_templ_help[i][k];
+				choices[19].options[i].tooltip[k] = atari_templ_help[i][k];
+			}
+		}
+#endif
 	}
 
 	/* Choice 20 has a special onChange handler, too. */

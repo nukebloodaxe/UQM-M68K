@@ -25,6 +25,7 @@
 #include "libs/input/input_common.h"
 #include "libs/log.h"
 #include "uqm/controls.h"
+#include "options.h"
 #include "atari/atari.h"
 
 #define STARTBIT 0x10000
@@ -122,24 +123,104 @@ menu_down (int k)
 	return 0;
 }
 
+/* (stage 56) The six control sets on the STE, for the setup page's
+ * Bottom Player / Top Player choices:
+ *   0 KB_1  "Keys+sticks": the arrow keys (Ctrl / Return fire, Right
+ *           Shift special) and every joystick the other player does not
+ *           use - in Super Melee against a human on the joystick port this
+ *           one takes the mouse-port stick; in the adventure (the top
+ *           player is the computer) both sticks. The default bottom
+ *           player: keyboard v joystick and joystick v joystick melees
+ *           need no setup.
+ *   1 KB_2  "WASD keys"
+ *   2 KB_3  "Arrow keys" (keys only; ESDF before stage 56)
+ *   3 JOY_1 "Joystick" (the joystick port, IKBD joystick 1) - the default top player
+ *   4 JOY_2 "Mouse port" (IKBD joystick 0: a second stick in place of
+ *           the mouse)
+ *   5 JOY_3 "Any stick" (both ports; the joystick port before stage 56)
+ * A stick: fire = weapon, pulled back = special and also "down" (the
+ * Super Melee ship picker moves down with it - before stage 56 a stick
+ * could not, and its fire with the stick pulled back did nothing). */
+#define STK_1 1		/* the joystick port: IKBD joystick 1 */
+#define STK_0 2		/* the mouse port: IKBD joystick 0 */
+
+extern unsigned char PlayerControl[];	/* uqm/setup.c (BYTE) */
+#define PC_HUMAN 1			/* intel.h HUMAN_CONTROL */
+
+static int
+templ_sticks (int t)
+{	/* the sticks a set reads by itself */
+	switch (t)
+	{
+		case CONTROL_TEMPLATE_JOY_1: return STK_1;
+		case CONTROL_TEMPLATE_JOY_2: return STK_0;
+		case CONTROL_TEMPLATE_JOY_3: return STK_1 | STK_0;
+	}
+	return 0;
+}
+
+/* the sticks "Keys+sticks" reads: those no other human player's set
+ * claims (worked out at each change of the IKBD's state) */
+static int auto_sticks = STK_1 | STK_0;
+
+static void
+auto_sticks_update (void)
+{
+	int p, m = STK_1 | STK_0;
+	for (p = 0; p < 2; p++)
+		if (PlayerControls[p] == CONTROL_TEMPLATE_KB_1)
+		{
+			int o = PlayerControls[1 - p];
+			if ((PlayerControl[1 - p] & PC_HUMAN) || o == CONTROL_TEMPLATE_KB_1)
+				m &= ~templ_sticks (o);
+		}
+	auto_sticks = m;
+}
+
+static int
+stick_down (int s, int k)
+{	/* s: STK_ bits; the sticks' state OR'ed */
+	int j = 0;
+	if (s & STK_1)
+		j |= JS (1);
+	if (s & STK_0)
+		j |= JS (0);
+	switch (k)
+	{
+		case KEY_UP: return j & 1;
+		case KEY_DOWN: return j & 2;
+		case KEY_LEFT: return j & 4;
+		case KEY_RIGHT: return j & 8;
+		case KEY_WEAPON: return (j & 0x80) && !(j & 2);
+		/* one-button sticks: pull back for the special */
+		case KEY_SPECIAL: return j & 2;
+	}
+	return 0;
+}
+
+static int
+arrows_down (int k)
+{
+	switch (k)
+	{
+		case KEY_UP: return K (SC_UP) || K (SC_K8);
+		case KEY_DOWN: return K (SC_DOWN) || K (SC_K2);
+		case KEY_LEFT: return K (SC_LEFT) || K (SC_K4);
+		case KEY_RIGHT: return K (SC_RIGHT) || K (SC_K6);
+		case KEY_WEAPON: return K (SC_CTRL) || K (SC_RET) || K (SC_KENTER);
+		case KEY_SPECIAL: return K (SC_RSHIFT) || K (SC_K0);
+		case KEY_ESCAPE: return K (SC_ESC);
+	}
+	return 0;
+}
+
 static int
 flight_down (int t, int k)
 {
-	int j;
 	switch (t)
 	{
 		case CONTROL_TEMPLATE_KB_1:
-			switch (k)
-			{
-				case KEY_UP: return K (SC_UP) || K (SC_K8);
-				case KEY_DOWN: return K (SC_DOWN) || K (SC_K2);
-				case KEY_LEFT: return K (SC_LEFT) || K (SC_K4);
-				case KEY_RIGHT: return K (SC_RIGHT) || K (SC_K6);
-				case KEY_WEAPON: return K (SC_CTRL) || K (SC_RET) || K (SC_KENTER);
-				case KEY_SPECIAL: return K (SC_RSHIFT) || K (SC_K0);
-				case KEY_ESCAPE: return K (SC_ESC);
-			}
-			break;
+			return arrows_down (k) || stick_down (auto_sticks, k);
 		case CONTROL_TEMPLATE_KB_2:
 			switch (k)
 			{
@@ -153,37 +234,39 @@ flight_down (int t, int k)
 			}
 			break;
 		case CONTROL_TEMPLATE_KB_3:
-			switch (k)
-			{
-				case KEY_UP: return K (SC_E);
-				case KEY_DOWN: return K (SC_D);
-				case KEY_LEFT: return K (SC_S);
-				case KEY_RIGHT: return K (SC_F);
-				case KEY_WEAPON: return K (SC_Q);
-				case KEY_SPECIAL: return K (SC_A);
-				case KEY_ESCAPE: return K (SC_ESC);
-			}
-			break;
+			return arrows_down (k);
 		case CONTROL_TEMPLATE_JOY_1:
 		case CONTROL_TEMPLATE_JOY_2:
 		case CONTROL_TEMPLATE_JOY_3:
-			/* JOY_1 = the joystick port (IKBD 1), JOY_2 = the mouse port */
-			j = (t == CONTROL_TEMPLATE_JOY_2) ? 0 : 1;
-			switch (k)
-			{
-				case KEY_UP: return JU (j);
-				case KEY_DOWN: return 0;
-				case KEY_LEFT: return JL (j);
-				case KEY_RIGHT: return JR (j);
-				case KEY_WEAPON: return JF (j) && !JD (j);
-				/* one-button sticks: pull back for the special */
-				case KEY_SPECIAL: return JD (j);
-				case KEY_ESCAPE: return K (SC_ESC);
-			}
-			break;
+			if (k == KEY_ESCAPE)
+				return K (SC_ESC);
+			return stick_down (templ_sticks (t), k);
 	}
 	return 0;
 }
+
+/* (stage 56) the sets' names (the PC reads them from uqm.key; the STE
+ * never had any: the setup page's player choices were blank) and what
+ * each does, for the setup page */
+static const char *const templ_name[6] = {
+	"Keys+sticks", "WASD keys", "Arrow keys",
+	"Joystick", "Mouse port", "Any stick",
+};
+const char *const atari_templ_help[6][3] = {
+	{ "Arrows, Ctrl or Return fire, R.Shift",
+	  "special, and any joystick the other",
+	  "player does not use." },
+	{ "W, A, S, D; V fires, B is the special.", "", "" },
+	{ "Arrows, Ctrl or Return fire,",
+	  "Right Shift is the special.", "" },
+	{ "A joystick in the joystick port:",
+	  "fire = weapon, pull back = special.", "" },
+	{ "A joystick in the mouse port (unplug",
+	  "the mouse): fire = weapon, pull back",
+	  "= special." },
+	{ "A joystick in either port:",
+	  "fire = weapon, pull back = special.", "" },
+};
 
 static void
 poll_chars (void)
@@ -215,6 +298,38 @@ poll_chars (void)
 			lastchar = c;
 		}
 	}
+}
+
+/* (stage 56) INPLOG.TST: each change of the sticks or of either
+ * player's flight controls logged (test runs only: a log line is a
+ * GEMDOS write) */
+extern int atari_flag_present (const char *);
+static int inplog;
+
+static void
+inp_log (void)
+{
+	static int last = -1;
+	int p, k, v[2], x;
+	for (p = 0; p < 2; p++)
+	{
+		int t = PlayerControls[p], b = 0;
+		if (t < 0 || t >= num_templ)
+			continue;
+		for (k = 0; k < num_flight && k < 8; k++)
+			if (flight_vec[t * num_flight + k] & 0xffff)
+				b |= 1 << k;
+		v[p] = b;
+	}
+	x = (joy_state[0] << 24) | (joy_state[1] << 16) | (v[0] << 8) | v[1];
+	if (x == last)
+		return;
+	last = x;
+	log_add (log_Info, "input: sticks %02x %02x (mouse port, joystick "
+			"port); bottom (set %d) %02x, top (set %d) %02x; free sticks %d "
+			"(controls up down left right weapon special esc = bits 0-6)",
+			joy_state[0], joy_state[1], PlayerControls[0], v[0],
+			PlayerControls[1], v[1], auto_sticks);
 }
 
 static long proc_seen = -2, proc_gen;	/* see atari_input_quiet */
@@ -255,9 +370,14 @@ TFB_ProcessEvents (void)
 		for (i = 0; i < num_menu; i++)
 			set_ctl (&menu_vec[i], menu_down (i));
 	if (flight_vec)
+	{
+		auto_sticks_update ();
 		for (t = 0; t < num_templ; t++)
 			for (i = 0; i < num_flight; i++)
 				set_ctl (&flight_vec[t * num_flight + i], flight_down (t, i));
+		if (inplog)
+			inp_log ();
+	}
 	/* Control+Alt+Undo: emergency quit */
 	if (K (SC_CTRL) && K (SC_ALT) && K (SC_UNDO))
 		QuitPosted = 1;
@@ -325,7 +445,20 @@ TFB_SetInputVectors (volatile int menu[], int nm, volatile int flight[],
 	num_flight = nf;
 }
 
-int TFB_InitInput (int driver, int flags) { (void) driver; (void) flags; return 0; }
+int
+TFB_InitInput (int driver, int flags)
+{
+	int i;
+	(void) driver; (void) flags;
+	inplog = atari_flag_present ("INPLOG.TST");
+	for (i = 0; i < 6; i++)
+	{
+		strncpy (input_templates[i].name, templ_name[i],
+				sizeof input_templates[i].name - 1);
+		input_templates[i].name[sizeof input_templates[i].name - 1] = 0;
+	}
+	return 0;
+}
 void TFB_UninitInput (void) { }
 
 void
@@ -418,12 +551,12 @@ InterrogateInputState (int templat, int control, int index, char *buffer,
 		int maxlen)
 {
 	static const char *names[6][7] = {
-		{ "Up", "Down", "Left", "Right", "Ctrl/Return", "R.Shift", "Esc" },
+		{ "Up / stick", "Down / stick", "Left / stick", "Right / stick", "Ctrl/Return / fire", "R.Shift / back", "Esc" },
 		{ "W", "S", "A", "D", "V", "B", "Esc" },
-		{ "E", "D", "S", "F", "Q", "A", "Esc" },
-		{ "Stick up", "-", "Stick left", "Stick right", "Fire", "Stick back", "Esc" },
-		{ "Stick up", "-", "Stick left", "Stick right", "Fire", "Stick back", "Esc" },
-		{ "Stick up", "-", "Stick left", "Stick right", "Fire", "Stick back", "Esc" },
+		{ "Up", "Down", "Left", "Right", "Ctrl/Return", "R.Shift", "Esc" },
+		{ "Stick up", "Stick back", "Stick left", "Stick right", "Fire", "Stick back", "Esc" },
+		{ "Stick up", "Stick back", "Stick left", "Stick right", "Fire", "Stick back", "Esc" },
+		{ "Stick up", "Stick back", "Stick left", "Stick right", "Fire", "Stick back", "Esc" },
 	};
 	if (index == 0 && templat >= 0 && templat < 6 && control >= 0
 			&& control < 7)
