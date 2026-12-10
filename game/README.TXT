@@ -79,8 +79,45 @@ OPTIONS (Setup -> Atari STE Options)
 Battle Speed: Smooth (default: every frame drawn) or Real Time (true
   game speed, frames skipped when the STE falls behind).
 Lander Speed: the same choice for the planet lander.
-Display: 50 Hz (default, 240 lines) or 60 Hz (for displays that will not
-  take 50 Hz; 224 lines shown).
+Display: four choices; the change shows at once, so you can compare.
+  50Hz 240  all 240 lines (overscan: the bottom border is opened).
+  60Hz 224  224 of the 240 lines at 60 Hz (overscan); each screen keeps
+            its important lines.
+  50Hz 200  200 lines, no overscan - the plain picture TOS itself shows.
+  60Hz 200  the same at 60 Hz.
+  Without a saved choice the game starts at your desktop's rate: 50Hz
+  240 on a 50 Hz desktop, 60Hz 224 on a 60 Hz one (US machines).
+  The overscan picture is made by switching the STE between 50 and 60
+  Hz for a moment at the bottom of every frame. Most monitors and TVs
+  do not mind; some (and some scalers and LCD TVs) show it unsteady,
+  with streaks, a jittery picture or a few seconds of black now and
+  then. The 200-line choices never switch: if the picture is not
+  steady, pick one of them. They leave out 40 of the 240 lines (each
+  screen keeps its important part).
+
+IF THE PICTURE IS UNSTABLE OR BLACK
+-----------------------------------
+Hold Alternate while the game starts (from the desktop until the
+spinning sigil shows): it then uses the safe 200-line picture at your
+desktop's rate for that run. Go to Setup -> Atari STE Options ->
+Display, pick the choice that looks best, and leave Setup: the choice
+is saved in UQM.CFG.
+DISPTEST.PRG (in this folder) shows a test pattern with the game's own
+display code: F1-F4 switch between the four Display choices at once,
+Left / Right move the bottom-border switch a little (if one setting
+gives a steadier overscan picture, put it in UQM.CFG as a line
+"atari_border_shift = INT32:n" with the number shown), Esc quits. The
+numbers on it are what the STE measures about the picture: a steady
+"NOT 0" and "bad 0/0" mean the STE itself does everything right, and
+any trouble left is how the monitor takes the signal.
+Testers: when the picture goes wrong, press Alt+Help at that moment.
+It writes a mark in UQM.LOG with what the STE measured about the
+picture just then (whether the bottom border opened, each frame's
+length, late raster interrupts, disk reads running at the time). The
+log also gets a "video" line whenever something went wrong since the
+last screen change, so it is useful even if you switch off without
+quitting. Please send UQM.LOG with a short note of what you saw, on
+which screen, and which monitor, TV or scaler you use.
 
 IF SOMETHING GOES WRONG
 -----------------------
@@ -88,7 +125,9 @@ At start the game checks the machine, the monitor, the memory and
 UQM.PAK and says on the screen what is missing. Programs in the AUTO
 folder and desk accessories take memory: if the game warns that less
 memory is free than it was tested with, try booting without them.
-UQM.LOG, written next to UQM.PRG, records each session. If the game
+UQM.LOG, written next to UQM.PRG, records each session; the session
+before is kept as UQMOLD.LOG (so a log survives one restart). If the
+game
 stops with an error or crashes, it says so on the screen and UQM.LOG
 has the details: please send UQM.LOG with any bug report.
 

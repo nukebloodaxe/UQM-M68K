@@ -147,6 +147,10 @@ tools/
                  (stage 56) JOY=1: two real joysticks - `joy PORT HEX`
                  lines (port 0 = mouse port, 1 = joystick port; bits 1 up
                  2 down 4 left 8 right 80 fire) through Hatari's IKBD
+  disptest/      (stage 57) disptest.c + build.sh: game/DISPTEST.PRG, the
+                 game's hw.s with a test pattern - F1-F4 the four Display
+                 choices, Left/Right the border switch's shift (hw_bsh),
+                 the "video" counters live (for testers' real machines)
   joy/           (stage 56) fakejoy.c (LD_PRELOAD for Hatari: two SDL
                  joysticks read from the 8-byte file $FAKEJOY; hplay.sh
                  builds fakejoy.so with cc), hatari-joy.cfg (both ports

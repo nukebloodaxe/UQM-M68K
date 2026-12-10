@@ -19,9 +19,12 @@ Running it
 ==========
 You need an **STE with 4 MB of RAM**, a colour monitor (or TV) and a hard disk, SD-card adapter or
 emulated GEMDOS drive. A Mega STE should work too: the game switches it to 8 MHz with the cache off
-while it runs (not yet tried on one). It runs in Hatari and Steem SSE. The screen is 50 Hz PAL by
-default; Setup -> Atari STE Options -> Display -> 60 Hz is for displays that will not take 50 Hz
-(224 of the 240 lines are shown). At start the game checks the machine, the monitor, the memory and
+while it runs. It runs in Hatari and Steem SSE. The screen starts at the desktop's rate (50 Hz, 240
+lines with the bottom border opened; 60 Hz, 224 lines). Setup -> Atari STE Options -> Display has four
+choices: 50Hz 240, 60Hz 224, and 50Hz 200 / 60Hz 200 - no overscan, for monitors, TVs and scalers that
+show the overscan picture unsteady or blank; holding Alternate while the game starts gives the safe
+200-line picture for that run. Alt+Help writes a mark in UQM.LOG with what the STE measured about the
+picture (the previous run's log is kept as UQMOLD.LOG). At start the game checks the machine, the monitor, the memory and
 UQM.PAK, and says on the screen what is missing. In an emulator, show the whole bottom border (in Steem SSE: Options ->
 Display -> Borders, large): the game's last rows hold the discovery report's "(MORE)" and the lander icons.
 
