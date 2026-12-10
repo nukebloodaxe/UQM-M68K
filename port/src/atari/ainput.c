@@ -97,7 +97,7 @@ menu_down (int k)
 {
 	switch (k)
 	{
-		case KEY_PAUSE: return K (SC_F1) || K (SC_HELP);
+		case KEY_PAUSE: return K (SC_F1) || (K (SC_HELP) && !K (SC_ALT));
 		case KEY_EXIT: return K (SC_F10);
 		case KEY_MENU_UP: return K (SC_UP) || K (SC_K8) || JU (0) || JU (1);
 		case KEY_MENU_DOWN: return K (SC_DOWN) || K (SC_K2) || JD (0) || JD (1);
@@ -381,6 +381,17 @@ TFB_ProcessEvents (void)
 	/* Control+Alt+Undo: emergency quit */
 	if (K (SC_CTRL) && K (SC_ALT) && K (SC_UNDO))
 		QuitPosted = 1;
+	{	/* (stage 57) Alt+Help: the player's mark in UQM.LOG ("the picture
+		 * went wrong just now") with the display's counters (adiag.c) */
+		static int mark_down;
+		int m = K (SC_ALT) && K (SC_HELP);
+		if (m && !mark_down)
+		{
+			extern void atari_video_mark (void);
+			atari_video_mark ();
+		}
+		mark_down = m;
+	}
 	{	/* for atari_input_quiet */
 		int z = 1;
 		if (menu_vec)

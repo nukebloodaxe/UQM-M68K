@@ -81,6 +81,7 @@ static unsigned char rd_log;	/* RDLOG.TST: a line per stream read */
 static int rd_last_d, rd_last_best;
 unsigned long asnd_rd_n, asnd_rd_wait, asnd_rd_forced;
 static unsigned long rd_slow;		/* 1/256 ("disk reads") */
+extern volatile unsigned char hw_rd_busy;	/* (stage 57) hw.s */
 static unsigned long rd_longest;	/* 26 us units */
 unsigned long asnd_pk_n, asnd_pk_wait;	/* UQM.PAK reads (auio.c) */
 int asnd_spk_any (void);
@@ -1209,6 +1210,7 @@ atari_rd_begin (long n)
 	asnd_pk_n++;
 	if (n <= 16384L && rd_wait (n))
 		asnd_pk_wait++;
+	hw_rd_busy = 1;	/* (stage 57) late Timer Bs counted apart (hw.s) */
 	return rd_clock ();
 }
 void
@@ -1216,6 +1218,7 @@ atari_rd_end (unsigned long t0, long n)
 {
 	if (atari_slowhd & 2)
 		hw_hdsim (n);
+	hw_rd_busy = 0;
 	rd_learn (t0, n);
 }
 
@@ -1233,10 +1236,12 @@ rd_fread (long fh, long n, void *buf)
 				ok ? "" : " (not safe)");
 	}
 	t0 = rd_clock ();
+	hw_rd_busy = 1;	/* (stage 57) */
 	r = Fread ((short) fh, n, buf);
 	asnd_rd_n++;
 	if (atari_slowhd & 1)
 		hw_hdsim (n);
+	hw_rd_busy = 0;
 	rd_learn (t0, n);
 	return r;
 }

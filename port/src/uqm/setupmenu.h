@@ -89,7 +89,8 @@ typedef struct globalopts_struct {
 	int gamma;
 #ifdef __ATARI__
 	int atari_realtime;	/* 0 Smooth, 1 Real Time (battle speed) */
-	int atari_hz60;		/* (stage 40) 0 50 Hz (240 lines), 1 60 Hz (224) */
+	int atari_hz60;		/* (stage 40) 0 50 Hz (240 lines), 1 60 Hz (224);
+				 * (stage 57) + 2: 200 lines, no overscan */
 	int atari_landerrt;	/* (stage 27) 0 Smooth (default), 1 Real Time (lander) */
 #endif
 } GLOBALOPTS;

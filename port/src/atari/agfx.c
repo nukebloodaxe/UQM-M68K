@@ -3059,9 +3059,11 @@ static short hwb_bmin_keep;
  * lines 196-202 (the bottom border's Timer B). */
 int atari_vofs_lines;	/* (stage 40) buffer line shown on display line 0 */
 int atari_hz60;		/* (stage 40) 60 Hz frames (224 lines) */
+int atari_lines200;	/* (stage 57) no overscan: 200 lines, no border trick */
 int atari_view60 = -1;	/* (stage 40) 60 Hz: buffer lines left out above
 			 * (0-16; -1: by screen, atari_view60_push) */
 void atari_set_hz60 (int on);
+void atari_set_display (int mode);
 
 static void
 hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
@@ -9966,13 +9968,41 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 		extern BOOLEAN res_IsBoolean (const char *), res_GetBoolean (const char *);
 		extern BOOLEAN res_IsInteger (const char *);
 		extern int res_GetInteger (const char *);
+		extern volatile unsigned char hw_old_sync;
+		extern int atari_safe_display;
+		extern int atari_dev_run (void);
 		if (res_IsInteger ("config.atari_view60"))
 			atari_view60 = res_GetInteger ("config.atari_view60");
+		/* (stage 57) no choice saved yet: the desktop's rate (a 60 Hz
+		 * desktop is a 60 Hz monitor or TV - a US machine's often cannot
+		 * take 50 Hz at all) */
+		atari_hz60 = !(hw_old_sync & 2) && !atari_dev_run ();
 		if (res_IsBoolean ("config.atari_hz60"))
 			atari_hz60 = res_GetBoolean ("config.atari_hz60");
+		if (res_IsBoolean ("config.atari_lines200"))
+			atari_lines200 = res_GetBoolean ("config.atari_lines200");
 		if (atari_flag_present ("60HZ.TST"))
 			atari_hz60 = 1;
-		atari_set_hz60 (atari_hz60);
+		if (atari_flag_present ("L200.TST"))
+			atari_lines200 = 1;
+		if (atari_safe_display)
+		{	/* (stage 57) Alternate held at start: 200 lines at the
+			 * desktop's rate, for this run (Setup saves a choice) */
+			atari_lines200 = 1;
+			atari_hz60 = !(hw_old_sync & 2);
+		}
+		if (res_IsInteger ("config.atari_border_shift"))
+		{	/* (stage 57) the border switch's position for a real
+			 * machine whose picture jitters: 2 cycles a step (in
+			 * effect 4 on the ST's bus - use even values), -8 to 6 */
+			extern volatile short hw_bsh, hw_bhold;
+			int k = res_GetInteger ("config.atari_border_shift");
+			k = k < -8 ? -8 : k > 6 ? 6 : k;
+			hw_bsh = (short) k;
+			hw_bhold = (short) (6 - k);
+		}
+		atari_set_display (atari_hz60 | atari_lines200 << 1);
+		{ extern void atari_video_start (void); atari_video_start (); }
 	}
 	TFB_DrawCanvas_Initialize ();
 	return 0;
@@ -9982,7 +10012,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
  * display from line 34, vertical blank from 258) has room for 224 lines
  * with the bottom border open (hw.s) - atari_view60 of the buffer's 240
  * lines are left out above them, 16 - atari_view60 below. */
-extern void hw_set_hz (int), hw_set_vofs (long);
+extern void hw_set_hz (int), hw_set_vofs (long), hw_set_lines (int);
 
 static int v60_cur = V60_FULL;	/* the screen's choice */
 static int v60_log = 1;		/* (stage 40) log each change of view (60 Hz) */
@@ -10000,14 +10030,23 @@ atari_set_view60 (int lines)
 		lines = 0;
 	if (lines > 16)
 		lines = 16;
-	if (!hw_hz60)
+	if (atari_lines200)
+	{	/* (stage 57) 200 lines: 40 of the 240 left out, by screen as
+		 * at 60 Hz - the SIS screens their title bar (the status panel's
+		 * menu still ends at line 223), conversations and pictures 20
+		 * off each end, orbit and the lander keep the bottom */
+		lines = lines == V60_SIS ? 24 : lines == V60_ORBIT ? 40
+				: lines == V60_FULL || lines == V60_COMM ? 20
+				: lines * 5 / 2;
+	}
+	else if (!hw_hz60)
 		lines = 0;
 	if ((long) lines * 160 == hw_vofs)
 		return;
 	while (hw_flip_addr)	/* (a flip in flight: let it land first) */
 		;
 	if (v60_log)
-		log_add (log_Info, "display: 60 Hz view from line %d (stack %d)",
+		log_add (log_Info, "display: view from line %d (stack %d)",
 				lines, v60_sp);
 	atari_vofs_lines = lines;
 	hw_set_vofs ((long) lines * 160);
@@ -10015,18 +10054,30 @@ atari_set_view60 (int lines)
 		hw_flip ((void *) hw_shown);	/* the same buffer, the new line 0 */
 }
 
+/* (stage 57) mode: bit 0 = 60 Hz, bit 1 = 200 lines (no overscan: the
+ * bottom border is never opened, the rate never switched in a frame) */
+void
+atari_set_display (int mode)
+{
+	static int logged = -1;
+	atari_hz60 = mode & 1;
+	atari_lines200 = (mode >> 1) & 1;
+	hw_set_hz (atari_hz60);
+	hw_set_lines (atari_lines200);
+	atari_set_view60 (v60_cur);
+	mode = atari_hz60 | atari_lines200 << 1;
+	if (logged != mode)
+		log_add (log_Info, "display: %d Hz, %d lines%s", atari_hz60 ? 60 : 50,
+				atari_lines200 ? 200 : atari_hz60 ? 224 : 240,
+				atari_lines200 ? " (no overscan: 40 of the 240 not shown)"
+				: atari_hz60 ? " (60 Hz: 16 of the 240 not shown)" : "");
+	logged = mode;
+}
+
 void
 atari_set_hz60 (int on)
 {
-	static int logged = -1;
-	atari_hz60 = on != 0;
-	hw_set_hz (atari_hz60);
-	atari_set_view60 (v60_cur);
-	if (logged != atari_hz60)
-		log_add (log_Info, "display: %d Hz, %d lines%s", atari_hz60 ? 60 : 50,
-				atari_hz60 ? 224 : 240,
-				atari_hz60 ? " (60 Hz: 16 of the 240 not shown)" : "");
-	logged = atari_hz60;
+	atari_set_display ((on != 0) | atari_lines200 << 1);
 }
 
 /* (stage 40) Which 224 of the 240 lines a 60 Hz frame shows, by screen

@@ -300,6 +300,12 @@ main (int argc, char *argv[])
 
 	log_init (15);
 #ifdef __ATARI__
+	{	/* (stage 57) the last run's log kept as UQMOLD.LOG: a tester
+		 * who reset the machine after something went wrong and started
+		 * again would otherwise lose it (GEMDOS Fdelete, Frename) */
+		extern long atari_keep_old_log (void);
+		(void) atari_keep_old_log ();
+	}
 	log_setOutput (fopen ("UQM.LOG", "w"));
 #endif
 

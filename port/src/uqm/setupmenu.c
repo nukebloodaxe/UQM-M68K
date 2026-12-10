@@ -1063,19 +1063,29 @@ init_widgets (void)
 		c->maxcolumns = choice_widths[ATARI_LRT_CHOICE];
 	}
 	{
-		static CHOICE_OPTION hz_opts[2] = {
-			{ "50 Hz", { "All 240 lines are shown.",
-					"Needs a monitor or TV that",
-					"takes 50 Hz (PAL)." } },
-			{ "60 Hz", { "For 60 Hz-only displays: the",
-					"STE shows 224 of the 240 lines;",
-					"each screen keeps its key ones." } },
+		/* (stage 57) four: the rate x overscan or not (200 lines, no
+		 * border trick: for monitors and scalers that show the overscan
+		 * picture unstable or blank) */
+		static CHOICE_OPTION hz_opts[4] = {
+			{ "50Hz 240", { "50 Hz, all 240 lines (overscan:",
+					"the bottom border is opened).",
+					"Needs a 50 Hz (PAL) display." } },
+			{ "60Hz 224", { "60 Hz, 224 of the 240 lines",
+					"(overscan); each screen keeps",
+					"its key lines. 60 Hz displays." } },
+			{ "50Hz 200", { "50 Hz, 200 lines, no overscan:",
+					"the safest picture if the others",
+					"flicker, jitter or go black." } },
+			{ "60Hz 200", { "60 Hz, 200 lines, no overscan:",
+					"the safest picture on a 60 Hz",
+					"display. Hold Alternate at start." } },
 		};
 		WIDGET_CHOICE *c = &choices[ATARI_HZ_CHOICE];
 		*c = choices[ATARI_RT_CHOICE];
 		c->category = "Display";
+		c->numopts = 4;
 		c->options = hz_opts;
-		c->maxcolumns = choice_widths[ATARI_HZ_CHOICE];
+		c->maxcolumns = 3;
 	}
 #endif
 
@@ -1482,9 +1492,10 @@ GetGlobalOptions (GLOBALOPTS *opts)
 		extern int atari_lander_rt;
 		opts->atari_realtime = atari_realtime ? 1 : 0;
 		opts->atari_landerrt = atari_lander_rt ? 1 : 0;
-		{
-			extern int atari_hz60;
-			opts->atari_hz60 = atari_hz60 ? 1 : 0;
+		{	/* (stage 57) the choice: bit 0 60 Hz, bit 1 200 lines */
+			extern int atari_hz60, atari_lines200;
+			opts->atari_hz60 = (atari_hz60 ? 1 : 0)
+					| (atari_lines200 ? 2 : 0);
 		}
 	}
 #endif
@@ -1792,11 +1803,12 @@ SetGlobalOptions (GLOBALOPTS *opts)
 			res_PutBoolean ("config.atari_landerrt", atari_lander_rt);
 		}
 		{	/* (stage 40) at once: the next frame is 50 or 60 Hz */
-			extern int atari_hz60, atari_view60;
-			extern void atari_set_hz60 (int);
-			if ((opts->atari_hz60 != 0) != atari_hz60)
-				atari_set_hz60 (opts->atari_hz60 != 0);
+			extern int atari_hz60, atari_view60, atari_lines200;
+			extern void atari_set_display (int);
+			if (opts->atari_hz60 != (atari_hz60 | atari_lines200 << 1))
+				atari_set_display (opts->atari_hz60);
 			res_PutBoolean ("config.atari_hz60", atari_hz60);
+			res_PutBoolean ("config.atari_lines200", atari_lines200);
 			res_PutInteger ("config.atari_view60", atari_view60);
 		}
 	}

@@ -81,15 +81,26 @@ static void displayLog (bool isError);
  * its held lines (David's call). log_hold (1) / log_hold (0). */
 static int held_on, held_n;
 
+extern volatile unsigned char hw_rd_busy;	/* (stage 57) hw.s: a disk
+		 * write holds the interrupt mask too on a real hard disk */
 static void
 held_flush (void)
 {
 	if (held_n && streamOut)
 	{
+		hw_rd_busy = 1;
 		fwrite (msgBuf, 1, held_n, streamOut);
 		fflush (streamOut);
+		hw_rd_busy = 0;
 	}
 	held_n = 0;
+}
+
+/* (stage 57) the held lines now (Alt+Help's mark in a conversation) */
+void
+log_flush_held (void)
+{
+	held_flush ();
 }
 
 void
@@ -257,7 +268,9 @@ log_addV (log_Level level, const char *fmt, va_list list)
 						 * once and queued, below) */
 			}
 			held_flush ();	/* (order kept) */
+			hw_rd_busy = 1;
 			fwrite (full_msg, 1, n + 1, streamOut);
+			hw_rd_busy = 0;
 			full_msg[n] = '\0';
 		}
 		fflush (streamOut);

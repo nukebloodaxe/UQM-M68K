@@ -33,6 +33,7 @@ static int started;
 /* (stage 55) the machine as the game found it, put back at the end */
 static short old_rez = -1;	/* Getrez () when it was not low resolution */
 static long old_mste = -1;	/* a Mega STE's speed / cache register */
+int atari_safe_display;	/* (stage 57) Alternate held at start: 200 lines */
 long atari_mch = -1;		/* the _MCH cookie (-1: no cookie jar) */
 /* a fatal error's text (uqmlog.c) or a crash's: shown on the screen
  * after the machine is restored, so a player sees why the game ended */
@@ -163,6 +164,12 @@ atari_preflight (void)
 		if (k == 27)
 			return 1;
 	}
+	/* (stage 57) Alternate held while the game starts: the safe display
+	 * for this run (200 lines, no border trick, the desktop's rate) - for
+	 * a monitor or scaler that cannot show the overscan picture, so the
+	 * player can reach Setup -> Atari STE Options -> Display */
+	if (Kbshift (-1) & 8)
+		atari_safe_display = 1;
 	/* low resolution: a colour desktop is often in medium (put back at
 	 * the end, restore_display) */
 	if (Getrez () != 0)
@@ -321,6 +328,7 @@ atari_shutdown (void)
 					" part, %ld by changed boxes", atari_memo_skips,
 					atari_memo_draws, atari_memo_parts, atari_memo_moves);
 	}
+	{ extern void atari_video_total (void); atari_video_total (); }
 	{ extern void asnd_exit (void); asnd_exit (); }
 	hw_border (0);
 	hw_crash_off ();	/* (stage 55) TOS's exception vectors back */
@@ -417,6 +425,7 @@ atari_startup (void)
 	/* (stage 55) a Mega STE runs the game at 8 MHz with the cache off:
 	 * the border and the band splits are counted in 8 MHz cycles */
 	old_mste = hw_mste_speed (0);
+	{ extern void atari_video_flags (void); atari_video_flags (); }
 	hw_init ();
 	hw_crash_on ();	/* (stage 55) a CPU exception restores the machine */
 	started = 1;
@@ -491,9 +500,13 @@ atari_heap_log (const char *where)
 				" register %s, desktop resolution %d", atari_mch,
 				atari_mch == 0x10010L ? "Mega STE" : atari_mch == 0x10000L
 				? "STE" : "other", (unsigned) ((OSHEADER *) *(long *) 0x4f2L)
-				->os_version, old_mste < 0 ? "none" : old_mste & 1
-				? "was 16 MHz, set 8 MHz" : "was 8 MHz", old_rez < 0 ? 0
-				: old_rez);
+				->os_version, old_mste < 0 ? "none" : (old_mste & 3) == 3
+				? "was 16 MHz + cache, set 8 MHz" : (old_mste & 2)
+				? "was 16 MHz, set 8 MHz" : (old_mste & 1)
+				? "was cache on, set off" : "was 8 MHz", old_rez < 0 ? 0
+				: old_rez);	/* (stage 57: bit 0 = cache, bit 1 = 16 MHz,
+				 * as HWCHECK found on a real Mega STE) */
+	{ extern void atari_video_log (const char *); atari_video_log (where); }
 	{
 		extern int atari_plnchk;
 		extern long atari_plnchk_n, atari_plnchk_bad;

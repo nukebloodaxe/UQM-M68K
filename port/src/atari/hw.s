@@ -46,6 +46,14 @@
 	xdef	hw_cb_pend,hw_cb_late,hw_cb_splits,hw_cb_active,hw_cb_lhist,hw_cb_ld
 	xdef	hw_border_on,hw_hdsim,hw_tb_rearm,hw_rearm_off
 	xdef	hw_hz60,hw_vofs,hw_set_hz,hw_set_vofs,hw_vis_lines
+	; (stage 57) display diagnostics for real hardware (amain.c "video:")
+	xdef	hw_bc_ok,hw_bc_late,hw_bc_odd,hw_bc_oddv,hw_bc_oddw,hw_bc_miss
+	xdef	hw_bc_mfirst,hw_bc_mlast,hw_bc_skip,hw_bc_dmax,hw_bc_off
+	xdef	hw_fp_ok,hw_fp_short,hw_fp_long,hw_fp_min,hw_fp_max,hw_fp_ring
+	xdef	hw_fp_ri,hw_fp_exp,hw_fp_off,hw_rw_res,hw_rw_sync,hw_rw_lw,hw_rw_hs
+	xdef	hw_rw_last,hw_rw_when,hw_tb_sh,hw_tb_lrd,hw_cb_lrd,hw_cb_lmax
+	xdef	hw_rd_busy,hw_old_sync,hw_set_lines,hw_cb_lwhen,hw_tb_lnrd,hw_200
+	xdef	hw_bsh,hw_bhold,hw_cb_nowait,hw_cb_tmo
 
 PAL	equ	$ffff8240
 VBASEH	equ	$ffff8201
@@ -63,6 +71,8 @@ IMRA	equ	$fffffa13
 IMRB	equ	$fffffa15
 TBCR	equ	$fffffa1b
 TBDR	equ	$fffffa21
+TACR	equ	$fffffa19		; (stage 57) Timer A: the frame timer
+TADR	equ	$fffffa1f
 VR	equ	$fffffa17
 
 ; ---------------------------------------------------------------- init
@@ -80,6 +90,16 @@ hw_init:
 	move.b	TBCR.w,old_tbcr
 	move.b	TBDR.w,old_tbdr
 	move.b	SYNC.w,old_sync
+	move.b	SYNC.w,hw_old_sync	; (stage 57) the desktop's rate, for C
+	move.b	TACR.w,old_tacr		; (stage 57) Timer A: free-running at
+	clr.b	TACR.w			; 2.4576 MHz / 200 (81.4 us a tick),
+	bclr	#5,IERA.w		; no interrupt - the VBL reads its count
+	bclr	#5,IMRA.w		; (the frame's length, hw_fp_*)
+	clr.b	TADR.w			; (0 = 256)
+	tst.b	hw_fp_off
+	bne.s	.nfp
+	move.b	#7,TACR.w
+.nfp:	sf	hw_fp_on
 	move.b	VBASEH.w,old_vb
 	move.b	VBASEM.w,old_vb+1
 	move.b	VBASEL.w,old_vb+2
@@ -101,8 +121,18 @@ hw_init:
 	clr.b	TBCR.w
 	bset	#0,IERA.w		; timer B enabled, masked until used
 	bclr	#0,IMRA.w
-	move.b	#2,SYNC.w		; force 50 Hz
-	move.w	(sp)+,sr
+	; (stage 57) the desktop's rate kept until C chooses (agfx.c
+	; atari_set_display: the saved choice, else the desktop's rate) -
+	; stage 1-56 forced 50 Hz here, so a 60 Hz desktop's monitor or
+	; scaler had to sync to 50 Hz and then perhaps back to 60
+	and.b	#2,SYNC.w		; (internal sync)
+	btst	#1,SYNC.w
+	bne.s	.i50
+	st	hw_hz60
+	move.w	#205,hw_fp_exp
+	move.l	#216*160,flip_lim
+	move.w	#224,hw_vis_lines
+.i50:	move.w	(sp)+,sr
 	; IKBD: joystick event mode, mouse off
 	moveq	#$12,d0			; disable mouse
 	bsr	ikbd_send
@@ -119,8 +149,10 @@ hw_exit:
 	clr.b	TBCR.w
 	move.b	old_tbdr,TBDR.w
 	move.b	old_tbcr,TBCR.w
+	clr.b	TACR.w			; (stage 57) Timer A as it was
 	move.b	old_iera,IERA.w
 	move.b	old_imra,IMRA.w
+	move.b	old_tacr,TACR.w
 	move.l	old_vbl,$70.w
 	move.l	old_acia,$118.w
 	move.l	old_tb,$120.w
@@ -309,17 +341,46 @@ hw_set_hz:
 	move.w	sr,-(sp)
 	move.w	#$2700,sr
 .go:	move.b	d1,hw_hz60
+	sf	hw_fp_on		; (stage 57) one frame of the old length
 	beq.s	.h50
 	clr.b	SYNC.w			; 60 Hz
 	move.l	#216*160,flip_lim
 	move.w	#224,hw_vis_lines
+	move.w	#205,hw_fp_exp		; 263 x 508 cycles: 16.68 ms
 	bra.s	.hd
 .h50:	move.b	#2,SYNC.w		; 50 Hz
 	move.l	#236*160,flip_lim
 	move.w	#240,hw_vis_lines
-.hd:	move.w	(sp)+,sr
+	move.w	#246,hw_fp_exp		; 313 x 512: 20.01 ms
+.hd:	tst.b	hw_200			; (stage 57) no overscan: 200 lines
+	beq.s	.hd2
+	move.l	#196*160,flip_lim
+	move.w	#200,hw_vis_lines
+.hd2:	move.w	(sp)+,sr
 	movem.l	(sp)+,d2-d3/a0
 .x:	rts
+
+; (stage 57) void hw_set_lines(int n200): 1 = no overscan - the bottom
+; border stays closed (no rate switch at all: 200 lines, the safe picture
+; for monitors and scalers that dislike the border trick), 0 = open it.
+hw_set_lines:
+	move.w	sr,-(sp)
+	move.w	#$2700,sr
+	tst.l	6(sp)
+	sne	hw_200
+	seq	border_on
+	bne.s	.l200
+	move.l	#236*160,flip_lim
+	move.w	#240,hw_vis_lines
+	tst.b	hw_hz60
+	beq.s	.x
+	move.l	#216*160,flip_lim
+	move.w	#224,hw_vis_lines
+	bra.s	.x
+.l200:	move.l	#196*160,flip_lim	; the counter stands still from 200
+	move.w	#200,hw_vis_lines
+.x:	move.w	(sp)+,sr
+	rts
 
 ; (stage 40) void hw_set_vofs(long bytes): display line 0 shows the
 ; buffer's byte 'bytes' (a multiple of 160) from the next flip or
@@ -358,6 +419,105 @@ hw_hdsim:
 vbl:
 	movem.l	d0-d7/a0-a1,-(sp)
 	addq.l	#1,hw_vbl_count
+	; (stage 57) the frame's length: Timer A's ticks since the last VBL
+	; (12288 Hz; 246 a 50 Hz frame, 205 a 60 Hz one). A frame of another
+	; length is what makes a monitor or scaler lose its lock (a roll, a
+	; black screen while it syncs again) - or a VBL held off (then the
+	; next one is short by as much: hw_vbl_lmax says which).
+	move.b	TADR.w,d0
+	tst.b	hw_fp_on
+	beq.s	.fp9
+	move.b	hw_fp_prev,d1
+	sub.b	d0,d1			; (a down counter)
+	and.w	#$ff,d1
+	cmp.w	hw_fp_min,d1
+	bhs.s	.fp1
+	move.w	d1,hw_fp_min
+.fp1:	cmp.w	hw_fp_max,d1
+	bls.s	.fp2
+	move.w	d1,hw_fp_max
+.fp2:	move.w	d1,d2
+	sub.w	hw_fp_exp,d2
+	cmp.w	#-FP_TOL,d2
+	blt.s	.fps
+	cmp.w	#FP_TOL,d2
+	bgt.s	.fpl
+	addq.l	#1,hw_fp_ok
+	bra.s	.fp9
+.fps:	addq.l	#1,hw_fp_short
+	bra.s	.fpr
+.fpl:	addq.l	#1,hw_fp_long
+.fpr:	moveq	#0,d2			; the last 8: VBL number, ticks
+	move.b	hw_fp_ri,d2
+	addq.b	#1,hw_fp_ri
+	and.w	#7,d2
+	lsl.w	#3,d2
+	lea	hw_fp_ring,a0
+	move.l	hw_vbl_count,0(a0,d2.w)
+	move.w	d1,4(a0,d2.w)
+.fp9:	move.b	d0,hw_fp_prev
+	st	hw_fp_on
+	; (stage 57) the border check armed by timer_b_border never fired: no
+	; display lines below line 199 - the bottom border did not open
+	tst.b	bchk_on
+	beq.s	.bc9
+	sf	bchk_on
+	; ...unless the lines came and only the interrupt was held off (a
+	; disk read): Timer B then has counted some or all of them
+	btst	#0,$fffffa0b.w		; IPRA: its interrupt pending
+	bne.s	.bcl
+	move.b	TBDR.w,d0
+	cmp.b	bchk_n,d0
+	beq.s	.bcm
+.bcl:	move.b	#$fe,$fffffa0b.w	; (not to fire later, out of place)
+	addq.l	#1,hw_bc_late
+	bra.s	.bc9
+.bcm:	addq.l	#1,hw_bc_miss
+	move.l	hw_vbl_count,hw_bc_mlast
+	tst.l	hw_bc_mfirst
+	bne.s	.bc9
+	move.l	hw_vbl_count,hw_bc_mfirst
+.bc9:
+	; (stage 57) the video registers as the game set them: low resolution,
+	; the rate, no line offset or fine scroll. Something else changing
+	; them (an accessory, a driver, TOS) is counted and put right.
+	move.b	hw_vbl_count+3,d0	; (every 8th VBL: a change lasts)
+	and.b	#7,d0
+	bne	.rw5
+	move.b	$ffff8260.w,d0
+	and.b	#3,d0
+	beq.s	.rw1
+	addq.l	#1,hw_rw_res
+	moveq	#1,d1
+	bsr	rw_note
+	clr.b	$ffff8260.w
+.rw1:	move.b	SYNC.w,d0
+	and.b	#3,d0
+	moveq	#2,d1
+	tst.b	hw_hz60
+	beq.s	.rw2
+	moveq	#0,d1
+.rw2:	cmp.b	d1,d0
+	beq.s	.rw3
+	addq.l	#1,hw_rw_sync
+	move.b	d1,-(sp)
+	moveq	#2,d1
+	bsr	rw_note
+	move.b	(sp)+,SYNC.w
+.rw3:	move.b	$ffff820f.w,d0
+	beq.s	.rw4
+	addq.l	#1,hw_rw_lw
+	moveq	#3,d1
+	bsr	rw_note
+	clr.b	$ffff820f.w
+.rw4:	move.b	$ffff8265.w,d0
+	and.b	#15,d0
+	beq.s	.rw5
+	addq.l	#1,hw_rw_hs
+	moveq	#4,d1
+	bsr	rw_note
+	clr.b	$ffff8265.w
+.rw5:
 	; (stage 18) how late is this VBL? On time the video counter stands
 	; at the base of the screen about to show (the one on display or the
 	; armed one); bytes past it = lines already shown. Max and count of
@@ -518,6 +678,19 @@ vbl:
 .tos:	move.l	old_vbl,-(sp)
 	rts
 
+; (stage 57) d1 = which register (1 res, 2 sync, 3 line offset, 4 fine
+; scroll), d0 = the value found: kept for UQM.LOG (the last one)
+rw_note:
+	lsl.w	#8,d1
+	move.b	d0,d1
+	move.w	d1,hw_rw_last
+	move.l	hw_vbl_count,hw_rw_when
+	rts
+
+FP_TOL	equ	8			; ticks (0.65 ms, ~10 lines): VBL jitter (TOS's Timer C,
+					; ~1100 cycles at IPL 5, holds the VBL off),
+					; NTSC v PAL clocks (244.5 v 245.8)
+
 ; ---------------------------------------------------------------- Timer C
 ; 200 Hz. Lean (battle): only the $4ba tick counter (UQM's clock); key
 ; repeat, sound and etv_timer (GEM) are TOS's and not needed then.
@@ -536,6 +709,8 @@ timer_c:
 ; wait for the video counter to move into the border and flip to 60 Hz
 ; for a moment so the 50 Hz vertical-end check is missed.
 timer_b:
+	tst.b	bchk_on			; (stage 57) the border's check below it
+	bne	tb_check
 	tst.b	cb_tob			; a band chain handing over to the
 	bne.s	timer_b_border		; border (it resumes after it)
 	tst.w	cb_left
@@ -560,6 +735,8 @@ timer_b_border:
 	bne.s	.nobl			; (it was running: a1 stays set)
 	sub.l	a1,a1
 .nobl:
+	tst.b	border_on		; (stage 57) 200 lines: a band chain's
+	beq	.late			; hand-over, but no border to open
 	lea	$ffff8203.w,a0
 	move.l	border_target,d2	; first word of line 199
 	add.l	#SYNC_OFS,d2		; sync point inside line 199
@@ -577,7 +754,15 @@ timer_b_border:
 .ns:	cmp.l	hw_tb_smax,d1
 	bls.s	.ns2
 	move.l	d1,hw_tb_smax
-.ns2:	addq.l	#4,a0			; $ffff8207: counter mid/low
+.ns2:	lea	hw_tb_sh,a0		; (stage 57) entry slack: 2+ lines,
+	cmp.l	#320,d1			; 1-2 lines, under 1 line (a late
+	bhs.s	.sh1			; interrupt that only just made it)
+	addq.l	#4,a0
+	cmp.l	#160,d1
+	bhs.s	.sh1
+	addq.l	#4,a0
+.sh1:	addq.l	#1,(a0)
+	lea	$ffff8207.w,a0		; counter mid/low
 	tst.b	hw_hz60
 	bne	.b60
 .w1:	movep.w	0(a0),d0		; wait for the sync point...
@@ -589,9 +774,14 @@ timer_b_border:
 	sub.w	d0,d1
 	bpl.s	.pos
 	moveq	#0,d1
-.pos:	lsl.l	d1,d3
+.pos:	add.w	hw_bsh,d1		; (stage 57) UQM.CFG atari_border_shift:
+	bpl.s	.pos1			; 2 cycles a step, the hold shorter by as
+	moveq	#0,d1			; much (the return stays put)
+.pos1:	lsl.l	d1,d3
 	dcb.w	BORDER_NOPS,$4e71
-	clr.b	SYNC.w			; 60 Hz across the bottom check (~cycle 502)
+	clr.b	SYNC.w			; 60 Hz across the bottom check (~cycle 500)
+	move.w	hw_bhold,d1
+	lsl.l	d1,d3
 	dcb.w	HOLD_NOPS,$4e71
 	move.b	#2,SYNC.w		; 50 Hz before line 200's display starts
 .bsw:	movep.w	0(a0),d0		; (stage 20) how far past the sync point
@@ -608,7 +798,28 @@ timer_b_border:
 	bls.s	.pm3
 	addq.l	#1,hw_tb_pslow
 .pm3:	addq.l	#1,hw_tb_ok
-	bra.s	.late
+	; (stage 57) did the border open? Count 39 more display lines (23 at
+	; 60 Hz): their end comes only if it did (tb_check); the VBL counts a
+	; check that never fired. Not where bands follow below the border.
+	tst.w	cb_left
+	bne.s	.bcs
+	tst.b	hw_bc_off
+	bne	.late
+	moveq	#39,d0
+	move.l	#40*160,d1
+	tst.b	hw_hz60
+	beq.s	.bc5
+	moveq	#23,d0
+	move.l	#24*160,d1
+.bc5:	add.l	border_target,d1	; the counter after that line's end
+	move.l	d1,bchk_exp
+	move.b	d0,bchk_n
+	move.b	d0,TBDR.w
+	move.b	#8,TBCR.w
+	st	bchk_on
+	bra	.nob
+.bcs:	addq.l	#1,hw_bc_skip
+	bra	.late
 	; (stage 38) more than 8 lines early but in this screen, above line
 	; 199: a Timer B request left pending by an interrupt held off (a hard
 	; disk driver under a band chain - SLOWHD.TST): count again to line
@@ -632,6 +843,12 @@ timer_b_border:
 	move.l	d2,hw_tb_wtgt
 	bra.s	.late
 .late0:	addq.l	#1,hw_tb_late
+	tst.b	hw_rd_busy		; (stage 57) a disk read running?
+	beq.s	.lnr
+	addq.l	#1,hw_tb_lrd
+	bra.s	.lr2
+.lnr:	addq.l	#1,hw_tb_lnrd
+.lr2:
 	move.l	d0,hw_tb_last		; (diagnostics: counter and target)
 	move.l	d2,hw_tb_ltgt
 	move.l	flip_armed,hw_tb_larm
@@ -672,15 +889,88 @@ timer_b_border:
 	sub.w	d0,d1
 	bpl.s	.pos6
 	moveq	#0,d1
-.pos6:	lsl.l	d1,d3
+.pos6:	add.w	hw_bsh,d1		; (stage 57) as above
+	bpl.s	.pos7
+	moveq	#0,d1
+.pos7:	lsl.l	d1,d3
 	dcb.w	BORDER_NOPS,$4e71
 	move.b	#2,SYNC.w		; 50 Hz across the 60 Hz bottom check
+	move.w	hw_bhold,d1
+	lsl.l	d1,d3
 	dcb.w	HOLD_NOPS,$4e71
 	clr.b	SYNC.w			; 60 Hz before line 234's display starts
 	bra	.bsw
 
 MAXJ	equ	40
 TB_SLACK_MAX	equ	160*8		; normal: under 3 lines (band hand-over)
+
+; (stage 57) the border check: 39 display lines after line 199 (23 at
+; 60 Hz) - only if the bottom border opened. The counter then stands at
+; the start of the next line: anything else is a late interrupt (moved
+; on into that line) or lines of another length (hw_bc_odd).
+tb_check:
+	move.w	#$2700,sr
+	clr.b	TBCR.w
+	sf	bchk_on
+	; the lines' length (the wait below: up to ~400 cycles) every 8th
+	; frame; that the border opened (this interrupt came) every frame
+	btst	#2,hw_vbl_count+3	; (bits 0-2: one frame in 8)
+	bne.s	.quick
+	btst	#1,hw_vbl_count+3
+	bne.s	.quick
+	btst	#0,hw_vbl_count+3
+	beq.s	.full
+.quick:	addq.l	#1,hw_bc_ok
+	bclr	#0,ISRA.w
+	rte
+.full:	movem.l	d0-d2/a0-a1,-(sp)
+	sub.l	a1,a1			; a blit in shared mode would hold the
+	tst.b	hw_bh_off		; bus between the two reads below
+	bne.s	.nobl			; (as timer_b_border does)
+	tst.b	hw_blt_hw
+	beq.s	.nobl
+	lea	$ffff8a3c.w,a1
+	bclr	#7,(a1)
+	bne.s	.nobl
+	sub.l	a1,a1
+.nobl:	lea	$ffff8203.w,a0
+	; wait for the counter to stand still (the blank after a line's
+	; display: ~190 cycles a line) - its value is then a line's end
+	moveq	#24,d1			; (at most ~3 lines)
+.w:	movep.l	0(a0),d0
+	movep.l	0(a0),d2
+	cmp.l	d0,d2
+	dbeq	d1,.w
+	bne.s	.skip			; never stood still: not checked
+	and.l	#$00ffffff,d0
+	sub.l	bchk_exp,d0		; the end of line 238 (60 Hz: 222)
+	cmp.l	#160*8,d0		; (unsigned: 0-7 lines on, else odd)
+	bhs.s	.odd
+	divu	#160,d0
+	move.l	d0,d2
+	swap	d2
+	tst.w	d2			; lines of 160 bytes: no remainder
+	bne.s	.odd
+	cmp.w	hw_bc_dmax+2,d0		; (the next line's end: the usual)
+	bls.s	.d1
+	move.w	d0,hw_bc_dmax+2
+.d1:	cmp.w	#1,d0
+	bls.s	.ok
+	addq.l	#1,hw_bc_late		; the interrupt 2+ lines late
+	bra.s	.ok2
+.skip:	addq.l	#1,hw_bc_skip
+	bra.s	.ok2
+.odd:	addq.l	#1,hw_bc_odd
+	move.l	d0,hw_bc_oddv
+	move.l	hw_vbl_count,hw_bc_oddw
+	bra.s	.ok2
+.ok:	addq.l	#1,hw_bc_ok
+.ok2:	move.l	a1,d0
+	beq.s	.ok3
+	bset	#7,(a1)			; the halted blit goes on
+.ok3:	movem.l	(sp)+,d0-d2/a0-a1
+	bclr	#0,ISRA.w
+	rte
 
 ; ---------------------------------------------------------------- raster bands
 ; A table from C (agfx.c comm bands): word n, then n entries of
@@ -703,7 +993,7 @@ CB_SIZE	equ	40
 
 cb_split:
 	move.w	#$2700,sr
-	movem.l	d0-d7/a0-a3,-(sp)
+	movem.l	d0-d7/a0-a4,-(sp)
 	clr.b	TBCR.w
 	move.l	cb_ptr,a3
 	move.l	(a3),d2			; split offset (bit 31: shadow colours)
@@ -712,17 +1002,47 @@ cb_split:
 	lea	hw_pal_shadow,a2
 	and.l	#$7fffffff,d2
 .own:	add.l	cb_base,d2		; the counter at the end of line L-1
-	movem.l	(a2),d0/d1/d3-d6/a0/a1	; the 16 colours
+	; (stage 57) a split whose line L-1 is not displayed (200 lines, or
+	; a frame whose border did not open) would wait at IPL 7 for ever -
+	; the counter stands still from the display's end: the chain stops
+	move.w	CB_LINE(a3),d7
+	cmp.w	hw_vis_lines,d7
+	bgt	.stop
+	movem.l	(a2),d0/d1/d3-d5/a0/a1/a4	; the 16 colours
 	lea	$ffff8207.w,a2		; counter mid/low
+	moveq	#CB_TMO,d6		; (and at most ~2.5 lines in any case)
 .w:	movep.w	0(a2),d7		; wait for the end of line L-1
 	sub.w	d2,d7
-	bmi.s	.w
-	movem.l	d0/d1/d3-d6/a0/a1,PAL.w
+	dbpl	d6,.w
+	bmi	.tmo
+	; (stage 57) late, line L already showing (an interrupt held off: a
+	; real STE's disk read, HWCHECK): written now, the colours change
+	; part-way along the line - a streak whose start moves from frame to
+	; frame. Wait for line L's end instead: the whole line in the band
+	; above's colours, the band's edge one line lower for that frame.
+	beq.s	.wr
+	cmp.w	#160,d7
+	bhs.s	.wr			; (past line L's end already: now)
+	tst.b	hw_cb_nowait		; (NOCBWAIT.TST: write at once)
+	bne.s	.wr
+	moveq	#CB_TMO,d6
+.w2:	movep.w	0(a2),d7
+	sub.w	d2,d7
+	cmp.w	#160,d7			; (signed: a torn read loops)
+	dbge	d6,.w2
+.wr:	movem.l	d0/d1/d3-d5/a0/a1/a4,PAL.w
 	addq.l	#1,hw_cb_splits
 	tst.w	d7			; the counter stands still in the
 	beq.s	.ok			; blank: moved = line L already shows
 	addq.l	#1,hw_cb_late
-	move.w	cb_left,d0		; (diagnostics: which split, how far)
+	tst.b	hw_rd_busy		; (stage 57) during a disk read
+	beq.s	.nrd
+	addq.l	#1,hw_cb_lrd
+.nrd:	cmp.w	hw_cb_lmax,d7
+	bls.s	.nlm
+	move.w	d7,hw_cb_lmax
+	move.l	hw_vbl_count,hw_cb_lwhen
+.nlm:	move.w	cb_left,d0		; (diagnostics: which split, how far)
 	add.w	d0,d0
 	lea	hw_cb_lhist,a0
 	addq.w	#1,(a0,d0.w)
@@ -748,21 +1068,39 @@ cb_split:
 	beq.s	.out
 	move.w	hw_border_line,d0
 	sub.w	CB_LINE(a3),d0
+	cmp.w	#160,d7			; (stage 57) past line L's end: one
+	blo.s	.l2			; DE end less to count
+	subq.w	#1,d0
+.l2:	tst.w	d0
 	ble.s	.out
 	move.b	d0,TBDR.w
 	move.b	#8,TBCR.w
-.out:	movem.l	(sp)+,d0-d7/a0-a3
+.tmo:	addq.l	#1,hw_cb_tmo		; (stage 57) the line never came
+.stop:	clr.w	cb_left			; no more splits this frame
+	bra.s	.out
+.out:	movem.l	(sp)+,d0-d7/a0-a4
 	bclr	#0,ISRA.w
 	rte
 	ifnd	SYNC_OFS
 SYNC_OFS	equ	110
 	endif
+	; (stage 57) the switch 4 cycles later than stage 1-56's: 476 (60 Hz
+	; frames: 472), the middle of the safe stretch - after HSYNC's start
+	; (460 at 50 Hz, 456 at 60: written before it, the pulse starts 4
+	; cycles early - a phase jump the monitor sees every frame) and before
+	; HSYNC's end at 60 Hz (496: written between 496 and 500, the GLUE
+	; misses the end of the pulse - a line-long HSYNC). Hatari 2.4.1's STE
+	; timings (video.c), measured on real STEs. The return stays at ~16.
+	; Adding hw_bsh (add.w 16 + bpl 12 on the ST bus v the old 12 NOPs. 48)
+	; hold's move.w + lsl.l (16 + 8 + 2 x HOLDJ) keep the old total.
 	ifnd	BORDER_NOPS
-BORDER_NOPS	equ	12
+BORDER_NOPS	equ	6
 	endif
 	ifnd	HOLD_NOPS
-HOLD_NOPS	equ	11
+HOLD_NOPS	equ	1
 	endif
+HOLDJ	equ	6
+CB_TMO	equ	80			; (stage 57) cb_split's polls: ~2.5 lines
 
 ; ---------------------------------------------------------------- ACIA
 ; Keyboard ACIA: make/break codes and joystick packets ($fe/$ff + byte).
@@ -973,6 +1311,10 @@ hw_tb_pmin:	dc.w	$7fff		; (stage 20) switch: bytes past the sync point, least
 hw_border_line:	dc.w	196		; Timer B 3 lines early: slack for IRQ latency
 flip_lim:	dc.l	236*160		; (stage 40) hw_flip writes the base now below
 hw_vis_lines:	dc.w	240		; (stage 40) lines on display: 240, 224 at 60 Hz
+hw_fp_exp:	dc.w	246		; (stage 57) Timer A ticks a frame (50 Hz)
+hw_bsh:		dc.w	0		; (stage 57) the switch's shift, 2 cycles a step
+hw_bhold:	dc.w	HOLDJ		; HOLDJ - hw_bsh
+hw_fp_min:	dc.w	$7fff
 	section	.bss,bss
 	even
 hw_vbl_count:	ds.l	1
@@ -1054,7 +1396,49 @@ old_imra:	ds.b	1
 old_tbcr:	ds.b	1
 old_tbdr:	ds.b	1
 old_sync:	ds.b	1
+old_tacr:	ds.b	1
+hw_old_sync:	ds.b	1		; (stage 57) $ff820a as the desktop had it
+hw_rd_busy:	ds.b	1		; (stage 57) set by C around a disk read
+hw_200:		ds.b	1		; (stage 57) no overscan (200 lines)
+hw_bc_off:	ds.b	1		; NOBCHK.TST
+hw_cb_nowait:	ds.b	1		; NOCBWAIT.TST
 	even
+hw_cb_tmo:	ds.l	1		; (stage 57) band splits given up
+hw_fp_off:	ds.b	1		; NOFPCHK.TST
+hw_fp_on:	ds.b	1
+hw_fp_prev:	ds.b	1
+hw_fp_ri:	ds.b	1
+bchk_on:	ds.b	1
+bchk_n:		ds.b	1
+	even
+bchk_exp:	ds.l	1
+hw_bc_ok:	ds.l	1		; border opened, lines of 160 bytes
+hw_bc_late:	ds.l	1		; opened, the check's interrupt late
+hw_bc_odd:	ds.l	1		; opened, the counter off by more
+hw_bc_oddv:	ds.l	1
+hw_bc_oddw:	ds.l	1
+hw_bc_dmax:	ds.l	1
+hw_bc_miss:	ds.l	1		; switched, but no lines below 199
+hw_bc_mfirst:	ds.l	1
+hw_bc_mlast:	ds.l	1
+hw_bc_skip:	ds.l	1		; not checked (bands below the border)
+hw_fp_ok:	ds.l	1		; frames of the expected length
+hw_fp_short:	ds.l	1
+hw_fp_long:	ds.l	1
+hw_fp_max:	ds.w	1
+hw_fp_ring:	ds.l	16		; 8 x (VBL, ticks.w, pad.w)
+hw_rw_res:	ds.l	1		; video registers found changed
+hw_rw_sync:	ds.l	1
+hw_rw_lw:	ds.l	1
+hw_rw_hs:	ds.l	1
+hw_rw_when:	ds.l	1
+hw_rw_last:	ds.w	1
+hw_cb_lmax:	ds.w	1		; latest band split, bytes
+hw_cb_lwhen:	ds.l	1
+hw_cb_lrd:	ds.l	1		; late band splits during a disk read
+hw_tb_lrd:	ds.l	1		; late borders during a disk read
+hw_tb_lnrd:	ds.l	1		; ... and not
+hw_tb_sh:	ds.l	3		; border Timer B's slack: 2+ / 1-2 / <1 line
 ; (stage 55) the crash handler's record
 old_exc:	ds.l	5
 hw_crash_regs:	ds.l	16
