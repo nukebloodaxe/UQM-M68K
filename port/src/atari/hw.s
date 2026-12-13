@@ -54,6 +54,7 @@
 	xdef	hw_rw_last,hw_rw_when,hw_tb_sh,hw_tb_lrd,hw_cb_lrd,hw_cb_lmax
 	xdef	hw_rd_busy,hw_old_sync,hw_set_lines,hw_cb_lwhen,hw_tb_lnrd,hw_200
 	xdef	hw_bsh,hw_bhold,hw_cb_nowait,hw_cb_tmo
+	xdef	hw_fp_prev,hw_fp_on,hw_an_ta,hw_an_line,hw_an_vbl	; (stage 58)
 
 PAL	equ	$ffff8240
 VBASEH	equ	$ffff8201
@@ -594,6 +595,16 @@ vbl:
 	movem.l	d0-d7,PAL.w
 .np:
 	clr.b	TBCR.w
+	; (stage 58) the border's Timer B 2 lines earlier while a disk read
+	; runs: a real STE's hard disk driver holds the interrupt mask up to
+	; ~5 lines (HWCHECK), and the borders lost in Hatari's model of it
+	; (SLOWHD.TST) came less than a line past the sync point. 3 lines of
+	; slack -> 5; the handler polls the 2 lines at IPL 7 meanwhile
+	move.w	hw_border_line,d0
+	tst.b	hw_rd_busy
+	beq.s	.be
+	subq.w	#2,d0
+.be:	move.w	d0,hw_bl_eff
 	; raster bands (comm screens): a new table from C takes effect here
 	move.l	hw_cb_pend,d0
 	beq.s	.cbk
@@ -635,7 +646,7 @@ vbl:
 .nocb:	clr.w	cb_left
 	tst.b	border_on
 	beq.s	.nb
-	move.b	hw_border_line+1,TBDR.w	; lines to count
+	move.b	hw_bl_eff+1,TBDR.w	; lines to count (stage 58: hw_bl_eff)
 	move.b	#8,TBCR.w		; event count mode (DE)
 	bset	#0,IMRA.w
 .nb:
@@ -718,6 +729,7 @@ timer_b:
 timer_b_border:
 	move.w	#$2700,sr
 	movem.l	d0-d3/a0-a1,-(sp)
+	moveq	#0,d3			; (stage 58) 1 = the switch was made
 	clr.b	cb_tob
 	clr.b	TBCR.w
 	; (stage 20) A BLiTTER in shared mode takes the bus 64 accesses at a
@@ -798,6 +810,7 @@ timer_b_border:
 	bls.s	.pm3
 	addq.l	#1,hw_tb_pslow
 .pm3:	addq.l	#1,hw_tb_ok
+	moveq	#1,d3			; (stage 58) switched: note the beam at .nob
 	; (stage 57) did the border open? Count 39 more display lines (23 at
 	; 60 Hz): their end comes only if it did (tb_check); the VBL counts a
 	; check that never fired. Not where bands follow below the border.
@@ -867,7 +880,12 @@ timer_b_border:
 	beq.s	.nob2
 	bset	#7,(a1)			; the halted blit goes on
 	addq.l	#1,hw_tb_bhalt
-.nob2:	movem.l	(sp)+,d0-d3/a0-a1
+.nob2:	tst.w	d3			; (stage 58) the beam at line 199's
+	beq.s	.nob3			; end, for disk reads (as cb_split;
+	move.b	TADR.w,hw_an_ta		; after every Timer B set-up above:
+	move.w	#200,hw_an_line		; the bands below the border are
+	move.l	hw_vbl_count,hw_an_vbl	; armed with little to spare)
+.nob3:	movem.l	(sp)+,d0-d3/a0-a1
 	bclr	#0,ISRA.w
 	rte
 
@@ -1047,6 +1065,11 @@ cb_split:
 	lea	hw_cb_lhist,a0
 	addq.w	#1,(a0,d0.w)
 	move.w	d7,hw_cb_ld
+	; (stage 58) NB the on-time path from the write to the re-arm below
+	; must stay as short as it is: the next split's count (agfx.c: L' -
+	; L - 1 DE ends) assumes Timer B is armed before line L's DE end -
+	; ~40 bytes (80 cycles) to spare. 60 cycles more there (a frame-timer
+	; note) made a split in ten a line late.
 .ok:	subq.w	#1,cb_left
 	beq.s	.last
 	moveq	#0,d0
@@ -1056,31 +1079,78 @@ cb_split:
 	bclr	#15,d0			; bit 15: the bottom border comes first
 	beq.s	.nbd
 	st	cb_tob
-.nbd:	cmp.w	#160,d7			; past line L's end too: one DE end
-	blo.s	.arm			; less to count
-	subq.w	#1,d0
-	bgt.s	.arm
-	moveq	#1,d0
+.nbd:	cmp.w	#160,d7			; late (line L's end passed): (stage
+	blo.s	.arm			; 58) a DE end less for each whole
+	bsr	cb_lines		; line now past L's start - before,
+	sub.w	d7,d0			; only one: a split held off q lines
+	bgt.s	.arml			; made the next q - 1 late, and a disk
+	moveq	#1,d0			; read's holds added up down the chain
+.arml:	move.b	d0,TBDR.w		; (a real STE's log: 20 lines late)
+	move.b	#8,TBCR.w
+	bra.s	.anl			; (the beam: line L + the lines late)
 .arm:	move.b	d0,TBDR.w
 	move.b	#8,TBCR.w
+	tst.w	d7			; (stage 58) on time, armed, in the
+	bne.s	.out			; display's last 40 lines: note where
+.anl:	move.w	CB_LINE-CB_SIZE(a3),d0	; the beam was, for disk reads (only
+	add.w	d7,d0			; there: a read starts after the
+	move.w	hw_vis_lines,d1		; display; late splits too - during
+	sub.w	#40,d1			; a run of reads every split may be)
+	cmp.w	d1,d0
+	blt.s	.out
+	bsr.s	cb_anchor
 	bra.s	.out
 .last:	tst.b	border_on		; on to the bottom border
-	beq.s	.out
-	move.w	hw_border_line,d0
+	beq.s	.la
+	move.w	hw_bl_eff,d0		; (stage 58: 2 lines less in a read)
 	sub.w	CB_LINE(a3),d0
-	cmp.w	#160,d7			; (stage 57) past line L's end: one
-	blo.s	.l2			; DE end less to count
-	subq.w	#1,d0
+	cmp.w	#160,d7			; (stage 57) late: (stage 58) a DE end
+	blo.s	.l2			; less for each whole line
+	bsr	cb_lines
+	sub.w	d7,d0
 .l2:	tst.w	d0
-	ble.s	.out
+	ble.s	.la
 	move.b	d0,TBDR.w
-	move.b	#8,TBCR.w
+	move.b	#8,TBCR.w		; (stage 58: it fell into .tmo -
+					; "given up" counted these)
+.la:	cmp.w	#160,d7			; (stage 58) the beam: line L, + the
+	blo.s	.la1			; lines late (bytes before: whole
+	bsr	cb_lines		; lines now)
+.la1:	cmp.w	#40,d7			; (a poll that timed out: bytes)
+	bhs.s	.out
+	move.w	CB_LINE(a3),d0
+	add.w	d7,d0
+	bsr.s	cb_anchor
+	bra.s	.out
 .tmo:	addq.l	#1,hw_cb_tmo		; (stage 57) the line never came
 .stop:	clr.w	cb_left			; no more splits this frame
-	bra.s	.out
 .out:	movem.l	(sp)+,d0-d7/a0-a4
 	bclr	#0,ISRA.w
 	rte
+; (stage 58) d7 = whole lines from line L's start (d2: the counter at
+; line L-1's end) to now, read again just before Timer B is armed: a DE
+; end that passed after the split's own reading of the counter (a late
+; split written near its line's end) is counted - else the next split
+; came one line late. a2 = the counter's mid/low bytes. Late splits only.
+cb_lines:
+	movep.w	0(a2),d7
+	sub.w	d2,d7
+	bpl.s	.p
+	moveq	#0,d7
+.p:	ext.l	d7
+	divu	#160,d7
+	rts
+
+; (stage 58) d0 = the display line the beam is at: the frame timer (MFP
+; Timer A, free-running) noted with it and the VBL - asnd_dma.c's disk
+; reads find the beam from it in the borders, where the video counter
+; stands still. Called after Timer B is armed.
+cb_anchor:
+	move.b	TADR.w,hw_an_ta
+	move.w	d0,hw_an_line
+	move.l	hw_vbl_count,hw_an_vbl
+	rts
+
 	ifnd	SYNC_OFS
 SYNC_OFS	equ	110
 	endif
@@ -1309,6 +1379,7 @@ cr_all:
 hw_tb_pmin:	dc.w	$7fff		; (stage 20) switch: bytes past the sync point, least
 	even
 hw_border_line:	dc.w	196		; Timer B 3 lines early: slack for IRQ latency
+hw_bl_eff:	dc.w	196		; (stage 58) this frame's: 194 in a disk read
 flip_lim:	dc.l	236*160		; (stage 40) hw_flip writes the base now below
 hw_vis_lines:	dc.w	240		; (stage 40) lines on display: 240, 224 at 60 Hz
 hw_fp_exp:	dc.w	246		; (stage 57) Timer A ticks a frame (50 Hz)
@@ -1366,6 +1437,10 @@ cb_left:	ds.w	1
 cb_tob:		ds.b	1
 	even
 hw_cb_ld:	ds.w	1
+hw_an_vbl:	ds.l	1		; (stage 58) the beam's anchor: VBL,
+hw_an_line:	ds.w	1		; display line (its start),
+hw_an_ta:	ds.b	1		; Timer A then
+	even
 hw_cb_lhist:	ds.w	72
 hw_pal_dirty:	ds.b	1
 hw_lean:	ds.b	1

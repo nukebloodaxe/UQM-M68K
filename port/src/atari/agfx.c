@@ -3172,8 +3172,12 @@ hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
 			if (k + 1 < cnt)
 			{
 				int l = q->line, l2 = q[1].line;
-				q->next = (l < 196 && l2 >= 203) ? (0x8000 | (196 - l))
-						: l2 - l - 1;
+				q->next = (l < 196 && l2 >= 203) ? (0x8000
+						| (l < 194 ? 194 - l : 196 - l)) : l2 - l - 1;
+				/* (stage 58) the hand-over to the border's Timer B
+				 * at line 194, not 196: 5 lines of slack for a disk
+				 * read's held interrupts (hw.s hw_bl_eff: the same
+				 * for frames without such bands, during reads) */
 			}
 		}
 	}
@@ -10034,8 +10038,13 @@ atari_set_view60 (int lines)
 	{	/* (stage 57) 200 lines: 40 of the 240 left out, by screen as
 		 * at 60 Hz - the SIS screens their title bar (the status panel's
 		 * menu still ends at line 223), conversations and pictures 20
-		 * off each end, orbit and the lander keep the bottom */
-		lines = lines == V60_SIS ? 24 : lines == V60_ORBIT ? 40
+		 * off each end, orbit and the lander keep the bottom. (Stage 58:
+		 * the SIS screens from line 27, not 24 - a real STE's tester
+		 * found the edges imprecise: line 24 showed the lower half of
+		 * the ship's name (lines 21-26) and the menu's box touched the
+		 * bottom edge; from 27 the name is not shown at all, "FUEL"
+		 * (31-35) whole, and 3 lines of the panel's grey under the box) */
+		lines = lines == V60_SIS ? 27 : lines == V60_ORBIT ? 40
 				: lines == V60_FULL || lines == V60_COMM ? 20
 				: lines * 5 / 2;
 	}

@@ -128,15 +128,20 @@ DoRestart (MENU_STATE *pMS)
 			DestroyMusic (pMS->hMusic);
 			pMS->hMusic = 0;
 		}
-		pMS->hMusic = LoadMusic (MAINMENU_MUSIC);
 #ifdef __ATARI__
-		if (!pMS->hMusic)
 		{	/* (stage 54) 0.8.0 has no main-menu tune: the optional
-			 * drop-in MAINMENU.PAK's (tools/mkmenumus.py) */
+			 * drop-in MAINMENU.PAK's (tools/mkmenumus.py) - (stage 58)
+			 * asked first: with it, UQM.LOG no longer says "Trying to get
+			 * undefined resource 'music.mainmenu'" (testers read it as
+			 * an error) */
 			extern long asnd_tune_find (const char *path);
 			if (asnd_tune_find ("ste/mainmenu"))
 				pMS->hMusic = LoadMusicFile ("ste/mainmenu");
+			else
+				pMS->hMusic = LoadMusic (MAINMENU_MUSIC);
 		}
+#else
+		pMS->hMusic = LoadMusic (MAINMENU_MUSIC);
 #endif
 		InactTimeOut = (pMS->hMusic ? 120 : 20) * ONE_SECOND;
 		pMS->flashContext = Flash_createOverlay (ScreenContext,

@@ -67,6 +67,8 @@ extern int atari_blitter;
 extern int atari_lines200, atari_hz60, atari_safe_display;
 extern int atari_flag_present (const char *);
 
+static void cb_lhist_log (void);
+
 /* the counters at the last line written: a line gives what changed */
 static struct
 {
@@ -247,6 +249,24 @@ atari_video_total (void)
 			" marks %d", hw_cb_splits, hw_cb_late, hw_cb_lrd, hw_cb_lmax,
 			hw_cb_lwhen, hw_cb_tmo,
 			hw_vbl_lcnt, hw_vbl_lmax / 160, hw_vbl_lwhen, last.marks);
+	cb_lhist_log ();
+}
+
+/* (stage 58) which splits were late: the count by the chain's splits
+ * left (hw.s hw_cb_lhist; 1 = the frame's last), at the end */
+static void
+cb_lhist_log (void)
+{
+	extern volatile short hw_cb_lhist[72];
+	char b[300];
+	int i, n = 0;
+	for (i = 0; i < 72 && n < 280; i++)
+		if (hw_cb_lhist[i])
+			n += sprintf (b + n, " %d:%d", i, hw_cb_lhist[i]);
+	b[n] = 0;
+	if (n)
+		log_add (log_Info, "video total: late band splits by splits left in"
+				" the frame (1 = the last):%s", b);
 }
 
 /* test hooks, read once before hw_init */

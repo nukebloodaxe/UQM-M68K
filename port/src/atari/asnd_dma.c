@@ -78,11 +78,21 @@ extern void hw_hdsim (long bytes);
 int atari_slowhd;		/* SLOWHD.TST */
 static unsigned char rd_nogate;	/* NORDGATE.TST */
 static unsigned char rd_log;	/* RDLOG.TST: a line per stream read */
-static int rd_last_d, rd_last_best;
+static unsigned char rd_nofit;	/* (stage 58) NORDFIT.TST: 4 KB reads as before */
+static unsigned char rd_nopkw;	/* (stage 58) NOPKWAIT.TST: UQM.PAK reads at once */
+static int rd_last_d, rd_last_best, rd_last_f;
+static long rd_last_off;
 unsigned long asnd_rd_n, asnd_rd_wait, asnd_rd_forced;
 static unsigned long rd_slow;		/* 1/256 ("disk reads") */
 extern volatile unsigned char hw_rd_busy;	/* (stage 57) hw.s */
 static unsigned long rd_longest;	/* 26 us units */
+static unsigned long rd_fit_n, rd_fit_small;	/* (stage 58) rd_fit */
+/* (stage 58) late band splits (hw.s) while each kind of read ran, and
+ * the bytes: which reads a real machine's streaks come from */
+extern volatile long hw_cb_late, hw_tb_late;
+static long rd_l0, pk_l0, rd_b0, pk_b0;
+static unsigned long rd_blate, pk_blate;	/* lost borders (too late) */
+static unsigned long rd_late, pk_late, pk_bytes, pk_big, rd_bytes;
 unsigned long asnd_pk_n, asnd_pk_wait;	/* UQM.PAK reads (auio.c) */
 int asnd_spk_any (void);
 void asnd_spk_volume (int v);
@@ -582,6 +592,8 @@ asnd_init (void)
 	nosfx = atari_test_flag ("NOSFX.TST");
 	rd_nogate = atari_test_flag ("NORDGATE.TST");
 	rd_log = atari_test_flag ("RDLOG.TST");
+	rd_nofit = atari_test_flag ("NORDFIT.TST");
+	rd_nopkw = atari_test_flag ("NOPKWAIT.TST");
 	atari_slowhd = atari_test_flag ("SLOWHD.TST") ? 3	/* every read */
 			: atari_test_flag ("SLOWSTR.TST") ? 1 : 0;	/* the streams' */
 	if (atari_test_flag ("NOSOUND.TST"))
@@ -920,10 +932,16 @@ asnd_exit (void)
 	log_add (log_Info, "disk: reads %lu ms at most, %lu.%02lu x the real STE's"
 			" (Iron Seed's HWCHECK) at the end", rd_longest * 26 / 1000,
 			rd_slow >> 8, (rd_slow & 255) * 100 >> 8);
+	log_add (log_Info, "disk: late band splits during UQM.PAK reads %lu (%lu"
+			" KB, %lu reads over 16 KB), during stream reads %lu (%lu KB);"
+			" bottom borders lost %lu / %lu", pk_late, pk_bytes >> 10, pk_big,
+			rd_late, rd_bytes >> 10, pk_blate, rd_blate);
 	log_add (log_Info, "disk: %lu UQM.PAK reads (%lu waited for a safe moment);"
 			" sound: %lu stream reads, %lu polls waited, %lu read at once (ring"
-			" at half)%s%s", asnd_pk_n, asnd_pk_wait, asnd_rd_n,
-			asnd_rd_wait, asnd_rd_forced, rd_nogate ? " (NORDGATE)" : "",
+			" at half), %lu made smaller to fit the bands' gap, %lu fit"
+			" nowhere%s%s", asnd_pk_n, asnd_pk_wait, asnd_rd_n,
+			asnd_rd_wait, asnd_rd_forced, rd_fit_small, rd_fit_n,
+			rd_nogate ? " (NORDGATE)" : "",
 			atari_slowhd ? (atari_slowhd & 2 ? " (SLOWHD: reads hold the interrupts)" : " (SLOWSTR: stream reads hold the interrupts)") : "");
 	{	/* (stage 49) plangen.c: orbit entries with UQM.PAK's _orbt record */
 		extern long atari_orbt_hits, atari_orbt_miss;
@@ -1112,18 +1130,90 @@ rd_gap (int d, int x)
 	return g < 0 ? g + FRAME_LINES : g;
 }
 
+/* (stage 58) the timing-critical Timer Bs of a frame, in display lines (a
+ * split's fires at its line L - 2), in order; the count. Only splits the
+ * chain makes: a line above the display (view offset: set by the VBL) or
+ * below its end (200 lines: hw.s stops the chain there) is no interrupt -
+ * stage 38-57 counted them, and a 200-line picture's bands below line 200
+ * left no stretch long enough: every stream read waited for its ring to
+ * be half empty, then read at once, anywhere (a real STE's log: 69 of 402) */
+static int
+rd_points (int *x)
+{
+	const unsigned char *t = (const unsigned char *) hw_cb_active;
+	int n = 0, k, vis = hw_vis_lines;
+	if (t)
+	{
+		int m = *(const unsigned short *) t;
+		for (t += 2, k = 0; k < m && n < 46; k++, t += 40)
+		{
+			int l = *(const short *) (t + 4);
+			if (l <= 0)
+				continue;
+			if (l > vis)
+				break;
+			l -= 2;
+			if (hw_border_on && l > 196 && (!n || x[n - 1] < 196))
+				x[n++] = 196;
+			x[n++] = l;
+		}
+	}
+	if (hw_border_on && (!n || x[n - 1] < 196))
+		x[n++] = 196;	/* Timer B for the border (hw.s) */
+	return n;
+}
+
+/* the longest stretch of a frame without such an interrupt (lines) */
+static int
+rd_gmax (const int *x, int n)
+{
+	int k, g;
+	if (!n)
+		return FRAME_LINES;
+	g = x[0] + FRAME_LINES - x[n - 1];
+	for (k = 1; k < n; k++)
+		if (x[k] - x[k - 1] > g)
+			g = x[k] - x[k - 1];
+	return g;
+}
+
 /* 1 = a read started now, of need lines, ends before the next timing-
  * critical interrupt - or, where no stretch of the frame between two of
- * them is that long (raster bands), now is the start of the longest one
- * (the read then runs over the fewest splits: just after the border, the
- * next frame's first bands) */
+ * them is that long, now is the start of the longest one (the read then
+ * runs over the fewest splits: just after the border, the next frame's
+ * first bands) */
+/* (stage 58) where the beam is while the video counter stands still (the
+ * borders): stage 38's gate took every moment after the display for line
+ * 209 and every moment before it for line -1, so 4 KB reads started late
+ * in the bottom border or in the top one and ran over the first bands.
+ * hw.s notes the frame timer (MFP Timer A, 12288 Hz, free-running) at
+ * each on-time band split and at the border's switch: display line, VBL.
+ * The line now is that one plus the ticks since (1.27 lines a tick), in
+ * the frame's cyclic lines (display line 0 .. FRAME_LINES - 1: the borders
+ * after the display's end). -1: no anchor this frame (or the timer off:
+ * NOFPCHK.TST) */
+extern volatile unsigned char hw_an_ta, hw_fp_on;
+extern volatile short hw_an_line;
+extern volatile long hw_an_vbl, hw_vbl_count;
+static int
+rd_anchor (int top)
+{
+	unsigned t;
+	int d;
+	long v = hw_vbl_count - hw_an_vbl;
+	if (!hw_fp_on || !hw_an_vbl || v > 1 || (v == 1 && !top))
+		return -1;
+	t = (unsigned char) (hw_an_ta - *(volatile unsigned char *) 0xfffffa1fL);
+	d = hw_an_line + (int) ((t * (hw_hz60 ? 164u : 163u)) >> 7);
+	return d >= FRAME_LINES ? d - FRAME_LINES : d;
+}
+
 static int
 rd_safe (int need)
 {
 	unsigned long c;
 	long off;
-	int d, best = 999, n = 0, k, x[48], gmax;
-	const unsigned char *t;
+	int d, f, best = 999, n, k, x[48], gmax;
 	if (rd_nogate || !need)
 		return 1;
 	c = ((unsigned long) *(volatile unsigned char *) 0xffff8205L << 16)
@@ -1132,43 +1222,94 @@ rd_safe (int need)
 	off = (long) (c - hw_shown - hw_vofs);
 	if (off < 0 || off > 240L * 160)
 		return 0;	/* (a flip's reload in progress: ask again later) */
-	if (off == 0)
-		d = -1;		/* the top border: display line 0 is next */
-	else if (off >= hw_vis_lines * 160L)
-		d = hw_vis_lines + 9;	/* after the display: the top border is near */
-	else
+	f = -1;
+	if (off > 0 && off < hw_vis_lines * 160L)
 		d = (int) ((unsigned long) off / 160u);
-	t = (const unsigned char *) hw_cb_active;
-	if (t)
-	{	/* raster bands: each split's Timer B fires at line L - 2 (the
-		 * table is in line order) */
-		int m = *(const unsigned short *) t;
-		for (t += 2, k = 0; k < m && n < 46; k++, t += 40)
-		{
-			int l = *(const short *) (t + 4) - 2;
-			if (hw_border_on && l > 196 && (!n || x[n - 1] < 196))
-				x[n++] = 196;
-			x[n++] = l;
-		}
+	else if ((f = rd_anchor (off == 0)) >= 0)
+	{	/* a border: by the frame timer since the last anchor */
+		d = f;
+		if (off && d < hw_vis_lines)
+			d = hw_vis_lines;	/* (the display has ended) */
+		else if (d > 0 && d < hw_vis_lines)
+			d = -1;			/* (not yet begun: the top border) */
 	}
-	if (hw_border_on && (!n || x[n - 1] < 196))
-		x[n++] = 196;	/* Timer B for the border (hw.s) */
+	else if (off == 0)
+		d = -1;		/* the top border: display line 0 is next */
+	else
+		d = hw_vis_lines + 9;	/* after the display: the top border is near */
+	n = rd_points (x);
 	if (!n)
 		return 1;
-	gmax = x[0] + FRAME_LINES - x[n - 1];
+	gmax = rd_gmax (x, n);
 	for (k = 0; k < n; k++)
 	{
 		int g = rd_gap (d, x[k]);
 		if (g < best)
 			best = g;
-		if (k && x[k] - x[k - 1] > gmax)
-			gmax = x[k] - x[k - 1];
 	}
-	if (need > gmax - 16)
-		need = gmax - 16 > 8 ? gmax - 16 : 8;
 	rd_last_d = d;
 	rd_last_best = best;
+	if (need > gmax - 16)
+	{	/* it cannot fit between the splits: start it where the longest
+		 * stretch begins (it runs over the fewest) - (stage 58) but
+		 * never so that it reaches the next border's Timer B (a lost
+		 * border is a black bottom for a frame, a late band edge a few
+		 * lines; started after the last band split below the border,
+		 * 60 Hz: line ~222, a slow drive's read reached the next one -
+		 * Hatari: 12 -> 85 lost borders); a read too long for that too
+		 * goes right after the border's switch (the next 16 lines: it
+		 * then ends as late as it can) */
+		int whole = need;
+		need = gmax - 16 > 8 ? gmax - 16 : 8;
+		if (hw_border_on)
+		{
+			if (d >= 196 && d < 200)
+				return 0;
+			if (whole < FRAME_LINES - 28 && rd_gap (d, 196) < whole + 24)
+				return 0;
+			if (best >= need)
+				return 1;
+			k = rd_gap (d, 200);
+			return k == 0 || k >= FRAME_LINES - 16;
+		}
+	}
+	rd_last_f = f;
+	rd_last_off = off;
 	return best >= need;
+}
+
+/* (stage 58) how much a stream should read now: the most of n (whole
+ * 512-byte sectors, at least 1 KB) whose read fits the frame's longest
+ * stretch without a timing-critical interrupt, with room to start it (a
+ * poll comes once or twice a frame: a spin for the stretch's start was
+ * tried - in Hatari the VBL's sound fill takes a 240-line picture's gap
+ * start, and a read longer than the gap gains nothing from it). A slow drive's 4 KB read (HWCHECK's STE:
+ * ~6.5 ms, 100 lines) does not fit a banded picture's gap at all (50 Hz:
+ * 73 lines of border, 113 at 200 lines) and ran over the next frame's
+ * first bands; 1-2 KB reads do, more often. Where even 1 KB does not
+ * fit, n as before (fewer reads, each started at the gap's start). */
+static long
+rd_fit (long n)
+{
+	int x[48], k, room;
+	long m;
+	if (rd_nogate || !rd_need (n) || rd_nofit)
+		return n;
+	k = rd_points (x);
+	if (!k)
+		return n;
+	room = rd_gmax (x, k) - 24;	/* (a window for the polls: they
+					 * come once or twice a frame) */
+	if (rd_need (n) <= room)
+		return n;
+	for (m = n >> 1; m >= 1024; m >>= 1)
+		if (rd_need (m) <= room)
+		{
+			rd_fit_small++;
+			return m;
+		}
+	rd_fit_n++;
+	return n;
 }
 
 /* a stream may read now? (held is the bytes its ring still has to play) */
@@ -1208,9 +1349,27 @@ unsigned long
 atari_rd_begin (long n)
 {
 	asnd_pk_n++;
-	if (n <= 16384L && rd_wait (n))
-		asnd_pk_wait++;
+	if (n <= 16384L && !rd_nopkw)
+	{	/* (stage 58) a read that can end before the next border's
+		 * Timer B waits up to 1.5 frames for a moment rd_safe likes (a
+		 * frame was often not enough: its window can be a few lines, and
+		 * the VBL's own work can take them); one that cannot (longer than
+		 * a frame on this drive) loses a border wherever it starts: at
+		 * once */
+		int need = rd_need (n);
+		if (need && need < FRAME_LINES - 4)
+		{
+			unsigned long t0 = TICKS_200;
+			int w = 0;
+			while (!rd_safe (need) && TICKS_200 - t0 < 6)
+				w = 1;
+			if (w)
+				asnd_pk_wait++;
+		}
+	}
 	hw_rd_busy = 1;	/* (stage 57) late Timer Bs counted apart (hw.s) */
+	pk_l0 = hw_cb_late;
+	pk_b0 = hw_tb_late;
 	return rd_clock ();
 }
 void
@@ -1219,6 +1378,11 @@ atari_rd_end (unsigned long t0, long n)
 	if (atari_slowhd & 2)
 		hw_hdsim (n);
 	hw_rd_busy = 0;
+	pk_late += hw_cb_late - pk_l0;
+	pk_blate += hw_tb_late - pk_b0;
+	pk_bytes += n;
+	if (n > 16384L)
+		pk_big++;
 	rd_learn (t0, n);
 }
 
@@ -1231,17 +1395,22 @@ rd_fread (long fh, long n, void *buf)
 	{	/* (a log line is a GEMDOS write: it disturbs the timing itself) */
 		extern volatile long hw_vbl_count;
 		int ok = rd_safe (rd_need (n));
-		log_add (log_Info, "rd: VBL %ld line %d next %d need %d%s",
-				hw_vbl_count, rd_last_d, rd_last_best, rd_need (n),
+		log_add (log_Info, "rd: VBL %ld line %d next %d need %d anchor %d off %ld%s",
+				hw_vbl_count, rd_last_d, rd_last_best, rd_need (n), rd_last_f, rd_last_off,
 				ok ? "" : " (not safe)");
 	}
 	t0 = rd_clock ();
 	hw_rd_busy = 1;	/* (stage 57) */
+	rd_l0 = hw_cb_late;
+	rd_b0 = hw_tb_late;
 	r = Fread ((short) fh, n, buf);
 	asnd_rd_n++;
 	if (atari_slowhd & 1)
 		hw_hdsim (n);
 	hw_rd_busy = 0;
+	rd_late += hw_cb_late - rd_l0;
+	rd_blate += hw_tb_late - rd_b0;
+	rd_bytes += n;
 	rd_learn (t0, n);
 	return r;
 }
@@ -1259,8 +1428,20 @@ st_read_g (int gated)
 	if (SRING - 4 - used < CHUNK)
 		return 0;
 	n = CHUNK;
-	if (gated && !rd_may (used, SRING, n))
-		return 0;
+	if (gated)
+	{	/* (stage 58) a size that fits the raster timing, ending on a
+		 * sector of the pack (whole sectors: no partial-sector buffering
+		 * in GEMDOS once in step) */
+		n = rd_fit (CHUNK);
+		if (n < CHUNK)
+		{
+			long e = (long) (st_base + st_pos + n) & ~511L;
+			if (e > (long) (st_base + st_pos))
+				n = e - (long) (st_base + st_pos);
+		}
+		if (!rd_may (used, SRING, n))
+			return 0;
+	}
 	if (n > st_end - st_pos)
 		n = st_end - st_pos;
 	if (n > SRING - w)
@@ -1508,8 +1689,17 @@ sp_read_g (int gated)
 	else
 	{
 		long at = s->off + sp_segpos;
-		if (gated && !rd_may (used, VRING, n))
-			return 0;
+		if (gated)
+		{	/* (stage 58) as the music's */
+			long f = rd_fit (n);
+			if (f < n)
+			{
+				long e = (at + f) & ~511L;
+				n = e > at ? e - at : f;
+			}
+			if (!rd_may (used, VRING, n))
+				return 0;
+		}
 		if (sp_fpos != at)
 			Fseek (at, sp_fh, 0);
 		if (rd_fread (sp_fh, n, vring + w) != n)
