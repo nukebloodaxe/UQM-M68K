@@ -20,7 +20,8 @@
  * (UQM.CFG atari_border_shift); the counters the game writes to UQM.LOG
  * ("video" lines) are shown live. The pattern marks every 10th line and the
  * last one, so the player sees how much of the picture the monitor shows.
- * tools/disptest/build.sh. */
+ * (Stage 58) S saves the choice shown (and the shift) in UQM.CFG for the
+ * game. tools/disptest/build.sh. */
 
 #include <stdio.h>
 #include <string.h>
@@ -130,7 +131,7 @@ pattern (void)
 			text (35, y + 1, 2, b);
 		}
 	}
-	text (6, 2, 1, "UQM-M68K DISPLAY TEST (stage 57)");
+	text (6, 2, 1, "UQM-M68K DISPLAY TEST (stage 58)");
 	for (x = 0; x < 15; x++)	/* colour bars, pens 1-15 */
 		for (y = 30; y < 58; y++)
 			hline (40 + x * 16, 40 + x * 16 + 15, y, x + 1);
@@ -158,6 +159,65 @@ set_mode (int m)
 	hw_set_screen (scr);
 }
 
+/* (stage 58) S: the current choice into UQM.CFG (next to DISPTEST.PRG,
+ * as the game reads it): atari_hz60, atari_lines200, atari_border_shift -
+ * the lines Setup -> Display and the shift would write - replaced, every
+ * other line kept. 1 = written. */
+static char cfg[8192];
+static int
+cfg_save (int m)
+{
+	static const char *const key[3] = { "atari_hz60", "atari_lines200",
+			"atari_border_shift" };
+	long fh, n = 0;
+	char *p, *q, *o, *e, nl[3] = "\n";
+	int k;
+	fh = Fopen ("UQM.CFG", 0);
+	if (fh >= 0)
+	{
+		n = Fread ((short) fh, sizeof cfg - 200, cfg);
+		Fclose ((short) fh);
+		if (n < 0)
+			n = 0;
+	}
+	cfg[n] = 0;
+	if (strstr (cfg, "\r\n"))
+		strcpy (nl, "\r\n");
+	/* drop the three keys' lines (in place) */
+	for (p = o = cfg, e = cfg + n; p < e; p = q)
+	{
+		const char *s;
+		for (q = p; q < e && *q != '\n'; q++)
+			;
+		if (q < e)
+			q++;
+		for (s = p; *s == ' ' || *s == '\t'; s++)
+			;
+		for (k = 0; k < 3; k++)
+		{
+			size_t l = strlen (key[k]);
+			if (!strncmp (s, key[k], l) && (s[l] == ' ' || s[l] == '='
+					|| s[l] == '\t'))
+				break;
+		}
+		if (k < 3)
+			continue;
+		memmove (o, p, q - p);
+		o += q - p;
+	}
+	if (o > cfg && o[-1] != '\n')
+		o += sprintf (o, "%s", nl);
+	o += sprintf (o, "atari_hz60 = BOOLEAN:%s%satari_lines200 = BOOLEAN:%s%s"
+			"atari_border_shift = INT32:%d%s", (m & 1) ? "true" : "false", nl,
+			(m & 2) ? "true" : "false", nl, hw_bsh, nl);
+	fh = Fcreate ("UQM.CFG", 0);
+	if (fh < 0)
+		return 0;
+	n = Fwrite ((short) fh, o - cfg, cfg);
+	Fclose ((short) fh);
+	return n == o - cfg;
+}
+
 static void
 stats (int m)
 {
@@ -165,7 +225,7 @@ stats (int m)
 	int y = 108, x = 5;	/* (30 columns between the line labels) */
 	sprintf (b, "%-30s", mname[m]);
 	text (x, y, 4, b);
-	sprintf (b, "shift %-3d Left/Right  Esc quit", hw_bsh);
+	sprintf (b, "shift %-3d Left/Right S save Esc", hw_bsh);
 	text (x, y + 9, 4, b);
 	sprintf (b, "frames %-7ld switch %d-%d  ", hw_vbl_count,
 			hw_tb_ok ? hw_tb_pmin : 0, hw_tb_pmax);
@@ -195,7 +255,7 @@ main (void)
 {
 	short old_rez = Getrez ();
 	void *mem, *ssp;
-	int m, k, last[5] = { 0 };
+	int m, k, last[5] = { 0 }, saved = 0, saved_key = 0;
 	long t;
 	mem = (void *) Malloc (262 * 160L + 256);
 	if (!mem)
@@ -227,6 +287,7 @@ main (void)
 			{
 				m = k;
 				set_mode (m);
+				saved = 0;	/* (stage 58) another choice: not saved */
 			}
 			last[k] = kbd_state[keys[k]];
 		}
@@ -238,11 +299,23 @@ main (void)
 			{
 				hw_bsh = s;
 				hw_bhold = 6 - s;
+				saved = 0;
 			}
 		}
 		last[4] = k;
+		if (kbd_state[0x1f] && !saved_key)
+		{	/* (stage 58) S: save this choice for the game */
+			saved = cfg_save (m) ? 1 : -1;
+		}
+		saved_key = kbd_state[0x1f];
 		if (!(t % 10))
+		{
 			stats (m);
+			text (5, 180, saved > 0 ? 6 : 5, saved > 0
+					? "saved in UQM.CFG for the game" : saved < 0
+					? "UQM.CFG could not be written " 
+					: "                             ");
+		}
 	}
 	hw_border (0);
 	hw_exit ();

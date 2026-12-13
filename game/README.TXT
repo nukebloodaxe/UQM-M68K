@@ -104,12 +104,27 @@ Display, pick the choice that looks best, and leave Setup: the choice
 is saved in UQM.CFG.
 DISPTEST.PRG (in this folder) shows a test pattern with the game's own
 display code: F1-F4 switch between the four Display choices at once,
-Left / Right move the bottom-border switch a little (if one setting
-gives a steadier overscan picture, put it in UQM.CFG as a line
-"atari_border_shift = INT32:n" with the number shown), Esc quits. The
-numbers on it are what the STE measures about the picture: a steady
-"NOT 0" and "bad 0/0" mean the STE itself does everything right, and
-any trouble left is how the monitor takes the signal.
+Left / Right move the bottom-border switch a little (for the overscan
+choices F1 / F2: try a few steps each way for a steadier picture), S
+saves the choice shown - with that shift - in UQM.CFG, and the game
+then starts with it ("saved in UQM.CFG for the game"; Setup ->
+Display can change it again), Esc quits. The numbers on it are what
+the STE measures about the picture: a steady "NOT 0" and "bad 0/0"
+mean the STE itself does everything right, and any trouble left is
+how the monitor takes the signal.
+By hand, the same choice is three lines in UQM.CFG (a text file next to
+UQM.PRG), e.g. for 50Hz 200:
+  atari_hz60 = BOOLEAN:false
+  atari_lines200 = BOOLEAN:true
+  atari_border_shift = INT32:0
+Colour bands (title, main menu, intro pictures, conversations): their
+colour changes come from raster interrupts, and a hard disk read holds
+those off on a real STE - the music streams from disk while the menu
+shows. The game now places its reads between frames where it can, and
+a late change no longer pushes the bands below it down; on a slow
+drive some band edges may still flicker for a frame now and then while
+music or a screen loads. UQM.LOG's "disk: late band splits" line says
+how many, and during which reads.
 Testers: when the picture goes wrong, press Alt+Help at that moment.
 It writes a mark in UQM.LOG with what the STE measured about the
 picture just then (whether the bottom border opened, each frame's

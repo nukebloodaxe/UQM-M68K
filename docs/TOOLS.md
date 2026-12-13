@@ -140,6 +140,11 @@ tools/
    SALESHOT.TST (SALnn: the sale's black / message / reveal steps, shot2png
    BANDS=1) and MENUSHOT.TST (MNULEAVE: the screen as the menu leaves it);
    strun.sh links MAINMENU.PAK too when GAME has one)
+  (stage 58: autoplay/rt_menu.txt = the title and the main menu on the
+   real clock, ~60 s at the menu; with a MAINMENU.PAK in GAME and
+   SLOWHD.TST / SLOWSTR.TST (L200.TST: 200 lines) UQM.LOG's "disk: late
+   band splits during ..." and "video total: band splits" lines show the
+   bands under disk reads; without a slow hook "late 0" is the baseline)
   (stage 20: autoplay/rtburst.sh + rt_probe.txt / rt_orbit.txt = real-time
    screenshot bursts, see "Stage 20")
   hplay.sh       scripted Hatari session via --cmd-fifo: wait/key/ff/shot/send
@@ -150,7 +155,8 @@ tools/
   disptest/      (stage 57) disptest.c + build.sh: game/DISPTEST.PRG, the
                  game's hw.s with a test pattern - F1-F4 the four Display
                  choices, Left/Right the border switch's shift (hw_bsh),
-                 the "video" counters live (for testers' real machines)
+                 the "video" counters live (for testers' real machines);
+                 (stage 58) S saves the choice shown in UQM.CFG
   joy/           (stage 56) fakejoy.c (LD_PRELOAD for Hatari: two SDL
                  joysticks read from the 8-byte file $FAKEJOY; hplay.sh
                  builds fakejoy.so with cc), hatari-joy.cfg (both ports

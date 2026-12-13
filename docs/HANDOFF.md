@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 57)
+## Where things stand (after stage 58)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -58,7 +58,16 @@ Goal now: something **playable** first (Super Melee), then grow.
   every screen. Neither sent a log. Stage 57 added the logging that can
   tell the causes apart ("Reading a real machine's video lines" below),
   a 200-line picture without the border trick, the desktop's rate as the
-  default and the border switch centred in its safe stretch. Earlier: stage 38 hardened the one thing Hatari
+  default and the border switch centred in its safe stretch. **Stage 58:
+  DharkStar's first log** (50 Hz, 200 lines, Alternate held): the STE
+  itself clean (every frame 246 ticks, no register writes), the streaks
+  on the title and the menu only - band splits late in disk reads, 9 %,
+  up to 20 lines (a late split delayed the rest of the frame; the music's
+  stream reads placed blind in the borders). In Hatari's model of his
+  disk (title and menu, 60 s): 50Hz 200 10382 -> 7010 late, the latest
+  18 -> 7 lines; 50Hz 240 11815 -> 8707 and lost borders 105 -> 45; 60Hz
+  224 lost borders 42 -> 52 (its weak point); 0 late, 0 lost without slow
+  reads (STAGE-58). DarkLord's log not yet. Earlier: stage 38 hardened the one thing Hatari
   and Steem can never show: a hard disk driver holding interrupts during
   reads (measured on two real machines by Iron Seed's HWCHECK) would cost
   the bottom border and band splits; reads are now timed and, on a slow
@@ -257,23 +266,41 @@ Goal now: something **playable** first (Super Melee), then grow.
   **game/DISPTEST.PRG** (tools/disptest): the display kernel with a test
   pattern, F1-F4 the four choices, Left / Right the switch's shift, the
   counters live (STAGE-57). **UQM.PRG** (and README.TXT, DISPTEST.PRG).
-- Not yet: a log from a real machine; real hardware's border constants,
+- **Stage 58** (DharkStar's log: streaks on the title and the main menu
+  only, the band splits under disk reads): a late band split no longer
+  delays the rest of the frame (hw.s cb_split takes off every whole line
+  it is late, from the counter read just before Timer B is armed - the
+  on-time path untouched: it has ~80 cycles to spare); the stream reads'
+  gate knows where the beam is in the borders (MFP Timer A noted at the
+  last splits and the border switch: `rd_anchor`), counts only displayed
+  splits (at 200 lines every read had waited for a half-empty ring and
+  then read anywhere), and reads 1-2 KB where that fits the bands' gap
+  (`rd_fit`), never so that it reaches the next border's Timer B; the
+  border's Timer B 2 lines earlier while a read runs (`hw_bl_eff`, the
+  band hand-over at 194: a lost border came <1 line late); UQM.LOG "disk:
+  late band splits during UQM.PAK reads / stream reads; bottom borders
+  lost"; the 200-line SIS view from line 27 (no half ship's name
+  at the top, a margin under the menu); DISPTEST's **S** saves the choice
+  in UQM.CFG; no 'music.mainmenu' warning with MAINMENU.PAK (STAGE-58).
+  **UQM.PRG**, **DISPTEST.PRG** (and README.TXT).
+- Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
 
-## Next (after stage 57)
-David: copy **UQM.PRG** and **game/README.TXT** (UQM.PAK is stage 53's).
-Ask DharkStar and DarkLord for a run with this PRG: UQM.LOG and UQMOLD.LOG,
-Alt+Help when the picture goes wrong, a note of the screen and of the
-monitor / TV / scaler, and a try of **50Hz 200** (DarkLord also the new
-default 60Hz 224, and 60Hz 200). Read the lines with "Reading a real
-machine's video lines" below; that decides stage 58 (STAGE-57 "Next":
-band splits under disk reads, the switch's position, the GLUE's timing,
-other writers of the video registers). In Steem with the US TOS the game
-now starts at 60 Hz (224 lines) unless UQM.CFG has a choice. Then as
-before: a real STE's "disk:" lines, a real Mega STE at 8 MHz, the
-conversation start (~6.3M), hyperspace's drawn frame, the comm bands'
-splits (~15 % of the CPU); known issues 0c, 0d. The heap moves byte for
-byte with the program's size (UQM.LOG "start:").
+## Next (after stage 58)
+David: copy **UQM.PRG**, **game/DISPTEST.PRG** and **game/README.TXT**
+(UQM.PAK is stage 53's). Reply to DharkStar: his 50Hz 200 is Setup ->
+Atari STE Options -> Display (saved), or DISPTEST F3 then **S**, or the
+three UQM.CFG lines (README.TXT); ask for a run with this PRG with and
+without MAINMENU.PAK, Alt+Help on the title and the menu, both logs, and
+what he meant by the boundaries (a photo). The new "disk: late band
+splits during ..." line says whether stream reads or loads still cost
+splits, "fit nowhere" whether his disk is too slow for any read in the
+bands' gap; STAGE-58 "Next" says what each would lead to. DarkLord's log
+(60 Hz, black screens): "Reading a real machine's video lines" below.
+Then as before: a real STE's "disk:" lines, a real Mega STE at 8 MHz,
+the conversation start (~6.3M), hyperspace's drawn frame, the comm
+bands' splits (~15 % of the CPU); known issues 0c, 0e. The heap moves
+byte for byte with the program's size (UQM.LOG "start:").
 
 ## Stage index
 | Stage | Date | What |
@@ -334,6 +361,7 @@ byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 58 | 13 Dec | DharkStar's log: band splits late under disk reads - a late split no longer delays the rest of the frame (cb_split `cb_lines`; the on-time path's ~80 spare cycles kept), the stream reads' gate finds the beam in the borders by Timer A (`cb_anchor`, `rd_anchor`), counts displayed splits only, reads 1-2 KB where that fits (`rd_fit`, NORDFIT), keeps long reads off the next border; the border's Timer B 2 lines earlier in a read (`hw_bl_eff`, hand-over at 194); loads wait 1.5 frames (NOPKWAIT); "disk: late band splits / borders lost during ..." lines; the 200-line SIS view from 27; DISPTEST S saves to UQM.CFG; MAINMENU.PAK asked first; rt_menu.txt; UQM.PRG, DISPTEST.PRG |
 | 57 | 10 Dec | real hardware's screen: the border's lines checked (tb_check), frame lengths by Timer A, the video registers watched, late Timer Bs in / out of disk reads; "video" lines in UQM.LOG (adiag.c), Alt+Help marks, UQMOLD.LOG; Display 50Hz 240 / 60Hz 224 / 50Hz 200 / 60Hz 200 (no overscan), Alternate at start, the desktop's rate by default; the switch at 476 (`atari_border_shift`); band splits bounded, late ones wait for the line's end; DISPTEST.PRG; L200, NOBCHK, NOFPCHK, NOCBWAIT; UQM.PRG only |
 
 ## Running it (Steem / Hatari / real STE)
@@ -365,7 +393,8 @@ with an older one a hyperspace entry takes ~0.5 s longer. Stage 51: no
 change - the PRG only. Stage 52: and Earth's light map and orbit record -
 with an older one Earth's orbit entry takes ~7 s longer. Stage 53: and
 the commander's and the Melnorme's frames for a sale. Stage 54: no change.
-Stage 55: no change. Stage 56: no change. Stage 57: no change.)
+Stage 55: no change. Stage 56: no change. Stage 57: no change. Stage
+58: no change.)
 (Stage 55) The game folder has **README.TXT** (for players: what is
 needed, the packs, controls, options, what to do when something goes
 wrong) and **COPYING** (the GPL). At start the game checks the monitor,
@@ -392,7 +421,7 @@ pull back = special and "down". Menus: arrows/either stick, Return/Space. Esc ba
 Ctrl+Alt+Undo quits to the desktop at once. (Stage 41: the setup page
 called "PC/3DO Compatibility Options" / "3do/PC Options" on the PC is
 **Atari STE Options** on the STE - Battle Speed, Lander Speed and Display
-are on it.) (Stage 40, stage 57) Setup -> **Display**: 50Hz 240, 60Hz 224 (for displays that will not take 50 Hz), 50Hz 200 / 60Hz 200 (no overscan: the safe picture for monitors and scalers that show the border trick unsteady or blank); without a saved choice the desktop's rate; Alternate held at start = 200 lines for that run (UQM.CFG `atari_hz60`, `atari_lines200`, `atari_view60 = INT32:n` to fix the lines left out above, `atari_border_shift = INT32:n` the switch's position, -8 to 6). **Alt+Help** writes a mark in UQM.LOG; the run before is UQMOLD.LOG. (Stage 38) **On a real STE with a hard disk**, UQM.LOG's two "disk:" lines at exit give the slowest read and how slow the disk is against Iron Seed's measured STE (1.00 = that disk; Hatari ~0.1), and how often reads waited for the raster timing; the "border:" and "bands:" lines whether any frame lost its border or band colours. (Stage 34) **Steem: show the whole bottom border** (Options -> Display -> Borders large): the game uses 240 lines; with fewer shown, the last rows - a discovery report's "(MORE)", the lander icons - are off the window. `UQM.LOG` is written next to the
+are on it.) (Stage 40, stage 57) Setup -> **Display**: 50Hz 240, 60Hz 224 (for displays that will not take 50 Hz), 50Hz 200 / 60Hz 200 (no overscan: the safe picture for monitors and scalers that show the border trick unsteady or blank); without a saved choice the desktop's rate; Alternate held at start = 200 lines for that run (UQM.CFG `atari_hz60`, `atari_lines200`, `atari_view60 = INT32:n` to fix the lines left out above, `atari_border_shift = INT32:n` the switch's position, -8 to 6; stage 58: DISPTEST.PRG's **S** writes the three). **Alt+Help** writes a mark in UQM.LOG; the run before is UQMOLD.LOG. (Stage 38) **On a real STE with a hard disk**, UQM.LOG's two "disk:" lines at exit give the slowest read and how slow the disk is against Iron Seed's measured STE (1.00 = that disk; Hatari ~0.1), and how often reads waited for the raster timing; the "border:" and "bands:" lines whether any frame lost its border or band colours. (Stage 34) **Steem: show the whole bottom border** (Options -> Display -> Borders large): the game uses 240 lines; with fewer shown, the last rows - a discovery report's "(MORE)", the lander icons - are off the window. `UQM.LOG` is written next to the
 program. Setup -> Atari STE Options -> **Battle Speed**:
 Smooth (every frame drawn; below 24 fps the battle is slower than real
 time) or Real Time (true game speed, frames skipped when behind). UQM's
@@ -464,7 +493,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -537,12 +566,50 @@ is UQM's log (flushed per line).
 | (stage 55) | amain.c `atari_preflight` (before atari_startup: Getrez, `get_mch` - the _MCH cookie, Fopen UQM.PAK, Malloc (-1); `pf_say` / `pf_wait`), `restore_display` (the fatal text, then Setscreen back to the desktop's resolution), `atari_crash`, `atari_set_fatal`, `atari_fatal_msg`, the "machine:" line; hw.s `hw_crash_on` / `_off` (vectors 2, 3, 4, 5, 8; line-A / line-F are TOS's) and `cr_*` (the record, a stack at the planet pool's end, MFP in-service bits cleared, hw_exit, IPL 3, atari_crash), `hw_mste_speed`; auio.c auio_pack_open's index and size checks; asnd_dma.c the packs' size check; aoptions.inc Dcreate SAVE / TEAMS; uqmlog.c log_showBox's fallback text, no stream writes without UQM.LOG |
 | (stage 56) | ainput.c `templ_sticks`, `auto_sticks` / `auto_sticks_update` (the sticks no other human player's set reads: PlayerControls[], PlayerControl[]'s HUMAN bit), `stick_down` / `arrows_down`, `templ_name` (input_templates[].name in TFB_InitInput), `atari_templ_help` (setupmenu.c's help lines for choices 18 / 19), `inp_log` (INPLOG.TST); setupmenu.c keyconfig_widgets without Edit Controls; melee.c HUM2.TST |
 | (stage 57) | hw.s `tb_check` (the border's lines below 199: opened / not / their length every 8th frame), the VBL's frame timer (Timer A, `hw_fp_*`), the register watch (`rw_note`, `hw_rw_*`), `hw_tb_sh` / `hw_tb_lrd` / `hw_cb_lrd` (late Timer Bs, in a disk read: `hw_rd_busy`), `hw_set_lines` (200 lines), `hw_bsh` / `hw_bhold` (the switch's position), hw_init keeps the desktop's rate (`hw_old_sync`); adiag.c (new: the "video" lines, Alt+Help's mark, UQMOLD.LOG); agfx.c `atari_set_display` (mode: bit 0 60 Hz, bit 1 200 lines), the 200-line view offsets; setupmenu.c Display's 4 choices; ainput.c Alt+Help; amain.c Alternate at start (`atari_safe_display`) |
+| (stage 58) | hw.s cb_split's late path `cb_lines` / `.arml` (whole lines late, the counter read just before the arm), `cb_anchor` (Timer A, display line, VBL: `hw_an_ta` / `_line` / `_vbl`, after the arm, late splits too; also timer_b_border `.nob2`), `hw_bl_eff` (the border's count, 194 in a disk read); agfx.c the hand-over to the border at 194; asnd_dma.c `rd_points` / `rd_gmax` / `rd_anchor` / `rd_fit`, the late splits per kind of read (`pk_late`, `rd_late`); adiag.c `cb_lhist_log`; agfx.c the 200-line SIS view 27; restart.c MAINMENU.PAK first; tools/disptest `cfg_save` |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 58) **A raster chain's re-arm must count from where the beam
+  is, not from where it should have been**: each band split arms Timer B
+  with a DE-end count relative to the moment it runs; a split held off q
+  lines that corrects only one line makes the next q - 1 late, and a disk
+  read's repeated holds add up down the chain (a real STE: 20 lines). Read
+  the counter again just before the arm (a late split written near its
+  line's end sees that DE end pass first) and take off every whole line.
+- (Stage 58) **The band handler's on-time path has ~80 cycles to spare**:
+  agfx.c's count (L' - L - 1) assumes Timer B is armed before line L's DE
+  end. 60 cycles more between the palette write and the arm made one split
+  in ten a line late in Hatari, a divu there one in two (and the same for
+  the bands below the border in timer_b_border). Anything new in a Timer
+  B handler goes after the arm; measure with rt_menu.txt and no slow-disk
+  hook: "late 0" is the baseline.
+- (Stage 58) **The bottom border's Timer B needs more slack while a disk
+  read runs**: every border lost under SLOWHD.TST came less than a line
+  past the sync point (both stages, instrumented). 3 lines of slack (TBDR
+  196) suit TOS's Timer C; a driver's ~5-line holds need 5 (hw_bl_eff
+  194 during reads). And a disk read that cannot avoid the band splits
+  must still not reach the next border's Timer B: a lost border is a
+  black bottom for a frame (and perhaps a scaler's resync), a late band
+  edge a few lines.
+- (Stage 58) **Main code polls come once or twice a frame**: a gate
+  that wants a read to start in a 16-line window rarely gets a poll there;
+  spinning for it was tried - in Hatari the VBL (with the sound fill)
+  comes ~89 lines before display line 0, i.e. right at a 240-line
+  picture's gap start, so the window was often taken.
+- (Stage 58) **In the borders the video counter cannot say where the beam
+  is**: it stands still from the display's end to the VBL's reload, then
+  at the base until display line 0. A gate that placed disk reads by it
+  took 113 lines for one. MFP Timer A (free-running, 12288 Hz, 1.27 lines
+  a tick) noted by an on-time split near the display's end gives the line
+  to ~1. Hatari's VBL comes ~89 lines before display line 0 at 50 Hz -
+  timing from the VBL is not portable.
+- (Stage 58) **A 200-line picture's band table still has the bands below
+  line 200** (the pictures are 240 lines): hw.s stops the chain there,
+  but anything else that reads the table (the read gate) must skip them.
 - (Stage 57) **What the CPU can see of a picture problem**: not the
   monitor, but everything the machine does to the signal - whether the
   bottom border opened (Timer B counting the lines below 199: they exist
@@ -1126,7 +1193,17 @@ whole run. Their figures:
   from the point it landed); N / 160 = lines late.
 - **the switch a-b bytes past its sync point**: 50-50 in Hatari; another
   value means the counter and the CPU's cycles relate differently on that
-  machine (then `atari_border_shift` may be needed).
+  machine (then `atari_border_shift` may be needed). 0-0 at 200 lines.
+- (Stage 58) **disk: late band splits during UQM.PAK reads N (KB, reads
+  over 16 KB), during stream reads N (KB)**: which reads the late splits
+  came with (a few per read is the floor on a slow disk; many per stream
+  read: see the next line); **"... made smaller to fit the bands' gap, N
+  fit nowhere"**: stream reads cut to 1-2 KB, and polls where even 1 KB
+  could not fit at the measured disk speed (then 4 KB at the gap's start).
+- (Stage 58) **video total: late band splits by splits left in the
+  frame**: where in the frame (1 = the last split): late splits spread
+  evenly over many frames' worth = long holds (loads); bunched at the top
+  of the frame (high numbers) = stream reads running past the gap.
 What it suggests: STAGE-57 "Next".
 
 ## Known issues / next steps
@@ -1158,7 +1235,13 @@ What it suggests: STAGE-57 "Next".
    (Stage 43: seen again once, the same 166 bytes in the credits, on an
    intermediate build with the fast bins on - it moves with the heap's
    layout; see STAGE-43 "Checks" for the final PRG's run.)
-0d. (Stage 38) **The band chain under heavy lateness**: hw.s cb_split
+0e. (Stage 58) Under SLOWHD.TST at 60Hz 224 one band split comes ~185
+   lines late (29696 bytes, "latest" in the video total) while the title
+   loads - in stage 57 too, once a run. Not looked into. 60Hz 224 also
+   loses a few more borders than stage 57 in that model (52 v 42 in
+   rt_menu), where 50 Hz loses fewer (45 v 105).
+0d. (**Stage 58: a late split now takes off all of its lateness** - the
+   rest is history.) (Stage 38) **The band chain under heavy lateness**: hw.s cb_split
    corrects at most one line of its own lateness when it arms the next
    split, so a split held off q lines delays the next q - 1 lines (2-3 %
    of splits are up to 2 lines late on a real STE: harmless; a 5-line

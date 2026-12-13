@@ -1,0 +1,8 @@
+# rt_menu (stage 58): the title and the main menu on the real clock, ~60 s
+# at the menu. With a MAINMENU.PAK in GAME (its tune streams from disk) and
+# SLOWHD.TST / SLOWSTR.TST: the band splits under disk reads - UQM.LOG's
+# "disk: late band splits during ..." and "video total: band splits" lines
+# (L200.TST: the 200-line picture)
+until DoRestart
+wait 3000
+quit
