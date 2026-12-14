@@ -44,6 +44,10 @@ Optional, next to UQM.PRG (download the one variant you want):
 The sound packs (MUSIC.PAK, MUSIC3DO.PAK, MAINMENU.PAK) may also live
 in another folder: put its path (e.g. D:\UQMMUSIC) in a one-line text
 file MUSIC.LOC next to UQM.PRG.
+With a stereo pack, effects play in both speakers alike, even with
+Setup -> Positional Sound Effects on (positional effects were silent
+in Steem SSE). UQM.LOG's "sound: effects" lines count the effects
+played, at each battle's start and at the end.
 Sizes: UQM.PAK is 32 MB, so UQM.PRG's partition needs about 34 MB
 free. The whole game's MUSIC.PAK is 60 MB at 12517 Hz mono, 120 MB in
 stereo, half that at 6258 Hz: a single file that size needs a partition

@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 58)
+## Where things stand (after stage 59)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -286,8 +286,15 @@ Goal now: something **playable** first (Super Melee), then grow.
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
 
-## Next (after stage 58)
-David: copy **UQM.PRG**, **game/DISPTEST.PRG** and **game/README.TXT**
+## Next (after stage 59)
+Stage 59 (14 Dec): effects on a stereo sound pack are L = R even with
+Positional Sound Effects on, because positional effects were silent on
+David's Steem (POSITNL.TST brings them back); UQM.LOG counts effects per
+battle and warns as they fail. Open: why positional was silent there
+(his steem.ini), and why Setup's Positional off did not save (known
+issue 0f). Copy UQM.PRG and README.TXT.
+
+Before stage 59: David: copy **UQM.PRG**, **game/DISPTEST.PRG** and **game/README.TXT**
 (UQM.PAK is stage 53's). Reply to DharkStar: his 50Hz 200 is Setup ->
 Atari STE Options -> Display (saved), or DISPTEST F3 then **S**, or the
 three UQM.CFG lines (README.TXT); ask for a run with this PRG with and
@@ -361,6 +368,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 59 | 14 Dec | David: effects silent with the 6258 Hz stereo packs. The positional path (pan tables) is silent on his Steem SSE while the kernel mixes the effects in (his logs; Steem here and Hatari play them). Effects on a stereo DMA are now L = R whatever the option (POSITNL.TST: positional); UQM.LOG effect counts at battle start and exit, positional bytes per pan, warnings as they happen (refused, not in the pack, re-read failed, freed while playing, data changed since load: fx_sum); UQM.PRG only |
 | 58 | 13 Dec | DharkStar's log: band splits late under disk reads - a late split no longer delays the rest of the frame (cb_split `cb_lines`; the on-time path's ~80 spare cycles kept), the stream reads' gate finds the beam in the borders by Timer A (`cb_anchor`, `rd_anchor`), counts displayed splits only, reads 1-2 KB where that fits (`rd_fit`, NORDFIT), keeps long reads off the next border; the border's Timer B 2 lines earlier in a read (`hw_bl_eff`, hand-over at 194); loads wait 1.5 frames (NOPKWAIT); "disk: late band splits / borders lost during ..." lines; the 200-line SIS view from 27; DISPTEST S saves to UQM.CFG; MAINMENU.PAK asked first; rt_menu.txt; UQM.PRG, DISPTEST.PRG |
 | 57 | 10 Dec | real hardware's screen: the border's lines checked (tb_check), frame lengths by Timer A, the video registers watched, late Timer Bs in / out of disk reads; "video" lines in UQM.LOG (adiag.c), Alt+Help marks, UQMOLD.LOG; Display 50Hz 240 / 60Hz 224 / 50Hz 200 / 60Hz 200 (no overscan), Alternate at start, the desktop's rate by default; the switch at 476 (`atari_border_shift`); band splits bounded, late ones wait for the line's end; DISPTEST.PRG; L200, NOBCHK, NOFPCHK, NOCBWAIT; UQM.PRG only |
 
@@ -1207,6 +1215,11 @@ whole run. Their figures:
 What it suggests: STAGE-57 "Next".
 
 ## Known issues / next steps
+0f. (Stage 59) Positional effects on a stereo pack silent on David's
+   Steem SSE 4.2.1, though mixed in (UQM.LOG) and heard in Hatari and in
+   Steem here; now off on stereo packs (POSITNL.TST). Setup ->
+   Positional Sound Effects off did not save for him (he edited
+   UQM.CFG); not reproduced yet.
 0. Speed, what is left and what it should give (cycles a frame of ~205k):
    stars - the C set-up and the big-star stamp loop in atari_stars_draw
    (~12k, no hotspot), the astars_layer listing path (~4k);
