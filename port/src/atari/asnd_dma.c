@@ -83,10 +83,70 @@ static unsigned char rd_nopkw;	/* (stage 58) NOPKWAIT.TST: UQM.PAK reads at once
 static int rd_last_d, rd_last_best, rd_last_f;
 static long rd_last_off;
 unsigned long asnd_rd_n, asnd_rd_wait, asnd_rd_forced;
-static unsigned long rd_slow;		/* 1/256 ("disk reads") */
+static unsigned long rd_slow;		/* 1/256 ("disk reads"; stage 60: ~7
+					 * reads in 8 quicker, not the slowest) */
+static unsigned long rd_smax;		/* (stage 60) the slowest read's */
+static unsigned short sim_f, sim_jit, sim_k;	/* (stage 60) hd_sim */
+extern void hw_hdsim_us (long);
+/* (stage 60) SLOWHD / SLOWSTR: hold the interrupts as a read of n bytes
+ * would on the modelled disk */
+static void
+hd_sim (long n)
+{
+	unsigned long us = (3500 + ((unsigned long) n >> 8) * 185) * sim_f >> 8;
+	if (sim_jit && ++sim_k >= 37)
+	{
+		sim_k = 0;
+		us += 12000;
+	}
+	hw_hdsim_us ((long) us);
+}
+
+/* (stage 60) the logical sector of the drive a file is on (BIOS Getbpb:
+ * 512 bytes up to 32 MB partitions; a 60-120 MB sound pack is on a bigger
+ * one - 2, 4 or 8 KB). GEMDOS reads a whole logical sector it is asked
+ * for part of into its own buffer (a disk access of the sector's size,
+ * then a copy) and whole ones straight into place: the streams read whole
+ * logical sectors, at least 4 KB, ending on one - a driver call a read
+ * instead of two or three (stage 38-59: 4 KB anywhere in the file) */
+static long rd_units[16], rd_unit_test;	/* UNIT8K.TST: 8 KB */
+static unsigned char rd_oldslow;	/* (stage 60) OLDSLOW.TST */
+static long
+rd_unit (const char *path)
+{
+	int d;
+	long u = 512;
+	if (path && path[0] && path[1] == ':')
+		d = (path[0] & ~32) - 'A';
+	else
+		d = Dgetdrv ();
+	if (d < 0 || d > 15)
+		return 512;
+	if (!rd_units[d])
+	{
+		const _BPB *b = (const _BPB *) Getbpb (d);
+		if (b && (long) b > 0)
+			u = b->recsiz;
+		if (u < 512 || u > 8192 || (u & (u - 1)))
+			u = 512;
+		if (rd_unit_test)
+			u = rd_unit_test;
+		rd_units[d] = u;
+		log_add (log_Info, "disk: drive %c: logical sectors of %ld bytes,"
+				" clusters of %d", 'A' + d, u, b && (long) b > 0
+				? b->clsiz : 0);
+	}
+	return rd_units[d];
+}
+#define UNIT_CHUNK(u) ((u) > CHUNK ? (u) : CHUNK)	/* a stream's read */
+/* (stage 60) stream reads since the last report: time taken in display
+ * lines (64 us) by size (up to 1 KB, 2 KB, more), late band splits each */
+static unsigned short rd_th[3][8], rd_lh[6];
+static unsigned long rd_tn, rd_n_learn;
+static const short rd_tb[7] = { 25, 50, 75, 100, 150, 200, 313 };
 extern volatile unsigned char hw_rd_busy;	/* (stage 57) hw.s */
 static unsigned long rd_longest;	/* 26 us units */
-static unsigned long rd_fit_n, rd_fit_small;	/* (stage 58) rd_fit */
+static unsigned long rd_fit_n, rd_fit_small, rd_fit_big;	/* (stage 58) rd_fit */
 /* (stage 58) late band splits (hw.s) while each kind of read ran, and
  * the bytes: which reads a real machine's streaks come from */
 extern volatile long hw_cb_late, hw_tb_late;
@@ -152,10 +212,12 @@ static struct spack
 	long fh;
 	struct tune *t;
 	long n;
-} pack[NPACK] = { { -1, 0, 0 }, { -1, 0, 0 }, { -1, 0, 0 } };
+	long unit;	/* (stage 60) its drive's logical sector (rd_unit) */
+} pack[NPACK] = { { -1, 0, 0, 512 }, { -1, 0, 0, 512 }, { -1, 0, 0, 512 } };
 static const char *const pack_name[NPACK] = { "MUSIC.PAK", "MUSIC3DO.PAK",
 		"MAINMENU.PAK" };
 static long mus_fh = -1;	/* the streaming tune's pack */
+static long st_unit = 512, sp_unit = 512;	/* (stage 60) rd_unit */
 static long st_pos, st_end, st_loop, st_fpos = -1;
 static unsigned long st_base;
 static int st_looping;
@@ -601,6 +663,13 @@ asnd_init (void)
 	rd_nopkw = atari_test_flag ("NOPKWAIT.TST");
 	atari_slowhd = atari_test_flag ("SLOWHD.TST") ? 3	/* every read */
 			: atari_test_flag ("SLOWSTR.TST") ? 1 : 0;	/* the streams' */
+	/* (stage 60) a slower disk than HWCHECK's STE: x 1.5 / 2 / 3, and
+	 * SLOWJIT.TST every 37th read 12 ms longer (a seek, a busy VBL) */
+	sim_f = atari_test_flag ("SLOWX3.TST") ? 768 : atari_test_flag
+			("SLOWX2.TST") ? 512 : atari_test_flag ("SLOWX15.TST") ? 384 : 256;
+	sim_jit = atari_test_flag ("SLOWJIT.TST");
+	rd_unit_test = atari_test_flag ("UNIT8K.TST") ? 8192 : 0;
+	rd_oldslow = atari_test_flag ("OLDSLOW.TST");
 	if (atari_test_flag ("NOSOUND.TST"))
 	{
 		log_add (log_Info, "sound: off (NOSOUND.TST)");
@@ -637,6 +706,7 @@ asnd_init (void)
 		for (k = 0; k < NPACK; k++)
 		{
 			long fh = -1;
+			mpath[0] = '\0';
 			if (mdir[0])
 			{
 				strcpy (mpath, mdir);
@@ -644,7 +714,10 @@ asnd_init (void)
 				fh = Fopen (mpath, 0);
 			}
 			if (fh < 0)
+			{
+				mpath[0] = '\0';
 				fh = Fopen (pack_name[k], 0);
+			}
 			unsigned long rate, ch, n;
 			struct tune *t;
 			if (fh < 0)
@@ -691,6 +764,7 @@ asnd_init (void)
 			pack[k].fh = fh;
 			pack[k].t = t;
 			pack[k].n = n;
+			pack[k].unit = rd_unit (mpath[0] ? mpath : pack_name[k]);
 			if (first < 0)
 				first = k, rate0 = rate, ch0 = ch;
 			log_add (log_Info, "sound: %s, %ld entries, %lu Hz %s",
@@ -1010,9 +1084,12 @@ asnd_exit (void)
 			" with an effect mixed in; %s effects", fx_started, fx_refused,
 			fx_mixed, !snd_st ? "mono" : fx_tab ? "positional"
 			: "stereo L = R");
+	asnd_rd_report ("the end");
 	log_add (log_Info, "disk: reads %lu ms at most, %lu.%02lu x the real STE's"
-			" (Iron Seed's HWCHECK) at the end", rd_longest * 26 / 1000,
-			rd_slow >> 8, (rd_slow & 255) * 100 >> 8);
+			" (Iron Seed's HWCHECK) at the end (7 in 8 reads quicker; the"
+			" slowest %lu.%02lu x)", rd_longest * 26 / 1000,
+			rd_slow >> 8, (rd_slow & 255) * 100 >> 8, rd_smax >> 8,
+			(rd_smax & 255) * 100 >> 8);
 	log_add (log_Info, "disk: late band splits during UQM.PAK reads %lu (%lu"
 			" KB, %lu reads over 16 KB), during stream reads %lu (%lu KB);"
 			" bottom borders lost %lu / %lu", pk_late, pk_bytes >> 10, pk_big,
@@ -1020,8 +1097,8 @@ asnd_exit (void)
 	log_add (log_Info, "disk: %lu UQM.PAK reads (%lu waited for a safe moment);"
 			" sound: %lu stream reads, %lu polls waited, %lu read at once (ring"
 			" at half), %lu made smaller to fit the bands' gap, %lu fit"
-			" nowhere%s%s", asnd_pk_n, asnd_pk_wait, asnd_rd_n,
-			asnd_rd_wait, asnd_rd_forced, rd_fit_small, rd_fit_n,
+			" nowhere (%lu of them 8 KB)%s%s", asnd_pk_n, asnd_pk_wait, asnd_rd_n,
+			asnd_rd_wait, asnd_rd_forced, rd_fit_small, rd_fit_n, rd_fit_big,
 			rd_nogate ? " (NORDGATE)" : "",
 			atari_slowhd ? (atari_slowhd & 2 ? " (SLOWHD: reads hold the interrupts)" : " (SLOWSTR: stream reads hold the interrupts)") : "");
 	{	/* (stage 49) plangen.c: orbit entries with UQM.PAK's _orbt record */
@@ -1232,10 +1309,70 @@ rd_learn (unsigned long t0, long n)
 	s = (d * 26 << 4) / (rd_model_us (n) >> 4);	/* 1/256 */
 	if (s > 2048)
 		s = 2048;
-	if (s > rd_slow)
-		rd_slow = s;
+	if (s > rd_smax)
+		rd_smax = s;
+	/* (stage 60) up 1/16 for a slower read, down 1/112 for a quicker one:
+	 * it settles where ~7 reads in 8 are quicker. Stage 38-59 went up at
+	 * once to the slowest read seen and down 1/32 a read: one slow read
+	 * (a VBL of 10-15 ms in it, a seek) held the gate at that for ~100
+	 * reads - a real STE's log ended at 3.23 x, and then not even 1 KB
+	 * "fit" a 200-line picture's gap: every stream read went at the gap's
+	 * start whatever its size */
+	if (rd_oldslow)
+	{	/* OLDSLOW.TST: stage 38-59's estimate, for comparison */
+		if (s > rd_slow)
+			rd_slow = s;
+		else
+			rd_slow -= rd_slow >> 5;
+	}
+	else if (!rd_slow || (s > rd_slow + (rd_slow >> 1) && rd_n_learn < 4))
+		rd_slow = s;	/* (the first reads: start from them) */
+	else if (s > rd_slow)
+		rd_slow += (rd_slow >> 4) + 1;
 	else
-		rd_slow -= rd_slow >> 5;
+		rd_slow -= (rd_slow + 111) / 112;
+	rd_n_learn++;
+}
+
+/* (stage 60) a stream read's time and the late band splits during it */
+static void
+rd_note (unsigned long d, long n, long late)
+{
+	int c = n <= 1024 ? 0 : n <= 2048 ? 1 : 2, k;
+	unsigned long l = d * 13 >> 5;	/* 26 us units -> lines */
+	for (k = 0; k < 7 && l >= (unsigned long) rd_tb[k]; k++)
+		;
+	rd_th[c][k]++;
+	k = late <= 2 ? (int) late : late <= 5 ? 3 : late <= 10 ? 4 : 5;
+	rd_lh[k < 0 ? 0 : k]++;
+	rd_tn++;
+}
+
+/* (stage 60) UQM.LOG: the stream reads since the last report (Alt+Help's
+ * mark, the end) */
+void
+asnd_rd_report (const char *where)
+{
+	char b[3][48];
+	int c, k;
+	if (!rd_tn)
+		return;
+	for (c = 0; c < 3; c++)
+	{
+		char *p = b[c];
+		for (k = 0; k < 8; k++)
+			p += sprintf (p, "%s%u", k ? " " : "", rd_th[c][k]);
+	}
+	log_add (log_Info, "disk: %lu stream reads up to %s; display lines each"
+			" took (<25 <50 <75 <100 <150 <200 <313 more) 1 KB %s, 2 KB %s,"
+			" 4 KB %s; late band splits each (0 1 2 3-5 6-10 11+) %u %u %u %u"
+			" %u %u; the gate's factor %lu.%02lu (slowest %lu.%02lu)", rd_tn,
+			where, b[0], b[1], b[2], rd_lh[0], rd_lh[1], rd_lh[2], rd_lh[3],
+			rd_lh[4], rd_lh[5], rd_slow >> 8, (rd_slow & 255) * 100 >> 8,
+			rd_smax >> 8, (rd_smax & 255) * 100 >> 8);
+	memset (rd_th, 0, sizeof rd_th);
+	memset (rd_lh, 0, sizeof rd_lh);
+	rd_tn = 0;
 }
 
 /* lines from display line d to the next start of display line x */
@@ -1405,26 +1542,53 @@ rd_safe (int need)
  * first bands; 1-2 KB reads do, more often. Where even 1 KB does not
  * fit, n as before (fewer reads, each started at the gap's start). */
 static long
-rd_fit (long n)
+rd_fit (long n, long unit, long space)
 {
-	int x[48], k, room;
+	int x[48], k, room, lo;
 	long m;
 	if (rd_nogate || !rd_need (n) || rd_nofit)
 		return n;
 	k = rd_points (x);
 	if (!k)
 		return n;
-	room = rd_gmax (x, k) - 24;	/* (a window for the polls: they
-					 * come once or twice a frame) */
+	if (rd_oldslow)
+	{	/* (OLDSLOW.TST: stage 58's sizes) */
+		room = rd_gmax (x, k) - 24;
+		if (rd_need (n) <= room)
+			return n;
+		for (m = n >> 1; m >= 1024; m >>= 1)
+			if (rd_need (m) <= room)
+			{
+				rd_fit_small++;
+				return m;
+			}
+		rd_fit_n++;
+		return n;
+	}
+	/* (stage 60) the most whole sectors that fit the frame's longest
+	 * stretch (512 bytes at least, not 1 KB; a logical sector at least -
+	 * less is the same disk access), with 16 lines for the poll, not 24
+	 * (rd_need has 16 more). Where even the least does not fit, 8 KB if
+	 * the ring has room: a read runs past the stretch by its time less the
+	 * stretch, so when a read's own set-up is longer than the stretch,
+	 * fewer and longer reads run past fewer times (where the set-up fits,
+	 * the smallest read that fits is the least past: none) */
+	room = rd_gmax (x, k) - 16;
 	if (rd_need (n) <= room)
 		return n;
-	for (m = n >> 1; m >= 1024; m >>= 1)
+	lo = unit > 512 ? (int) unit : 512;
+	for (m = (n - 1) & -(long) lo; m >= lo; m -= lo)
 		if (rd_need (m) <= room)
 		{
 			rd_fit_small++;
 			return m;
 		}
 	rd_fit_n++;
+	if (rd_need (lo) - 16 > room + 16 && space >= 8192L)
+	{
+		rd_fit_big++;
+		return 8192L;
+	}
 	return n;
 }
 
@@ -1492,7 +1656,7 @@ void
 atari_rd_end (unsigned long t0, long n)
 {
 	if (atari_slowhd & 2)
-		hw_hdsim (n);
+		hd_sim (n);
 	hw_rd_busy = 0;
 	pk_late += hw_cb_late - pk_l0;
 	pk_blate += hw_tb_late - pk_b0;
@@ -1522,11 +1686,12 @@ rd_fread (long fh, long n, void *buf)
 	r = Fread ((short) fh, n, buf);
 	asnd_rd_n++;
 	if (atari_slowhd & 1)
-		hw_hdsim (n);
+		hd_sim (n);
 	hw_rd_busy = 0;
 	rd_late += hw_cb_late - rd_l0;
 	rd_blate += hw_tb_late - rd_b0;
 	rd_bytes += n;
+	rd_note (rd_clock () - t0, n, hw_cb_late - rd_l0);
 	rd_learn (t0, n);
 	return r;
 }
@@ -1541,23 +1706,20 @@ st_read_g (int gated)
 		return 0;
 	w = st_w;
 	used = (unsigned short) (w - st_r) & (SRING - 1);
-	if (SRING - 4 - used < CHUNK)
+	n = UNIT_CHUNK (st_unit);
+	if (SRING - 4 - used < n)
 		return 0;
-	n = CHUNK;
-	if (gated)
-	{	/* (stage 58) a size that fits the raster timing, ending on a
-		 * sector of the pack (whole sectors: no partial-sector buffering
-		 * in GEMDOS once in step) */
-		n = rd_fit (CHUNK);
-		if (n < CHUNK)
-		{
-			long e = (long) (st_base + st_pos + n) & ~511L;
-			if (e > (long) (st_base + st_pos))
-				n = e - (long) (st_base + st_pos);
-		}
-		if (!rd_may (used, SRING, n))
-			return 0;
+	if (gated)	/* (stage 58) a size that fits the raster timing */
+		n = rd_fit (n, st_unit, SRING - 4 - used);
+	{	/* ending on a logical sector of the pack (whole sectors: no
+		 * partial-sector buffering in GEMDOS once in step; stage 60: the
+		 * full reads too, and the drive's logical sector) */
+		long at = (long) (st_base + st_pos), e = (at + n) & -st_unit;
+		if (e > at)
+			n = e - at;
 	}
+	if (gated && !rd_may (used, SRING, n))
+		return 0;
 	if (n > st_end - st_pos)
 		n = st_end - st_pos;
 	if (n > SRING - w)
@@ -1705,6 +1867,7 @@ asnd_spk_open (const char *path)
 		log_add (log_Info, "speech: no %s - subtitles only", file);
 		return 0;
 	}
+	sp_unit = rd_unit (file);
 	if (Fread (sp_fh, 16, hdr) != 16 || memcmp (hdr, "UQMS", 4))
 		goto bad;
 	memcpy (&rate, hdr + 4, 4);
@@ -1792,10 +1955,10 @@ sp_read_g (int gated)
 	w = sp_w;
 	used = (unsigned short) (w - sp_r) & (VRING - 1);
 	n = VRING - 4 - used;
-	if (n < CHUNK && n < s->len - sp_segpos)
+	if (n < UNIT_CHUNK (sp_unit) && n < s->len - sp_segpos)
 		return 0;
-	if (n > CHUNK)
-		n = CHUNK;
+	if (n > UNIT_CHUNK (sp_unit))
+		n = UNIT_CHUNK (sp_unit);
 	if (n > s->len - sp_segpos)
 		n = s->len - sp_segpos;
 	if (n > VRING - w)
@@ -1805,17 +1968,20 @@ sp_read_g (int gated)
 	else
 	{
 		long at = s->off + sp_segpos;
-		if (gated)
-		{	/* (stage 58) as the music's */
-			long f = rd_fit (n);
-			if (f < n)
-			{
-				long e = (at + f) & ~511L;
-				n = e > at ? e - at : f;
-			}
-			if (!rd_may (used, VRING, n))
-				return 0;
+		long e;
+		if (gated)	/* (stage 58) as the music's */
+		{
+			n = rd_fit (n, sp_unit, VRING - 4 - used);
+			if (n > s->len - sp_segpos)
+				n = s->len - sp_segpos;
+			if (n > VRING - w)
+				n = VRING - w;
 		}
+		e = (at + n) & -sp_unit;	/* (stage 60: always) */
+		if (e > at)
+			n = e - at;
+		if (gated && !rd_may (used, VRING, n))
+			return 0;
 		if (sp_fpos != at)
 			Fseek (at, sp_fh, 0);
 		if (rd_fread (sp_fh, n, vring + w) != n)
@@ -1955,6 +2121,7 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 	if (mus_fh != pack[k].fh)
 		st_fpos = -1;
 	mus_fh = pack[k].fh;
+	st_unit = pack[k].unit;
 	st_r = st_w = 0;
 	st_eof = 0;
 	st_pause = 0;

@@ -44,7 +44,7 @@
 	xdef	hw_tb_ltgt,hw_tb_larm,hw_tb_lvbl,hw_tb_slack,hw_lean,hw_border_line,hw_vbl_hook,hw_tb_hook,hw_tb_ok,hw_tb_late,hw_tb_last,hw_tb_smax,hw_tb_wrong,hw_tb_wlast,hw_tb_wtgt
 	xdef	hw_tb_pmin,hw_tb_pmax,hw_tb_pslow,hw_tb_bhalt,hw_bh_off,hw_blt_hw
 	xdef	hw_cb_pend,hw_cb_late,hw_cb_splits,hw_cb_active,hw_cb_lhist,hw_cb_ld
-	xdef	hw_border_on,hw_hdsim,hw_tb_rearm,hw_rearm_off
+	xdef	hw_border_on,hw_hdsim,hw_hdsim_us,hw_tb_rearm,hw_rearm_off
 	xdef	hw_hz60,hw_vofs,hw_set_hz,hw_set_vofs,hw_vis_lines
 	; (stage 57) display diagnostics for real hardware (amain.c "video:")
 	xdef	hw_bc_ok,hw_bc_late,hw_bc_odd,hw_bc_oddv,hw_bc_oddw,hw_bc_miss
@@ -403,7 +403,17 @@ hw_hdsim:
 	lsr.l	#8,d0
 	mulu	#185,d0			; 0.72 us a byte
 	add.l	#3500,d0		; microseconds
-	divu	#320,d0			; bursts (bytes < 16 MB)
+	bra.s	hdsim_us
+; (stage 60) void hw_hdsim_us(long us): the same for a given time (a model
+; of a slower disk: SLOWX2 / SLOWX3 / SLOWJIT.TST, asnd_dma.c)
+hw_hdsim_us:
+	move.l	4(sp),d0
+	cmp.l	#320*65000,d0
+	blo.s	hdsim_us
+	move.l	#320*65000,d0
+hdsim_us:	divu	#320,d0			; bursts (bytes < 16 MB)
+	tst.w	d0
+	beq.s	.z
 	move.w	sr,-(sp)
 .b:	move.w	#$2700,sr
 	move.w	#239,d1			; 240 x 10 cycles = 300 us at 8 MHz
@@ -414,7 +424,7 @@ hw_hdsim:
 	subq.w	#1,d0
 	bne.s	.b
 	move.w	(sp)+,sr
-	rts
+.z:	rts
 
 ; ---------------------------------------------------------------- VBL
 vbl:

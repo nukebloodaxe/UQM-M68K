@@ -210,6 +210,12 @@ atari_video_mark (void)
 			last.marks, secs (), hw_vbl_count);
 	video_line ("the mark", 1);
 	fp_ring_log ();
+	{
+		extern void asnd_rd_report (const char *);
+		char w[16];
+		snprintf (w, sizeof w, "MARK %d", last.marks);
+		asnd_rd_report (w);	/* (stage 60) */
+	}
 	log_flush_held ();
 }
 

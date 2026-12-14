@@ -119,6 +119,9 @@ static void CheckSubtitles (void);
 static void RedrawSubtitles (void);
 
 
+#ifndef __ATARI__
+#define RESP_BOTTOM SIS_SCREEN_HEIGHT
+#endif
 #ifdef __ATARI__
 /* (stage 17) The subtitle is a text cache frame the size of the alien
  * window, stamped over it again after every animation step (a masked
@@ -126,6 +129,27 @@ static void RedrawSubtitles (void);
  * when the text is drawn into the cache), and only when the animation
  * drew into those rows (UpdateAnimations). */
 static COORD ste_sub_y0, ste_sub_y1;	/* y1 <= y0: no subtitle up */
+/* (stage 60) the rows of the comm window and of the responses' area that
+ * the display shows (atari_view60_push: 200 lines show 20 .. 219 of the
+ * 240, 60 Hz 224 10 .. 233): the alien's subtitles start no higher than
+ * the view's top, the responses scroll before the view's end */
+extern int atari_vofs_lines;
+extern volatile short hw_vis_lines;
+static int
+ste_view_top (void)
+{
+	int t = atari_vofs_lines - CommWndRect.corner.y + 2;
+	return t > 0 ? t : 0;
+}
+static COORD
+ste_resp_bottom (void)
+{
+	int b = atari_vofs_lines + hw_vis_lines - SIS_ORG_Y - 3;
+	if (hw_vis_lines < 200)
+		return SIS_SCREEN_HEIGHT;
+	return (COORD) (b < SIS_SCREEN_HEIGHT ? b : SIS_SCREEN_HEIGHT);
+}
+#define RESP_BOTTOM ste_resp_bottom ()
 /* (stage 19) The cache frame has a margin of STE_TC_XO pixels on its left
  * (the text is drawn that far in: the cache context's origin, which is
  * the frame's hot spot, so a stamp of it lands that far left again): its
@@ -352,6 +376,14 @@ add_text (int status, TEXT *pTextIn)
 	}
 
 #ifdef __ATARI__
+	if (status > 0)
+	{	/* (stage 60) 200 lines (60 Hz 224 too): the buffer's rows above
+		 * the view are not shown - the subtitles of an alien whose text
+		 * starts at the window's top (most) lost their first line's top */
+		int top = ste_view_top ();
+		if (pText->baseline.y < top)
+			pText->baseline.y = top;
+	}
 	if (status == 1)
 	{	/* the subtitle's rows: the first line's top ... */
 		ste_sub_y0 = pText->baseline.y - 2;
@@ -628,9 +660,9 @@ RefreshResponses (ENCOUNTER_STATE *pES)
 		s.origin.y = SLIDER_Y + SLIDER_HEIGHT + 1;
 		s.frame = SetAbsFrameIndex (ActivityFrame, 6);
 	}
-	else if (y > SIS_SCREEN_HEIGHT)
+	else if (y > RESP_BOTTOM)
 	{
-		s.origin.y = SIS_SCREEN_HEIGHT - 2;
+		s.origin.y = RESP_BOTTOM - 2;
 		s.frame = SetAbsFrameIndex (ActivityFrame, 7);
 	}
 	else
@@ -1309,7 +1341,7 @@ PlayerResponseInput (ENCOUNTER_STATE *pES)
 				pES->top_response = 0;
 				RefreshResponses (pES);
 			}
-			else if (y > SIS_SCREEN_HEIGHT)
+			else if (y > RESP_BOTTOM)
 			{
 				pES->top_response = response;
 				RefreshResponses (pES);

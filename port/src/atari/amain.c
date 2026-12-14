@@ -43,19 +43,65 @@ extern void hw_crash_on (void), hw_crash_off (void);
 static void restore_display (void);
 int atari_dev_run (void);
 
+/* (stage 60) the cookie jar's names and the boot drive, for UQM.LOG: a
+ * hard disk driver or a resident program in a real machine's log */
+static char cookie_names[200];
+static int boot_dev;
+
 static long
 get_mch (void)
 {	/* (supervisor, Supexec) the cookie jar at $5a0 */
 	long *p = *(long **) 0x5a0L;
+	int k = 0, i;
 	atari_mch = -1;
+	boot_dev = *(volatile short *) 0x446L;
 	if (p)
 		for (; p[0]; p += 2)
+		{
 			if (p[0] == 0x5f4d4348L)	/* '_MCH' */
-			{
 				atari_mch = p[1];
-				break;
+			if (k < (int) sizeof cookie_names - 6)
+			{
+				if (k)
+					cookie_names[k++] = ' ';
+				for (i = 24; i >= 0; i -= 8)
+				{
+					char c = (char) (p[0] >> i);
+					cookie_names[k++] = c >= 32 && c < 127 ? c : '?';
+				}
 			}
+		}
+	cookie_names[k] = 0;
 	return 0;
+}
+
+/* (stage 60) the boot drive's AUTO programs (a disk cache, a driver) */
+static void
+log_auto (void)
+{
+	char pat[16], b[160];
+	int k = 0;
+	_DTA *old = Fgetdta (), d;
+	snprintf (pat, sizeof pat, "%c:\\AUTO\\*.PRG", 'A' + (boot_dev & 15));
+	Fsetdta (&d);
+	b[0] = 0;
+	/* (a floppy boot drive: no - a disk access with no disk in it waits
+	 * for TOS's "insert disk" alert, under the game's interrupts) */
+	if ((boot_dev & 15) >= 2 && Fsfirst (pat, 0x27) == 0)
+		do
+		{
+			int l = (int) strlen (d.dta_name);
+			if (k + l + 2 >= (int) sizeof b)
+				break;
+			if (k)
+				b[k++] = ' ';
+			memcpy (b + k, d.dta_name, l + 1);
+			k += l;
+		} while (Fsnext () == 0);
+	Fsetdta (old);
+	log_add (log_Info, "machine: cookies %s; boot drive %c, AUTO: %s",
+			cookie_names[0] ? cookie_names : "(none)", 'A' + (boot_dev & 15),
+			b[0] ? b : "(none)");
 }
 
 /* (stage 55) the reason the game is about to stop, for the screen (the
@@ -506,6 +552,8 @@ atari_heap_log (const char *where)
 				? "was cache on, set off" : "was 8 MHz", old_rez < 0 ? 0
 				: old_rez);	/* (stage 57: bit 0 = cache, bit 1 = 16 MHz,
 				 * as HWCHECK found on a real Mega STE) */
+	if (!strcmp (where, "start"))
+		log_auto ();
 	{ extern void atari_video_log (const char *); atari_video_log (where); }
 	{
 		extern int atari_plnchk;
