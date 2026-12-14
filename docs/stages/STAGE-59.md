@@ -60,3 +60,31 @@ known yet.
 - Why turning off Positional Sound Effects in Setup did not stick
   (config.positionalsfx is written by SetGlobalOptions; check the
   Setup -> Sound path on the STE).
+
+## Stage 59b (14 Dec): the crash on leaving Setup
+David turned Positional Sound Effects back on (6258 stereo packs, the
+second test build) and left Setup: "crash: address error at PC text +
+d3bfc, access address 139711". That PC is asnd_smix1+0x38, the positional
+mixer's pan-table read (`move.w (a4,d3.w)`) with d3 = 0x33, an odd
+offset. Positional effect data is byte x 2, always even. The voice
+playing (the menu's click) still held L = R data when levels() switched
+the format, and the mixer read it through the pan tables.
+
+- **asnd_fx_mode** stops every voice before the format changes.
+- **Effects carry their format** (`fmt`: 0 mono, 1 L = R, 2 positional;
+  asnd_fx_fmt ()).
+- **Effects fx_reload cannot read again** (converted .wav ones have no
+  path; failed reads) are converted in place (asnd_fx_convert; positional
+  -> L = R needs memory, else "left in the old format").
+- **PlayChannel refuses** an effect whose format is not the mixer's, with a
+  warning.
+- **FXFLIP.TST:** Positional Sound Effects flipped every 7th effect,
+  with others playing (with POSITNL.TST on a stereo pack: the switch
+  really happens).
+
+Checks: FXFLIP + POSITNL on the 6258 stereo set. The second test build
+plus the hook crashed the same way after 13 effects ("address error ...
+access address 139783"). Stage 59b ran 36 effects through repeated
+switches, with no warnings and the same benchmark hashes. Also dbench
+36.0 fps, hashes unchanged, and s03_starbase on the 6258 stereo set: 106
+started, no warnings.
