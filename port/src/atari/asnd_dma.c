@@ -41,6 +41,7 @@
 #include <mint/osbind.h>
 #include "libs/log.h"
 #include "atari/asound.h"
+#include "adisk.h"
 
 extern unsigned long asnd_dmapos (void);
 extern void asnd_copy (signed char *d, const signed char *s, long n);
@@ -111,6 +112,8 @@ hd_sim (long n)
  * instead of two or three (stage 38-59: 4 KB anywhere in the file) */
 static long rd_units[16], rd_unit_test;	/* UNIT8K.TST: 8 KB */
 static unsigned char rd_oldslow;	/* (stage 60) OLDSLOW.TST */
+static unsigned char dd_chk;	/* (stage 61) DDCHK.TST: each own read compared */
+static unsigned long dd_chk_n, dd_chk_bad;
 static long
 rd_unit (const char *path)
 {
@@ -213,11 +216,14 @@ static struct spack
 	struct tune *t;
 	long n;
 	long unit;	/* (stage 60) its drive's logical sector (rd_unit) */
-} pack[NPACK] = { { -1, 0, 0, 512 }, { -1, 0, 0, 512 }, { -1, 0, 0, 512 } };
+	struct adisk_file *df;	/* (stage 61) read without the driver */
+} pack[NPACK] = { { -1, 0, 0, 512, 0 }, { -1, 0, 0, 512, 0 },
+		{ -1, 0, 0, 512, 0 } };
 static const char *const pack_name[NPACK] = { "MUSIC.PAK", "MUSIC3DO.PAK",
 		"MAINMENU.PAK" };
 static long mus_fh = -1;	/* the streaming tune's pack */
 static long st_unit = 512, sp_unit = 512;	/* (stage 60) rd_unit */
+static struct adisk_file *st_df, *sp_df;	/* (stage 61) adisk.c */
 static long st_pos, st_end, st_loop, st_fpos = -1;
 static unsigned long st_base;
 static int st_looping;
@@ -670,6 +676,7 @@ asnd_init (void)
 	sim_jit = atari_test_flag ("SLOWJIT.TST");
 	rd_unit_test = atari_test_flag ("UNIT8K.TST") ? 8192 : 0;
 	rd_oldslow = atari_test_flag ("OLDSLOW.TST");
+	dd_chk = atari_test_flag ("DDCHK.TST");
 	if (atari_test_flag ("NOSOUND.TST"))
 	{
 		log_add (log_Info, "sound: off (NOSOUND.TST)");
@@ -756,6 +763,16 @@ asnd_init (void)
 				for (i = 0; i < n; i++)
 					if (t[i].off + t[i].total > end)
 						end = t[i].off + t[i].total;
+				if (size > 0)
+				{	/* (stage 61) the streams read without the driver
+					 * where the file is on an ACSI drive (adisk.c) */
+					struct adisk_file *f = malloc (sizeof *f);
+					if (f && adisk_map (mpath[0] ? mpath : pack_name[k], fh,
+							(unsigned long) size, f))
+						pack[k].df = f;
+					else
+						free (f);
+				}
 				if (size >= 0 && (unsigned long) size < end)
 					log_add (log_Warning, "sound: %s is %ld bytes, its index"
 							" needs %lu - an incomplete copy? (download it"
@@ -1085,6 +1102,11 @@ asnd_exit (void)
 			fx_mixed, !snd_st ? "mono" : fx_tab ? "positional"
 			: "stereo L = R");
 	asnd_rd_report ("the end");
+	log_add (log_Info, "disk: own ACSI reads %lu (%lu sectors), %lu errors%s",
+			adisk_reads, adisk_secs, adisk_errs, "");
+	if (dd_chk)
+		log_add (log_Info, "disk: DDCHK: %lu reads compared with GEMDOS's,"
+				" %lu differ", dd_chk_n, dd_chk_bad);
 	log_add (log_Info, "disk: reads %lu ms at most, %lu.%02lu x the real STE's"
 			" (Iron Seed's HWCHECK) at the end (7 in 8 reads quicker; the"
 			" slowest %lu.%02lu x)", rd_longest * 26 / 1000,
@@ -1696,6 +1718,51 @@ rd_fread (long fh, long n, void *buf)
 	return r;
 }
 
+/* (stage 61) a stream read without the driver: timed and counted as
+ * rd_fread's (the late band splits should be none), not learnt from (the
+ * gate is for the driver's reads); n = done, -1 = an error (then that
+ * stream reads through GEMDOS from here on) */
+static long
+rd_dread (struct adisk_file *f, long fh, unsigned long off, long n, void *buf)
+{
+	unsigned long t0 = rd_clock ();
+	long l0 = hw_cb_late, r;
+	r = adisk_read (f, off, n, buf);
+	if (r == -4)
+	{	/* (the DMA chip busy: flock - not expected from main code) this
+		 * one through GEMDOS */
+		if (Fseek ((long) off, (short) fh, 0) == (long) off
+				&& Fread ((short) fh, n, buf) == n)
+			r = 0;
+	}
+	if (dd_chk && !r)
+	{	/* (test) the same bytes through GEMDOS */
+		char *t = malloc (n);
+		if (t)
+		{
+			dd_chk_n++;
+			if (Fseek ((long) off, (short) fh, 0) != (long) off
+					|| Fread ((short) fh, n, t) != n || memcmp (t, buf, n))
+				dd_chk_bad++;
+			free (t);
+		}
+	}
+	asnd_rd_n++;
+	rd_late += hw_cb_late - l0;
+	rd_bytes += n;
+	rd_note (rd_clock () - t0, n, hw_cb_late - l0);
+	if (r)
+	{
+		log_add (log_Warning, "disk: own ACSI read failed (%ld) - the"
+				" stream reads through GEMDOS from now on", r);
+		f->n = 0;
+		if (f == st_df)
+			st_df = NULL;
+		return -1;
+	}
+	return n;
+}
+
 /* read the next chunk of the tune into the ring; 0 = nothing done. gated:
  * a poll (rd_may decides), else at once (a tune's start fills the ring) */
 static int
@@ -1709,6 +1776,8 @@ st_read_g (int gated)
 	n = UNIT_CHUNK (st_unit);
 	if (SRING - 4 - used < n)
 		return 0;
+	if (st_df)
+		gated = 0;	/* (stage 61: no driver - the interrupts stay on) */
 	if (gated)	/* (stage 58) a size that fits the raster timing */
 		n = rd_fit (n, st_unit, SRING - 4 - used);
 	{	/* ending on a logical sector of the pack (whole sectors: no
@@ -1726,9 +1795,17 @@ st_read_g (int gated)
 		n = SRING - w;
 	if (n > 0)
 	{
-		if (st_fpos != (long) (st_base + st_pos))
-			Fseek (st_base + st_pos, mus_fh, 0);
-		r = rd_fread (mus_fh, n, sring + w);
+		if (st_df)
+		{
+			r = rd_dread (st_df, mus_fh, st_base + st_pos, n, sring + w);
+			st_fpos = -1;
+		}
+		else
+		{
+			if (st_fpos != (long) (st_base + st_pos))
+				Fseek (st_base + st_pos, mus_fh, 0);
+			r = rd_fread (mus_fh, n, sring + w);
+		}
 		if (r != n)
 		{	/* read error: end the tune */
 			st_fpos = -1;
@@ -1829,6 +1906,8 @@ asnd_spk_close (void)
 	if (sp_fh >= 0)
 		Fclose (sp_fh);
 	sp_fh = -1;
+	free (sp_df);
+	sp_df = NULL;
 	free (sp_t);
 	sp_t = NULL;
 	sp_n = 0;
@@ -1868,6 +1947,19 @@ asnd_spk_open (const char *path)
 		return 0;
 	}
 	sp_unit = rd_unit (file);
+	{	/* (stage 61) */
+		long size = Fseek (0, sp_fh, 2);
+		free (sp_df);
+		sp_df = malloc (sizeof *sp_df);
+		if (sp_df && (size <= 0 || !adisk_map (file, sp_fh, (unsigned long)
+				size, sp_df)))
+		{
+			free (sp_df);
+			sp_df = NULL;
+		}
+		Fseek (0, sp_fh, 0);
+		sp_fpos = -1;
+	}
 	if (Fread (sp_fh, 16, hdr) != 16 || memcmp (hdr, "UQMS", 4))
 		goto bad;
 	memcpy (&rate, hdr + 4, 4);
@@ -1969,6 +2061,8 @@ sp_read_g (int gated)
 	{
 		long at = s->off + sp_segpos;
 		long e;
+		if (sp_df && sp_df->n)
+			gated = 0;	/* (stage 61) */
 		if (gated)	/* (stage 58) as the music's */
 		{
 			n = rd_fit (n, sp_unit, VRING - 4 - used);
@@ -1982,9 +2076,17 @@ sp_read_g (int gated)
 			n = e - at;
 		if (gated && !rd_may (used, VRING, n))
 			return 0;
-		if (sp_fpos != at)
+		int dd = sp_df && sp_df->n;
+		if (dd)
+		{
+			if (rd_dread (sp_df, sp_fh, at, n, vring + w) != n)
+				memset (vring + w, 0, n);
+		}
+		else if (sp_fpos != at)
 			Fseek (at, sp_fh, 0);
-		if (rd_fread (sp_fh, n, vring + w) != n)
+		if (dd)
+			;
+		else if (rd_fread (sp_fh, n, vring + w) != n)
 		{	/* read error: the rest is silence */
 			sp_fpos = -1;
 			memset (vring + w, 0, n);
@@ -2122,6 +2224,7 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 		st_fpos = -1;
 	mus_fh = pack[k].fh;
 	st_unit = pack[k].unit;
+	st_df = pack[k].df && pack[k].df->n ? pack[k].df : NULL;
 	st_r = st_w = 0;
 	st_eof = 0;
 	st_pause = 0;

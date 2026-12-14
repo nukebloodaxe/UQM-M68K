@@ -25,7 +25,7 @@ compile() {
     # for size: -Os (~110 KB less text, the heap at start
     # that much bigger); NOOS=1: everything -O2 as before
     cf="$CFLAGS"
-    if [ -z "$NOOS" ]; then case $s in uqm/comm/*|uqm/setupmenu.c|uqm/gameopt.c|uqm/load.c|uqm/save.c|uqm/intro.c|uqm/credits.c|uqm/restart.c|uqm/fmv.c|uqm/starbase.c|uqm/shipyard.c|uqm/outfit.c|uqm/supermelee/loadmele.c|uqm/supermelee/meleesetup.c|uqm/supermelee/pickmele.c|uqm/supermelee/melee.c|uqm/planets/report.c|uqm/planets/devices.c|uqm/planets/roster.c|uqm/planets/cargo.c|uqm/cons_res.c|uqm/gameev.c|uqm/encount.c|uqm/uqmdebug.c|uqm/demo.c|uqm/build.c|uqm/planets/generate/*|uqm/globdata.c|uqm/setup.c|uqm/init.c|uqm/starcon.c|uqm/commglue.c|atari/adiag.c)
+    if [ -z "$NOOS" ]; then case $s in uqm/comm/*|uqm/setupmenu.c|uqm/gameopt.c|uqm/load.c|uqm/save.c|uqm/intro.c|uqm/credits.c|uqm/restart.c|uqm/fmv.c|uqm/starbase.c|uqm/shipyard.c|uqm/outfit.c|uqm/supermelee/loadmele.c|uqm/supermelee/meleesetup.c|uqm/supermelee/pickmele.c|uqm/supermelee/melee.c|uqm/planets/report.c|uqm/planets/devices.c|uqm/planets/roster.c|uqm/planets/cargo.c|uqm/cons_res.c|uqm/gameev.c|uqm/encount.c|uqm/uqmdebug.c|uqm/demo.c|uqm/build.c|uqm/planets/generate/*|uqm/globdata.c|uqm/setup.c|uqm/init.c|uqm/starcon.c|uqm/commglue.c|atari/adiag.c|atari/adisk.c)
       cf="$(echo "$CFLAGS" | sed 's/-O2/-Os/')";; esac; fi
     $CC68 $cf $extra -c $s -o $o || { echo "FAILED: $s"; return 1; }
   fi
@@ -42,7 +42,8 @@ vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_aplan.o atari/aplan.s || { echo 
 vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_alsurf.o atari/alsurf.s || { echo "FAILED: alsurf.s"; exit 1; }
 vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_amisc.o atari/amisc.s || { echo "FAILED: amisc.s"; exit 1; }
 vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_asurfs.o atari/asurf.s || { echo "FAILED: asurf.s"; exit 1; }
+vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_adisks.o atari/adisk.s || { echo "FAILED: adisk.s"; exit 1; }
 OBJS=$(for s in $LIST; do echo $OBJ/$(echo ${s%.c} | tr / _).o; done)
 cd ..
 mkdir -p dist
-../tc/link.sh dist/UQM.PRG $OBJS $OBJ/atari_hw.o $OBJ/atari_ablit.o $OBJ/atari_astamp.o $OBJ/atari_alogic.o $OBJ/atari_asnd.o $OBJ/atari_aplan.o $OBJ/atari_alsurf.o $OBJ/atari_amisc.o $OBJ/atari_asurfs.o 2>&1 | grep -v "GNU-stack\|deprecated\|RWX" || true
+../tc/link.sh dist/UQM.PRG $OBJS $OBJ/atari_hw.o $OBJ/atari_ablit.o $OBJ/atari_astamp.o $OBJ/atari_alogic.o $OBJ/atari_asnd.o $OBJ/atari_aplan.o $OBJ/atari_alsurf.o $OBJ/atari_amisc.o $OBJ/atari_asurfs.o $OBJ/atari_adisks.o 2>&1 | grep -v "GNU-stack\|deprecated\|RWX" || true
