@@ -98,6 +98,13 @@ Display: four choices; the change shows at once, so you can compare.
   then. The 200-line choices never switch: if the picture is not
   steady, pick one of them. They leave out 40 of the 240 lines (each
   screen keeps its important part).
+  Why some edges look cut at 200 lines: The Ur-Quan Masters is drawn
+  for a 320 x 240 screen, and a plain STE picture has 200 lines, so 40
+  lines are left out on every screen (the top of the starship's
+  screens with the ship's name, the top and bottom of conversations
+  and pictures, ...). That is expected, not a fault of your monitor.
+  The conversations' subtitles and answers are kept inside the 200
+  lines. A layout made for 320 x 200 is planned.
 
 IF THE PICTURE IS UNSTABLE OR BLACK
 -----------------------------------
@@ -129,6 +136,16 @@ a late change no longer pushes the bands below it down; on a slow
 drive some band edges may still flicker for a frame now and then while
 music or a screen loads. UQM.LOG's "disk: late band splits" line says
 how many, and during which reads.
+If the bands streak a lot (conversations, title, main menu), your
+drive or its driver is slow to read, and the music and speech are
+read from it all the time. What helps: the 6258 Hz mono sound packs
+(half the reading of 12517 Hz, a quarter of 12517 Hz stereo), the
+speech only if you want it (no SPEECH folder: subtitles only), and
+the sound packs on the fastest drive or partition you have (MUSIC.LOC
+says where). UQM.LOG's "disk: ... stream reads" lines say how long
+each read took on your machine; please also tell us your hard disk
+interface and driver (e.g. UltraSatan with HDDRIVER 11, ACSI2STM,
+an ICD adaptor with a SCSI drive).
 Testers: when the picture goes wrong, press Alt+Help at that moment.
 It writes a mark in UQM.LOG with what the STE measured about the
 picture just then (whether the bottom border opened, each frame's

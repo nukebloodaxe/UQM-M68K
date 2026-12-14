@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 59)
+## Where things stand (after stage 60)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -283,10 +283,27 @@ Goal now: something **playable** first (Super Melee), then grow.
   at the top, a margin under the menu); DISPTEST's **S** saves the choice
   in UQM.CFG; no 'music.mainmenu' warning with MAINMENU.PAK (STAGE-58).
   **UQM.PRG**, **DISPTEST.PRG** (and README.TXT).
+- **Stage 60** (DharkStar's second log, stage 59b at 50Hz 200: text cut
+  at the top, streaks in conversations): the conversations' subtitles and
+  responses kept inside the 200 (224) lines shown; the read gate's disk
+  factor ~7 reads in 8 instead of the slowest read held (his ended at
+  3.23 x: nothing "fit"); reads filled to the stretch in whole sectors
+  (512 bytes up), 8 KB when nothing fits by far; music and speech read
+  in the drive's logical sectors (Getbpb), ending on one; UQM.LOG: each
+  stream read's time and late splits at every Alt+Help mark, the cookie
+  jar and AUTO programs (STAGE-60). **UQM.PRG** (and README.TXT).
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
 
-## Next (after stage 59)
+## Next (after stage 60)
+Stage 60 (15 Dec): copy **UQM.PRG** and **game/README.TXT**. Ask DharkStar
+for a run with it: Alt+Help in a conversation and on the main menu, the
+log, his drive interface and driver; try the 6258 Hz mono packs. The new
+"disk: N stream reads up to MARK n" lines give each read's time in
+display lines: STAGE-60 "Next" says what each answer leads to. Next
+session (David): a 320 x 200 layout (the screens' elements brought
+closer together, a build option).
+
 Stage 59b (14 Dec): the crash on leaving Setup with positional turned on
 (a playing L = R effect mixed through the pan tables: asnd_smix1's odd
 offset) - voices stopped at a format change, effects carry their format,
@@ -372,6 +389,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 60 | 15 Dec | DharkStar's 2nd log: comm subtitles / responses inside the 200 (224) lines shown (ste_view_top, ste_resp_bottom); the gate's disk factor ~7 in 8 reads (OLDSLOW.TST: the old), rd_fit fills the stretch in sectors, 8 KB when nothing fits; streams in the drive's logical sectors (rd_unit, Getbpb; UNIT8K.TST); per-read times and late splits at each mark, cookies / AUTO in UQM.LOG; SLOWX15/X2/X3, SLOWJIT.TST; UQM.PRG only |
 | 59, 59b | 14 Dec | (59b: the crash on leaving Setup with positional on - a playing L = R effect through the pan tables; voices stopped at a format change, `fmt` per effect, asnd_fx_convert, PlayChannel refuses a mismatch, FXFLIP.TST) David: effects silent with the 6258 Hz stereo packs. The positional path (pan tables) is silent on his Steem SSE while the kernel mixes the effects in (his logs; Steem here and Hatari play them). Effects on a stereo DMA are now L = R whatever the option (POSITNL.TST: positional); UQM.LOG effect counts at battle start and exit, positional bytes per pan, warnings as they happen (refused, not in the pack, re-read failed, freed while playing, data changed since load: fx_sum); UQM.PRG only |
 | 58 | 13 Dec | DharkStar's log: band splits late under disk reads - a late split no longer delays the rest of the frame (cb_split `cb_lines`; the on-time path's ~80 spare cycles kept), the stream reads' gate finds the beam in the borders by Timer A (`cb_anchor`, `rd_anchor`), counts displayed splits only, reads 1-2 KB where that fits (`rd_fit`, NORDFIT), keeps long reads off the next border; the border's Timer B 2 lines earlier in a read (`hw_bl_eff`, hand-over at 194); loads wait 1.5 frames (NOPKWAIT); "disk: late band splits / borders lost during ..." lines; the 200-line SIS view from 27; DISPTEST S saves to UQM.CFG; MAINMENU.PAK asked first; rt_menu.txt; UQM.PRG, DISPTEST.PRG |
 | 57 | 10 Dec | real hardware's screen: the border's lines checked (tb_check), frame lengths by Timer A, the video registers watched, late Timer Bs in / out of disk reads; "video" lines in UQM.LOG (adiag.c), Alt+Help marks, UQMOLD.LOG; Display 50Hz 240 / 60Hz 224 / 50Hz 200 / 60Hz 200 (no overscan), Alternate at start, the desktop's rate by default; the switch at 476 (`atari_border_shift`); band splits bounded, late ones wait for the line's end; DISPTEST.PRG; L200, NOBCHK, NOFPCHK, NOCBWAIT; UQM.PRG only |
@@ -406,7 +424,7 @@ change - the PRG only. Stage 52: and Earth's light map and orbit record -
 with an older one Earth's orbit entry takes ~7 s longer. Stage 53: and
 the commander's and the Melnorme's frames for a sale. Stage 54: no change.
 Stage 55: no change. Stage 56: no change. Stage 57: no change. Stage
-58: no change.)
+58: no change. Stages 59, 60: no change.)
 (Stage 55) The game folder has **README.TXT** (for players: what is
 needed, the packs, controls, options, what to do when something goes
 wrong) and **COPYING** (the GPL). At start the game checks the monitor,
@@ -505,7 +523,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -579,12 +597,27 @@ is UQM's log (flushed per line).
 | (stage 56) | ainput.c `templ_sticks`, `auto_sticks` / `auto_sticks_update` (the sticks no other human player's set reads: PlayerControls[], PlayerControl[]'s HUMAN bit), `stick_down` / `arrows_down`, `templ_name` (input_templates[].name in TFB_InitInput), `atari_templ_help` (setupmenu.c's help lines for choices 18 / 19), `inp_log` (INPLOG.TST); setupmenu.c keyconfig_widgets without Edit Controls; melee.c HUM2.TST |
 | (stage 57) | hw.s `tb_check` (the border's lines below 199: opened / not / their length every 8th frame), the VBL's frame timer (Timer A, `hw_fp_*`), the register watch (`rw_note`, `hw_rw_*`), `hw_tb_sh` / `hw_tb_lrd` / `hw_cb_lrd` (late Timer Bs, in a disk read: `hw_rd_busy`), `hw_set_lines` (200 lines), `hw_bsh` / `hw_bhold` (the switch's position), hw_init keeps the desktop's rate (`hw_old_sync`); adiag.c (new: the "video" lines, Alt+Help's mark, UQMOLD.LOG); agfx.c `atari_set_display` (mode: bit 0 60 Hz, bit 1 200 lines), the 200-line view offsets; setupmenu.c Display's 4 choices; ainput.c Alt+Help; amain.c Alternate at start (`atari_safe_display`) |
 | (stage 58) | hw.s cb_split's late path `cb_lines` / `.arml` (whole lines late, the counter read just before the arm), `cb_anchor` (Timer A, display line, VBL: `hw_an_ta` / `_line` / `_vbl`, after the arm, late splits too; also timer_b_border `.nob2`), `hw_bl_eff` (the border's count, 194 in a disk read); agfx.c the hand-over to the border at 194; asnd_dma.c `rd_points` / `rd_gmax` / `rd_anchor` / `rd_fit`, the late splits per kind of read (`pk_late`, `rd_late`); adiag.c `cb_lhist_log`; agfx.c the 200-line SIS view 27; restart.c MAINMENU.PAK first; tools/disptest `cfg_save` |
+| (stage 60) | asnd_dma.c rd_learn's 7-in-8 factor (`rd_smax`, OLDSLOW.TST), rd_fit (n, unit, space), `rd_unit` (Getbpb, `pack[].unit`, `st_unit` / `sp_unit`, UNIT8K.TST), `rd_note` / `asnd_rd_report` (adiag.c's mark), `hd_sim` (SLOWX15/X2/X3, SLOWJIT); hw.s `hw_hdsim_us`; amain.c `get_mch`'s cookie names, `log_auto`; comm.c `ste_view_top`, `ste_resp_bottom` / RESP_BOTTOM |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 60) **An estimate that holds the worst case can stop a gate
+  from ever choosing**: the read gate's disk factor went up at once to
+  the slowest read and decayed 1/32 a read - one read with a 10-15 ms VBL
+  in it put a real STE at 3.23 x, and then no read size "fit" anything.
+  Keep the worst apart (for the log) and steer by a high percentile (up
+  1/16 above, down 1/112 below: ~7 in 8).
+- (Stage 60) **GEMDOS reads in logical sectors**: a partition over 32 MB
+  has 1-8 KB logical sectors (a 60-120 MB sound pack is on one); part of
+  a sector costs the whole sector into GEMDOS's buffer plus a copy, an
+  unaligned read two or three driver calls. Read streams in whole
+  logical sectors of their drive (BIOS Getbpb), ending on one.
+- (Stage 60) **The autoplay shot starts at display line 0** (the video
+  base registers): at 200 lines rows 0-199 of the PNG are what the
+  monitor shows, rows 200-239 are not.
 - (Stage 58) **A raster chain's re-arm must count from where the beam
   is, not from where it should have been**: each band split arms Timer B
   with a DE-end count relative to the moment it runs; a split held off q

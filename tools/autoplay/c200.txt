@@ -1,0 +1,26 @@
+# stage 60: the probe's talk at 200 lines - subtitles and responses
+until DoRestart
+seed 12345
+vtime
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+ipgo 0
+until DoTalkSegue
+wait 150
+shot q1
+wait 333
+shot q2
+until DoLastReplay
+until DoIpFlight
+ipgo 0
+until DoTalkSegue
+wait 100
+shot h1
+wait 411
+shot h2
+wait 723
+shot h3
+quit
