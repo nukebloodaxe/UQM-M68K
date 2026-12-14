@@ -51,6 +51,7 @@ struct tfb_soundsample
 	short gain;	/* applied, /256 */
 	unsigned char from_pack;
 	unsigned char bad;	/* (stage 59) reported as changed */
+	unsigned char fmt;	/* (stage 59) asnd_fx_fmt () the data is in */
 	unsigned long sum;	/* (stage 59) of the data as loaded */
 };
 
@@ -70,7 +71,9 @@ fx_sum (const TFB_SoundSample *s)
 		h = h * 31 + d[i];
 	return h;
 }
-static unsigned long fx_bad_n, fx_fallback_n;
+static unsigned long fx_bad_n, fx_fallback_n, fx_fmt_n;
+extern int asnd_fx_fmt (void);
+extern int asnd_fx_convert (signed char **pd, unsigned long *pn, int from);
 
 /* ------------------------------------------------------------ volumes
  * The LMC1992's master volume (2 dB steps) is set to the louder of the
@@ -110,6 +113,7 @@ fx_done (TFB_SoundSample *s, const char *path, int pack)
 {
 	fx_scale (s->data, s->length, fx_gain);
 	asnd_fx_prepare (&s->data, &s->length);
+	s->fmt = asnd_fx_fmt ();
 	s->gain = fx_gain;
 	s->from_pack = pack;
 	s->path = strdup (path);
@@ -172,9 +176,34 @@ fx_reload (TFB_SoundSample *s)
 	free (s->data);
 	s->data = d;
 	s->length = n;
+	s->fmt = asnd_fx_fmt ();
 	s->gain = fx_gain;
 	s->sum = fx_sum (s);
 	s->bad = 0;
+}
+
+/* (stage 59) after a format change: any effect fx_reload could not read
+ * again (no path - converted from a .wav - or a failed read) converted in
+ * place; one that cannot be is refused at play (PlayChannel) */
+static void
+fx_convert_left (void)
+{
+	TFB_SoundSample *s;
+	int f = asnd_fx_fmt ();
+	for (s = fx_list; s; s = s->next)
+		if (s->data && s->fmt != f)
+		{
+			asnd_forget_data (s->data, s->length);
+			if (asnd_fx_convert (&s->data, &s->length, s->fmt))
+			{
+				s->fmt = f;
+				s->sum = fx_sum (s);
+				s->bad = 0;
+			}
+			else
+				log_add (log_Warning, "sound: effect %s left in the old"
+						" format (not played)", s->path ? s->path : "?");
+		}
 }
 
 static void
@@ -185,8 +214,11 @@ levels (void)
 	TFB_SoundSample *s;
 	remode = asnd_fx_mode (optStereoSFX);	/* (stereo effect format) */
 	if (remode)
+	{
 		for (s = fx_list; s; s = s->next)
 			fx_reload (s);
+		fx_convert_left ();
+	}
 	float sp = usingSpeech ? speechVolumeScale : 0.0f;
 	if (m == lvl_mus && e == lvl_sfx && sp == lvl_spk)
 		return;
@@ -513,6 +545,29 @@ PlayChannel (COUNT channel, SOUND snd, SoundPosition pos,
 	t = GetSoundAddress (snd);
 	if (!t || !*t)
 		return;
+	{	/* (stage 59) FXFLIP.TST: Positional Sound Effects flipped every
+		 * 7th effect, with others playing (David's crash in Setup) */
+		static signed char flip = -1;
+		static unsigned flip_n;
+		if (flip < 0)
+		{
+			extern int atari_test_flag (const char *name);
+			flip = atari_test_flag ("FXFLIP.TST") != 0;
+		}
+		if (flip && ++flip_n % 7 == 0)
+		{
+			optStereoSFX = !optStereoSFX;
+			levels ();
+		}
+	}
+	if ((*t)->fmt != asnd_fx_fmt ())
+	{	/* (stage 59) never mix data of the other format */
+		if (fx_fmt_n++ < 20)
+			log_add (log_Warning, "sound: effect %s not played: its data is"
+					" in format %d, the mixer's %d", (*t)->path ? (*t)->path
+					: "?", (*t)->fmt, asnd_fx_fmt ());
+		return;
+	}
 	if (!(*t)->bad && (*t)->sum != fx_sum (*t))
 	{
 		(*t)->bad = 1;

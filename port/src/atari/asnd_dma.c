@@ -872,8 +872,59 @@ asnd_fx_mode (int positional)
 	t = snd_st && positional;
 	if (t == fx_tab)
 		return 0;
+	{	/* (stage 59) a voice playing in the old format would go through
+		 * the other mixer: positional reads its bytes as pan-table
+		 * offsets (an odd one: address error in asnd_smix1 - David's
+		 * crash on leaving Setup with the menu's click playing) */
+		int i;
+		for (i = 0; i < NVOICE; i++)
+			voice[i].len = 0;
+	}
 	fx_tab = t;
 	return 1;
+}
+
+/* (stage 59) the format effect data must be in now: 0 mono (s + 34),
+ * 1 stereo L = R (every byte twice), 2 positional (2 * byte) */
+int
+asnd_fx_fmt (void)
+{
+	return !snd_st ? 0 : fx_tab ? 2 : 1;
+}
+
+/* (stage 59) effect data from format 1 or 2 to the current one, in place
+ * where it shrinks; 0 if it cannot (no memory, or mono) */
+int
+asnd_fx_convert (signed char **pd, unsigned long *pn, int from)
+{
+	unsigned char *d = (unsigned char *) *pd, *q;
+	unsigned long n = *pn, i;
+	int to = asnd_fx_fmt ();
+	if (from == to)
+		return 1;
+	if (from == 1 && to == 2)
+	{
+		n /= 2;
+		for (i = 0; i < n; i++)
+			d[i] = (unsigned char) (2 * d[2 * i]);
+		*pn = (n + 3) & ~3UL;
+		for (i = n; i < *pn; i++)
+			d[i] = 68;
+		return 1;
+	}
+	if (from == 2 && to == 1)
+	{
+		q = malloc (2 * n);
+		if (!q)
+			return 0;
+		for (i = 0; i < n; i++)
+			q[2 * i] = q[2 * i + 1] = (unsigned char) (d[i] >> 1);
+		free (d);
+		*pd = (signed char *) q;
+		*pn = 2 * n;
+		return 1;
+	}
+	return 0;
 }
 
 /* an effect sample just loaded (s + 34 bytes, n a multiple of 4), made
