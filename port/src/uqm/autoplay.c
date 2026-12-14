@@ -354,6 +354,23 @@ static const char *fly_names[NUM_KEYS] = {
 	"up", "down", "left", "right", "weapon", "special", "escape"
 };
 
+#ifdef __ATARI__
+/* (stage 62) libcmini's stdio writes a byte a GEMDOS call: 8954 Fwrites of
+ * one byte in rt_commend - nothing on Hatari's GEMDOS drive, seconds of
+ * frames through a real hard disk driver (ICD's in tools/icdrun.sh: the
+ * music's ring ran dry). Formatted here, written a buffer at a time. */
+#define AP_OB 4096
+static char *ap_ob;	/* (malloc'd when a script runs: no BSS for players) */
+static int ap_on;
+static void
+ap_owrite (void)
+{
+	if (ap_on && ap_out && ap_ob)
+		fwrite (ap_ob, 1, ap_on, ap_out);
+	ap_on = 0;
+}
+#endif
+
 static void
 out (const char *fmt, ...)
 {
@@ -362,13 +379,37 @@ out (const char *fmt, ...)
 		return;
 	ap_dirty = 1;
 	va_start (ap, fmt);
+#ifdef __ATARI__
+	if (!ap_ob)
+		vfprintf (ap_out, fmt, ap);
+	else
+	{
+		int n;
+		if (ap_on > AP_OB - 1024)
+			ap_owrite ();
+		n = vsnprintf (ap_ob + ap_on, AP_OB - ap_on, fmt, ap);
+		if (n >= AP_OB - ap_on)
+		{	/* (a line over 1 KB: as it was) */
+			ap_owrite ();
+			va_end (ap);
+			va_start (ap, fmt);
+			vfprintf (ap_out, fmt, ap);
+		}
+		else if (n > 0)
+			ap_on += n;
+	}
+#else
 	vfprintf (ap_out, fmt, ap);
+#endif
 	va_end (ap);
 }
 
 static void
 out_flush (void)
 {
+#ifdef __ATARI__
+	ap_owrite ();
+#endif
 	if (ap_out)
 		fflush (ap_out);
 }
@@ -718,6 +759,9 @@ ap_quit (int status)
 #endif
 	out ("== quit %d at frame %lu\n", status, ap_frames);
 	out_flush ();
+#ifdef __ATARI__
+	ap_owrite ();
+#endif
 	if (ap_out)
 		fclose (ap_out);
 	ap_out = NULL;
@@ -1039,6 +1083,9 @@ ap_init (void)
 		return;
 	autoplay_wanted = 1;
 	ap_out = fopen (o, "w");
+#ifdef __ATARI__
+	ap_ob = malloc (AP_OB);
+#endif
 	autoplay_on = 1;
 	out ("== autoplay\n");
 	log_add (log_Info, "autoplay: script %s", in);

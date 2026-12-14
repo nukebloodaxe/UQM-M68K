@@ -37,5 +37,15 @@ int adisk_map (const char *path, long fh, unsigned long size,
 		struct adisk_file *f);
 long adisk_read (const struct adisk_file *f, unsigned long off, long n,
 		void *dst);
+/* (stage 62) in the background */
+extern unsigned long adisk_direct, adisk_gwaits;
+long adisk_begin (const struct adisk_file *f, unsigned long off, long n,
+		void *dst);
+int adisk_check (int wait);
+long adisk_begin_n (const struct adisk_file *f, unsigned long off, long n,
+		void *dst, int maxsec);
+long atari_pk_dread (struct adisk_file *f, unsigned long off, void *buf,
+		long n);	/* (asnd_dma.c) UQM.PAK's own reads */
+int aq_bounce_t (unsigned long *t);
 
 #endif

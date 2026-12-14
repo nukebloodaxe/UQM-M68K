@@ -28,7 +28,9 @@
 #include <ctype.h>
 #include <errno.h>
 #include <mint/osbind.h>
+#include <stdio.h>
 #include "atari/auio.h"
+#include "atari/adisk.h"
 #include "libs/log.h"
 extern int atari_flag_present (const char *name);	/* amain.c */
 
@@ -406,14 +408,105 @@ pack_find_rel (uio_DirHandle *dir, const char *rel, int *decided)
  * .ani, string tables: hundreds of files side by side; one GEMDOS read -
  * on a real disk one seek - instead of one each) */
 #define PC_SIZE 8192L
-static unsigned char pc_buf[PC_SIZE];
+static unsigned char pc_buf[PC_SIZE] __attribute__ ((aligned (4)));	/* (stage 62: own reads straight in) */
 static unsigned long pc_off;
 static long pc_len;
+
+/* (stage 62) UQM.PAK read without the hard disk driver (adisk.c), mapped
+ * at the sound's start (UQM.CFG read by then); NOPKDIRECT.TST: not */
+static struct adisk_file *pk_df;
+static char pk_name[96];
+static unsigned long pk_size;
+static unsigned char pk_chk;	/* DDCHK.TST: each own read compared */
+static unsigned long pk_chk_n, pk_chk_bad;
+
+void
+auio_pack_direct (void)
+{
+	extern int atari_flag_present (const char *name);
+	long size;
+	if (pk_df || pack_fh < 0)
+		return;
+	if (atari_flag_present ("NOPKDIRECT.TST"))
+	{
+		log_add (log_Info, "disk: UQM.PAK through GEMDOS (NOPKDIRECT.TST)");
+		return;
+	}
+	pk_chk = atari_flag_present ("DDCHK.TST");	/* (asnd_dma.c asks too:
+						 * atari_test_flag answers once) */
+	size = Fseek (0, (short) pack_fh, 2);
+	pack_pos = -1;
+	if (size <= 0 || (pk_df = malloc (sizeof *pk_df)) == NULL)
+		return;
+	if (!adisk_map (pk_name, pack_fh, (unsigned long) size, pk_df))
+	{
+		free (pk_df);
+		pk_df = NULL;
+		return;
+	}
+	pk_size = (unsigned long) size;
+}
+
+/* (stage 62) DDCHK.TST's count for UQM.LOG */
+void
+auio_pack_log (void)
+{
+	if (pk_chk_n)
+		log_add (log_Info, "disk: DDCHK: %lu UQM.PAK reads compared with"
+				" GEMDOS's, %lu differ", pk_chk_n, pk_chk_bad);
+}
 
 static long
 pack_read_raw (unsigned long off, void *buf, long n)
 {
 	long r;
+	if (pk_df && pk_df->n && n > 0 && off < pk_size)
+	{	/* (stage 62) the game's own read: the interrupts left on */
+		long m = (unsigned long) n > pk_size - off ? (long) (pk_size - off) : n;
+		if (atari_pk_dread (pk_df, off, buf, m) == m)
+		{
+			if (pk_chk)
+			{	/* (test) the same bytes through GEMDOS */
+				char *t = malloc (m);
+				if (t)
+				{
+					pk_chk_n++;
+					long g = -2, k = -1, k2 = 0;
+					int busy = 0;
+					if (Fseek (off, pack_fh, 0) == (long) off
+							&& (g = Fread (pack_fh, m, t)) == m)
+					{
+						for (k = 0; k < m && t[k] == ((char *) buf)[k]; k++)
+							;
+						busy = *(volatile unsigned char *) 0xffff8a3cL;
+						if (k < m)	/* (and once more: still?) */
+							for (k2 = k; k2 < m && t[k2]
+									== ((char *) buf)[k2]; k2++)
+								;
+					}
+					if (g != m || k < m)
+					{
+						pk_chk_bad++;
+						if (pk_chk_bad <= 4)
+							log_add (log_Warning, "disk: DDCHK: UQM.PAK at %lu,"
+									" %ld bytes into %p: GEMDOS %ld, first"
+									" difference at %ld (own %02x GEMDOS"
+									" %02x), again %ld; BLiTTER $%02x",
+									off, m, buf, g, k, k >= 0 && k < m
+									? ((unsigned char *) buf)[k] : 0,
+									k >= 0 && k < m ? (unsigned char) t[k]
+									: 0, k2, busy);
+					}
+					free (t);
+					pack_pos = -1;
+				}
+			}
+			return m;
+		}
+		log_add (log_Warning, "disk: own ACSI read of UQM.PAK failed -"
+				" through GEMDOS from now on");
+		pk_df->n = 0;
+	}
 	if (pack_pos != (long) off)
 	{
 		Fseek (off, pack_fh, 0);
@@ -466,6 +559,7 @@ auio_pack_open (const char *packFile)
 	unsigned char hdr[16];
 	long i;
 	pack_fh = Fopen (packFile, 0);
+	snprintf (pk_name, sizeof pk_name, "%s", packFile);
 	if (pack_fh < 0)
 	{
 		log_add (log_Fatal, "Cannot open %s", packFile);

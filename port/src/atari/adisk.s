@@ -35,9 +35,28 @@
 ;   = the target refused, -1 = no answer to a command byte (50 ms), -2 = no
 ;   end of the transfer (2 s), -3 = the DMA chip's error bit, -4 = flock
 ;   already held (another disk access running: not now).
+;
+; (stage 62) In the background: adisk_start sends the command and returns
+; with the transfer running (flock held); adisk_poll looks once - still
+; running, or ended (the status read, flock off, adisk_state 2 and the
+; result in adisk_res); adisk_wait spins to the end. While a read runs
+; nothing else may touch the DMA chip: TOS's floppy VBL keeps off while
+; flock is set, and every GEMDOS, BIOS and XBIOS call goes through a guard
+; here (adisk_guard: trap #1, #13, #14 - XBRA "UQMD") that first waits for
+; the read to end. adisk_off (hw_exit, the crash handler) waits and puts
+; the three vectors back.
+;
+;   long adisk_start (long target, long lba, long count, void *buf)
+;       0 = running (adisk_state 1), else as adisk_cmd's result
+;   long adisk_poll (void)   0 idle, 1 running, 2 ended (adisk_res)
+;   long adisk_wait (void)   the same, after the end
+;   void adisk_guard (void)  the trap guards on (once)
+;   void adisk_off (void)    the end of any read, the vectors back
+
 
 	section	.text,code
-	xdef	adisk_cmd
+	xdef	adisk_cmd,adisk_start,adisk_poll,adisk_wait,adisk_guard,adisk_off
+	xdef	adisk_state,adisk_res
 
 DISKCTL	equ	$ffff8604
 DMAMODE	equ	$ffff8606
@@ -45,7 +64,22 @@ GPIP	equ	$fffffa01
 FLOCK	equ	$43e
 HZ200	equ	$4ba
 
+; the synchronous read (adisk.c's mapping and proof)
 adisk_cmd:
+	move.l	16(sp),-(sp)
+	move.l	16(sp),-(sp)
+	move.l	16(sp),-(sp)
+	move.l	16(sp),-(sp)
+	bsr	adisk_start
+	lea	16(sp),sp
+	tst.l	d0
+	bne.s	.r
+	bsr	adisk_wait
+	move.l	adisk_res,d0
+	clr.b	adisk_state
+.r:	rts
+
+adisk_start:
 	movem.l	d2-d7/a2-a5,-(sp)
 	move.l	44(sp),d4		; target 0..7
 	move.l	48(sp),d5		; LBA
@@ -54,6 +88,8 @@ adisk_cmd:
 	lea	DISKCTL.w,a5
 	lea	DMAMODE.w,a4
 	lea	GPIP.w,a3
+	tst.b	adisk_state
+	bne	.busy			; (one at a time)
 	tst.w	FLOCK.w
 	bne	.busy
 	st	FLOCK.w
@@ -73,7 +109,7 @@ adisk_cmd:
 	; READ(6): t<<5|$08, LBA 20-16, 15-8, 7-0, count, control
 	moveq	#8,d0
 	or.b	d4,d0
-	bsr	.first
+	bsr	.mid
 	bne	.end
 	move.l	d5,d0
 	swap	d0
@@ -95,7 +131,7 @@ adisk_cmd:
 .icd:	; ICD: t<<5|$1F, then READ(10): $28, 0, LBA 31-0, 0, count 15-0, 0
 	moveq	#$1f,d0
 	or.b	d4,d0
-	bsr	.first
+	bsr	.mid
 	bne	.end
 	moveq	#$28,d0
 	bsr	.mid
@@ -129,28 +165,17 @@ adisk_cmd:
 	bne	.end
 	moveq	#0,d0
 .last:	; the last command byte starts the transfer; the target's INT then
-	; comes at its end (the status phase)
+	; comes at its end (the status phase). (Stage 62) Not waited for here:
+	; adisk_poll / adisk_wait see it.
 	and.l	#$ff,d0
 	swap	d0
 	move.w	#$000a,d0
+	move.l	HZ200.w,ad_t0
+	move.b	#1,adisk_state
 	move.l	d0,(a5)
-	move.l	HZ200.w,d1
-	add.l	#400,d1			; 2 s
-.wend:	btst	#5,(a3)
-	beq.s	.done
-	cmp.l	HZ200.w,d1
-	bhi.s	.wend
-	moveq	#-2,d0
-	bra.s	.end
-.done:	move.w	#$090,(a4)		; the DMA status: bit 0 = no error
-	move.w	(a4),d1
-	move.w	#$08a,(a4)		; the target's status byte
-	move.w	(a5),d0
-	and.l	#$ff,d0
-	bne.s	.end
-	btst	#0,d1
-	bne.s	.end
-	moveq	#-3,d0
+	moveq	#0,d0
+	movem.l	(sp)+,d2-d7/a2-a5
+	rts
 .end:	move.w	#$080,(a4)		; as the floppy driver expects it
 	sf	FLOCK.w
 	movem.l	(sp)+,d2-d7/a2-a5
@@ -170,11 +195,10 @@ adisk_cmd:
 ; to a target that only tolerates it at byte 2 (Hatari's hdc.c says real
 ; ones do too). With ICD's marker byte first, the command byte $28 then
 ; started a command of its own, for target 1.)
-.first:
 .mid:	and.l	#$ff,d0
 	swap	d0
 	move.w	#$008a,d0
-.put:	move.l	d0,(a5)
+	move.l	d0,(a5)
 	move.l	HZ200.w,d1
 	addq.l	#8,d1
 	addq.l	#2,d1
@@ -186,3 +210,121 @@ adisk_cmd:
 	rts
 .ack:	moveq	#0,d0
 	rts
+
+; (stage 62) one look at a running read: d0 = adisk_state. Uses d0, d1, a0
+; only (the trap guards keep those).
+adisk_poll:
+	moveq	#0,d0
+	move.b	adisk_state,d0
+	subq.b	#1,d0
+	bne.s	.st			; (idle or ended)
+	btst	#5,GPIP.w
+	beq.s	.fin			; the target's INT: the status phase
+	move.l	HZ200.w,d1
+	sub.l	ad_t0,d1
+	cmp.l	#400,d1			; 2 s
+	bhs.s	.tmo
+	moveq	#1,d0
+	rts
+.tmo:	moveq	#-2,d0
+	bra.s	.off
+.fin:	lea	DMAMODE.w,a0
+	move.w	#$090,(a0)		; the DMA status: bit 0 = no error
+	move.w	(a0),d1
+	move.w	#$08a,(a0)		; the target's status byte
+	move.w	DISKCTL.w,d0
+	and.l	#$ff,d0
+	bne.s	.off
+	btst	#0,d1
+	bne.s	.off
+	moveq	#-3,d0
+.off:	move.w	#$080,DMAMODE.w		; as the floppy driver expects it
+	move.l	d0,adisk_res
+	move.b	#2,adisk_state
+	sf	FLOCK.w
+	moveq	#2,d0
+	rts
+.st:	move.b	adisk_state,d0
+	rts
+
+adisk_wait:
+.w:	bsr.s	adisk_poll
+	subq.l	#1,d0
+	beq.s	.w
+	addq.l	#1,d0
+	rts
+
+; the trap guards: a call to GEMDOS / BIOS / XBIOS while a read runs waits
+; for its end first (the driver, the floppy, TOS's own DMA uses)
+	dc.l	'XBRA','UQMD'
+g1old:	dc.l	0
+g1:	cmp.b	#1,adisk_state
+	bne.s	.go
+	bsr	gwait
+.go:	move.l	g1old(pc),-(sp)
+	rts
+	dc.l	'XBRA','UQMD'
+g13old:	dc.l	0
+g13:	cmp.b	#1,adisk_state
+	bne.s	.go
+	bsr	gwait
+.go:	move.l	g13old(pc),-(sp)
+	rts
+	dc.l	'XBRA','UQMD'
+g14old:	dc.l	0
+g14:	cmp.b	#1,adisk_state
+	bne.s	.go
+	bsr	gwait
+.go:	move.l	g14old(pc),-(sp)
+	rts
+gwait:	movem.l	d0-d1/a0,-(sp)
+	addq.l	#1,adisk_gwaits
+	bsr	adisk_wait
+	movem.l	(sp)+,d0-d1/a0
+	rts
+
+adisk_guard:
+	tst.b	ad_on
+	bne.s	.r
+	move.w	sr,-(sp)
+	or.w	#$0700,sr
+	move.l	$84.w,g1old
+	move.l	$b4.w,g13old
+	move.l	$b8.w,g14old
+	move.l	#g1,$84.w
+	move.l	#g13,$b4.w
+	move.l	#g14,$b8.w
+	st	ad_on
+	move.w	(sp)+,sr
+.r:	rts
+
+adisk_off:
+	movem.l	d0-d1/a0,-(sp)
+	bsr	adisk_wait
+	clr.b	adisk_state
+	tst.b	ad_on
+	beq.s	.r
+	move.w	sr,-(sp)
+	or.w	#$0700,sr
+	cmp.l	#g1,$84.w		; (put back only where still ours)
+	bne.s	.a
+	move.l	g1old,$84.w
+.a:	cmp.l	#g13,$b4.w
+	bne.s	.b
+	move.l	g13old,$b4.w
+.b:	cmp.l	#g14,$b8.w
+	bne.s	.c
+	move.l	g14old,$b8.w
+.c:	sf	ad_on
+	move.w	(sp)+,sr
+.r:	movem.l	(sp)+,d0-d1/a0
+	rts
+
+	section	.bss,bss
+	xdef	adisk_gwaits
+adisk_state:	ds.b	1	; 0 idle, 1 running, 2 ended (adisk_res)
+ad_on:		ds.b	1
+	even
+adisk_res:	ds.l	1
+ad_t0:		ds.l	1
+adisk_gwaits:	ds.l	1	; guards that waited

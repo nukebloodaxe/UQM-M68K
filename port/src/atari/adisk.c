@@ -49,6 +49,12 @@
 #include "adisk.h"
 
 extern long adisk_cmd (long target, long lba, long count, void *buf);
+/* (stage 62) adisk.s: the read in the background */
+extern long adisk_start (long target, long lba, long count, void *buf);
+extern long adisk_poll (void), adisk_wait (void);
+extern void adisk_guard (void);
+extern volatile unsigned char adisk_state;
+extern volatile long adisk_res;
 
 #define PUN_PTR (*(unsigned char **) 0x516L)
 
@@ -59,6 +65,7 @@ static unsigned char *fat_c;	/* bb's last 1 KB (adisk_read drops it) */	/* bounc
 static int dd_off = -1;		/* -1 not decided, 0 on, 1 off */
 static int dd_test, dd_quiet;	/* (quiet: the scan of absent targets) */		/* ACSITEST.TST */
 unsigned long adisk_reads, adisk_errs, adisk_secs;
+unsigned long adisk_direct;	/* (stage 62) reads straight into place */
 
 /* a drive's place: target, the partition's first physical sector, its
  * layout (in 512-byte physical sectors) */
@@ -176,6 +183,7 @@ locate (int d)
 	unsigned char *b, *ref;
 	unsigned long s[8];
 	int t, n, k;
+	const char *how = "the driver's PUN_INFO";
 	if (p->state)
 		return p->state > 0;
 	p->state = -1;
@@ -226,6 +234,8 @@ locate (int d)
 			}
 		}
 	}
+	if (p->state < 0)
+		how = "the partition tables";
 	for (t = 0; p->state < 0 && t < 8; t++)
 	{
 		dd_quiet = 1;
@@ -245,8 +255,9 @@ locate (int d)
 	free (ref);
 	if (p->state > 0)
 		log_add (log_Info, "disk: drive %c: is ACSI target %d, its partition"
-				" from sector %lu (%u-byte logical sectors, FAT%d)", 'A' + d,
-				p->target, p->start, p->spl * 512, p->fat16 ? 16 : 12);
+				" from sector %lu (%u-byte logical sectors, FAT%d; by %s)",
+				'A' + d, p->target, p->start, p->spl * 512, p->fat16 ? 16
+				: 12, how);
 	else
 		log_add (log_Info, "disk: drive %c: not found on the ACSI bus (read"
 				" through GEMDOS)", 'A' + d);
@@ -413,6 +424,132 @@ adisk_read (const struct adisk_file *f, unsigned long off, long n, void *dst)
 	return 0;
 }
 
+/* (stage 62) the read in the background: one at a time (one DMA chip).
+ * Its sectors go straight into place where the bytes asked for start a
+ * sector of the file at an even address (a stream's ring, once in step:
+ * no copy), else into the bounce buffer, copied when it ends. */
+static struct
+{
+	unsigned char on, bounce;
+	unsigned short skip;
+	unsigned char *dst;
+	long n;
+	int target;
+	unsigned long lba;
+} aq;
+static unsigned long aq_copy_t;
+extern unsigned long atari_clock26 (void);	/* asnd_dma.c rd_clock */
+
+/* start a read of at most n bytes at off into dst: the bytes it will
+ * bring (n or fewer: one run of the file, 32 sectors straight into place,
+ * ADISK_MAXSEC through the bounce buffer), -4 = the DMA chip is held
+ * (flock: try GEMDOS), -1 = refused (logged) */
+long
+adisk_begin_n (const struct adisk_file *f, unsigned long off, long n,
+		void *dst, int maxsec)
+{
+	unsigned long s = off >> 9, skip = off & 511, left;
+	int i;
+	long cnt, m, r;
+	if (aq.on || n <= 0)
+		return -4;
+	for (i = 0; i < f->n && s >= f->r[i].fsec + f->r[i].n; i++)
+		;
+	if (i >= f->n || s < f->r[i].fsec)
+		return -1;
+	left = f->r[i].fsec + f->r[i].n - s;
+	if (!skip && !((unsigned long) dst & 1) && n >= 512)
+	{
+		cnt = n >> 9;
+		if (cnt > maxsec)
+			cnt = maxsec;
+		aq.bounce = 0;
+	}
+	else
+	{
+		cnt = (long) ((skip + n + 511) >> 9);
+		if (cnt > ADISK_MAXSEC)
+			cnt = ADISK_MAXSEC;
+		aq.bounce = 1;
+	}
+	if (cnt > (long) left)
+		cnt = (long) left;
+	m = cnt * 512 - (long) skip;
+	if (m > n)
+		m = n;
+	fat_cs = ~0UL;	/* (bb's last 1 KB holds the FAT cache) */
+	adisk_guard ();
+	aq.target = f->target;
+	aq.lba = f->r[i].psec + (s - f->r[i].fsec);
+	r = adisk_start (f->target, (long) aq.lba, cnt, aq.bounce ? bb
+			: (unsigned char *) dst);
+	if (r)
+	{
+		if (r != -4 && ++adisk_errs <= 8)
+			log_add (log_Info, "disk: ACSI target %d, sector %lu x %ld: %s %ld",
+					aq.target, aq.lba, cnt, r > 0 ? "status" : r == -1
+					? "no answer" : r == -3 ? "DMA error" : "busy", r);
+		return r == -4 ? -4 : -1;
+	}
+	aq.on = 1;
+	aq.skip = (unsigned short) skip;
+	aq.dst = dst;
+	aq.n = m;
+	adisk_reads++;
+	adisk_secs += cnt;
+	if (!aq.bounce)
+		adisk_direct++;
+	return m;
+}
+
+long
+adisk_begin (const struct adisk_file *f, unsigned long off, long n, void *dst)
+{
+	return adisk_begin_n (f, off, n, dst, 32);
+}
+
+/* the read started by adisk_begin: 0 = none, 1 = still running (wait 0),
+ * 2 = ended, its bytes in place, -1 = ended with an error (logged) */
+int
+adisk_check (int wait)
+{
+	long r;
+	if (!aq.on)
+		return 0;
+	r = wait ? adisk_wait () : adisk_poll ();
+	if (r == 1)
+		return 1;
+	aq.on = 0;
+	r = adisk_res;
+	adisk_state = 0;
+	if (r)
+	{
+		if (++adisk_errs <= 8)
+			log_add (log_Info, "disk: ACSI target %d, sector %lu: %s %ld",
+					aq.target, aq.lba, r > 0 ? "status" : r == -2
+					? "no end" : "DMA error", r);
+		return -1;
+	}
+	if (aq.bounce)
+	{
+		unsigned long t = atari_clock26 ();
+		memcpy (aq.dst, bb + aq.skip, aq.n);
+		aq_copy_t = atari_clock26 () - t;
+	}
+	else
+		aq_copy_t = 0;
+	return 2;
+}
+
+/* (stage 62) the last ended read's copy out of the bounce buffer: 1 and
+ * its time (26 us units) if it had one */
+int
+aq_bounce_t (unsigned long *t)
+{
+	*t = aq_copy_t;
+	return aq_copy_t != 0;
+}
+
 /* compare a block read both ways */
 static int
 same (long fh, const struct adisk_file *f, unsigned long off, long n, char *tmp)
@@ -425,28 +562,18 @@ same (long fh, const struct adisk_file *f, unsigned long off, long n, char *tmp)
 	return !memcmp (tmp, tmp + n, n);
 }
 
-/* map an open file (path as it was opened, fh GEMDOS's handle, size its
- * length): 1 = f can be read with adisk_read. The handle's position is
- * left anywhere - the caller seeks before its next Fread. */
-int
-adisk_map (const char *path, long fh, unsigned long size, struct adisk_file *f)
+/* (stage 62) the file at path on drive d (path without its drive) */
+static int
+map_on (const char *path, int d, long fh, unsigned long size,
+		struct adisk_file *f)
 {
 	char full[160], nm[11], *tmp;
 	const char *q;
-	int d, ok = 0;
+	int ok = 0;
 	struct part *p;
 	unsigned long c = 0, fsz = 0;
 	int isdir = 1;
 	f->n = 0;
-	if (!dd_init () || !size)
-		return 0;
-	if (path[0] && path[1] == ':')
-	{
-		d = (path[0] & ~32) - 'A';
-		path += 2;
-	}
-	else
-		d = Dgetdrv ();
 	if (d < 0 || d > 15)
 		return 0;
 	if (dd_test)
@@ -525,5 +652,38 @@ no:
 	log_add (log_Info, "disk: %s not found on drive %c's FAT - read through"
 			" GEMDOS", full, d < 16 ? 'A' + d : '*');
 	f->n = 0;
+	return 0;
+}
+
+/* map an open file (path as it was opened, fh GEMDOS's handle, size its
+ * length): 1 = f can be read with adisk_read / adisk_begin. The handle's
+ * position is left anywhere - the caller seeks before its next Fread.
+ * (Stage 62) A path without a drive: the current drive's first, then
+ * where that is a floppy, every hard disk drive TOS knows (_drvbits) -
+ * Dgetdrv is not always the drive a relative path opens on (TOS 1.62, a
+ * program started from the AUTO folder: A: after Dsetdrv (2), its files
+ * opened on C:); the byte-for-byte proof tells which. */
+int
+adisk_map (const char *path, long fh, unsigned long size, struct adisk_file *f)
+{
+	int d0, d;
+	unsigned long bits;
+	f->n = 0;
+	if (!dd_init () || !size)
+		return 0;
+	if (path[0] && path[1] == ':')
+		return map_on (path + 2, (path[0] & ~32) - 'A', fh, size, f);
+	d0 = Dgetdrv ();
+	if (map_on (path, d0, fh, size, f) || dd_test || d0 >= 2)
+		return f->n != 0;	/* (a hard disk said: no other is tried - a
+					 * drive not on ACSI costs a bus scan) */
+	bits = *(volatile unsigned long *) 0x4c2L;	/* _drvbits */
+	for (d = 2; d < 16; d++)
+		if (d != d0 && (bits >> d & 1) && map_on (path, d, fh, size, f))
+		{
+			log_add (log_Info, "disk: (%s found on %c:, the current drive"
+					" said %c:)", path, 'A' + d, 'A' + d0);
+			return 1;
+		}
 	return 0;
 }
