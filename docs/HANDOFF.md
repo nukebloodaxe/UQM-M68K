@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 61)
+## Where things stand (after stage 62)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -300,10 +300,38 @@ Goal now: something **playable** first (Super Melee), then grow.
   against GEMDOS before use; anything else stays on GEMDOS). Hatari with
   ACSI images: 492 reads compared, 0 differ, late band splits 0
   (STAGE-61). Not yet seen with a real driver. **UQM.PRG** (and README.TXT).
+- **Stage 62** (David: "background reads"): the streams' own reads run
+  in the background - a poll starts one (adisk_start: the command sent,
+  the DMA left running, flock held), a later poll lands it (adisk_poll),
+  straight into the ring once in step; GEMDOS / BIOS / XBIOS trap guards
+  (XBRA UQMD) wait for a read in flight; UQM.PAK read without the driver
+  too (64 KB commands, sound polled between). With HWCHECK's drive timing
+  (SLOWACSI.TST) the CPU's waits for stream reads 3461 -> 79 ms in
+  rt_commend. **First runs under a real driver**: ICD 6.5.5 from a
+  floppy's AUTO folder (tools/icdrun.sh, tools/mkacsi.py) - C: by
+  PUN_INFO, DDCHK 333 UQM.PAK + 568 stream reads 0 differ; v everything
+  through ICD: New Game -> first flight 19.4 -> 4.8 s, the talk 114 -> 41
+  ms a frame, starved fills 13 -> 0 (STAGE-62). **UQM.PRG** (and
+  README.TXT).
+- **Stage 62b** (David, Steem: the sigil spun for ever): asking the BIOS
+  about drive C: (UQM.PAK's mapping) went to TOS's critical error handler
+  - a GEM alert behind the game's screen - on a drive with no hard disk
+  driver. No BIOS question without a driver (hdv_rw in ROM) or about a
+  floppy, etv_critic replaced around Getbpb / Rwabs (STAGE-62).
+  **UQM.PRG**.
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
 
-## Next (after stage 61)
+## Next (after stage 62)
+Stage 62b (15 Dec): copy **UQM.PRG** (David: does Steem reach the title
+now? UQM.LOG should say "disk: no hard disk driver ... read through
+GEMDOS"). Stage 62: copy **UQM.PRG** and **game/README.TXT**. Testers on
+ACSI drives: UQM.LOG's "own reads in the background" and "UQM.PAK's own
+reads ... late band splits during them" (STAGE-62 "Next"). Under a real
+driver in Hatari: tools/icdrun.sh (an image from tools/mkacsi.py --atari
+with the game folder in its root, LOWMEM.TST on it). Next session
+(David): a 320 x 200 layout.
+
 Stage 61 (15 Dec): copy **UQM.PRG** and **game/README.TXT**. Testers on
 ACSI drives: UQM.LOG's "disk: ... read without the driver" (or why not)
 and the stream reads' late splits (STAGE-61 "Next"). Stage 60's asks
@@ -395,6 +423,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 62 | 15 Dec | own reads in the background (adisk_start / adisk_poll; trap guards XBRA UQMD; ar_poll lands a read, straight into the ring when in step, a tune's / clip's change drops it); UQM.PAK through own reads (atari_pk_dread, 64 KB commands); the drive searched from a floppy; DUMPS.TXT buffered; first runs under ICD's driver (tools/icdrun.sh, tools/mkacsi.py); NOBGREAD / SLOWACSI / NOPKDIRECT / STARVLOG.TST; UQM.PRG only |
 | 61 | 15 Dec | the streams' own ACSI reads: adisk.s (READ(6) / ICD READ(10), interrupts left on), adisk.c (drive by boot sector: PUN_INFO / partition tables; FAT12/16 path walk, runs, byte-for-byte proof vs GEMDOS); asnd_dma.c rd_dread; UQM.CFG atari_direct_disk, NODIRECT / ACSITEST / DDCHK.TST; strun.sh / spkcap.sh HARGS; the command bytes' A1 (mode before the byte); UQM.PRG only |
 | 60 | 15 Dec | DharkStar's 2nd log: comm subtitles / responses inside the 200 (224) lines shown (ste_view_top, ste_resp_bottom); the gate's disk factor ~7 in 8 reads (OLDSLOW.TST: the old), rd_fit fills the stretch in sectors, 8 KB when nothing fits; streams in the drive's logical sectors (rd_unit, Getbpb; UNIT8K.TST); per-read times and late splits at each mark, cookies / AUTO in UQM.LOG; SLOWX15/X2/X3, SLOWJIT.TST; UQM.PRG only |
 | 59, 59b | 14 Dec | (59b: the crash on leaving Setup with positional on - a playing L = R effect through the pan tables; voices stopped at a format change, `fmt` per effect, asnd_fx_convert, PlayChannel refuses a mismatch, FXFLIP.TST) David: effects silent with the 6258 Hz stereo packs. The positional path (pan tables) is silent on his Steem SSE while the kernel mixes the effects in (his logs; Steem here and Hatari play them). Effects on a stereo DMA are now L = R whatever the option (POSITNL.TST: positional); UQM.LOG effect counts at battle start and exit, positional bytes per pan, warnings as they happen (refused, not in the pack, re-read failed, freed while playing, data changed since load: fx_sum); UQM.PRG only |
@@ -530,7 +559,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -1226,6 +1255,30 @@ UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 - Stereo DMA: a frame is L then R at an even address; the ring, every
   fill and every pack point (loop, total, once) are multiples of 4 bytes,
   else L and R swap (sndcheck says "STEREO PHASE WRONG").
+
+### Stage 62's facts (own disk reads, real drivers)
+- Hatari's ACSI (hdc.c) is instant: the data and the INT come the moment
+  the last command byte is written. Any time an own read "takes" there is
+  our code and the interrupts; SLOWACSI.TST models a real drive.
+- ICD's PRO driver runs in Hatari (floppy AUTO folder; tools/icdrun.sh)
+  and fills PUN_INFO; its own reads cost ~2.5 x HWCHECK's STE even on
+  Hatari's instant HDC (the driver's work); it does not hold the
+  interrupt mask there (0 late band splits through it).
+- TOS 1.62: a program Pexec'd from the AUTO folder gets A: from Dgetdrv
+  even after Dsetdrv (2), while its relative Fopens land on C:.
+- libcmini's stdio is unbuffered: fprintf = one Fwrite a byte (8954 for
+  rt_commend's DUMPS.TXT). Free on Hatari's GEMDOS drive, seconds through
+  a real driver. autoplay.c buffers its own; anything else written often
+  should too.
+- (62b) Never ask the BIOS about a drive while the game holds the screen
+  and keyboard without replacing etv_critic ($404): TOS's own disk code
+  fails an unknown drive through it, and under the desktop that is a GEM
+  alert nobody can see or click (Steem: a hang at the sigil).
+- atari_test_flag (amain.c) answers 1 once per name; a second asker of
+  the same hook must use atari_flag_present.
+- The DMA chip may be driven by one party at a time: while an own read
+  runs, flock is set (TOS's floppy VBL keeps off) and the trap guards make
+  any GEMDOS / BIOS / XBIOS call wait - the drivers never meet it.
 
 ## Reading a real machine's video lines (stage 57)
 UQM.LOG's "video" lines (adiag.c). At start: the desktop's rate and sync,

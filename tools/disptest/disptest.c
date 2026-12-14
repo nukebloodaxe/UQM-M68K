@@ -45,6 +45,7 @@ extern volatile unsigned char hw_old_sync;
 /* what hw.s expects from the game */
 char asnd_on;
 void asnd_vbl (void) { }
+void adisk_off (void) { }	/* (stage 62) hw_exit calls it: no own disk reads here */
 void *atari_planet_pool;
 long atari_planet_pool_size;
 void atari_crash (void) { Pterm (3); }

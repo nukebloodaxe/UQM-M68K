@@ -143,6 +143,12 @@ changes run on time while they load; the game checks the file it reads
 against GEMDOS first and uses GEMDOS where anything does not match.
 UQM.LOG says which ("read without the driver" or why not). To turn it
 off, add the line  atari_direct_disk = BOOLEAN:false  to UQM.CFG.
+(Since stage 62) UQM.PAK is read that way too (screens load with the
+colour changes on time, and faster: through ICD's driver a new game's
+first flight came 4 times sooner in a test), and the music and speech
+are read in the background: the game starts a read and keeps drawing
+while the hard disk's DMA brings the data in, instead of waiting for
+each one. Nothing changes on a floppy or an emulator's GEMDOS drive.
 If the bands streak a lot (conversations, title, main menu), your
 drive or its driver is slow to read, and the music and speech are
 read from it all the time. What helps: the 6258 Hz mono sound packs

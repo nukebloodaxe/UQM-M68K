@@ -102,6 +102,17 @@ tools/
                  and SPKDIR's packs -> SNDCAP.RAW (COMM=nn: another race)
   spkcheck.py    SNDCAP.RAW PACK.SPK [out.wav]: the pack's clips in the
                  capture, byte for byte (REP=2/4: stereo / half-rate pack)
+  mkacsi.py      (stage 62) OUT.img [--size MB --start S --sector B --atari
+                 --frag DEST] SRC[=DEST]...: an ACSI disk image for Hatari's
+                 --acsi - one FAT16 partition (PC table, or --atari: an AHDI
+                 root sector as ICD / AHDI read), folders copied whole,
+                 --frag: a file in two pieces (needs mkfs.fat, mtools,
+                 sfdisk)
+  icdrun.sh      (stage 62) IMG OUT [TIMEOUT]: the game under ICD's driver -
+                 a floppy with AUTO\ICDBOOT.PRG (env ICDBOOT) and
+                 AUTO\ZRUN.PRG (icdrun/: runs C:\UQM.PRG), IMG on ACSI 0;
+                 IMG holds the game folder (AUTOPLAY.TXT, test hooks,
+                 LOWMEM.TST); OUT gets DUMPS.TXT, UQM.LOG, shots (mtools)
   soak.sh        SECONDS [flags]: unattended melees (BENCH + CPU2), last
                  heap / sound lines
   textbase.sh    where TOS loads the program's text -> /tmp/uqm.base, read
