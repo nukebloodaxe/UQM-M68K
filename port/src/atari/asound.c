@@ -50,7 +50,27 @@ struct tfb_soundsample
 	char *path;
 	short gain;	/* applied, /256 */
 	unsigned char from_pack;
+	unsigned char bad;	/* (stage 59) reported as changed */
+	unsigned long sum;	/* (stage 59) of the data as loaded */
 };
+
+/* (stage 59) a quick sum of an effect's data (every 16th byte and the
+ * last 64), kept at load and checked at each play: anything writing over
+ * effect data shows in the log the moment that effect plays */
+static unsigned long
+fx_sum (const TFB_SoundSample *s)
+{
+	unsigned long h = s->length, i;
+	const unsigned char *d = (const unsigned char *) s->data;
+	if (!d)
+		return 0;
+	for (i = 0; i < s->length; i += 16)
+		h = h * 31 + d[i];
+	for (i = s->length > 64 ? s->length - 64 : 0; i < s->length; i++)
+		h = h * 31 + d[i];
+	return h;
+}
+static unsigned long fx_bad_n, fx_fallback_n;
 
 /* ------------------------------------------------------------ volumes
  * The LMC1992's master volume (2 dB steps) is set to the louder of the
@@ -93,6 +113,7 @@ fx_done (TFB_SoundSample *s, const char *path, int pack)
 	s->gain = fx_gain;
 	s->from_pack = pack;
 	s->path = strdup (path);
+	s->sum = fx_sum (s);
 	s->next = fx_list;
 	fx_list = s;
 	return s;
@@ -140,7 +161,11 @@ fx_reload (TFB_SoundSample *s)
 			free (f);
 	}
 	if (!d)
+	{
+		log_add (log_Warning, "sound: effect %s could not be read again"
+				" (kept as it was)", s->path);
 		return;
+	}
 	fx_scale (d, n, fx_gain);
 	asnd_fx_prepare (&d, &n);
 	asnd_forget_data (s->data, s->length);
@@ -148,6 +173,8 @@ fx_reload (TFB_SoundSample *s)
 	s->data = d;
 	s->length = n;
 	s->gain = fx_gain;
+	s->sum = fx_sum (s);
+	s->bad = 0;
 }
 
 static void
@@ -246,6 +273,9 @@ load_wav (const char *path)
 		log_add (log_Warning, "sound: can't load %s", path);
 		return NULL;
 	}
+	if (asnd_get_rate () && fx_fallback_n++ < 20)
+		log_add (log_Warning, "sound: effect %s not in the sound pack (or no"
+				" memory to read it): from UQM.PAK", path);
 	s = calloc (1, sizeof *s);
 	if (size >= 12 && !memcmp (f, "ASFX", 4))
 	{
@@ -483,6 +513,14 @@ PlayChannel (COUNT channel, SOUND snd, SoundPosition pos,
 	t = GetSoundAddress (snd);
 	if (!t || !*t)
 		return;
+	if (!(*t)->bad && (*t)->sum != fx_sum (*t))
+	{
+		(*t)->bad = 1;
+		if (fx_bad_n++ < 20)
+			log_add (log_Warning, "sound: effect %s (%lu bytes at %p) changed"
+					" in memory since it was loaded", (*t)->path ? (*t)->path
+					: "?", (*t)->length, (void *) (*t)->data);
+	}
 	ch[channel].s = *t;
 	ch[channel].pos_obj = positional_object;
 	ch[channel].prio = priority;

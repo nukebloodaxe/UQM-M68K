@@ -769,6 +769,7 @@ Battle (BattleFrameCallback *callback)
 		BattleSong (TRUE);
 #ifdef __ATARI__
 		atari_heap_log ("battle start");
+		{ extern void asnd_fx_log (const char *); asnd_fx_log ("battle start"); }
 		{
 			extern int atari_test_flag (const char *name);
 			extern void asnd_vol_check (void);

@@ -116,6 +116,8 @@ static unsigned char fx_tab;	/* stereo + positional: effects stay mono and
 				 * stored L = R at load, mixed as mono bytes */
 #define NPAN 5			/* pan positions, 2 = centre */
 static short pantab[NPAN][69];	/* stereo: (L, R) of an effect byte */
+static unsigned long fx_started, fx_refused, fx_mixed;	/* (stage 59) log */
+static unsigned long fx_cut, fx_panb[5];	/* + bytes per pan (stage 59) */	/* voices stopped: their data was freed */
 static unsigned char nosfx, snd_off;	/* NOSFX.TST, NOSOUND.TST */
 
 /* effects: main code sets ptr/len, then len last; the VBL counts down */
@@ -252,6 +254,8 @@ fill (signed char *d, long n)
 				}
 			}
 	had_fx = va != NULL;
+	if (had_fx)
+		fx_mixed += n;	/* (stage 59) for the log */
 	for (off = 0; off < n; )
 	{
 		long seg = n - off;
@@ -281,6 +285,7 @@ fill (signed char *d, long n)
 		{
 			if (!src)
 				asnd_zero (dd, seg), src = dd;
+			fx_panb[va->pan] += seg;
 			if (!vb)
 				asnd_smix1 (dd, src, va->ptr, seg, pantab[va->pan]);
 			else
@@ -843,7 +848,28 @@ asnd_master (int step)
 int
 asnd_fx_mode (int positional)
 {
-	int t = snd_st && positional;
+	/* (stage 59) positional effects on a stereo pack: mixed in by the
+	 * kernel (UQM.LOG counts them) yet silent in Steem SSE on DharkStar's
+	 * and David's machines; the option is left alone, the effects are
+	 * L = R unless POSITNL.TST is there */
+	static signed char pos_ok = -1;
+	int t;
+	if (pos_ok < 0)
+	{
+		extern int atari_test_flag (const char *name);
+		pos_ok = atari_test_flag ("POSITNL.TST") != 0;
+	}
+	if (snd_st && positional && !pos_ok)
+	{
+		static char told;
+		if (!told)
+			log_add (log_Info, "sound: Positional Sound Effects is on, but"
+					" effects on a stereo pack are left and right alike"
+					" (POSITNL.TST: positional)");
+		told = 1;
+		positional = 0;
+	}
+	t = snd_st && positional;
 	if (t == fx_tab)
 		return 0;
 	fx_tab = t;
@@ -929,6 +955,10 @@ asnd_exit (void)
 		cap_write ();
 	log_add (log_Info, "sound: %lu bytes played, %lu resyncs, %lu starved"
 			" fills", asnd_filled, asnd_resyncs, asnd_starved);
+	log_add (log_Info, "sound: effects %lu started, %lu refused, %lu bytes"
+			" with an effect mixed in; %s effects", fx_started, fx_refused,
+			fx_mixed, !snd_st ? "mono" : fx_tab ? "positional"
+			: "stereo L = R");
 	log_add (log_Info, "disk: reads %lu ms at most, %lu.%02lu x the real STE's"
 			" (Iron Seed's HWCHECK) at the end", rd_longest * 26 / 1000,
 			rd_slow >> 8, (rd_slow & 255) * 100 >> 8);
@@ -952,6 +982,20 @@ asnd_exit (void)
 	}
 }
 
+/* (stage 59) the effect counters, at battle start / end and on exit */
+void
+asnd_fx_log (const char *where)
+{
+	log_add (log_Info, "sound: effects at %s: %lu started, %lu refused, %lu"
+			" bytes with an effect mixed in, %lu cut (data freed); %s"
+			" effects", where, fx_started, fx_refused, fx_mixed, fx_cut,
+			!snd_st ? "mono" : fx_tab ? "positional" : "stereo L = R");
+	if (fx_tab)
+		log_add (log_Info, "sound: positional effect bytes by pan, left to"
+				" right: %lu %lu %lu %lu %lu", fx_panb[0], fx_panb[1],
+				fx_panb[2], fx_panb[3], fx_panb[4]);
+}
+
 void
 asnd_log (void)
 {
@@ -962,6 +1006,10 @@ asnd_log (void)
 				" %p)", asnd_filled, asnd_resyncs, asnd_starved,
 				asnd_spk_starved, poll_gap * 5, poll_gap_from, poll_gap_at);
 		poll_gap = 0;	/* (stage 55: the longest since the last line) */
+		log_add (log_Info, "sound: effects %lu started, %lu refused, %lu"
+				" bytes with an effect mixed in; %s effects", fx_started,
+				fx_refused, fx_mixed, !snd_st ? "mono" : fx_tab
+				? "positional" : "stereo L = R");
 	}
 }
 
@@ -973,11 +1021,23 @@ asnd_play (int ch, const signed char *data, unsigned long len,
 	int i, n = 0, old = -1;
 	(void) rate;
 	if (!asnd_on || nosfx || ch < 0 || ch >= NVOICE)
+	{
+		if (fx_refused++ < 20)
+			log_add (log_Warning, "sound: effect refused (sound %s, %s,"
+					" channel %d)", asnd_on ? "on" : "off", nosfx ? "NOSFX"
+					: "effects allowed", ch);
 		return;
+	}
 	voice[ch].len = 0;
 	len &= ~3UL;
 	if (!len || !data)
+	{
+		if (fx_refused++ < 20)
+			log_add (log_Warning, "sound: effect refused (channel %d: %s)",
+					ch, data ? "no length" : "no data");
 		return;
+	}
+	fx_started++;
 	for (i = 0; i < NVOICE; i++)
 		if (voice[i].len)
 		{
@@ -1007,7 +1067,12 @@ asnd_forget_data (const signed char *data, unsigned long len)
 	{
 		const signed char *p = voice[i].ptr;
 		if (voice[i].len && p >= data && p <= data + len)
+		{
 			voice[i].len = 0;
+			if (fx_cut++ < 20)
+				log_add (log_Warning, "sound: effect on channel %d stopped:"
+						" its data was freed while it played", i);
+		}
 	}
 }
 
