@@ -136,6 +136,13 @@ a late change no longer pushes the bands below it down; on a slow
 drive some band edges may still flicker for a frame now and then while
 music or a screen loads. UQM.LOG's "disk: late band splits" line says
 how many, and during which reads.
+(Since stage 61) The music and speech on an ACSI hard disk (UltraSatan,
+ACSI2STM, GigaFile, an ICD / Link adaptor, the Mega STE's internal
+disk) are read by the game itself, without the driver, so the colour
+changes run on time while they load; the game checks the file it reads
+against GEMDOS first and uses GEMDOS where anything does not match.
+UQM.LOG says which ("read without the driver" or why not). To turn it
+off, add the line  atari_direct_disk = BOOLEAN:false  to UQM.CFG.
 If the bands streak a lot (conversations, title, main menu), your
 drive or its driver is slow to read, and the music and speech are
 read from it all the time. What helps: the 6258 Hz mono sound packs

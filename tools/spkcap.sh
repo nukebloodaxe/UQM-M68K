@@ -17,7 +17,8 @@ if [ -n "$COMM" ]; then touch $G/COMM$COMM.TST; else touch $G/IPP2.TST $G/IPBASE
 for f in "$@"; do touch $G/$f; done
 cp ${PRG:-$D/../port/dist/UQM.PRG} $G/UQM.PRG
 printf 'wait %s\n' ${WAITMAX:-200} > $G.txt
-(cd /tmp && exec bash $D/hplay.sh $G UQM.PRG $G.txt >/dev/null 2>&1) &
+(cd /tmp && exec bash $D/hplay.sh $G UQM.PRG $G.txt $HARGS >/dev/null 2>&1) &
+# (stage 61) HARGS: more Hatari options (--acsi 0=disk.img with ACSITEST.TST)
 J=$!
 for i in $(seq 1 $((${WAITMAX:-200}+30))); do
   sleep 1; grep -aq "capture written" $G/UQM.LOG 2>/dev/null && break; kill -0 $J 2>/dev/null || break

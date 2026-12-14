@@ -33,6 +33,8 @@ if [ -n "$DEBUG" ]; then IN=$O/dbg.in; echo "$DEBUG" | tr ';' '\n' > $IN; echo q
 [ -n "$HPARSE" ] && EXTRA+=(--parse "$HPARSE")
 # (stage 50) HTRACE="gemdos": Hatari's trace classes, into hatari.log
 [ -n "$HTRACE" ] && EXTRA+=(--trace "$HTRACE")
+# (stage 61) HARGS: more Hatari options (e.g. --acsi 0=disk.img)
+[ -n "$HARGS" ] && EXTRA+=($HARGS)
 # FIFO=path: Hatari's command fifo (echo "hatari-debug r" > path while it
 # runs: registers into hatari.log - e.g. the PC of a hang)
 [ -n "$FIFO" ] && { rm -f "$FIFO"; EXTRA+=(--cmd-fifo "$FIFO"); }
