@@ -53,6 +53,7 @@ extern long adisk_cmd (long target, long lba, long count, void *buf);
 extern long adisk_start (long target, long lba, long count, void *buf);
 extern long adisk_poll (void), adisk_wait (void);
 extern void adisk_guard (void);
+extern void adisk_critic_on (void), adisk_critic_off (void);	/* (stage 62b) */
 extern volatile unsigned char adisk_state;
 extern volatile long adisk_res;
 
@@ -187,11 +188,32 @@ locate (int d)
 	if (p->state)
 		return p->state > 0;
 	p->state = -1;
+	if (d < 2)
+		return 0;	/* (stage 62b) a floppy: never ACSI, never asked */
+	if (d < 16)
+	{	/* (stage 62b) no hard disk driver: TOS's own disk routines in
+		 * hdv_rw ($476, in ROM) - no drive is an ACSI partition, and
+		 * asking the BIOS about one ends in TOS's critical error
+		 * handler (a GEM alert behind the game's screen: Steem's
+		 * GEMDOS-level drives hung at the sigil) */
+		unsigned long rw = *(volatile unsigned long *) 0x476L;
+		if (rw >= 0xe00000UL && rw < 0x1000000UL)
+		{
+			log_add (log_Info, "disk: no hard disk driver (TOS's own disk"
+					" routines) - drive %c: read through GEMDOS", 'A' + d);
+			return 0;
+		}
+		log_add (log_Info, "disk: drive %c: asking the BIOS for its boot"
+				" sector", 'A' + d);
+	}
 	{	/* (Rwabs reads a whole logical sector: up to 8 KB, 16 KB) */
 		long rs = 512;
 		if (d < 16)
 		{
-			const short *g = (const short *) Getbpb (d);
+			const short *g;
+			adisk_critic_on ();
+			g = (const short *) Getbpb (d);
+			adisk_critic_off ();
 			if (g && (long) g > 0 && g[0] > 512 && g[0] <= 16384)
 				rs = g[0];
 		}
@@ -211,7 +233,10 @@ locate (int d)
 		free (ref);
 		return p->state > 0;
 	}
-	if (Rwabs (0, ref, 1, 0, d) < 0 && Rwabs (0, ref, 1, 0, d) < 0)
+	adisk_critic_on ();
+	k = Rwabs (0, ref, 1, 0, d) < 0 && Rwabs (0, ref, 1, 0, d) < 0;
+	adisk_critic_off ();
+	if (k)
 	{
 		log_add (log_Info, "disk: drive %c: has no BIOS sectors (a GEMDOS-level"
 				" drive) - read through GEMDOS", 'A' + d);

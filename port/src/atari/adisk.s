@@ -56,7 +56,7 @@
 
 	section	.text,code
 	xdef	adisk_cmd,adisk_start,adisk_poll,adisk_wait,adisk_guard,adisk_off
-	xdef	adisk_state,adisk_res
+	xdef	adisk_state,adisk_res,adisk_critic_on,adisk_critic_off
 
 DISKCTL	equ	$ffff8604
 DMAMODE	equ	$ffff8606
@@ -320,6 +320,24 @@ adisk_off:
 .r:	movem.l	(sp)+,d0-d1/a0
 	rts
 
+; (stage 62b) TOS's critical error handler while adisk.c asks the BIOS about
+; a drive (Getbpb, Rwabs): an error returns at once. TOS's own disk code
+; (no hard disk driver) fails a drive it has no device for through
+; etv_critic - with the desktop running that is a GEM alert, invisible
+; behind the game's screen, waiting for a click the game's keyboard
+; handler never passes on (David's Steem: the sigil spinning for ever).
+adisk_critic_on:
+	move.l	$404.w,ad_oldcrit
+	move.l	#ad_critic,$404.w
+	rts
+adisk_critic_off:
+	move.l	ad_oldcrit,$404.w
+	rts
+ad_critic:
+	move.w	4(sp),d0		; the error: no retry, no alert
+	ext.l	d0
+	rts
+
 	section	.bss,bss
 	xdef	adisk_gwaits
 adisk_state:	ds.b	1	; 0 idle, 1 running, 2 ended (adisk_res)
@@ -328,3 +346,4 @@ ad_on:		ds.b	1
 adisk_res:	ds.l	1
 ad_t0:		ds.l	1
 adisk_gwaits:	ds.l	1	; guards that waited
+ad_oldcrit:	ds.l	1

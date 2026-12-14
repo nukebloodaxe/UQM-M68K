@@ -143,7 +143,11 @@ rd_unit (const char *path)
 		return 512;
 	if (!rd_units[d])
 	{
-		const _BPB *b = (const _BPB *) Getbpb (d);
+		extern void adisk_critic_on (void), adisk_critic_off (void);
+		const _BPB *b;
+		adisk_critic_on ();	/* (stage 62b: an error, never an alert) */
+		b = (const _BPB *) Getbpb (d);
+		adisk_critic_off ();
 		if (b && (long) b > 0)
 			u = b->recsiz;
 		if (u < 512 || u > 8192 || (u & (u - 1)))
