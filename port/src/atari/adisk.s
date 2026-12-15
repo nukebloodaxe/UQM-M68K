@@ -33,7 +33,8 @@
 ;   else ICD's extended form ($1F, then READ(10)) as AHDI / HDDriver /
 ;   UltraSatan / ACSI2STM take it. Returns 0 = done, the status byte (1..255)
 ;   = the target refused, -1 = no answer to a command byte (50 ms), -2 = no
-;   end of the transfer (2 s), -3 = the DMA chip's error bit, -4 = flock
+;   end of the transfer (2 s), -3 = bytes missing (stage 64: the DMA's
+;   address counter short of the buffer's end; was the status's bit 0), -4 = flock
 ;   already held (another disk access running: not now).
 ;
 ; (stage 62) In the background: adisk_start sends the command and returns
@@ -93,6 +94,13 @@ adisk_start:
 	tst.w	FLOCK.w
 	bne	.busy
 	st	FLOCK.w
+	move.l	d6,d0			; (stage 64) where the DMA's address
+	lsl.l	#8,d0			; counter must end: the buffer + count
+	add.l	d0,d0			; x 512 (24 bits)
+	add.l	d7,d0
+	and.l	#$ffffff,d0
+	move.l	d0,adisk_end
+	move.l	d6,ad_cnt
 	move.b	d7,$ffff860d.w		; DMA address: low, mid, high
 	lsr.l	#8,d7
 	move.b	d7,$ffff860b.w
@@ -217,7 +225,7 @@ adisk_poll:
 	moveq	#0,d0
 	move.b	adisk_state,d0
 	subq.b	#1,d0
-	bne.s	.st			; (idle or ended)
+	bne	.st			; (idle or ended)
 	btst	#5,GPIP.w
 	beq.s	.fin			; the target's INT: the status phase
 	move.l	HZ200.w,d1
@@ -227,17 +235,47 @@ adisk_poll:
 	moveq	#1,d0
 	rts
 .tmo:	moveq	#-2,d0
-	bra.s	.off
-.fin:	lea	DMAMODE.w,a0
-	move.w	#$090,(a0)		; the DMA status: bit 0 = no error
+	bra	.off
+.fin:	; (stage 64) The end is told by the DMA's address counter: every
+	; byte in place when it stands at the buffer's end. The status
+	; register's bit 0 ("DMA error": over- or underrun) is only noted -
+	; on DharkStar's STE every 2-sector read had it low with the target's
+	; status 0, while 1-sector reads did not; TOS's own dmaread and AHDI
+	; never look at it. A last 16-byte burst may still be on its way when
+	; the target's INT comes: up to ~1 ms for the counter (no mode write
+	; before - a write to $FF8606 ends a DMA). Reading the counter does
+	; not disturb the chip (Linux's ACSI driver counts lost bytes so).
+	move.w	#300,d1
+.cw:	moveq	#0,d0
+	move.b	$ffff8609.w,d0
+	swap	d0
+	move.b	$ffff860b.w,d0
+	lsl.w	#8,d0
+	move.b	$ffff860d.w,d0
+	cmp.l	adisk_end,d0
+	dbeq	d1,.cw
+	tst.b	adisk_tshort		; (stage 64, SHORTDMA.TST: a drive that
+	beq.s	.nts			; brings one sector of several, as
+	cmp.l	#1,ad_cnt		; DharkStar's may)
+	beq.s	.nts
+	sub.l	#512,d0
+.nts:	move.l	d0,adisk_got
+	lea	DMAMODE.w,a0
+	move.w	#$090,(a0)		; the DMA status (bit 0: 1 = no error)
 	move.w	(a0),d1
+	move.w	d1,adisk_dst
 	move.w	#$08a,(a0)		; the target's status byte
 	move.w	DISKCTL.w,d0
 	and.l	#$ff,d0
 	bne.s	.off
-	btst	#0,d1
+	move.l	adisk_got,d1
+	cmp.l	adisk_end,d1
+	beq.s	.all
+	moveq	#-3,d0			; short: bytes missing
+	bra.s	.off
+.all:	btst	#0,adisk_dst+1
 	bne.s	.off
-	moveq	#-3,d0
+	addq.l	#1,adisk_dbit		; complete, bit 0 low: counted only
 .off:	move.w	#$080,DMAMODE.w		; as the floppy driver expects it
 	move.l	d0,adisk_res
 	move.b	#2,adisk_state
@@ -248,7 +286,7 @@ adisk_poll:
 	rts
 
 adisk_wait:
-.w:	bsr.s	adisk_poll
+.w:	bsr	adisk_poll
 	subq.l	#1,d0
 	beq.s	.w
 	addq.l	#1,d0
@@ -339,11 +377,18 @@ ad_critic:
 	rts
 
 	section	.bss,bss
-	xdef	adisk_gwaits
+	xdef	adisk_gwaits,adisk_end,adisk_got,adisk_dbit,adisk_dst,adisk_tshort
 adisk_state:	ds.b	1	; 0 idle, 1 running, 2 ended (adisk_res)
 ad_on:		ds.b	1
 	even
 adisk_res:	ds.l	1
 ad_t0:		ds.l	1
+adisk_end:	ds.l	1	; (stage 64) where the DMA counter must stop
+adisk_got:	ds.l	1	; where it stopped
+adisk_dbit:	ds.l	1	; complete reads with the DMA status's bit 0 low
+adisk_dst:	ds.w	1	; the DMA status at the last read's end
+ad_cnt:		ds.l	1
+adisk_tshort:	ds.b	1	; SHORTDMA.TST
+	even
 adisk_gwaits:	ds.l	1	; guards that waited
 ad_oldcrit:	ds.l	1

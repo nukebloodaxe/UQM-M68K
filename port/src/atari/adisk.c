@@ -66,6 +66,26 @@ static unsigned char *fat_c;	/* bb's last 1 KB (adisk_read drops it) */	/* bounc
 static int dd_off = -1;		/* -1 not decided, 0 on, 1 off */
 static int dd_test, dd_quiet;	/* (quiet: the scan of absent targets) */		/* ACSITEST.TST */
 unsigned long adisk_reads, adisk_errs, adisk_secs;
+extern unsigned long adisk_end, adisk_got, adisk_dbit;
+extern unsigned short adisk_dst;
+static int fat_err;	/* (stage 64) fat_next: a sector would not read */
+
+/* (stage 64) a failed command's words: -3 says how short the DMA fell */
+static const char *
+aerr (long r, long n)
+{
+	static char b[96];
+	if (r > 0)
+		snprintf (b, sizeof b, "status %ld", r);
+	else if (r == -3)
+		snprintf (b, sizeof b, "DMA short: %ld of %ld bytes (DMA status $%02x)",
+				(long) ((adisk_got - adisk_end + n * 512) & 0xffffff),
+				n * 512, adisk_dst & 0xff);
+	else
+		snprintf (b, sizeof b, "%s %ld", r == -1 ? "no answer" : r == -2
+				? "no end" : "busy", r);
+	return b;
+}
 unsigned long adisk_direct;	/* (stage 62) reads straight into place */
 
 /* a drive's place: target, the partition's first physical sector, its
@@ -88,14 +108,47 @@ static unsigned long le32 (const unsigned char *p)
 static unsigned long be32 (const unsigned char *p)
 { return (unsigned long) p[0] << 24 | (unsigned long) p[1] << 16 | p[2] << 8 | p[3]; }
 
+/* (stage 64) sectors a command may ask for: 255, or 1 once a drive has
+ * brought fewer bytes than asked for several sectors and all of them one
+ * at a time (DharkStar's STE: every 2-sector read "DMA error", the
+ * 1-sector ones fine - which of the two it was, his next log says) */
+static long adisk_cap = 255;
+
 static long
 phys (int target, unsigned long lba, int n, void *buf)
 {
-	long r = adisk_cmd (target, (long) lba, n, buf);
+	long r;
+	if (n > adisk_cap)
+	{
+		int k;
+		for (k = 0; k < n; k++)
+			if ((r = phys (target, lba + k, 1, (char *) buf + k * 512L)) != 0)
+				return r;
+		return 0;
+	}
+	r = adisk_cmd (target, (long) lba, n, buf);
+	if (r == -3 && n > 1 && adisk_cap > 1)
+	{	/* short: the same sectors one at a time */
+		int k;
+		long r1 = 0;
+		if (++adisk_errs <= 8 && !dd_quiet)
+			log_add (log_Info, "disk: ACSI target %d, sector %lu x %d: %s -"
+					" trying them one at a time", target, lba, n, aerr (r, n));
+		for (k = 0; k < n && !r1; k++)
+			r1 = adisk_cmd (target, (long) (lba + k), 1, (char *) buf + k * 512L);
+		if (!r1)
+		{
+			adisk_cap = 1;
+			log_add (log_Info, "disk: ACSI target %d brings one sector a command"
+					" but not %d: own reads one sector a command from now on",
+					target, n);
+			return 0;
+		}
+		r = r1;
+	}
 	if (r && ++adisk_errs <= 8 && !dd_quiet)
-		log_add (log_Info, "disk: ACSI target %d, sector %lu x %d: %s %ld",
-				target, lba, n, r > 0 ? "status" : r == -1 ? "no answer"
-				: r == -2 ? "no end" : r == -3 ? "DMA error" : "busy", r);
+		log_add (log_Info, "disk: ACSI target %d, sector %lu x %d: %s",
+				target, lba, n, aerr (r, n));
 	return r;
 }
 
@@ -107,6 +160,10 @@ dd_init (void)
 		extern int atari_test_flag (const char *);
 		dd_off = 1;
 		dd_test = atari_test_flag ("ACSITEST.TST");
+		{	/* (stage 64) multi-sector reads come back short */
+			extern unsigned char adisk_tshort;
+			adisk_tshort = atari_test_flag ("SHORTDMA.TST") != 0;
+		}
 		if (res_IsBoolean ("config.atari_direct_disk"))
 			atari_direct_disk = res_GetBoolean ("config.atari_direct_disk");
 		if (atari_test_flag ("NODIRECT.TST"))
@@ -298,7 +355,10 @@ fat_next (struct part *p, unsigned long c)
 	if (fat_cs != p->start + p->fat + sec)
 	{
 		if (phys (p->target, p->start + p->fat + sec, 2, fat_c))
+		{
+			fat_err = 1;
 			return -1;
+		}
 		fat_cs = p->start + p->fat + sec;
 	}
 	off &= 511;
@@ -461,6 +521,7 @@ static struct
 	long n;
 	int target;
 	unsigned long lba;
+	long cnt;	/* (stage 64) sectors asked for */
 } aq;
 static unsigned long aq_copy_t;
 extern unsigned long atari_clock26 (void);	/* asnd_dma.c rd_clock */
@@ -499,6 +560,8 @@ adisk_begin_n (const struct adisk_file *f, unsigned long off, long n,
 	}
 	if (cnt > (long) left)
 		cnt = (long) left;
+	if (cnt > adisk_cap)
+		cnt = adisk_cap;	/* (stage 64) */
 	m = cnt * 512 - (long) skip;
 	if (m > n)
 		m = n;
@@ -511,12 +574,12 @@ adisk_begin_n (const struct adisk_file *f, unsigned long off, long n,
 	if (r)
 	{
 		if (r != -4 && ++adisk_errs <= 8)
-			log_add (log_Info, "disk: ACSI target %d, sector %lu x %ld: %s %ld",
-					aq.target, aq.lba, cnt, r > 0 ? "status" : r == -1
-					? "no answer" : r == -3 ? "DMA error" : "busy", r);
+			log_add (log_Info, "disk: ACSI target %d, sector %lu x %ld: %s",
+					aq.target, aq.lba, cnt, aerr (r, cnt));
 		return r == -4 ? -4 : -1;
 	}
 	aq.on = 1;
+	aq.cnt = cnt;
 	aq.skip = (unsigned short) skip;
 	aq.dst = dst;
 	aq.n = m;
@@ -550,9 +613,8 @@ adisk_check (int wait)
 	if (r)
 	{
 		if (++adisk_errs <= 8)
-			log_add (log_Info, "disk: ACSI target %d, sector %lu: %s %ld",
-					aq.target, aq.lba, r > 0 ? "status" : r == -2
-					? "no end" : "DMA error", r);
+			log_add (log_Info, "disk: ACSI target %d, sector %lu: %s",
+					aq.target, aq.lba, aerr (r, aq.cnt));
 		return -1;
 	}
 	if (aq.bounce)
@@ -646,10 +708,15 @@ map_on (const char *path, int d, long fh, unsigned long size,
 	if (isdir || fsz != size)
 		goto no;
 	f->target = p->target;
+	fat_err = 0;
 	if (!runs (p, c, size, f))
 	{
-		log_add (log_Info, "disk: %s in more than %d pieces on the disk -"
-				" read through GEMDOS", full, ADISK_RUNS);
+		if (fat_err)	/* (stage 64: was reported as too many pieces) */
+			log_add (log_Info, "disk: %s: its FAT would not read here -"
+					" read through GEMDOS", full);
+		else
+			log_add (log_Info, "disk: %s in more than %d pieces on the disk -"
+					" read through GEMDOS", full, ADISK_RUNS);
 		f->n = 0;
 		return 0;
 	}

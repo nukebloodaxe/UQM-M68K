@@ -1135,6 +1135,13 @@ asnd_exit (void)
 	asnd_rd_report ("the end");
 	log_add (log_Info, "disk: own ACSI reads %lu (%lu sectors), %lu errors%s",
 			adisk_reads, adisk_secs, adisk_errs, "");
+	{	/* (stage 64) */
+		extern unsigned long adisk_dbit;
+		if (adisk_dbit)
+			log_add (log_Info, "disk: %lu own reads complete (the DMA's address"
+					" counter at the end) with the DMA status's error bit low -"
+					" taken as read", adisk_dbit);
+	}
 	if (adisk_reads)	/* (stage 62) */
 	{
 		unsigned long k = ar_nbg + ar_nwait ? ar_nbg + ar_nwait : 1;
