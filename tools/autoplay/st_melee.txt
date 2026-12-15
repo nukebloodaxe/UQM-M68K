@@ -1,0 +1,14 @@
+# st_melee (stage 63): the main menu, then Super Melee's menu for a while
+until DoRestart
+seed 31
+wait 100
+press down
+press down
+press select
+until DoMelee
+wait 600
+press down
+wait 300
+press up
+wait 300
+quit

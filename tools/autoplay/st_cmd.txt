@@ -1,0 +1,19 @@
+# st_cmd (stage 63, Steem: tools/steemrun.sh): New Game -> the probe -> the Commander's first (low power: colormap transforms) talk
+until DoRestart
+seed 12345
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+ipgo 2
+ipgo 0
+until DoTalkSegue
+until DoLastReplay
+until DoIpFlight
+ipgo 0
+until DoTalkSegue
+until DoCommunication
+talk
+until DoIpFlight
+wait 100
+quit

@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 62)
+## Where things stand (after stage 63)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -319,10 +319,28 @@ Goal now: something **playable** first (Super Melee), then grow.
   driver. No BIOS question without a driver (hdv_rw in ROM) or about a
   floppy, etv_critic replaced around Getbpb / Rwabs (STAGE-62).
   **UQM.PRG**.
+- **Stage 63** (David: the late band splits of his stage 62b Steem log -
+  48 in the Commander's first talk, 24 at the melee menu, none in a disk
+  read): **Steem SSE 4.2.1 runs here** (tools/steemrun.sh, Xvfb; TOS 2.06)
+  and showed them (114 in the Commander's talk); the PCs the late splits
+  interrupted: memcpy's 11-register movem.l (~100 cycles) - cb_split had
+  reached its first counter look only after line L-1's end, its margin
+  line L's left border. Its entry now does ~190 cycles less (Timer B's
+  vector straight at it, the target and colours made ready by the split
+  before - cb_nxt, no IPL 7): Steem 0 late in both talks (main menu 28 ->
+  4, those after the harness's Fopens); a ring of the interrupted PCs in
+  UQM.LOG (STAGE-63). **UQM.PRG**.
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
 
-## Next (after stage 62)
+## Next (after stage 63)
+Stage 63 (15 Dec): copy **UQM.PRG** (David, Steem: "comm bands: end ...
+late" and the "video at" lines' late splits should be 0 or nearly; any
+left come with "bands: late splits ... interrupted" - text offsets, see
+STAGE-63). Steem here: `tools/steemrun.sh SCRIPT OUT` (set-up in
+STAGE-63 "Tools"; TOS 1.62 halts at reset in this build - Steem's own
+2.06 used). Next session (David): a 320 x 200 layout.
+
 Stage 62b (15 Dec): copy **UQM.PRG** (David: does Steem reach the title
 now? UQM.LOG should say "disk: no hard disk driver ... read through
 GEMDOS"). Stage 62: copy **UQM.PRG** and **game/README.TXT**. Testers on
@@ -423,6 +441,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 63 | 15 Dec | late band splits away from the disk (Steem): cb_split's entry ~190 cycles shorter - Timer B's vector straight at it (`cb_nxt`: cb_split / cb_stop / timer_b), target and colours made ready, IPL 6; the interrupted PCs' ring (hw_cb_lpc, "bands: late splits ... interrupted"); **Steem SSE runs here** (tools/steemrun.sh, tools/steem/); st_cmd / st_melee; UQM.PRG only |
 | 62 | 15 Dec | own reads in the background (adisk_start / adisk_poll; trap guards XBRA UQMD; ar_poll lands a read, straight into the ring when in step, a tune's / clip's change drops it); UQM.PAK through own reads (atari_pk_dread, 64 KB commands); the drive searched from a floppy; DUMPS.TXT buffered; first runs under ICD's driver (tools/icdrun.sh, tools/mkacsi.py); NOBGREAD / SLOWACSI / NOPKDIRECT / STARVLOG.TST; UQM.PRG only |
 | 61 | 15 Dec | the streams' own ACSI reads: adisk.s (READ(6) / ICD READ(10), interrupts left on), adisk.c (drive by boot sector: PUN_INFO / partition tables; FAT12/16 path walk, runs, byte-for-byte proof vs GEMDOS); asnd_dma.c rd_dread; UQM.CFG atari_direct_disk, NODIRECT / ACSITEST / DDCHK.TST; strun.sh / spkcap.sh HARGS; the command bytes' A1 (mode before the byte); UQM.PRG only |
 | 60 | 15 Dec | DharkStar's 2nd log: comm subtitles / responses inside the 200 (224) lines shown (ste_view_top, ste_resp_bottom); the gate's disk factor ~7 in 8 reads (OLDSLOW.TST: the old), rd_fit fills the stretch in sectors, 8 KB when nothing fits; streams in the drive's logical sectors (rd_unit, Getbpb; UNIT8K.TST); per-read times and late splits at each mark, cookies / AUTO in UQM.LOG; SLOWX15/X2/X3, SLOWJIT.TST; UQM.PRG only |
@@ -559,7 +578,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -635,12 +654,27 @@ is UQM's log (flushed per line).
 | (stage 58) | hw.s cb_split's late path `cb_lines` / `.arml` (whole lines late, the counter read just before the arm), `cb_anchor` (Timer A, display line, VBL: `hw_an_ta` / `_line` / `_vbl`, after the arm, late splits too; also timer_b_border `.nob2`), `hw_bl_eff` (the border's count, 194 in a disk read); agfx.c the hand-over to the border at 194; asnd_dma.c `rd_points` / `rd_gmax` / `rd_anchor` / `rd_fit`, the late splits per kind of read (`pk_late`, `rd_late`); adiag.c `cb_lhist_log`; agfx.c the 200-line SIS view 27; restart.c MAINMENU.PAK first; tools/disptest `cfg_save` |
 | (stage 60) | asnd_dma.c rd_learn's 7-in-8 factor (`rd_smax`, OLDSLOW.TST), rd_fit (n, unit, space), `rd_unit` (Getbpb, `pack[].unit`, `st_unit` / `sp_unit`, UNIT8K.TST), `rd_note` / `asnd_rd_report` (adiag.c's mark), `hd_sim` (SLOWX15/X2/X3, SLOWJIT); hw.s `hw_hdsim_us`; amain.c `get_mch`'s cookie names, `log_auto`; comm.c `ste_view_top`, `ste_resp_bottom` / RESP_BOTTOM |
 | (stage 61) | adisk.s `adisk_cmd`; adisk.c / adisk.h `adisk_map`, `adisk_read`, `locate` (Rwabs, PUN_INFO, `starts`), `bpb`, `fat_next`, `dir_find`, `runs`; asnd_dma.c `rd_dread`, `pack[].df`, `st_df` / `sp_df`, DDCHK; build.sh atari_adisks.o |
+| (stage 63) | hw.s `cb_nxt` (the next split's `cb_nx_col` / `cb_nx_tgt` / `cb_nx_vec`, Timer B's vector), `cb_stop`, cb_split's lean entry (no dispatch, no IPL 7, `cb_ptr` after the write), `hw_cb_lpc` / `hw_cb_lsr` / `hw_cb_lpi` (late splits' stacked PC / SR); adiag.c `atari_cb_lpc_log` |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
 UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 63) **A raster handler that never waits has no margin left**:
+  cb_split was armed a line early so that it could wait for line L-1's
+  end, but its dispatch, register saves and table work took that whole
+  line - in Hatari and Steem alike its poll never waited (a histogram of
+  polls: all 0-1). Its margin was line L's left border, and in Steem one
+  ~100-cycle movem.l where the interrupt came made a split late. Measure
+  the wait (polls before the line end), not only "late": 0 late in
+  Hatari meant nothing. And an interrupted PC ring on the late path names
+  the cause at once (memcpy, not a held mask).
+- (Stage 63) **Steem SSE's Linux build crashes in its first alert without
+  X fonts** (xfonts-base / -75dpi / -100dpi); with them it runs headless
+  on Xvfb, boots TOS from a GEMDOS drive's AUTO folder (BootDrive=2) and
+  quits cleanly on WM_DELETE_WINDOW. TOS 1.62 halts at reset in it here;
+  its own TOS 2.06 runs.
 - (Stage 61) **An ACSI command byte goes out with the mode already set**:
   a long write to $FF8604 is $8604 (the byte) then $8606 (the mode for the
   next byte). Set $088 before the first byte and carry $8A in every long

@@ -303,3 +303,17 @@ assets/        (stage 30) SIGIL_SPIN.gif (David's publishing sigil)
 README-REPO.md (stage 31) the repository's README (tools/mkrepo.sh)
 game/          ready run folder: UQM.PRG, UQM.PAK, SAVE\ TEAMS\ (rebuild the pack with mkpack.py)
 ```
+
+## Steem SSE (stage 63)
+- **tools/steemrun.sh** SCRIPT OUTDIR [TIMEOUT]: an autoplay script in
+  Steem SSE 4.2.1's Linux build on Xvfb - the game folder as Steem's
+  GEMDOS C: with AUTO\ZRUN.PRG (tools/icdrun), booted from C:, Run clicked
+  by xdotool, closed by tools/steem/xclose.py after "== quit"; DUMPS.TXT,
+  UQM.LOG, TRACE.txt, last.png in OUTDIR. Real time. Env STEEM (default
+  /home/claude/ctools/steem/Steem.SSE.4.2.1.Linux64 - from David's
+  Compilers-TOS-Emulators-Disk-Tools tar), GAME, PRG, TOS (default
+  Steem's tos.img: 2.06), FLAGS, SPEECH=1, DISP. Set-up: STAGE-63 "Tools".
+- **tools/steem/steem.ini**: the template (@STEEM@, @GAME@, @TOS@).
+- tools/autoplay/st_cmd.txt (New Game -> the probe -> the Commander's
+  first talk), st_melee.txt (main menu -> Super Melee's menu).
+
