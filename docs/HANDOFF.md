@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 63)
+## Where things stand (after stage 64)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -330,8 +330,22 @@ Goal now: something **playable** first (Super Melee), then grow.
   before - cb_nxt, no IPL 7): Steem 0 late in both talks (main menu 28 ->
   4, those after the harness's Fopens); a ring of the interrupted PCs in
   UQM.LOG (STAGE-63). **UQM.PRG**.
+- **Stage 64** (DharkStar's stage 63 log, 1040STE from an ACSI disk:
+  3407 late splits, 3113 in disk reads, all interrupting the resident
+  driver at $12C0E-$12C1A just after it lets interrupts back in): his
+  own reads never started - every 2-sector read "DMA error -3" (status
+  byte 0, the DMA status's bit 0 low), so every pack went through the
+  driver. A read's end is now the DMA's address counter (buffer + count
+  x 512); the bit only counted; a short multi-sector read retried a
+  sector at a time and, if that works, one-sector commands from then on
+  (STAGE-64). **UQM.PRG**.
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
+
+## Next (after stage 64)
+Stage 64 (16 Dec): copy **UQM.PRG**. DharkStar: a run with UQM.LOG -
+"read without the driver" on the packs, the DMA lines (STAGE-64 "Next"),
+late splits during reads ~0. David's next session: a 320 x 200 layout.
 
 ## Next (after stage 63)
 Stage 63 (15 Dec): copy **UQM.PRG** (David, Steem: "comm bands: end ...
@@ -441,6 +455,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 64 | 16 Dec | own ACSI reads judged by the DMA address counter (`adisk_end` / `adisk_got`), not the status's error bit (DharkStar: every 2-sector read refused); `adisk_cap` one-sector fallback, `aerr`, "its FAT would not read"; SHORTDMA.TST; UQM.PRG only |
 | 63 | 15 Dec | late band splits away from the disk (Steem): cb_split's entry ~190 cycles shorter - Timer B's vector straight at it (`cb_nxt`: cb_split / cb_stop / timer_b), target and colours made ready, IPL 6; the interrupted PCs' ring (hw_cb_lpc, "bands: late splits ... interrupted"); **Steem SSE runs here** (tools/steemrun.sh, tools/steem/); st_cmd / st_melee; UQM.PRG only |
 | 62 | 15 Dec | own reads in the background (adisk_start / adisk_poll; trap guards XBRA UQMD; ar_poll lands a read, straight into the ring when in step, a tune's / clip's change drops it); UQM.PAK through own reads (atari_pk_dread, 64 KB commands); the drive searched from a floppy; DUMPS.TXT buffered; first runs under ICD's driver (tools/icdrun.sh, tools/mkacsi.py); NOBGREAD / SLOWACSI / NOPKDIRECT / STARVLOG.TST; UQM.PRG only |
 | 61 | 15 Dec | the streams' own ACSI reads: adisk.s (READ(6) / ICD READ(10), interrupts left on), adisk.c (drive by boot sector: PUN_INFO / partition tables; FAT12/16 path walk, runs, byte-for-byte proof vs GEMDOS); asnd_dma.c rd_dread; UQM.CFG atari_direct_disk, NODIRECT / ACSITEST / DDCHK.TST; strun.sh / spkcap.sh HARGS; the command bytes' A1 (mode before the byte); UQM.PRG only |
@@ -578,7 +593,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -661,6 +676,11 @@ UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 64) **On a real STE the DMA status's bit 0 can be low after a
+  complete ACSI read** (DharkStar: every 2-sector read, target status 0;
+  1-sector reads not). TOS's dmaread and AHDI never test it; Hatari never
+  sets it. Judge an ACSI read by the DMA address counter (it must stand
+  at buffer + count x 512) and the target's status byte.
 - (Stage 63) **A raster handler that never waits has no margin left**:
   cb_split was armed a line early so that it could wait for line L-1's
   end, but its dispatch, register saves and table work took that whole
