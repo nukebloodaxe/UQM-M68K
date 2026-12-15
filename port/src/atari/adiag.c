@@ -40,6 +40,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <mint/osbind.h>
+#include <mint/basepage.h>
 #include "libs/log.h"
 
 extern volatile long hw_vbl_count;
@@ -122,6 +123,34 @@ atari_video_start (void)
 	last.t = secs ();
 }
 
+/* (stage 63) the code the late band splits interrupted (hw.s's ring of the
+ * stacked PCs and SRs): the ones since the last call, PC and the IPL the
+ * code ran at - a PC right after a held mask points at the code that held
+ * it. UQM.PRG.map names them (tools/addr2sym.sh). */
+void
+atari_cb_lpc_log (const char *where)
+{
+	extern volatile unsigned long hw_cb_lpc[32];
+	extern volatile unsigned short hw_cb_lsr[32];
+	extern volatile unsigned short hw_cb_lpi;
+	static unsigned short done;
+	char b[480];
+	unsigned short end = hw_cb_lpi, i;
+	int n = 0;
+	long text = (long) _base->p_tbase;
+	if (end == done)
+		return;
+	i = (unsigned short) (end - done) > 32 ? end - 32 : done;
+	for (; i != end && n < 440; i++)
+		n += sprintf (b + n, " %lx/%d", hw_cb_lpc[i & 31] - text,
+				(hw_cb_lsr[i & 31] >> 8) & 7);
+	b[n] = 0;
+	log_add (log_Info, "bands: late splits at %s interrupted (text offset /"
+			" IPL; last %u):%s", where, (unsigned) (end - done) > 32 ? 32
+			: (unsigned) (end - done), b);
+	done = end;
+}
+
 /* one line of what happened since the last one; quiet when all was well
  * unless a minute has passed or force */
 static void
@@ -149,6 +178,8 @@ video_line (const char *where, int force)
 			tw, fbad, hw_fp_short - last.fp_short,
 			hw_fp_long - last.fp_long, rw, hw_cb_splits - last.cb_splits,
 			cl, hw_cb_lrd - last.cb_lrd, vl);
+	if (cl)
+		atari_cb_lpc_log (where);
 	last.vbl = hw_vbl_count;
 	last.t = t;
 	last.tb_ok = hw_tb_ok;

@@ -55,6 +55,7 @@
 	xdef	hw_rw_last,hw_rw_when,hw_tb_sh,hw_tb_lrd,hw_cb_lrd,hw_cb_lmax
 	xdef	hw_rd_busy,hw_old_sync,hw_set_lines,hw_cb_lwhen,hw_tb_lnrd,hw_200
 	xdef	hw_bsh,hw_bhold,hw_cb_nowait,hw_cb_tmo
+	xdef	hw_cb_lpc,hw_cb_lsr,hw_cb_lpi	; (stage 63)
 	xdef	hw_fp_prev,hw_fp_on,hw_an_ta,hw_an_line,hw_an_vbl	; (stage 58)
 
 PAL	equ	$ffff8240
@@ -222,7 +223,9 @@ hw_flip:
 	move.w	#$2700,sr		; (stage 19: nothing in between - the two
 					; counter reads below must be ~100 cycles
 					; apart; Timer B waits at most ~250 cycles,
-					; its handlers allow for 1300+)
+					; the border's handler allows for 1300+;
+					; stage 63: a band split ~200 since
+					; cb_split's lean entry - keep this short)
 	move.l	d0,hw_flip_addr
 	add.l	hw_vofs,d0		; (stage 40) the base the counter starts at
 	; while the video counter is well inside the displayed lines, the
@@ -649,6 +652,8 @@ vbl:
 	move.l	border_target,d0	; base of the buffer on display
 	sub.l	#199*160,d0
 	move.l	d0,cb_base
+	move.l	a0,a1			; (stage 63) the first split made ready,
+	bsr	cb_nxt			; Timer B's vector set
 	move.w	CB_LINE(a0),d0		; first split's line L: fire at the
 	subq.w	#1,d0			; end of line L-2 (L-1 DE ends)
 	move.b	d0,TBDR.w
@@ -656,6 +661,7 @@ vbl:
 	bset	#0,IMRA.w
 	bra.s	.nb
 .nocb:	clr.w	cb_left
+	move.l	#timer_b,$120.w		; (stage 63)
 	tst.b	border_on
 	beq.s	.nb
 	move.b	hw_bl_eff+1,TBDR.w	; lines to count (stage 58: hw_bl_eff)
@@ -888,6 +894,7 @@ timer_b_border:
 	moveq	#1,d0
 .arb:	move.b	d0,TBDR.w
 	move.b	#8,TBCR.w
+	move.l	cb_nx_vec,$120.w	; (stage 63) cb_split again
 .nob:	move.l	a1,d0
 	beq.s	.nob2
 	bset	#7,(a1)			; the halted blit goes on
@@ -1022,23 +1029,19 @@ CB_COL	equ	8
 CB_SIZE	equ	40
 
 cb_split:
-	move.w	#$2700,sr
+	; (stage 63) The handler reaches its first look at the counter only
+	; at or after the end of line L-1 (Hatari and Steem SSE alike: the
+	; poll below never waited), so its margin is line L's left border:
+	; in Steem a 100-cycle movem (memcpy) where the interrupt came made a
+	; split late. Now the least before the poll: the vector points here
+	; directly (no timer_b dispatch), no IPL 7 (an MFP interrupt is IPL
+	; 6: no other can come in), the target and the colours made ready by
+	; the split before (cb_nxt) or the VBL - ~190 cycles less.
 	movem.l	d0-d7/a0-a4,-(sp)
 	clr.b	TBCR.w
-	move.l	cb_ptr,a3
-	move.l	(a3),d2			; split offset (bit 31: shadow colours)
-	lea	CB_COL(a3),a2
-	bpl.s	.own
-	lea	hw_pal_shadow,a2
-	and.l	#$7fffffff,d2
-.own:	add.l	cb_base,d2		; the counter at the end of line L-1
-	; (stage 57) a split whose line L-1 is not displayed (200 lines, or
-	; a frame whose border did not open) would wait at IPL 7 for ever -
-	; the counter stands still from the display's end: the chain stops
-	move.w	CB_LINE(a3),d7
-	cmp.w	hw_vis_lines,d7
-	bgt	.stop
+	move.l	cb_nx_col,a2
 	movem.l	(a2),d0/d1/d3-d5/a0/a1/a4	; the 16 colours
+	move.w	cb_nx_tgt,d2		; the counter at the end of line L-1
 	lea	$ffff8207.w,a2		; counter mid/low
 	moveq	#CB_TMO,d6		; (and at most ~2.5 lines in any case)
 .w:	movep.w	0(a2),d7		; wait for the end of line L-1
@@ -1068,7 +1071,19 @@ cb_split:
 	tst.b	hw_rd_busy		; (stage 57) during a disk read
 	beq.s	.nrd
 	addq.l	#1,hw_cb_lrd
-.nrd:	cmp.w	hw_cb_lmax,d7
+.nrd:	; (stage 63) what the split interrupted: the stacked SR and PC (the
+	; 13 registers above them) in a ring of 32 - a held mask shows as
+	; the instruction after the code that lowered it again
+	move.w	hw_cb_lpi,d0
+	addq.w	#1,hw_cb_lpi
+	and.w	#31,d0
+	lsl.w	#2,d0
+	lea	hw_cb_lpc,a0
+	move.l	54(sp),0(a0,d0.w)
+	lea	hw_cb_lsr,a0
+	lsr.w	#1,d0
+	move.w	52(sp),0(a0,d0.w)
+	cmp.w	hw_cb_lmax,d7
 	bls.s	.nlm
 	move.w	d7,hw_cb_lmax
 	move.l	hw_vbl_count,hw_cb_lwhen
@@ -1082,8 +1097,9 @@ cb_split:
 	; L - 1 DE ends) assumes Timer B is armed before line L's DE end -
 	; ~40 bytes (80 cycles) to spare. 60 cycles more there (a frame-timer
 	; note) made a split in ten a line late.
-.ok:	subq.w	#1,cb_left
-	beq.s	.last
+.ok:	move.l	cb_ptr,a3		; (stage 63: loaded after the write)
+	subq.w	#1,cb_left
+	beq	.last
 	moveq	#0,d0
 	move.w	CB_NEXT(a3),d0
 	lea	CB_SIZE(a3),a3
@@ -1099,9 +1115,13 @@ cb_split:
 	moveq	#1,d0			; read's holds added up down the chain
 .arml:	move.b	d0,TBDR.w		; (a real STE's log: 20 lines late)
 	move.b	#8,TBCR.w
+	move.l	a3,a1			; (stage 63) the next one made ready
+	bsr	cb_nxt
 	bra.s	.anl			; (the beam: line L + the lines late)
 .arm:	move.b	d0,TBDR.w
 	move.b	#8,TBCR.w
+	move.l	a3,a1			; (stage 63) the next one made ready
+	bsr	cb_nxt
 	tst.w	d7			; (stage 58) on time, armed, in the
 	bne.s	.out			; display's last 40 lines: note where
 .anl:	move.w	CB_LINE-CB_SIZE(a3),d0	; the beam was, for disk reads (only
@@ -1110,9 +1130,10 @@ cb_split:
 	sub.w	#40,d1			; a run of reads every split may be)
 	cmp.w	d1,d0
 	blt.s	.out
-	bsr.s	cb_anchor
+	bsr	cb_anchor
 	bra.s	.out
-.last:	tst.b	border_on		; on to the bottom border
+.last:	move.l	#timer_b,$120.w		; (stage 63) the border's next
+	tst.b	border_on		; on to the bottom border
 	beq.s	.la
 	move.w	hw_bl_eff,d0		; (stage 58: 2 lines less in a read)
 	sub.w	CB_LINE(a3),d0
@@ -1132,7 +1153,7 @@ cb_split:
 	bhs.s	.out
 	move.w	CB_LINE(a3),d0
 	add.w	d7,d0
-	bsr.s	cb_anchor
+	bsr	cb_anchor
 	bra.s	.out
 .tmo:	addq.l	#1,hw_cb_tmo		; (stage 57) the line never came
 .stop:	clr.w	cb_left			; no more splits this frame
@@ -1152,6 +1173,43 @@ cb_lines:
 .p:	ext.l	d7
 	divu	#160,d7
 	rts
+
+; (stage 63) a1 = the next split's entry: its counter target (low word)
+; and its colours for cb_split, and Timer B's vector - cb_split itself,
+; or cb_stop when line L-1 is not displayed (200 lines; the counter would
+; stand still: before, cb_split checked at its start), or timer_b when the
+; bottom border comes first (timer_b_border then puts cb_nx_vec back).
+; Uses d0-d1.
+cb_nxt:
+	move.l	(a1),d0			; the offset (bit 31: shadow colours)
+	bmi.s	.sh
+	move.l	a1,d1
+	addq.l	#CB_COL,d1
+	bra.s	.c1
+.sh:	move.l	#hw_pal_shadow,d1
+.c1:	move.l	d1,cb_nx_col
+	add.w	cb_base+2,d0		; (low words: the poll reads 16 bits)
+	move.w	d0,cb_nx_tgt
+	move.l	#cb_split,d1
+	move.w	CB_LINE(a1),d0
+	cmp.w	hw_vis_lines,d0
+	ble.s	.c2
+	move.l	#cb_stop,d1
+.c2:	move.l	d1,cb_nx_vec
+	tst.b	cb_tob
+	bne.s	.c3
+	move.l	d1,$120.w
+	rts
+.c3:	move.l	#timer_b,$120.w
+	rts
+
+; (stage 63) a split whose line L-1 is not displayed: the chain stops
+cb_stop:
+	clr.b	TBCR.w
+	clr.w	cb_left
+	move.l	#timer_b,$120.w
+	bclr	#0,ISRA.w
+	rte
 
 ; (stage 58) d0 = the display line the beam is at: the frame timer (MFP
 ; Timer A, free-running) noted with it and the VBL - asnd_dma.c's disk
@@ -1454,6 +1512,12 @@ hw_an_line:	ds.w	1		; display line (its start),
 hw_an_ta:	ds.b	1		; Timer A then
 	even
 hw_cb_lhist:	ds.w	72
+hw_cb_lpc:	ds.l	32		; (stage 63) late splits: the PCs they interrupted
+hw_cb_lsr:	ds.w	32		; ... and the SRs
+hw_cb_lpi:	ds.w	1
+cb_nx_col:	ds.l	1		; (stage 63) the next split's colours,
+cb_nx_vec:	ds.l	1		; its vector (cb_split / cb_stop)
+cb_nx_tgt:	ds.w	1		; and its counter target (low word)
 hw_pal_dirty:	ds.b	1
 hw_lean:	ds.b	1
 vbl_div:	ds.b	1

@@ -4095,6 +4095,10 @@ atari_comm_end (void)
 		b[n] = 0;
 		log_add (log_Info, "comm bands: end, splits %ld, late %ld (left:count%s; last %d)",
 				hw_cb_splits - cb.splits0, hw_cb_late - cb.late0, b, hw_cb_ld);
+		{	/* (stage 63) and what they interrupted */
+			extern void atari_cb_lpc_log (const char *);
+			atari_cb_lpc_log ("comm end");
+		}
 		memset ((void *) hw_cb_lhist, 0, sizeof hw_cb_lhist);
 	}
 	cb_hw_off ();
