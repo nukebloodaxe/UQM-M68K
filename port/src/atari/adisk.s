@@ -230,11 +230,14 @@ adisk_poll:
 	beq.s	.fin			; the target's INT: the status phase
 	move.l	HZ200.w,d1
 	sub.l	ad_t0,d1
-	cmp.l	#400,d1			; 2 s
-	bhs.s	.tmo
-	moveq	#1,d0
-	rts
-.tmo:	moveq	#-2,d0
+	cmp.l	#1600,d1		; 8 s (stage 65: was 2 s - DharkStar's
+	bhs.s	.tmo			; drive went past it twice: a disk
+	moveq	#1,d0			; spinning up? TOS's dmaread allows 2 s
+	rts				; for its boot read only)
+.tmo:	lea	DMAMODE.w,a0		; (stage 65) the DMA stopped: a toggle
+	move.w	#$190,(a0)		; of the direction clears its count, so
+	move.w	#$090,(a0)		; a late transfer lands nowhere
+	moveq	#-2,d0
 	bra	.off
 .fin:	; (stage 64) The end is told by the DMA's address counter: every
 	; byte in place when it stands at the buffer's end. The status

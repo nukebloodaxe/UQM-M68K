@@ -35,7 +35,7 @@
 	section	.text,code
 
 	xref	asnd_on,asnd_vbl
-	xref	adisk_off
+	xref	adisk_off,adisk_state	; (stage 65: adisk_state)
 	xdef	hw_init,hw_exit,hw_set_screen,hw_border,hw_ticks,hw_flip,hw_flip_addr,hw_shown
 	xdef	hw_flip_count,hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
 	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state,kbd_latch,joy_latch
@@ -56,6 +56,7 @@
 	xdef	hw_rd_busy,hw_old_sync,hw_set_lines,hw_cb_lwhen,hw_tb_lnrd,hw_200
 	xdef	hw_bsh,hw_bhold,hw_cb_nowait,hw_cb_tmo
 	xdef	hw_cb_lpc,hw_cb_lsr,hw_cb_lpi	; (stage 63)
+	xdef	hw_cb_early		; (stage 65)
 	xdef	hw_fp_prev,hw_fp_on,hw_an_ta,hw_an_line,hw_an_vbl	; (stage 58)
 
 PAL	equ	$ffff8240
@@ -630,7 +631,7 @@ vbl:
 .cbs:	move.l	d0,hw_cb_active
 .cbk:	clr.b	cb_tob
 	move.l	hw_cb_active,d0
-	beq.s	.nocb
+	beq	.nocb
 	move.l	d0,a0
 	move.w	(a0)+,cb_left		; splits this frame
 	beq.s	.nocb
@@ -656,7 +657,14 @@ vbl:
 	bsr	cb_nxt			; Timer B's vector set
 	move.w	CB_LINE(a0),d0		; first split's line L: fire at the
 	subq.w	#1,d0			; end of line L-2 (L-1 DE ends)
-	move.b	d0,TBDR.w
+	tst.b	hw_rd_busy		; (stage 65) a line earlier while an
+	bne.s	.te1			; ACSI transfer may run (cb_split)
+	cmp.b	#1,adisk_state
+	bne.s	.te2
+.te1:	cmp.w	#2,d0
+	blo.s	.te2
+	subq.w	#1,d0
+.te2:	move.b	d0,TBDR.w
 	move.b	#8,TBCR.w
 	bset	#0,IMRA.w
 	bra.s	.nb
@@ -1105,20 +1113,38 @@ cb_split:
 	lea	CB_SIZE(a3),a3
 	move.l	a3,cb_ptr
 	bclr	#15,d0			; bit 15: the bottom border comes first
-	beq.s	.nbd
+	beq.s	.ear
 	st	cb_tob
+	bra.s	.nbd
+.ear:	; (stage 65) While an ACSI transfer may be running (an own read in
+	; flight, or the driver's read) the DMA chip takes the bus for every
+	; 16 bytes: on DharkStar's STE that slowed this handler past line
+	; L's left border (late splits interrupting adisk_wait and any main
+	; code, IPL 3). Then fire a line earlier: the poll waits that line
+	; out (~512 cycles a split, only then).
+	tst.b	hw_rd_busy
+	bne.s	.ea1
+	cmp.b	#1,adisk_state
+	bne.s	.nbd
+.ea1:	cmp.w	#2,d0
+	blo.s	.nbd
+	subq.w	#1,d0
+	addq.l	#1,hw_cb_early
 .nbd:	cmp.w	#160,d7			; late (line L's end passed): (stage
 	blo.s	.arm			; 58) a DE end less for each whole
 	bsr	cb_lines		; line now past L's start - before,
 	sub.w	d7,d0			; only one: a split held off q lines
 	bgt.s	.arml			; made the next q - 1 late, and a disk
 	moveq	#1,d0			; read's holds added up down the chain
-.arml:	move.b	d0,TBDR.w		; (a real STE's log: 20 lines late)
+.arml:	move.b	#$fe,$fffffa0b.w	; (stage 65) no Timer B left pending
+	move.b	d0,TBDR.w		; (a real STE's log: 20 lines late)
 	move.b	#8,TBCR.w
 	move.l	a3,a1			; (stage 63) the next one made ready
 	bsr	cb_nxt
 	bra.s	.anl			; (the beam: line L + the lines late)
-.arm:	move.b	d0,TBDR.w
+.arm:	move.b	#$fe,$fffffa0b.w	; (stage 65) IPRA: a split fired a line
+	move.b	d0,TBDR.w		; early could leave one pending (Hatari:
+					; the border then came at once)
 	move.b	#8,TBCR.w
 	move.l	a3,a1			; (stage 63) the next one made ready
 	bsr	cb_nxt
@@ -1143,6 +1169,7 @@ cb_split:
 	sub.w	d7,d0
 .l2:	tst.w	d0
 	ble.s	.la
+	move.b	#$fe,$fffffa0b.w	; (stage 65) no Timer B left pending
 	move.b	d0,TBDR.w
 	move.b	#8,TBCR.w		; (stage 58: it fell into .tmo -
 					; "given up" counted these)
@@ -1515,6 +1542,7 @@ hw_cb_lhist:	ds.w	72
 hw_cb_lpc:	ds.l	32		; (stage 63) late splits: the PCs they interrupted
 hw_cb_lsr:	ds.w	32		; ... and the SRs
 hw_cb_lpi:	ds.w	1
+hw_cb_early:	ds.l	1		; (stage 65) splits fired a line early (DMA)
 cb_nx_col:	ds.l	1		; (stage 63) the next split's colours,
 cb_nx_vec:	ds.l	1		; its vector (cb_split / cb_stop)
 cb_nx_tgt:	ds.w	1		; and its counter target (low word)

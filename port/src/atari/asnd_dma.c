@@ -1135,6 +1135,12 @@ asnd_exit (void)
 	asnd_rd_report ("the end");
 	log_add (log_Info, "disk: own ACSI reads %lu (%lu sectors), %lu errors%s",
 			adisk_reads, adisk_secs, adisk_errs, "");
+	{	/* (stage 65) */
+		extern unsigned long hw_cb_early;
+		if (hw_cb_early)
+			log_add (log_Info, "bands: %lu splits fired a line early (an ACSI"
+					" transfer may be running)", hw_cb_early);
+	}
 	{	/* (stage 64) */
 		extern unsigned long adisk_dbit;
 		if (adisk_dbit)
@@ -1873,14 +1879,25 @@ ar_poll (int wait)
 		}
 	}
 	if (r != 2)
-	{	/* this chunk through GEMDOS; the stream too from now on */
+	{	/* this chunk through GEMDOS; (stage 65) the stream too from now
+		 * on after the third failure (one slow read - a disk spinning
+		 * up - no longer ends the own reads for good) */
+		static int fails;
 		struct adisk_file *df = who == 1 ? st_df : sp_df;
-		log_add (log_Warning, "disk: own ACSI read failed - the %s reads"
-				" through GEMDOS from now on", who == 1 ? "music" : "speech");
-		if (df)
-			df->n = 0;
-		if (who == 1)
-			st_df = NULL;
+		if (++fails >= 3)
+		{
+			log_add (log_Warning, "disk: own ACSI read failed (%d) - the %s"
+					" reads through GEMDOS from now on", fails, who == 1
+					? "music" : "speech");
+			if (df)
+				df->n = 0;
+			if (who == 1)
+				st_df = NULL;
+		}
+		else
+			log_add (log_Warning, "disk: own ACSI read failed (%d) - this"
+					" %s chunk through GEMDOS", fails, who == 1 ? "music"
+					: "speech");
 		ar_redo++;
 		if (Fseek (ar_at, (short) fh, 0) != ar_at || rd_fread (fh, n, dst)
 				!= n)
