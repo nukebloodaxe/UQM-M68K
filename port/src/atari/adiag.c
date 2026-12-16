@@ -133,20 +133,24 @@ atari_cb_lpc_log (const char *where)
 	extern volatile unsigned long hw_cb_lpc[32];
 	extern volatile unsigned short hw_cb_lsr[32];
 	extern volatile unsigned short hw_cb_lpi;
+	extern volatile unsigned short hw_cb_lby[32];	/* (stage 67) */
+	extern volatile unsigned char hw_cb_lfl[32];
 	static unsigned short done;
-	char b[480];
+	char b[1200];
 	unsigned short end = hw_cb_lpi, i;
 	int n = 0;
 	long text = (long) _base->p_tbase;
 	if (end == done)
 		return;
 	i = (unsigned short) (end - done) > 32 ? end - 32 : done;
-	for (; i != end && n < 440; i++)
-		n += sprintf (b + n, " %lx/%d", hw_cb_lpc[i & 31] - text,
-				(hw_cb_lsr[i & 31] >> 8) & 7);
+	for (; i != end && n < 1100; i++)
+		n += sprintf (b + n, " %lx/%d/%u%s%s%s", hw_cb_lpc[i & 31] - text,
+				(hw_cb_lsr[i & 31] >> 8) & 7, hw_cb_lby[i & 31],
+				hw_cb_lfl[i & 31] & 1 ? "o" : "", hw_cb_lfl[i & 31] & 2
+				? "d" : "", hw_cb_lfl[i & 31] & 4 ? "b" : "");
 	b[n] = 0;
 	log_add (log_Info, "bands: late splits at %s interrupted (text offset /"
-			" IPL; last %u):%s", where, (unsigned) (end - done) > 32 ? 32
+			" IPL / bytes late, o own read d driver read b BLiTTER; last %u):%s", where, (unsigned) (end - done) > 32 ? 32
 			: (unsigned) (end - done), b);
 	done = end;
 }

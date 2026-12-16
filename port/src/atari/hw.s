@@ -57,6 +57,7 @@
 	xdef	hw_bsh,hw_bhold,hw_cb_nowait,hw_cb_tmo
 	xdef	hw_cb_lpc,hw_cb_lsr,hw_cb_lpi	; (stage 63)
 	xdef	hw_cb_early		; (stage 65)
+	xdef	hw_cb_skip,hw_cb_lby,hw_cb_lfl	; (stage 67)
 	xdef	hw_fp_prev,hw_fp_on,hw_an_ta,hw_an_line,hw_an_vbl	; (stage 58)
 
 PAL	equ	$ffff8240
@@ -1074,7 +1075,7 @@ cb_split:
 .wr:	movem.l	d0/d1/d3-d5/a0/a1/a4,PAL.w
 	addq.l	#1,hw_cb_splits
 	tst.w	d7			; the counter stands still in the
-	beq.s	.ok			; blank: moved = line L already shows
+	beq	.ok			; blank: moved = line L already shows
 	addq.l	#1,hw_cb_late
 	tst.b	hw_rd_busy		; (stage 57) during a disk read
 	beq.s	.nrd
@@ -1091,6 +1092,21 @@ cb_split:
 	lea	hw_cb_lsr,a0
 	lsr.w	#1,d0
 	move.w	52(sp),0(a0,d0.w)
+	lea	hw_cb_lby,a0		; (stage 67) how late (bytes past
+	move.w	d7,0(a0,d0.w)		; line L-1's end at the first look)
+	moveq	#0,d1			; and what was going on: bit 0 an
+	cmp.b	#1,adisk_state		; own read in flight, 1 the driver's
+	bne.s	.f1			; read, 2 the BLiTTER busy
+	bset	#0,d1
+.f1:	tst.b	hw_rd_busy
+	beq.s	.f2
+	bset	#1,d1
+.f2:	tst.b	$ffff8a3c.w
+	bpl.s	.f3
+	bset	#2,d1
+.f3:	lsr.w	#1,d0
+	lea	hw_cb_lfl,a0
+	move.b	d1,0(a0,d0.w)
 	cmp.w	hw_cb_lmax,d7
 	bls.s	.nlm
 	move.w	d7,hw_cb_lmax
@@ -1134,8 +1150,39 @@ cb_split:
 	blo.s	.arm			; 58) a DE end less for each whole
 	bsr	cb_lines		; line now past L's start - before,
 	sub.w	d7,d0			; only one: a split held off q lines
-	bgt.s	.arml			; made the next q - 1 late, and a disk
-	moveq	#1,d0			; read's holds added up down the chain
+	cmp.w	#2,d0			; made the next q - 1 late, and a disk
+	bge.s	.arml			; read's holds added up down the chain
+	; (stage 67) The next split's line is (nearly) past already: it
+	; would come at once, late too, and the next... - DharkStar's log:
+	; one long hold, then every split to the frame's end late, the main
+	; code not running between them (the same PC 30 times). Skip such
+	; entries (their bands keep this frame's colours, as a late split's
+	; would): never the last (the restore and the border's arm), never
+	; one before which the border comes (bit 15), not when the border is
+	; next (cb_tob: d0 is its count).
+	tst.b	cb_tob
+	bne.s	.sk1
+.sk:	cmp.w	#1,cb_left
+	beq.s	.sk1
+	move.w	CB_NEXT(a3),d1
+	bmi.s	.sk1
+	addq.w	#1,d1
+	add.w	d1,d0
+	lea	CB_SIZE(a3),a3
+	subq.w	#1,cb_left
+	addq.l	#1,hw_cb_skip
+	cmp.w	#2,d0
+	blt.s	.sk
+	move.l	a3,cb_ptr
+	move.b	#$fe,$fffffa0b.w
+	move.b	d0,TBDR.w
+	move.b	#8,TBCR.w
+	move.l	a3,a1
+	bsr	cb_nxt
+	bra	.out			; (no anchor: a3 is not L's entry)
+.sk1:	tst.w	d0
+	bgt.s	.arml
+	moveq	#1,d0
 .arml:	move.b	#$fe,$fffffa0b.w	; (stage 65) no Timer B left pending
 	move.b	d0,TBDR.w		; (a real STE's log: 20 lines late)
 	move.b	#8,TBCR.w
@@ -1542,7 +1589,10 @@ hw_cb_lhist:	ds.w	72
 hw_cb_lpc:	ds.l	32		; (stage 63) late splits: the PCs they interrupted
 hw_cb_lsr:	ds.w	32		; ... and the SRs
 hw_cb_lpi:	ds.w	1
-hw_cb_early:	ds.l	1		; (stage 65) splits fired a line early (DMA)
+hw_cb_early:	ds.l	1
+hw_cb_skip:	ds.l	1		; (stage 67) splits skipped (line past)
+hw_cb_lby:	ds.w	32		; (stage 67) late splits: bytes late
+hw_cb_lfl:	ds.b	32		; and flags		; (stage 65) splits fired a line early (DMA)
 cb_nx_col:	ds.l	1		; (stage 63) the next split's colours,
 cb_nx_vec:	ds.l	1		; its vector (cb_split / cb_stop)
 cb_nx_tgt:	ds.w	1		; and its counter target (low word)

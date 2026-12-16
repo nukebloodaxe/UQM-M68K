@@ -310,10 +310,44 @@ adisk_poll:
 	rts
 
 adisk_wait:
+	; (stage 67) also measures the CPU while it waits: loops a 200 Hz
+	; tick while the DMA's address counter moves (data coming in) and
+	; while it stands (the drive working, nothing on the bus). Same loop,
+	; same interrupts: the ratio is what the DMA's bus use costs the CPU.
+	movem.l	d2-d6,-(sp)
+	moveq	#0,d2			; loops, counter standing
+	moveq	#0,d3			; loops, counter moving
+	moveq	#0,d5			; ticks standing
+	moveq	#0,d6			; ticks moving
+	move.b	$ffff860d.w,d4
+	swap	d4
+	move.w	HZ200+2.w,d4		; (low word: the tick before)
 .w:	bsr	adisk_poll
 	subq.l	#1,d0
-	beq.s	.w
-	addq.l	#1,d0
+	bne.s	.x
+	move.w	HZ200+2.w,d0
+	move.w	d0,d1
+	sub.w	d4,d1			; ticks since the last loop
+	move.w	d0,d4
+	swap	d4
+	move.b	$ffff860d.w,d0
+	cmp.b	d4,d0
+	beq.s	.st
+	move.b	d0,d4
+	swap	d4
+	addq.l	#1,d3
+	add.w	d1,d6
+	bra.s	.w
+.st:	swap	d4
+	addq.l	#1,d2
+	add.w	d1,d5
+	bra.s	.w
+.x:	addq.l	#1,d0
+	add.l	d2,adisk_lst
+	add.l	d3,adisk_lmv
+	add.l	d5,adisk_tst
+	add.l	d6,adisk_tmv
+	movem.l	(sp)+,d2-d6
 	rts
 
 ; the trap guards: a call to GEMDOS / BIOS / XBIOS while a read runs waits
@@ -403,6 +437,7 @@ ad_critic:
 	section	.bss,bss
 	xdef	adisk_gwaits,adisk_end,adisk_got,adisk_dbit,adisk_dst,adisk_tshort
 	xdef	adisk_gpoff		; (stage 66)
+	xdef	adisk_lst,adisk_lmv,adisk_tst,adisk_tmv	; (stage 67)
 adisk_state:	ds.b	1	; 0 idle, 1 running, 2 ended (adisk_res)
 ad_on:		ds.b	1
 	even
@@ -413,6 +448,10 @@ adisk_got:	ds.l	1	; where it stopped
 adisk_dbit:	ds.l	1	; complete reads with the DMA status's bit 0 low
 adisk_dst:	ds.w	1	; the DMA status at the last read's end
 adisk_gpoff:	ds.l	1	; (stage 66) commands run with the HDC interrupt off
+adisk_lst:	ds.l	1	; (stage 67) adisk_wait's loops / ticks,
+adisk_lmv:	ds.l	1	; the DMA counter standing / moving
+adisk_tst:	ds.l	1
+adisk_tmv:	ds.l	1
 ad_ierb:	ds.b	1
 	even
 ad_cnt:		ds.l	1

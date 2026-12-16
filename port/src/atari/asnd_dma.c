@@ -1140,6 +1140,22 @@ asnd_exit (void)
 		if (hw_cb_early)
 			log_add (log_Info, "bands: %lu splits fired a line early (an ACSI"
 					" transfer may be running)", hw_cb_early);
+		{	/* (stage 67) */
+			extern unsigned long hw_cb_skip, adisk_lst, adisk_lmv, adisk_tst,
+					adisk_tmv;
+			if (hw_cb_skip)
+				log_add (log_Info, "bands: %lu splits skipped (their line already"
+						" past after a long hold)", hw_cb_skip);
+			if (adisk_tst || adisk_tmv)
+				log_add (log_Info, "disk: the CPU waiting for own reads: %lu loops"
+						" a tick with the DMA's counter standing (%lu ticks), %lu"
+						" while it moved (%lu ticks) - the DMA's bus use leaves the"
+						" CPU %lu%%", adisk_tst ? adisk_lst / adisk_tst : 0,
+						adisk_tst, adisk_tmv ? adisk_lmv / adisk_tmv : 0, adisk_tmv,
+						adisk_tst && adisk_tmv && adisk_lst ? (unsigned long)
+						((adisk_lmv * 100.0 / adisk_tmv) / ((double) adisk_lst
+						/ adisk_tst)) : 0);
+		}
 	}
 	{	/* (stage 64) */
 		extern unsigned long adisk_dbit;
