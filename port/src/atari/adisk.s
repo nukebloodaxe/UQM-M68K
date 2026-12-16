@@ -94,7 +94,20 @@ adisk_start:
 	tst.w	FLOCK.w
 	bne	.busy
 	st	FLOCK.w
-	move.l	d6,d0			; (stage 64) where the DMA's address
+	; (stage 66) The MFP's FDC/HDC interrupt (IERB bit 7, vector $11C)
+	; off while our command runs, back on at its end: a driver that
+	; takes the target's INT by interrupt (DharkStar's PP ACSI driver?)
+	; would otherwise run its handler at IPL 6 on each of our command
+	; bytes' and the end's INT - holding Timer B off - or take the INT
+	; that ends our read ("no end"). Disabling a channel clears its
+	; pending bit: the driver sees nothing of our commands.
+	move.b	$fffffa09.w,d0
+	and.b	#$80,d0
+	move.b	d0,ad_ierb
+	beq.s	.gi
+	bclr	#7,$fffffa09.w
+	addq.l	#1,adisk_gpoff
+.gi:	move.l	d6,d0			; (stage 64) where the DMA's address
 	lsl.l	#8,d0			; counter must end: the buffer + count
 	add.l	d0,d0			; x 512 (24 bits)
 	add.l	d7,d0
@@ -185,7 +198,11 @@ adisk_start:
 	movem.l	(sp)+,d2-d7/a2-a5
 	rts
 .end:	move.w	#$080,(a4)		; as the floppy driver expects it
-	sf	FLOCK.w
+	tst.b	ad_ierb			; (stage 66) the HDC interrupt back on
+	beq.s	.gr
+	bset	#7,$fffffa09.w
+	sf	ad_ierb
+.gr:	sf	FLOCK.w
 	movem.l	(sp)+,d2-d7/a2-a5
 	rts
 .busy:	moveq	#-4,d0
@@ -230,10 +247,10 @@ adisk_poll:
 	beq.s	.fin			; the target's INT: the status phase
 	move.l	HZ200.w,d1
 	sub.l	ad_t0,d1
-	cmp.l	#1600,d1		; 8 s (stage 65: was 2 s - DharkStar's
-	bhs.s	.tmo			; drive went past it twice: a disk
-	moveq	#1,d0			; spinning up? TOS's dmaread allows 2 s
-	rts				; for its boot read only)
+	cmp.l	#400,d1			; 2 s (stage 66: back from stage 65's
+	bhs.s	.tmo			; 8 s - no read that missed 2 s ended
+	moveq	#1,d0			; by 8 s on DharkStar's STE, and the
+	rts				; music starved meanwhile)
 .tmo:	lea	DMAMODE.w,a0		; (stage 65) the DMA stopped: a toggle
 	move.w	#$190,(a0)		; of the direction clears its count, so
 	move.w	#$090,(a0)		; a late transfer lands nowhere
@@ -280,7 +297,11 @@ adisk_poll:
 	bne.s	.off
 	addq.l	#1,adisk_dbit		; complete, bit 0 low: counted only
 .off:	move.w	#$080,DMAMODE.w		; as the floppy driver expects it
-	move.l	d0,adisk_res
+	tst.b	ad_ierb			; (stage 66) the HDC interrupt back on
+	beq.s	.gr2
+	bset	#7,$fffffa09.w
+	sf	ad_ierb
+.gr2:	move.l	d0,adisk_res
 	move.b	#2,adisk_state
 	sf	FLOCK.w
 	moveq	#2,d0
@@ -381,6 +402,7 @@ ad_critic:
 
 	section	.bss,bss
 	xdef	adisk_gwaits,adisk_end,adisk_got,adisk_dbit,adisk_dst,adisk_tshort
+	xdef	adisk_gpoff		; (stage 66)
 adisk_state:	ds.b	1	; 0 idle, 1 running, 2 ended (adisk_res)
 ad_on:		ds.b	1
 	even
@@ -390,6 +412,9 @@ adisk_end:	ds.l	1	; (stage 64) where the DMA counter must stop
 adisk_got:	ds.l	1	; where it stopped
 adisk_dbit:	ds.l	1	; complete reads with the DMA status's bit 0 low
 adisk_dst:	ds.w	1	; the DMA status at the last read's end
+adisk_gpoff:	ds.l	1	; (stage 66) commands run with the HDC interrupt off
+ad_ierb:	ds.b	1
+	even
 ad_cnt:		ds.l	1
 adisk_tshort:	ds.b	1	; SHORTDMA.TST
 	even

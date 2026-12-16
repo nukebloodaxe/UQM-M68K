@@ -76,6 +76,8 @@ get_mch (void)
 }
 
 /* (stage 60) the boot drive's AUTO programs (a disk cache, a driver) */
+void atari_mfp_log (void);
+
 static void
 log_auto (void)
 {
@@ -102,6 +104,72 @@ log_auto (void)
 	log_add (log_Info, "machine: cookies %s; boot drive %c, AUTO: %s",
 			cookie_names[0] ? cookie_names : "(none)", 'A' + (boot_dev & 15),
 			b[0] ? b : "(none)");
+}
+
+/* (stage 66) the MFP's interrupts as TOS and the drivers left them: each
+ * enabled channel and where its vector points (ROM, below the program - a
+ * resident driver - or above), the timer and VBL hooks: DharkStar's late
+ * band splits at IPL 3 in any code, with the game's own reads and no mask
+ * held, point at another IPL 6 handler (a driver's HDC interrupt?) */
+static unsigned char mfp_r[8];
+static unsigned long mfp_v[16], mfp_etv, mfp_vbq[8];
+static int mfp_nvbq;
+static long
+mfp_peek (void)
+{
+	volatile unsigned char *m = (volatile unsigned char *) 0xfffffa01L;
+	int k;
+	mfp_r[0] = m[0x02];	/* AER */
+	mfp_r[1] = m[0x06];	/* IERA */
+	mfp_r[2] = m[0x08];	/* IERB */
+	mfp_r[3] = m[0x12];	/* IMRA */
+	mfp_r[4] = m[0x14];	/* IMRB */
+	mfp_r[5] = m[0x16];	/* VR */
+	for (k = 0; k < 16; k++)
+		mfp_v[k] = *(volatile unsigned long *) (long) (((mfp_r[5] & 0xf0)
+				<< 2) + k * 4);
+	mfp_etv = *(volatile unsigned long *) 0x400L;
+	mfp_nvbq = *(volatile short *) 0x454L;
+	{
+		unsigned long *q = *(unsigned long **) 0x456L;
+		for (k = 0; k < 8 && k < mfp_nvbq; k++)
+			mfp_vbq[k] = q ? q[k] : 0;
+	}
+	return 0;
+}
+
+void
+atari_mfp_log (void)
+{
+	static const char *nm[16] = { "GPIP0", "GPIP1", "GPIP2", "GPIP3 (BLiTTER)",
+		"Timer D", "Timer C", "GPIP4 (ACIA)", "GPIP5 (FDC/HDC)", "Timer B",
+		"TX error", "TX empty", "RX error", "RX full", "Timer A",
+		"GPIP6", "GPIP7" };
+	unsigned long lo = (unsigned long) _base->p_tbase;
+	unsigned long hi = lo + _base->p_tlen;
+	char b[600];
+	int k, n = 0;
+	Supexec (mfp_peek);
+	for (k = 15; k >= 0; k--)
+	{
+		int on = k >= 8 ? (mfp_r[1] >> (k - 8)) & 1 : (mfp_r[2] >> k) & 1;
+		unsigned long v = mfp_v[k];
+		if (!on)
+			continue;
+		n += snprintf (b + n, sizeof b - n, " %s %06lx (%s)%s", nm[k], v,
+				v >= 0xe00000 ? "ROM" : v >= lo && v < hi ? "the game"
+				: v < lo ? "below the game" : "above the game",
+				(k >= 8 ? (mfp_r[3] >> (k - 8)) & 1 : (mfp_r[4] >> k) & 1)
+				? "" : " masked");
+	}
+	log_add (log_Info, "mfp: AER %02x VR %02x; enabled:%s", mfp_r[0],
+			mfp_r[5], n ? b : " none");
+	n = 0;
+	for (k = 0; k < mfp_nvbq && k < 8; k++)
+		if (mfp_vbq[k])
+			n += snprintf (b + n, sizeof b - n, " %06lx", mfp_vbq[k]);
+	log_add (log_Info, "mfp: etv_timer %06lx; VBL queue (%d slots):%s",
+			mfp_etv, mfp_nvbq, n ? b : " empty");
 }
 
 /* (stage 55) the reason the game is about to stop, for the screen (the
@@ -553,7 +621,10 @@ atari_heap_log (const char *where)
 				: old_rez);	/* (stage 57: bit 0 = cache, bit 1 = 16 MHz,
 				 * as HWCHECK found on a real Mega STE) */
 	if (!strcmp (where, "start"))
+	{
 		log_auto ();
+		atari_mfp_log ();	/* (stage 66) */
+	}
 	{ extern void atari_video_log (const char *); atari_video_log (where); }
 	{
 		extern int atari_plnchk;
