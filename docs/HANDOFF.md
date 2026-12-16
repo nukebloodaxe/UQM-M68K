@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 66)
+## Where things stand (after stage 67)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -356,8 +356,21 @@ Goal now: something **playable** first (Super Melee), then grow.
   suspected); timeout back to 2 s; "mfp:" lines at the start list the
   enabled MFP channels with their vectors' owners, etv_timer and the VBL
   queue (STAGE-66). **UQM.PRG**.
+- **Stage 67** (DharkStar's stage 66 log: no GPIP5 / timer / VBL hooks
+  by PP's driver - stage 66's theory out; starved 1311 -> 41; still 1098
+  late, runs of 30 at one PC - one hold snowballing): a late split whose
+  next split's line is past skips such entries (`hw_cb_skip`); the late
+  ring logs bytes late and o/d/b (own read, driver read, BLiTTER);
+  adisk_wait measures the CPU with the DMA counter moving vs standing
+  (STAGE-67). **UQM.PRG**.
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
+
+## Next (after stage 67)
+Stage 67 (17 Dec): copy **UQM.PRG**. DharkStar's log: "splits skipped",
+the "interrupted" flags (o / d / b), "the DMA's bus use leaves the CPU
+P%" (STAGE-67 "Next": the speech in the VBL if nothing is flagged;
+sector 11641993's read).
 
 ## Next (after stage 66)
 Stage 66 (17 Dec): copy **UQM.PRG**. DharkStar's log: the "mfp:" lines
@@ -483,6 +496,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 67 | 17 Dec | late splits skip entries already past (`hw_cb_skip`); late ring bytes + flags (`hw_cb_lby`, `hw_cb_lfl`); adisk_wait's DMA bus-cost measure (`adisk_lst/lmv/tst/tmv`); UQM.PRG only |
 | 66 | 17 Dec | MFP FDC/HDC interrupt off during own commands (`ad_ierb`, `adisk_gpoff`); timeout 2 s again; `atari_mfp_log` ("mfp:" lines); UQM.PRG only |
 | 65 | 16 Dec | band splits a line early during ACSI transfers (`.ear`, `hw_cb_early`); IPRA bit 0 cleared before each arm; own read timeout 8 s + DMA reset; three strikes per stream; UQM.PRG only |
 | 64 | 16 Dec | own ACSI reads judged by the DMA address counter (`adisk_end` / `adisk_got`), not the status's error bit (DharkStar: every 2-sector read refused); `adisk_cap` one-sector fallback, `aerr`, "its FAT would not read"; SHORTDMA.TST; UQM.PRG only |
@@ -623,7 +637,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
