@@ -613,8 +613,8 @@ adisk_check (int wait)
 	if (r)
 	{
 		if (++adisk_errs <= 8)
-			log_add (log_Info, "disk: ACSI target %d, sector %lu: %s",
-					aq.target, aq.lba, aerr (r, aq.cnt));
+			log_add (log_Info, "disk: ACSI target %d, sector %lu x %ld: %s",
+					aq.target, aq.lba, aq.cnt, aerr (r, aq.cnt));	/* (stage 68: x n) */
 		return -1;
 	}
 	if (aq.bounce)

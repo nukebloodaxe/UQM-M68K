@@ -76,6 +76,7 @@ extern int atari_test_flag (const char *name);
 extern volatile unsigned long hw_shown, hw_cb_active;
 extern volatile unsigned char hw_border_on;
 extern void hw_hdsim (long bytes);
+static unsigned long ar_dfr_n, ar_dfr_late;	/* (stage 68) */
 int atari_slowhd;		/* SLOWHD.TST */
 static unsigned char rd_nogate;	/* NORDGATE.TST */
 static unsigned char rd_log;	/* RDLOG.TST: a line per stream read */
@@ -1143,6 +1144,10 @@ asnd_exit (void)
 		{	/* (stage 67) */
 			extern unsigned long hw_cb_skip, adisk_lst, adisk_lmv, adisk_tst,
 					adisk_tmv;
+			if (ar_dfr_n || ar_dfr_late)
+				log_add (log_Info, "disk: own reads held for the band chain's end"
+						" %lu polls, started anyway after 40 ms %lu times", ar_dfr_n,
+						ar_dfr_late);
 			if (hw_cb_skip)
 				log_add (log_Info, "bands: %lu splits skipped (their line already"
 						" past after a long hold)", hw_cb_skip);
@@ -1941,6 +1946,49 @@ ar_settle (void)
 		ar_poll (1);
 }
 
+/* (stage 68) DharkStar's stage 67 log: while the DMA brings data in, the
+ * CPU runs at 51 % (adisk_wait's measure), and nearly every late split
+ * left was "o" - an own read in flight - and a line late: the read had
+ * started in the middle of the frame's band chain, after the splits ahead
+ * had been armed without stage 65's extra line. So a background read (and
+ * a load's command) starts only when no band split is left in this frame
+ * (cb_left 0: past the chain, or no bands): the next VBL then sees it in
+ * flight and arms every split early. At most 8 ticks (40 ms) of waiting,
+ * then it starts anyway (a poll that only ever came mid-chain; 15 ms let
+ * a third of Hatari's background reads through so). (Tried and dropped:
+ * moving the split already counting a line earlier at a read's start -
+ * Hatari made splits late with it.) */
+static unsigned long ar_dfr_t;
+static int
+ar_chain_busy (void)
+{
+	extern volatile unsigned short cb_left;
+	unsigned long now;
+	if (!cb_left)
+	{
+		ar_dfr_t = 0;
+		return 0;
+	}
+	now = *(volatile unsigned long *) 0x4baL;
+	if (!ar_dfr_t)
+		ar_dfr_t = now | 1;
+	if (now - ar_dfr_t < 8)
+	{
+		ar_dfr_n++;
+		return 1;
+	}
+	ar_dfr_late++;
+	ar_dfr_t = 0;
+	return 0;
+}
+
+static void
+ar_chain_wait (void)	/* (stage 68) a load's command: the same, waited */
+{
+	while (ar_chain_busy ())
+		;
+}
+
 /* (stage 62) start an own read of n bytes at the pack's offset at into
  * ring + w for stream who (1 music, 2 speech); wait: until it ends (a
  * tune's or a clip's start, NOBGREAD.TST). 1 = started (or done), 0 =
@@ -2004,6 +2052,8 @@ atari_pk_dread (struct adisk_file *f, unsigned long off, void *buf, long n)
 		long m;
 		unsigned long tc;
 		ar_settle ();
+		if (!done || !since)
+			ar_chain_wait ();	/* (stage 68) */
 		tc = rd_clock ();
 		m = adisk_begin_n (f, off + done, n - done, (char *) buf + done, 128);
 		if (m <= 0 || adisk_check (1) != 2)
@@ -2066,6 +2116,8 @@ st_aread (int gated)
 		st_commit ((unsigned short) w, 0);
 		return 1;
 	}
+	if (gated && ar_chain_busy ())
+		return 0;	/* (stage 68: after the frame's band chain) */
 	r = ar_start (1, st_df, at, n, sring, (unsigned short) w, !gated);
 	if (r > 0)
 		return 1;
@@ -2388,6 +2440,8 @@ sp_read_g (int gated)
 		int r;
 		if (e > at)
 			n = e - at;
+		if (gated && ar_chain_busy ())
+			return 0;	/* (stage 68: after the frame's band chain) */
 		r = ar_start (2, sp_df, at, n, vring, (unsigned short) w, !gated);
 		if (r > 0)
 			return 1;	/* (sp_commit: when it lands) */

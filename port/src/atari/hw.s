@@ -58,6 +58,7 @@
 	xdef	hw_cb_lpc,hw_cb_lsr,hw_cb_lpi	; (stage 63)
 	xdef	hw_cb_early		; (stage 65)
 	xdef	hw_cb_skip,hw_cb_lby,hw_cb_lfl	; (stage 67)
+	xdef	cb_left			; (stage 68: asnd_dma.c)
 	xdef	hw_fp_prev,hw_fp_on,hw_an_ta,hw_an_line,hw_an_vbl	; (stage 58)
 
 PAL	equ	$ffff8240
