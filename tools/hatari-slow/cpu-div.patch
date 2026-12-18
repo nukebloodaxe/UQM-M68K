@@ -1,0 +1,89 @@
+--- a/src/includes/m68000.h
++++ b/src/includes/m68000.h
+@@ -214,6 +214,7 @@
+ extern Uint32 BusErrorAddress;
+ extern bool bBusErrorReadWrite;
+ extern int nCpuFreqShift;
++extern int nCpuSlowMul;	/* UQM-STE stage 71: >1 = a slower CPU (2 = 4 MHz), env HATARI_CPU_DIV */
+ extern int WaitStateCycles;
+ extern int BusMode;
+ extern bool	CPU_IACK;
+@@ -233,6 +234,7 @@
+  */
+ static inline void M68000_AddCycles(int cycles)
+ {
++	cycles *= nCpuSlowMul;
+ 	cycles = (cycles + 3) & ~3;
+ #ifndef CYCINT_NEW
+ 	PendingInterruptCount -= INT_CONVERT_TO_INTERNAL ( cycles , INT_CPU_CYCLE );
+@@ -271,8 +273,14 @@
+  *
+  * NOTE: All times are rounded up to nearest 4 cycles.
+  */
++static inline void M68000_AddCyclesWithPairing_1(int cycles);
+ static inline void M68000_AddCyclesWithPairing(int cycles)
+ {
++	if (nCpuSlowMul != 1) { M68000_AddCycles(cycles + BusCyclePenalty); BusCyclePenalty = 0; return; }
++	M68000_AddCyclesWithPairing_1(cycles);
++}
++static inline void M68000_AddCyclesWithPairing_1(int cycles)
++{
+ 	Pairing = 0;
+ 	/* Check if number of cycles for current instr and for */
+ 	/* the previous one is of the form 4+2n */
+@@ -346,8 +354,17 @@
+  * opcodes/addressing mode, without requiring tables/heuristics (in the
+  * same way that it's done in real hardware)
+  */
++static inline void M68000_AddCycles_CE_raw(int cycles)
++{
++#ifndef CYCINT_NEW
++	PendingInterruptCount -= INT_CONVERT_TO_INTERNAL ( cycles , INT_CPU_CYCLE );
++#endif
++	nCyclesMainCounter += cycles;
++	CyclesGlobalClockCounter += cycles;
++}
+ static inline void M68000_AddCycles_CE(int cycles)
+ {
++	cycles *= nCpuSlowMul;
+ #ifndef CYCINT_NEW
+ 	PendingInterruptCount -= INT_CONVERT_TO_INTERNAL ( cycles , INT_CPU_CYCLE );
+ #endif
+--- a/src/m68000.c
++++ b/src/m68000.c
+@@ -103,6 +103,7 @@
+ 
+ Uint32 BusErrorAddress;		/* Stores the offending address for bus-/address errors */
+ bool bBusErrorReadWrite;	/* 0 for write error, 1 for read error */
++int nCpuSlowMul = 1;
+ int nCpuFreqShift;		/* Used to emulate higher CPU frequencies: 0=8MHz, 1=16MHz, 2=32Mhz */
+ int WaitStateCycles = 0;	/* Used to emulate the wait state cycles of certain IO registers */
+ int BusMode = BUS_MODE_CPU;	/* Used to tell which part is owning the bus (cpu, blitter, ...) */
+@@ -227,6 +228,7 @@
+  */
+ void M68000_Init(void)
+ {
++	{ const char *e = getenv("HATARI_CPU_DIV"); if (e && atoi(e) > 1) { nCpuSlowMul = atoi(e); fprintf(stderr, "CPU slowed: every CPU cycle counts x%d (8 MHz / %d)\n", nCpuSlowMul, nCpuSlowMul); } }
+ 	/* Init UAE CPU core */
+ 	Init680x0();
+ 
+--- a/src/fdc.c
++++ b/src/fdc.c
+@@ -1056,7 +1056,7 @@
+ 	FDC_WriteDMAAddress ( Address + FDC_DMA_FIFO_SIZE );
+ 	FDC_DMA.FIFO_Size = 0;						/* FIFO is now empty again */
+ 	/* When the FIFO transfers data to RAM it takes 4 cycles per word and the CPU is stalled during this time */
+-	M68000_AddCycles_CE ( 4 * FDC_DMA_FIFO_SIZE / 2 );		/* 32 cycles */
++	M68000_AddCycles_CE_raw ( 4 * FDC_DMA_FIFO_SIZE / 2 );		/* 32 cycles */
+ 
+ 	/* Store the last word that was just transferred by the DMA */
+ 	FDC_DMA.ff8604_recent_val = ( FDC_DMA.FIFO [ FDC_DMA_FIFO_SIZE-2 ] << 8 ) | FDC_DMA.FIFO [ FDC_DMA_FIFO_SIZE-1 ];
+@@ -1109,7 +1109,7 @@
+ 		FDC_WriteDMAAddress ( Address + FDC_DMA_FIFO_SIZE );
+ 		FDC_DMA.FIFO_Size = FDC_DMA_FIFO_SIZE - 1;			/* FIFO is now full again (minus the byte we will return below) */
+ 		/* When the FIFO reads data from RAM it takes 4 cycles per word and the CPU is stalled during this time */
+-		M68000_AddCycles_CE ( 4 * FDC_DMA_FIFO_SIZE / 2 );		/* 32 cycles */
++		M68000_AddCycles_CE_raw ( 4 * FDC_DMA_FIFO_SIZE / 2 );		/* 32 cycles */
+ 
+ 		/* Store the last word that was just transferred by the DMA */
+ 		FDC_DMA.ff8604_recent_val = ( FDC_DMA.FIFO [ FDC_DMA_FIFO_SIZE-2 ] << 8 ) | FDC_DMA.FIFO [ FDC_DMA_FIFO_SIZE-1 ];

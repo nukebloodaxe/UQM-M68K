@@ -1,0 +1,27 @@
+#!/bin/bash
+# UQM-M68K - The Ur-Quan Masters for the Atari STE
+# Copyright (C) 2026 Nuke Bloodaxe
+# This program is free software, under the GNU General Public License,
+# version 2 or (at your option) any later version; see COPYING.
+# build.sh - (stage 71) Hatari 2.4.1 with a slowed CPU: /usr/local/bin/hatari-slow.
+# With env HATARI_CPU_DIV=2 every CPU cycle it counts is doubled - a 68000
+# at 4 MHz on an 8 MHz STE's bus, video, MFP and DMA (the FDC / ACSI DMA's
+# own bus cycles and the BLiTTER's are not scaled). Without the variable it
+# is Hatari as packaged. The patch (cpu-div.patch) scales M68000_AddCycles,
+# M68000_AddCyclesWithPairing (no pairing while slowed) and
+# M68000_AddCycles_CE; fdc.c's DMA FIFO cycles use the unscaled
+# M68000_AddCycles_CE_raw. Within an instruction (CE mode's currcycle) the
+# position is not scaled: a register read lands at most ~16 cycles early.
+# Use: HATARI=hatari-slow HATARI_CPU_DIV=2 tools/autoplay/strun.sh ...
+# Needs deb-src (HANDOFF "Build from scratch") and apt-get build-dep hatari.
+set -e
+D=$(cd $(dirname $0); pwd)
+W=${W:-/tmp/hslow}; rm -rf $W; mkdir -p $W; cd $W
+apt-get source hatari >/dev/null
+cd hatari-2.4.1+dfsg
+patch -p1 < $D/cpu-div.patch
+mkdir -p b; cd b
+cmake .. -DCMAKE_BUILD_TYPE=Release > cmake.log
+make -j$(nproc) hatari > make.log
+cp src/hatari /usr/local/bin/hatari-slow
+echo "hatari-slow built (HATARI_CPU_DIV=2: a 4 MHz CPU)"

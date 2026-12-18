@@ -16,6 +16,11 @@ tc/            toolchain glue: m68k-elf-gcc 13.3 (tc/build-gcc.sh builds it into
   src/           (stage-1 leftovers: lb1sf68.S, fpconv.c - not used any more)
   include/       header shims (stdint, inttypes, sys/stat, assert, math...)
 tools/
+  hatari-slow/   (stage 71) build.sh + cpu-div.patch: /usr/local/bin/hatari-slow,
+                 Hatari 2.4.1 whose CPU cycles count double with env
+                 HATARI_CPU_DIV=2 (a 4 MHz 68000 on the STE's 8 MHz bus,
+                 video and MFP; DMA's and the BLiTTER's own cycles not
+                 scaled). autoplay/strun.sh: env HATARI = the binary
   elf2prg.py     ELF -> PRG; relocations found by diffing two links
   mkpack.py      content zips -> UQM.PAK (PNG -> AIMG, WAV -> ASFX at the
                  DMA rate, dir listings; .mod left out). env RATE=12517|6258

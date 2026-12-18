@@ -38,7 +38,8 @@ if [ -n "$DEBUG" ]; then IN=$O/dbg.in; echo "$DEBUG" | tr ';' '\n' > $IN; echo q
 # FIFO=path: Hatari's command fifo (echo "hatari-debug r" > path while it
 # runs: registers into hatari.log - e.g. the PC of a hang)
 [ -n "$FIFO" ] && { rm -f "$FIFO"; EXTRA+=(--cmd-fifo "$FIFO"); }
-SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy hatari --machine ste --memsize 4096 \
+# (stage 71) HATARI=binary: another Hatari (e.g. the 4 MHz one: HATARI=hatari-slow HATARI_CPU_DIV=2)
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ${HATARI:-hatari} --machine ste --memsize 4096 \
   --tos "$ROM" --harddrive "$G" --gemdos-drive c --auto 'C:\UQM.PRG' \
   --fast-forward on --sound off --statusbar off --confirm-quit false --conout 2 \
   "${EXTRA[@]}" > $O/hatari.log 2>&1 < $IN &
