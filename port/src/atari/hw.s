@@ -59,6 +59,7 @@
 	xdef	hw_cb_early		; (stage 65)
 	xdef	hw_cb_skip,hw_cb_lby,hw_cb_lfl	; (stage 67)
 	xdef	cb_left			; (stage 68: asnd_dma.c)
+	xdef	hw_cb_wp,hw_cb_wpo,hw_cb_wpmax	; (stage 69)
 	xdef	hw_fp_prev,hw_fp_on,hw_an_ta,hw_an_line,hw_an_vbl	; (stage 58)
 
 PAL	equ	$ffff8240
@@ -1056,14 +1057,17 @@ cb_split:
 	moveq	#CB_TMO,d6		; (and at most ~2.5 lines in any case)
 .w:	movep.w	0(a2),d7		; wait for the end of line L-1
 	sub.w	d2,d7
-	dbpl	d6,.w
-	bmi	.tmo
+	bpl.s	.rdy
+	cmp.w	#-24,d7			; (stage 69) within 24 bytes: the
+	bge.s	.fin			; tight wait below
+	dbra	d6,.w
+	bra	.tmo
 	; (stage 57) late, line L already showing (an interrupt held off: a
 	; real STE's disk read, HWCHECK): written now, the colours change
 	; part-way along the line - a streak whose start moves from frame to
 	; frame. Wait for line L's end instead: the whole line in the band
 	; above's colours, the band's edge one line lower for that frame.
-	beq.s	.wr
+.rdy:	beq.s	.wr
 	cmp.w	#160,d7
 	bhs.s	.wr			; (past line L's end already: now)
 	tst.b	hw_cb_nowait		; (NOCBWAIT.TST: write at once)
@@ -1073,11 +1077,30 @@ cb_split:
 	sub.w	d2,d7
 	cmp.w	#160,d7			; (signed: a torn read loops)
 	dbge	d6,.w2
+	bra.s	.wr
+	; (stage 69) The 16 colours must be in before line L's pixels start
+	; (~190 cycles of blank after L-1's last fetch). The old wait looked
+	; every 30 cycles and took 30 more to reach the write: up to ~130
+	; cycles with the write, ~260 at the half speed DharkStar's CPU has
+	; while the DMA brings data in (stage 67's measure) - colours landing
+	; up to ~70 pixels into line L, a different amount each frame: the
+	; "streaks moving from left to right" no late count could see. Now
+	; the last 24 bytes are waited out on the counter's low byte alone:
+	; a look every 18 cycles, 12 to the write.
+.fin:	lea	$ffff8209.w,a3
+	moveq	#0,d7
+.f:	cmp.b	(a3),d2
+	dbeq	d6,.f
 .wr:	movem.l	d0/d1/d3-d5/a0/a1/a4,PAL.w
+	movep.w	0(a2),d6		; (stage 69) where the write ended
 	addq.l	#1,hw_cb_splits
 	tst.w	d7			; the counter stands still in the
-	beq	.ok			; blank: moved = line L already shows
-	addq.l	#1,hw_cb_late
+	bne.s	.lt			; blank: moved = line L already shows
+	sub.w	d2,d6			; (stage 69) on time: bytes of line L
+	ble	.ok			; fetched before the colours were in
+	bsr	cb_wpos
+	bra	.ok
+.lt:	addq.l	#1,hw_cb_late
 	tst.b	hw_rd_busy		; (stage 57) during a disk read
 	beq.s	.nrd
 	addq.l	#1,hw_cb_lrd
@@ -1276,6 +1299,29 @@ cb_nxt:
 	move.l	d1,$120.w
 	rts
 .c3:	move.l	#timer_b,$120.w
+	rts
+
+; (stage 69) an on-time split whose colours went in after line L had
+; started: d6 = bytes of L fetched (x 2 = pixels). Buckets 1-3, 4-11,
+; 12-31, 32+ bytes; the most; how many with an own read in flight.
+cb_wpos:
+	cmp.w	hw_cb_wpmax,d6
+	bls.s	.m
+	move.w	d6,hw_cb_wpmax
+.m:	cmp.b	#1,adisk_state
+	bne.s	.n
+	addq.l	#1,hw_cb_wpo
+.n:	lea	hw_cb_wp,a0
+	cmp.w	#4,d6
+	blo.s	.b
+	addq.w	#4,a0
+	cmp.w	#12,d6
+	blo.s	.b
+	addq.w	#4,a0
+	cmp.w	#32,d6
+	blo.s	.b
+	addq.w	#4,a0
+.b:	addq.l	#1,(a0)
 	rts
 
 ; (stage 63) a split whose line L-1 is not displayed: the chain stops
@@ -1591,6 +1637,10 @@ hw_cb_lpc:	ds.l	32		; (stage 63) late splits: the PCs they interrupted
 hw_cb_lsr:	ds.w	32		; ... and the SRs
 hw_cb_lpi:	ds.w	1
 hw_cb_early:	ds.l	1
+hw_cb_wp:	ds.l	4		; (stage 69) colours in after line L began
+hw_cb_wpo:	ds.l	1		; ... of them with an own read in flight
+hw_cb_wpmax:	ds.w	1		; the most bytes
+	even
 hw_cb_skip:	ds.l	1		; (stage 67) splits skipped (line past)
 hw_cb_lby:	ds.w	32		; (stage 67) late splits: bytes late
 hw_cb_lfl:	ds.b	32		; and flags		; (stage 65) splits fired a line early (DMA)

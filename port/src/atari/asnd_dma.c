@@ -1144,6 +1144,15 @@ asnd_exit (void)
 		{	/* (stage 67) */
 			extern unsigned long hw_cb_skip, adisk_lst, adisk_lmv, adisk_tst,
 					adisk_tmv;
+			{	/* (stage 69) */
+				extern unsigned long hw_cb_wp[4], hw_cb_wpo;
+				extern unsigned short hw_cb_wpmax;
+				log_add (log_Info, "bands: on-time splits whose colours went in"
+						" after the line's pixels began: %lu up to 6 px, %lu up to"
+						" 22, %lu up to 62, %lu more (the most %u px); %lu of them"
+						" with an own read in flight", hw_cb_wp[0], hw_cb_wp[1],
+						hw_cb_wp[2], hw_cb_wp[3], hw_cb_wpmax * 2u, hw_cb_wpo);
+			}
 			if (ar_dfr_n || ar_dfr_late)
 				log_add (log_Info, "disk: own reads held for the band chain's end"
 						" %lu polls, started anyway after 40 ms %lu times", ar_dfr_n,
