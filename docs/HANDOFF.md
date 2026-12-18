@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 68)
+## Where things stand (after stage 69)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -369,8 +369,24 @@ Goal now: something **playable** first (Super Melee), then grow.
   mid-chain, the split already armed without stage 65's extra line): own
   reads (stream polls and a load's commands) start only when `cb_left` is
   0 - after the frame's band chain - 40 ms at most (STAGE-68). **UQM.PRG**.
+- **Stage 69** (DharkStar's stage 68 log: late 0.44 %, nearly all one
+  line at a line's end - yet "no change" for him; David: "are we looking
+  at the right thing?"): no count ever measured when a band split's 16
+  colours were *in* - at his half-speed CPU (DMA) the write could end ~70
+  pixels into line L while "on time": left-edge streaks that move. The
+  wait's last 24 bytes now look at the counter's low byte (18-cycle
+  looks); each on-time write's end measured ("colours went in after the
+  line's pixels began"); questions for him (where, Super Melee, 50Hz
+  200, no music/speech, DISPTEST, a video) (STAGE-69). **UQM.PRG**.
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
+
+## Next (after stage 69)
+Stage 69 (18 Dec): copy **UQM.PRG**. DharkStar: the log's "colours went
+in after the line's pixels began" line, and the six questions in
+STAGE69-NOTE (where the streaks are, Super Melee, 50Hz 200, without the
+music and speech, DISPTEST, a video). If that count is low: the bottom
+border (~1.5 % of frames not opened) or his monitor and the overscan.
 
 ## Next (after stage 68)
 Stage 68 (17 Dec): copy **UQM.PRG**. DharkStar's log: late total and
@@ -507,6 +523,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 69 | 18 Dec | cb_split's tight last wait (`.fin`: `cmp.b`/`dbeq` on $FF8209); the write's end measured (`cb_wpos`, `hw_cb_wp`, `hw_cb_wpo`, `hw_cb_wpmax`); UQM.PRG only |
 | 68 | 17 Dec | own reads held until the band chain's end (`ar_chain_busy`, `ar_chain_wait`, `cb_left` xdef); "no end" with its count; the re-arm-at-start idea tried and dropped; UQM.PRG only |
 | 67 | 17 Dec | late splits skip entries already past (`hw_cb_skip`); late ring bytes + flags (`hw_cb_lby`, `hw_cb_lfl`); adisk_wait's DMA bus-cost measure (`adisk_lst/lmv/tst/tmv`); UQM.PRG only |
 | 66 | 17 Dec | MFP FDC/HDC interrupt off during own commands (`ad_ierb`, `adisk_gpoff`); timeout 2 s again; `atari_mfp_log` ("mfp:" lines); UQM.PRG only |
@@ -649,7 +666,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -732,6 +749,12 @@ UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 69) **"On time" must mean "the colours were in before the line's
+  pixels", not "the handler looked before the line"**: a raster write
+  takes time (a 16-colour movem.l ~72 cycles, doubled under the DMA's bus
+  use) and the blank between lines is ~190 cycles. Measure where the write
+  ended, not only where the wait began - eleven stages chased a count
+  that could not see the streak the tester described.
 - (Stage 68) **On DharkStar's STE with an SD4ST+ Mini the ACSI DMA leaves
   the CPU ~51 %** while data comes in (adisk_wait's measure). Any raster
   work that can overlap a transfer needs its margin decided *before* the
