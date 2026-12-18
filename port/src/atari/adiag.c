@@ -52,7 +52,8 @@ extern volatile long hw_bc_ok, hw_bc_late, hw_bc_odd, hw_bc_oddv, hw_bc_oddw,
 		hw_bc_miss, hw_bc_mfirst, hw_bc_mlast, hw_bc_skip, hw_bc_dmax;
 extern volatile long hw_fp_ok, hw_fp_short, hw_fp_long, hw_fp_ring[16];
 extern volatile short hw_fp_min, hw_fp_max, hw_fp_exp;
-extern volatile unsigned char hw_fp_ri, hw_fp_off, hw_bc_off, hw_cb_nowait;
+extern volatile unsigned char hw_fp_ri, hw_fp_off, hw_bc_off, hw_cb_nowait,
+		hw_cb_nochain;	/* (stage 71) */
 extern volatile long hw_rw_res, hw_rw_sync, hw_rw_lw, hw_rw_hs, hw_rw_when;
 extern volatile unsigned short hw_rw_last;
 extern volatile long hw_cb_splits, hw_cb_late, hw_cb_lrd, hw_cb_lwhen,
@@ -317,6 +318,7 @@ atari_video_flags (void)
 	hw_bc_off = atari_flag_present ("NOBCHK.TST");
 	hw_fp_off = atari_flag_present ("NOFPCHK.TST");
 	hw_cb_nowait = atari_flag_present ("NOCBWAIT.TST");
+	hw_cb_nochain = atari_flag_present ("NOCHAIN.TST");	/* (stage 71) */
 }
 
 /* (stage 57) UQM.LOG -> UQMOLD.LOG before the new log is opened */

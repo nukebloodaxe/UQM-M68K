@@ -61,6 +61,7 @@
 	xdef	cb_left			; (stage 68: asnd_dma.c)
 	xdef	hw_cb_wp,hw_cb_wpo,hw_cb_wpmax
 	xdef	hw_cb_nomg,hw_cb_mgmin	; (stage 70)
+	xdef	hw_cb_chained,hw_cb_chfr,hw_cb_nochain,hw_cb_chlate,hw_cb_chmin	; (stage 71)
 	xdef	hw_fp_prev,hw_fp_on,hw_an_ta,hw_an_line,hw_an_vbl	; (stage 58)
 
 PAL	equ	$ffff8240
@@ -634,7 +635,13 @@ vbl:
 	moveq	#0,d0
 .cbs:	move.l	d0,hw_cb_active
 .cbk:	clr.b	cb_tob
-	move.l	hw_cb_active,d0
+	sf	cb_chain		; (stage 71) chained splits this frame:
+	tst.b	cb_chainf		; while a slowed CPU was seen in the
+	beq.s	.cbk1			; last CB_CHAIN_FR frames
+	subq.b	#1,cb_chainf
+	st	cb_chain
+	addq.l	#1,hw_cb_chfr
+.cbk1:	move.l	hw_cb_active,d0
 	beq	.nocb
 	move.l	d0,a0
 	move.w	(a0)+,cb_left		; splits this frame
@@ -672,7 +679,12 @@ vbl:
 .te1:	cmp.w	#2,d0
 	blo.s	.te2
 	subq.w	#1,d0
-.te2:	move.b	d0,TBDR.w
+.te2:	tst.b	cb_chain		; (stage 71) chaining: a line earlier
+	beq.s	.te3			; still (the first look's prologue at
+	cmp.w	#2,d0			; half speed is ~2 lines)
+	blo.s	.te3
+	subq.w	#1,d0
+.te3:	move.b	d0,TBDR.w
 	move.b	#8,TBCR.w
 	bset	#0,IMRA.w
 	bra.s	.nb
@@ -1045,6 +1057,115 @@ CB_NEXT	equ	6
 CB_COL	equ	8
 CB_SIZE	equ	40
 
+;
+; (stage 71) The chained splits (cb_split's .ok explains them), a macro
+; for both handlers: its local labels are the handler's own. Leaves for
+; the handler's .nch (the usual re-arm), .last and .tmo.
+CB_CHAIN	macro
+	tst.b	cb_chain
+	beq	.nch
+	tst.b	hw_cb_nochain		; (NOCHAIN.TST: stage 70's way)
+	bne	.nch
+	tst.b	cb_tob
+	bne	.nch
+	move.w	CB_NEXT(a3),d0
+	bmi	.nch			; (the border comes first)
+	cmp.w	#CB_CHAIN_GAP,d0
+	bhi	.nch
+	move.w	CB_SIZE+CB_LINE(a3),d0
+	cmp.w	hw_vis_lines,d0
+	bgt	.nch
+	clr.b	TBCR.w			; (armed at the start for this one)
+	move.b	#$fe,$fffffa0b.w	; (none left pending)
+	bra.s	.cn1
+	; the chain's own loop (.cn): after a chained write the checks that
+	; cannot change within a frame (cb_chain, NOCHAIN, cb_tob) and the
+	; timer's stop are not repeated; the catch-up only after a late one
+.cn:	move.l	cb_ptr,a3
+	subq.w	#1,cb_left
+	beq	.last
+	move.w	CB_NEXT(a3),d0
+	bmi	.nch
+	cmp.w	#CB_CHAIN_GAP,d0
+	bhi	.nch
+	move.w	CB_SIZE+CB_LINE(a3),d0
+	cmp.w	hw_vis_lines,d0
+	bgt	.nch
+	lea	CB_SIZE(a3),a3
+	tst.w	d7
+	beq.s	.ck9
+	bra.s	.ck
+.cn1:	lea	CB_SIZE(a3),a3
+	; catching up: while the line of the split after the next has come
+	; already, the next is skipped (its band shows the one after's
+	; colours, as a late split's would) - never the last, nor one the
+	; border follows
+.ck:	cmp.w	#1,cb_left
+	beq.s	.ck9
+	tst.w	CB_NEXT(a3)
+	bmi.s	.ck9
+	move.l	CB_SIZE(a3),d0
+	bmi.s	.ck9
+	add.w	cb_base+2,d0
+	movep.w	0(a2),d1
+	sub.w	d0,d1
+	bmi.s	.ck9
+	lea	CB_SIZE(a3),a3
+	subq.w	#1,cb_left
+	addq.l	#1,hw_cb_skip
+	bra.s	.ck
+.ck9:	move.l	a3,cb_ptr
+	; the chained split, tight: its target and colours straight from the
+	; entry (bit 31: the shadow's, the last), a coarse wait to within
+	; CB_CHAIN_WIN bytes (a look every ~54 cycles: 27 bytes of the beam at
+	; 8 MHz, 54 at half speed - wider than stage 69's 24), then the
+	; counter's low byte; the write; on to .ok (the last: .last there)
+	move.l	(a3),d2
+	bmi.s	.cs
+	movem.l	CB_COL(a3),d0/d1/d3-d5/a0/a1/a4
+	bra.s	.cs1
+.cs:	movem.l	hw_pal_shadow,d0/d1/d3-d5/a0/a1/a4
+.cs1:	add.w	cb_base+2,d2
+	move.w	#CB_CHAIN_TMO,d6
+	lea	2(a2),a3		; (the low byte, for the last wait)
+	movep.w	0(a2),d7		; the chain's slack: bytes short of the
+	sub.w	d2,d7			; target on arrival (the least kept)
+	beq.s	.cg			; (at it: standing in the blank - on time)
+	bpl.s	.cl
+	neg.w	d7
+	cmp.w	hw_cb_chmin,d7
+	bhs.s	.cw
+	move.w	d7,hw_cb_chmin
+.cw:	movep.w	0(a2),d7
+	sub.w	d2,d7
+	beq.s	.cg
+	bpl.s	.cl			; past it already: late
+	cmp.w	#-CB_CHAIN_WIN,d7
+	dbge	d6,.cw
+	blt	.tmo
+.cf:	cmp.b	(a3),d2			; the end of line L-1: the counter
+	dbeq	d6,.cf			; stands still there in the blank
+	bne	.tmo
+.cg:	moveq	#0,d7
+	movem.l	d0/d1/d3-d5/a0/a1/a4,PAL.w
+	addq.l	#1,hw_cb_splits
+	addq.l	#1,hw_cb_chained
+	movep.w	0(a2),d6		; (stage 69) where the write ended
+	sub.w	d2,d6
+	ble	.cn
+	bsr	cb_wpos
+	bra	.cn
+.cl:	movem.l	d0/d1/d3-d5/a0/a1/a4,PAL.w
+	addq.l	#1,hw_cb_splits
+	addq.l	#1,hw_cb_chained
+	addq.l	#1,hw_cb_late
+	addq.l	#1,hw_cb_chlate
+	tst.b	hw_rd_busy
+	beq	.cn
+	addq.l	#1,hw_cb_lrd
+	bra	.cn
+	endm
+
 cb_split:
 	; (stage 63) The handler reaches its first look at the counter only
 	; at or after the end of line L-1 (Hatari and Steem SSE alike: the
@@ -1098,6 +1219,7 @@ cb_split:
 	bmi.s	.w1
 	sf	cb_pre			; (at or past the target: maybe armed
 	addq.l	#1,hw_cb_nomg		; after L-1's DE end - the old way)
+	bsr	cb_starved		; (stage 71) chain the rest of the frame
 	clr.b	TBCR.w			; stopped again: a TBDR write to a
 					; running MFP timer only sets its
 					; reload - the pre-armed count ran on
@@ -1108,9 +1230,12 @@ cb_split:
 	bra.s	.rdy
 .w1:	neg.w	d7			; (stage 70) the margin: bytes short of
 	cmp.w	hw_cb_mgmin,d7		; the target at the first look
-	bhs.s	.w1b
+	bhs.s	.w1a
 	move.w	d7,hw_cb_mgmin
-.w1b:	neg.w	d7
+.w1a:	cmp.w	#CB_CHAIN_MG,d7		; (stage 71) little margin: the CPU is
+	bhs.s	.w1d			; slowed (the DMA's bus use, a long
+	bsr	cb_starved		; instruction) - chain the next splits
+.w1d:	neg.w	d7
 	bra.s	.w0
 .w:	movep.w	0(a2),d7		; wait for the end of line L-1
 	sub.w	d2,d7
@@ -1205,7 +1330,22 @@ cb_split:
 .ok:	move.l	cb_ptr,a3		; (stage 63: loaded after the write)
 	subq.w	#1,cb_left
 	beq	.last
-	tst.w	d7			; (stage 70) on time and armed at the
+	; (stage 71) Chained splits. Each split costs ~570 CPU cycles from
+	; the interrupt to its first look (exception, the MFP, 13 registers,
+	; colours and target loaded, the arm) and as much again to return:
+	; with 4-line bands (2048 cycles) a CPU slowed to half (the DMA's
+	; bus use; Hatari built with HATARI_CPU_DIV=2: a 4 MHz 68000) has no
+	; room left - 92 815 of 101 459 splits late in st_cmd, every one
+	; at or past its target at the first look. Once a frame shows that
+	; (cb_starved: a first look under CB_CHAIN_MG bytes short, or past
+	; it), the handler stays here for every next split up to
+	; CB_CHAIN_GAP lines away: Timer B stopped, the next split's wait
+	; and write right here (.ck9) - a poll instead of an interrupt. The CPU is held
+	; across the bands, but no split is late. Not across the border's
+	; hand-over (bit 15, cb_tob) nor past the display's last line. A
+	; chained split is armed after its write (.npr), as before stage 70.
+	CB_CHAIN			; (stage 71) the chain: macro below
+.nch:	tst.w	d7			; (stage 70) on time and armed at the
 	bne.s	.npr			; start: the next made ready only
 	tst.b	cb_pre
 	beq.s	.npr
@@ -1330,6 +1470,16 @@ cb_split:
 .out:	movem.l	(sp)+,d0-d7/a0-a4
 	bclr	#0,ISRA.w
 	rte
+; (stage 71) a slowed CPU seen at a split's first look: chain the splits
+; from here to the frame's end and in the next CB_CHAIN_FR frames (the
+; first split then fires a line earlier still, at the VBL)
+cb_starved:
+	tst.b	cb_chain
+	bne.s	.c
+	addq.l	#1,hw_cb_chfr		; (frames that chained)
+.c:	st	cb_chain
+	move.b	#CB_CHAIN_FR,cb_chainf
+	rts
 ; (stage 70) 50Hz 200 (no border opened): stage 69's handler as it was.
 ; In Hatari the new one's early fire and arming at the start gained that
 ; mode nothing (its first looks stayed at their targets, the colours went
@@ -1350,10 +1500,21 @@ cb_split2:
 	move.w	cb_nx_tgt,d2		; the counter at the end of line L-1
 	lea	$ffff8207.w,a2		; counter mid/low
 	moveq	#CB_TMO,d6		; (and at most ~2.5 lines in any case)
+	; (stage 71) the first look: past the target (late) - a slowed CPU,
+	; the splits chain (.ok). Not a small margin, as cb_split: fired
+	; without the line's head start, this one's first looks come close
+	; to their targets anyway (Hatari, 8 MHz: within 64 bytes always)
+	movep.w	0(a2),d7
+	sub.w	d2,d7
+	bmi.s	.wc
+	beq.s	.rdy
+	bsr	cb_starved
+	tst.w	d7
+	bra.s	.rdy
 .w:	movep.w	0(a2),d7		; wait for the end of line L-1
 	sub.w	d2,d7
 	bpl.s	.rdy
-	cmp.w	#-24,d7			; (stage 69) within 24 bytes: the
+.wc:	cmp.w	#-24,d7			; (stage 69) within 24 bytes: the
 	bge.s	.fin			; tight wait below
 	dbra	d6,.w
 	bra	.tmo
@@ -1443,7 +1604,8 @@ cb_split2:
 .ok:	move.l	cb_ptr,a3		; (stage 63: loaded after the write)
 	subq.w	#1,cb_left
 	beq	.last
-	moveq	#0,d0
+	CB_CHAIN			; (stage 71)
+.nch:	moveq	#0,d0
 	move.w	CB_NEXT(a3),d0
 	lea	CB_SIZE(a3),a3
 	move.l	a3,cb_ptr
@@ -1660,6 +1822,12 @@ HOLD_NOPS	equ	1
 	endif
 HOLDJ	equ	6
 CB_TMO	equ	80			; (stage 57) cb_split's polls: ~2.5 lines
+CB_CHAIN_MG	equ	64		; (stage 71) a first look under this many
+					; bytes short of its target: chain
+CB_CHAIN_GAP	equ	8		; chained only to a split this many lines on
+CB_CHAIN_TMO	equ	400		; a chained split's polls
+CB_CHAIN_WIN	equ	64		; then the low byte's wait within this
+CB_CHAIN_FR	equ	50		; frames chained after a slowed CPU is seen
 
 ; ---------------------------------------------------------------- ACIA
 ; Keyboard ACIA: make/break codes and joystick packets ($fe/$ff + byte).
@@ -1866,6 +2034,7 @@ cr_all:
 
 	section	.data,data
 hw_cb_mgmin:	dc.w	$7fff		; (stage 70) the least margin at a first
+hw_cb_chmin:	dc.w	$7fff		; (stage 71) the chain's least slack
 				; look (bytes short of the target)
 	even
 hw_tb_pmin:	dc.w	$7fff		; (stage 20) switch: bytes past the sync point, least
@@ -1940,6 +2109,13 @@ hw_cb_lpi:	ds.w	1
 hw_cb_early:	ds.l	1
 hw_cb_nomg:	ds.l	1		; (stage 70) first looks at/past the target
 cb_pre:		ds.b	1		; armed at the handler's start
+cb_chain:	ds.b	1		; (stage 71) chain splits this frame
+cb_chainf:	ds.b	1		; (stage 71) frames left to chain
+hw_cb_nochain:	ds.b	1		; (stage 71) NOCHAIN.TST
+	even
+hw_cb_chained:	ds.l	1		; (stage 71) splits reached by the chain
+hw_cb_chfr:	ds.l	1		; (stage 71) frames that chained
+hw_cb_chlate:	ds.l	1		; (stage 71) chained splits late
 	even
 hw_cb_wp:	ds.l	4		; (stage 69) colours in after line L began
 hw_cb_wpo:	ds.l	1		; ... of them with an own read in flight

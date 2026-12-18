@@ -1149,6 +1149,18 @@ asnd_exit (void)
 					" first looks at or past it", hw_cb_mgmin == 0x7fff ? 0
 					: hw_cb_mgmin, hw_cb_mgmin == 0x7fff ? 0
 					: hw_cb_mgmin * 4u, hw_cb_nomg);
+		{	/* (stage 71) chained splits: a slowed CPU seen */
+			extern unsigned long hw_cb_chained, hw_cb_chfr, hw_cb_chlate;
+			extern unsigned short hw_cb_chmin;
+			if (hw_cb_chained || hw_cb_chfr)
+				log_add (log_Info, "bands: CPU slowed at a first look: %lu"
+						" frames chained their splits, %lu splits reached"
+						" by the chain (polled, no interrupt), %lu of them late;"
+						" the chain's least slack %u bytes (~%u cycles)",
+						hw_cb_chfr, hw_cb_chained, hw_cb_chlate,
+						hw_cb_chmin == 0x7fff ? 0 : hw_cb_chmin,
+						hw_cb_chmin == 0x7fff ? 0 : hw_cb_chmin * 4u);
+		}
 		{	/* (stage 67) */
 			extern unsigned long hw_cb_skip, adisk_lst, adisk_lmv, adisk_tst,
 					adisk_tmv;
