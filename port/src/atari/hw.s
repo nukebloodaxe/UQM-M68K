@@ -59,7 +59,8 @@
 	xdef	hw_cb_early		; (stage 65)
 	xdef	hw_cb_skip,hw_cb_lby,hw_cb_lfl	; (stage 67)
 	xdef	cb_left			; (stage 68: asnd_dma.c)
-	xdef	hw_cb_wp,hw_cb_wpo,hw_cb_wpmax	; (stage 69)
+	xdef	hw_cb_wp,hw_cb_wpo,hw_cb_wpmax
+	xdef	hw_cb_nomg,hw_cb_mgmin	; (stage 70)
 	xdef	hw_fp_prev,hw_fp_on,hw_an_ta,hw_an_line,hw_an_vbl	; (stage 58)
 
 PAL	equ	$ffff8240
@@ -637,7 +638,7 @@ vbl:
 	beq	.nocb
 	move.l	d0,a0
 	move.w	(a0)+,cb_left		; splits this frame
-	beq.s	.nocb
+	beq	.nocb
 	; (stage 40) entries at line 0: above the display (a view offset):
 	; their colours are the top's
 .top:	tst.w	CB_LINE(a0)
@@ -660,8 +661,12 @@ vbl:
 	bsr	cb_nxt			; Timer B's vector set
 	move.w	CB_LINE(a0),d0		; first split's line L: fire at the
 	subq.w	#1,d0			; end of line L-2 (L-1 DE ends)
-	tst.b	hw_rd_busy		; (stage 65) a line earlier while an
-	bne.s	.te1			; ACSI transfer may run (cb_split)
+	; (stage 65) a line earlier while an ACSI transfer may run; (stage
+	; 70) always with the border opened - see cb_split
+	tst.b	border_on
+	bne.s	.te1
+	tst.b	hw_rd_busy
+	bne.s	.te1
 	cmp.b	#1,adisk_state
 	bne.s	.te2
 .te1:	cmp.w	#2,d0
@@ -898,10 +903,11 @@ timer_b_border:
 .late:
 	tst.w	cb_left			; bands below the border (pictures):
 	beq.s	.nob			; the next split fires at the end of
-	move.l	cb_ptr,a0		; its line L-2 (now: line 200)
+	move.l	cb_ptr,a0		; its line L-3 (stage 70; was L-2)
 	move.w	CB_LINE(a0),d0
-	sub.w	#201,d0
-	bgt.s	.arb
+	sub.w	#202,d0			; (stage 70: a line early, as every
+	bgt.s	.arb			; split - Hatari: its first look came
+					; at the target itself, no margin)
 	moveq	#1,d0
 .arb:	move.b	d0,TBDR.w
 	move.b	#8,TBCR.w
@@ -1040,6 +1046,295 @@ CB_COL	equ	8
 CB_SIZE	equ	40
 
 cb_split:
+	; (stage 63) The handler reaches its first look at the counter only
+	; at or after the end of line L-1 (Hatari and Steem SSE alike: the
+	; poll below never waited), so its margin is line L's left border:
+	; in Steem a 100-cycle movem (memcpy) where the interrupt came made a
+	; split late. Now the least before the poll: the vector points here
+	; directly (no timer_b dispatch), no IPL 7 (an MFP interrupt is IPL
+	; 6: no other can come in), the target and the colours made ready by
+	; the split before (cb_nxt) or the VBL - ~190 cycles less.
+	movem.l	d0-d7/a0-a4,-(sp)
+	clr.b	TBCR.w
+	move.l	cb_nx_col,a2
+	movem.l	(a2),d0/d1/d3-d5/a0/a1/a4	; the 16 colours
+	move.w	cb_nx_tgt,d2		; the counter at the end of line L-1
+	lea	$ffff8207.w,a2		; counter mid/low
+	; (stage 70) Every split fires a line early (the count one less, as
+	; stage 65 did only while an ACSI transfer could run) and Timer B
+	; is armed for the next one here, at once. Hatari: 60 cycles more
+	; before the first look below made 566 splits in 240k late - the
+	; margin was a few dozen cycles, and a real STE's MFP, a long
+	; instruction where the interrupt came (the Commander's palette
+	; steps: multiplies, movems) or the DMA's bus use took it: late
+	; splits and colours in mid-line with no disk read at all
+	; (DharkStar, stage 69: the Commander's flicker without music or
+	; speech). Now the margin is a whole line, and nothing after the
+	; colours' write has a deadline (stage 58: the re-arm had to come
+	; before line L's DE end, ~80 cycles to spare). Armed before line
+	; L-1's DE end - the first look shows the counter short of its
+	; target - the count is next L - L DE ends (- 1 early: from the
+	; end of L-1, L, ...); else the old way below (cb_pre clear).
+	sf	cb_pre
+	cmp.w	#1,cb_left
+	beq.s	.npa			; (the last: the border's arm, below)
+	tst.b	cb_tob
+	bne.s	.npa
+	move.l	cb_ptr,a3
+	move.w	CB_NEXT(a3),d6
+	bmi.s	.npa			; (the border before the next: below)
+	cmp.w	#2,d6
+	bhs.s	.pe			; early: next L - L - 1 DE ends
+	addq.w	#1,d6			; (next L = L + 1 or 2: on its line)
+	bra.s	.pa
+.pe:	addq.l	#1,hw_cb_early
+.pa:	move.b	#$fe,$fffffa0b.w	; (no Timer B left pending)
+	move.b	d6,TBDR.w
+	move.b	#8,TBCR.w
+	st	cb_pre
+.npa:	moveq	#CB_TMO,d6		; (and at most ~2.5 lines in any case)
+	movep.w	0(a2),d7		; the first look
+	sub.w	d2,d7
+	bmi.s	.w1
+	sf	cb_pre			; (at or past the target: maybe armed
+	addq.l	#1,hw_cb_nomg		; after L-1's DE end - the old way)
+	clr.b	TBCR.w			; stopped again: a TBDR write to a
+					; running MFP timer only sets its
+					; reload - the pre-armed count ran on
+					; (Hatari, 50Hz 200: the frame's first
+					; splits each at their target, the
+					; third late)
+	tst.w	d7			; (.rdy branches on it)
+	bra.s	.rdy
+.w1:	neg.w	d7			; (stage 70) the margin: bytes short of
+	cmp.w	hw_cb_mgmin,d7		; the target at the first look
+	bhs.s	.w1b
+	move.w	d7,hw_cb_mgmin
+.w1b:	neg.w	d7
+	bra.s	.w0
+.w:	movep.w	0(a2),d7		; wait for the end of line L-1
+	sub.w	d2,d7
+	bpl.s	.rdy
+.w0:	cmp.w	#-24,d7			; (stage 69) within 24 bytes: the
+	bge.s	.fin			; tight wait below
+	dbra	d6,.w
+	bra	.tmo
+	; (stage 57) late, line L already showing (an interrupt held off: a
+	; real STE's disk read, HWCHECK): written now, the colours change
+	; part-way along the line - a streak whose start moves from frame to
+	; frame. Wait for line L's end instead: the whole line in the band
+	; above's colours, the band's edge one line lower for that frame.
+.rdy:	beq.s	.wr
+	cmp.w	#160,d7
+	bhs.s	.wr			; (past line L's end already: now)
+	tst.b	hw_cb_nowait		; (NOCBWAIT.TST: write at once)
+	bne.s	.wr
+	moveq	#CB_TMO,d6
+.w2:	movep.w	0(a2),d7
+	sub.w	d2,d7
+	cmp.w	#160,d7			; (signed: a torn read loops)
+	dbge	d6,.w2
+	bra.s	.wr
+	; (stage 69) The 16 colours must be in before line L's pixels start
+	; (~190 cycles of blank after L-1's last fetch). The old wait looked
+	; every 30 cycles and took 30 more to reach the write: up to ~130
+	; cycles with the write, ~260 at the half speed DharkStar's CPU has
+	; while the DMA brings data in (stage 67's measure) - colours landing
+	; up to ~70 pixels into line L, a different amount each frame: the
+	; "streaks moving from left to right" no late count could see. Now
+	; the last 24 bytes are waited out on the counter's low byte alone:
+	; a look every 18 cycles, 12 to the write.
+.fin:	lea	$ffff8209.w,a3
+	moveq	#0,d7
+.f:	cmp.b	(a3),d2
+	dbeq	d6,.f
+.wr:	movem.l	d0/d1/d3-d5/a0/a1/a4,PAL.w
+	movep.w	0(a2),d6		; (stage 69) where the write ended
+	addq.l	#1,hw_cb_splits
+	tst.w	d7			; the counter stands still in the
+	bne.s	.lt			; blank: moved = line L already shows
+	sub.w	d2,d6			; (stage 69) on time: bytes of line L
+	ble	.ok			; fetched before the colours were in
+	bsr	cb_wpos
+	bra	.ok
+.lt:	addq.l	#1,hw_cb_late
+	tst.b	hw_rd_busy		; (stage 57) during a disk read
+	beq.s	.nrd
+	addq.l	#1,hw_cb_lrd
+.nrd:	; (stage 63) what the split interrupted: the stacked SR and PC (the
+	; 13 registers above them) in a ring of 32 - a held mask shows as
+	; the instruction after the code that lowered it again
+	move.w	hw_cb_lpi,d0
+	addq.w	#1,hw_cb_lpi
+	and.w	#31,d0
+	lsl.w	#2,d0
+	lea	hw_cb_lpc,a0
+	move.l	54(sp),0(a0,d0.w)
+	lea	hw_cb_lsr,a0
+	lsr.w	#1,d0
+	move.w	52(sp),0(a0,d0.w)
+	lea	hw_cb_lby,a0		; (stage 67) how late (bytes past
+	move.w	d7,0(a0,d0.w)		; line L-1's end at the first look)
+	moveq	#0,d1			; and what was going on: bit 0 an
+	cmp.b	#1,adisk_state		; own read in flight, 1 the driver's
+	bne.s	.f1			; read, 2 the BLiTTER busy
+	bset	#0,d1
+.f1:	tst.b	hw_rd_busy
+	beq.s	.f2
+	bset	#1,d1
+.f2:	tst.b	$ffff8a3c.w
+	bpl.s	.f3
+	bset	#2,d1
+.f3:	lsr.w	#1,d0
+	lea	hw_cb_lfl,a0
+	move.b	d1,0(a0,d0.w)
+	cmp.w	hw_cb_lmax,d7
+	bls.s	.nlm
+	move.w	d7,hw_cb_lmax
+	move.l	hw_vbl_count,hw_cb_lwhen
+.nlm:	move.w	cb_left,d0		; (diagnostics: which split, how far)
+	add.w	d0,d0
+	lea	hw_cb_lhist,a0
+	addq.w	#1,(a0,d0.w)
+	move.w	d7,hw_cb_ld
+	; (stage 58) NB the on-time path from the write to the re-arm below
+	; must stay as short as it is: the next split's count (agfx.c: L' -
+	; L - 1 DE ends) assumes Timer B is armed before line L's DE end -
+	; ~40 bytes (80 cycles) to spare. 60 cycles more there (a frame-timer
+	; note) made a split in ten a line late.
+.ok:	move.l	cb_ptr,a3		; (stage 63: loaded after the write)
+	subq.w	#1,cb_left
+	beq	.last
+	tst.w	d7			; (stage 70) on time and armed at the
+	bne.s	.npr			; start: the next made ready only
+	tst.b	cb_pre
+	beq.s	.npr
+	lea	CB_SIZE(a3),a3
+	move.l	a3,cb_ptr
+	move.l	a3,a1
+	bsr	cb_nxt
+	bra	.anl
+.npr:
+	moveq	#0,d0
+	move.w	CB_NEXT(a3),d0
+	lea	CB_SIZE(a3),a3
+	move.l	a3,cb_ptr
+	bclr	#15,d0			; bit 15: the bottom border comes first
+	beq.s	.ear
+	st	cb_tob
+	bra.s	.nbd
+.ear:	; (stage 65) While an ACSI transfer may be running (an own read in
+	; flight, or the driver's read) the DMA chip takes the bus for every
+	; 16 bytes: on DharkStar's STE that slowed this handler past line
+	; L's left border (late splits interrupting adisk_wait and any main
+	; code, IPL 3). Then fire a line earlier: the poll waits that line
+	; out (~512 cycles a split, only then).
+	; (stage 70: always with the border opened, as at the start)
+	tst.b	border_on
+	bne.s	.ea1
+	tst.b	hw_rd_busy
+	bne.s	.ea1
+	cmp.b	#1,adisk_state
+	bne.s	.nbd
+.ea1:	cmp.w	#2,d0
+	blo.s	.nbd
+	subq.w	#1,d0
+	addq.l	#1,hw_cb_early
+.nbd:	cmp.w	#160,d7			; late (line L's end passed): (stage
+	blo.s	.arm			; 58) a DE end less for each whole
+	bsr	cb_lines		; line now past L's start - before,
+	sub.w	d7,d0			; only one: a split held off q lines
+	cmp.w	#2,d0			; made the next q - 1 late, and a disk
+	bge.s	.arml			; read's holds added up down the chain
+	; (stage 67) The next split's line is (nearly) past already: it
+	; would come at once, late too, and the next... - DharkStar's log:
+	; one long hold, then every split to the frame's end late, the main
+	; code not running between them (the same PC 30 times). Skip such
+	; entries (their bands keep this frame's colours, as a late split's
+	; would): never the last (the restore and the border's arm), never
+	; one before which the border comes (bit 15), not when the border is
+	; next (cb_tob: d0 is its count).
+	tst.b	cb_tob
+	bne.s	.sk1
+.sk:	cmp.w	#1,cb_left
+	beq.s	.sk1
+	move.w	CB_NEXT(a3),d1
+	bmi.s	.sk1
+	addq.w	#1,d1
+	add.w	d1,d0
+	lea	CB_SIZE(a3),a3
+	subq.w	#1,cb_left
+	addq.l	#1,hw_cb_skip
+	cmp.w	#2,d0
+	blt.s	.sk
+	move.l	a3,cb_ptr
+	move.b	#$fe,$fffffa0b.w
+	move.b	d0,TBDR.w
+	move.b	#8,TBCR.w
+	move.l	a3,a1
+	bsr	cb_nxt
+	bra	.out			; (no anchor: a3 is not L's entry)
+.sk1:	tst.w	d0
+	bgt.s	.arml
+	moveq	#1,d0
+.arml:	move.b	#$fe,$fffffa0b.w	; (stage 65) no Timer B left pending
+	move.b	d0,TBDR.w		; (a real STE's log: 20 lines late)
+	move.b	#8,TBCR.w
+	move.l	a3,a1			; (stage 63) the next one made ready
+	bsr	cb_nxt
+	bra.s	.anl			; (the beam: line L + the lines late)
+.arm:	move.b	#$fe,$fffffa0b.w	; (stage 65) IPRA: a split fired a line
+	move.b	d0,TBDR.w		; early could leave one pending (Hatari:
+					; the border then came at once)
+	move.b	#8,TBCR.w
+	move.l	a3,a1			; (stage 63) the next one made ready
+	bsr	cb_nxt
+	tst.w	d7			; (stage 58) on time, armed, in the
+	bne	.out			; display's last 40 lines: note where
+.anl:	move.w	CB_LINE-CB_SIZE(a3),d0	; the beam was, for disk reads (only
+	add.w	d7,d0			; there: a read starts after the
+	move.w	hw_vis_lines,d1		; display; late splits too - during
+	sub.w	#40,d1			; a run of reads every split may be)
+	cmp.w	d1,d0
+	blt.s	.out
+	bsr	cb_anchor
+	bra.s	.out
+.last:	move.l	#timer_b,$120.w		; (stage 63) the border's next
+	tst.b	border_on		; on to the bottom border
+	beq.s	.la
+	move.w	hw_bl_eff,d0		; (stage 58: 2 lines less in a read)
+	sub.w	CB_LINE(a3),d0
+	cmp.w	#160,d7			; (stage 57) late: (stage 58) a DE end
+	blo.s	.l2			; less for each whole line
+	bsr	cb_lines
+	sub.w	d7,d0
+.l2:	tst.w	d0
+	ble.s	.la
+	move.b	#$fe,$fffffa0b.w	; (stage 65) no Timer B left pending
+	move.b	d0,TBDR.w
+	move.b	#8,TBCR.w		; (stage 58: it fell into .tmo -
+					; "given up" counted these)
+.la:	cmp.w	#160,d7			; (stage 58) the beam: line L, + the
+	blo.s	.la1			; lines late (bytes before: whole
+	bsr	cb_lines		; lines now)
+.la1:	cmp.w	#40,d7			; (a poll that timed out: bytes)
+	bhs.s	.out
+	move.w	CB_LINE(a3),d0
+	add.w	d7,d0
+	bsr	cb_anchor
+	bra.s	.out
+.tmo:	addq.l	#1,hw_cb_tmo		; (stage 57) the line never came
+	clr.b	TBCR.w			; (stage 70: armed at the start)
+	move.b	#$fe,$fffffa0b.w
+.stop:	clr.w	cb_left			; no more splits this frame
+.out:	movem.l	(sp)+,d0-d7/a0-a4
+	bclr	#0,ISRA.w
+	rte
+; (stage 70) 50Hz 200 (no border opened): stage 69's handler as it was.
+; In Hatari the new one's early fire and arming at the start gained that
+; mode nothing (its first looks stayed at their targets, the colours went
+; in mid-line) for reasons not yet found; this one had 0 late there.
+cb_split2:
 	; (stage 63) The handler reaches its first look at the counter only
 	; at or after the end of line L-1 (Hatari and Steem SSE alike: the
 	; poll below never waited), so its margin is line L's left border:
@@ -1289,7 +1584,10 @@ cb_nxt:
 	add.w	cb_base+2,d0		; (low words: the poll reads 16 bits)
 	move.w	d0,cb_nx_tgt
 	move.l	#cb_split,d1
-	move.w	CB_LINE(a1),d0
+	tst.b	border_on		; (stage 70) 200 lines: stage 69's
+	bne.s	.c0			; handler
+	move.l	#cb_split2,d1
+.c0:	move.w	CB_LINE(a1),d0
 	cmp.w	hw_vis_lines,d0
 	ble.s	.c2
 	move.l	#cb_stop,d1
@@ -1567,6 +1865,9 @@ cr_all:
 .h:	bra.s	.h
 
 	section	.data,data
+hw_cb_mgmin:	dc.w	$7fff		; (stage 70) the least margin at a first
+				; look (bytes short of the target)
+	even
 hw_tb_pmin:	dc.w	$7fff		; (stage 20) switch: bytes past the sync point, least
 	even
 hw_border_line:	dc.w	196		; Timer B 3 lines early: slack for IRQ latency
@@ -1637,6 +1938,9 @@ hw_cb_lpc:	ds.l	32		; (stage 63) late splits: the PCs they interrupted
 hw_cb_lsr:	ds.w	32		; ... and the SRs
 hw_cb_lpi:	ds.w	1
 hw_cb_early:	ds.l	1
+hw_cb_nomg:	ds.l	1		; (stage 70) first looks at/past the target
+cb_pre:		ds.b	1		; armed at the handler's start
+	even
 hw_cb_wp:	ds.l	4		; (stage 69) colours in after line L began
 hw_cb_wpo:	ds.l	1		; ... of them with an own read in flight
 hw_cb_wpmax:	ds.w	1		; the most bytes

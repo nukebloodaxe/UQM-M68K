@@ -1138,9 +1138,17 @@ asnd_exit (void)
 			adisk_reads, adisk_secs, adisk_errs, "");
 	{	/* (stage 65) */
 		extern unsigned long hw_cb_early;
-		if (hw_cb_early)
-			log_add (log_Info, "bands: %lu splits fired a line early (an ACSI"
-					" transfer may be running)", hw_cb_early);
+		extern unsigned long hw_cb_nomg;
+		extern unsigned short hw_cb_mgmin;
+				if (hw_cb_early)	/* (stage 70: every split that can) */
+			log_add (log_Info, "bands: %lu splits fired a line early, Timer B"
+					" armed for the next at once", hw_cb_early);
+		if (hw_cb_mgmin != 0x7fff || hw_cb_nomg)	/* (not at 50Hz 200) */
+			log_add (log_Info, "bands: margin at the split's first look: the"
+					" least %u bytes before its line's end (~%u cycles); %lu"
+					" first looks at or past it", hw_cb_mgmin == 0x7fff ? 0
+					: hw_cb_mgmin, hw_cb_mgmin == 0x7fff ? 0
+					: hw_cb_mgmin * 4u, hw_cb_nomg);
 		{	/* (stage 67) */
 			extern unsigned long hw_cb_skip, adisk_lst, adisk_lmv, adisk_tst,
 					adisk_tmv;
