@@ -719,6 +719,19 @@ getUserConfigOptions (struct options_struct *options)
 			if (res_IsBoolean ("config.atari_landerrt"))
 				atari_lander_rt = res_GetBoolean ("config.atari_landerrt");
 		}
+		{	/* (stage 73) the music's source: 0 Pack, 1 Modules, 2 6 kHz;
+			 * MODS.TST / MODS6.TST (tests) */
+			extern int atari_musmode;
+			extern int atari_flag_present (const char *);
+			if (res_IsInteger ("config.atari_musmode"))
+				atari_musmode = res_GetInteger ("config.atari_musmode");
+			if (atari_musmode < 0 || atari_musmode > 2)
+				atari_musmode = 0;
+			if (atari_flag_present ("MODS.TST"))
+				atari_musmode = 1;
+			if (atari_flag_present ("MODS6.TST"))
+				atari_musmode = 2;
+		}
 	}
 #endif
 

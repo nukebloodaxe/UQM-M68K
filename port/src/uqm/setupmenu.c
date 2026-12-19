@@ -81,7 +81,9 @@ static void clear_control (WIDGET_CONTROLENTRY *widget);
 #define ATARI_LRT_CHOICE   (CHOICE_COUNT + 1)
 /* (stage 40) Display, 50 Hz (240 lines) / 60 Hz (224 lines) */
 #define ATARI_HZ_CHOICE    (CHOICE_COUNT + 2)
-#define CHOICE_SLOTS       (CHOICE_COUNT + 3)
+/* (stage 73) Music, Pack (MUSIC.PAK streamed) / Modules / Mod 6 kHz */
+#define ATARI_MUS_CHOICE   (CHOICE_COUNT + 3)
+#define CHOICE_SLOTS       (CHOICE_COUNT + 4)
 #else
 #define CHOICE_SLOTS       CHOICE_COUNT
 #endif
@@ -109,7 +111,7 @@ static int choice_widths[CHOICE_SLOTS] = {
 	2, 2, 3, 2, 2, 3, 3, 2,	3, 3, 
 	3, 2, 2, 2
 #ifdef __ATARI__
-	, 2, 2, 2
+	, 2, 2, 2, 3
 #endif
 	};
 
@@ -160,6 +162,9 @@ static WIDGET *audio_widgets[] = {
 	(WIDGET *)(&choices[21]),	/* (no remix packs on the STE) */
 #endif
 	(WIDGET *)(&choices[22]),
+#ifdef __ATARI__
+	(WIDGET *)(&choices[ATARI_MUS_CHOICE]),
+#endif
 	(WIDGET *)(&buttons[1]),
 	NULL };
 
@@ -470,6 +475,7 @@ SetDefaults (void)
 	choices[ATARI_RT_CHOICE].selected = opts.atari_realtime;
 	choices[ATARI_LRT_CHOICE].selected = opts.atari_landerrt;
 	choices[ATARI_HZ_CHOICE].selected = opts.atari_hz60;
+	choices[ATARI_MUS_CHOICE].selected = opts.atari_musmode;
 #endif
 
 	sliders[0].value = opts.musicvol;
@@ -509,6 +515,7 @@ PropagateResults (void)
 	opts.atari_realtime = choices[ATARI_RT_CHOICE].selected;
 	opts.atari_landerrt = choices[ATARI_LRT_CHOICE].selected;
 	opts.atari_hz60 = choices[ATARI_HZ_CHOICE].selected;
+	opts.atari_musmode = choices[ATARI_MUS_CHOICE].selected;
 #endif
 
 	opts.musicvol = sliders[0].value;
@@ -1087,6 +1094,25 @@ init_widgets (void)
 		c->options = hz_opts;
 		c->maxcolumns = 3;
 	}
+	{	/* (stage 73) where the music comes from */
+		static CHOICE_OPTION mus_opts[3] = {
+			{ "Pack", { "Pre-rendered music, streamed from",
+					"MUSIC.PAK: least CPU, but the disk",
+					"reads all the time." } },
+			{ "Modules", { "The original songs (MODULES.PAK)",
+					"played by the STE: no disk reads,",
+					"12-32 % CPU; conversations slow." } },
+			{ "Mod 6 kHz", { "The modules at 6 kHz: duller,",
+					"10-21 % CPU. Music changes from",
+					"the next tune that loads." } },
+		};
+		WIDGET_CHOICE *c = &choices[ATARI_MUS_CHOICE];
+		*c = choices[ATARI_RT_CHOICE];
+		c->category = "Music";
+		c->numopts = 3;
+		c->options = mus_opts;
+		c->maxcolumns = 3;
+	}
 #endif
 
 	/* The first choice is resolution, and is handled specially */
@@ -1497,6 +1523,10 @@ GetGlobalOptions (GLOBALOPTS *opts)
 			opts->atari_hz60 = (atari_hz60 ? 1 : 0)
 					| (atari_lines200 ? 2 : 0);
 		}
+		{	/* (stage 73) */
+			extern int atari_musmode;
+			opts->atari_musmode = atari_musmode;
+		}
 	}
 #endif
 	switch (snddriver) {
@@ -1810,6 +1840,11 @@ SetGlobalOptions (GLOBALOPTS *opts)
 			res_PutBoolean ("config.atari_hz60", atari_hz60);
 			res_PutBoolean ("config.atari_lines200", atari_lines200);
 			res_PutInteger ("config.atari_view60", atari_view60);
+		}
+		{	/* (stage 73) the music's source: from the next tune loaded */
+			extern int atari_musmode;
+			atari_musmode = opts->atari_musmode;
+			res_PutInteger ("config.atari_musmode", atari_musmode);
 		}
 	}
 #endif

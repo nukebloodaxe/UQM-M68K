@@ -246,6 +246,30 @@ static struct spack
 static const char *const pack_name[NPACK] = { "MUSIC.PAK", "MUSIC3DO.PAK",
 		"MAINMENU.PAK" };
 static long mus_fh = -1;	/* the streaming tune's pack */
+/* (stage 73) MODULES.PAK (tools/mkmods.py): the content's .mod files,
+ * played by amod.s (Iron Seed's replay, a mono mixer) into the music ring
+ * in place of MUSIC.PAK's pre-rendered streams - the setup menu's "Music"
+ * (config.atari_musmode): 0 Pack (MUSIC.PAK, streamed), 1 Modules (mixed
+ * at the ring's rate), 2 Modules at 6 kHz (6258 Hz, each sample written
+ * twice into a 12517 Hz ring: ~a third less CPU). Tunes it lacks (the 3DO
+ * addon's) still stream. An entry: hash, offset, size, the first pass in
+ * samples at 12517 Hz (play-once tunes; 0 none found), the gain 8.8. */
+int atari_musmode;
+static struct { long fh; struct tune *t; long n; } mpk = { -1, 0, 0 };
+static unsigned char st_mod, mod_half;	/* the tune is a module; 6 kHz */
+static unsigned char *mod_file, *mod_reg;
+static signed char mod_tmp[1024];	/* (a stereo ring: mono first) */
+unsigned long asnd_mod_bytes, asnd_mod_ticks, asnd_mod_n, asnd_mod_fail;
+extern long amod_region (void *base, long size);
+extern long amod_init (const void *mod);
+extern void amod_rate (long rate);
+extern void amod_mix (signed char *d, long n);
+extern void amod_mixh (signed char *d, long n);
+extern void amod_stop (void);
+extern void amod_gain (long g);
+#define MOD_PAD 2600	/* amod.s: a sample's padding */
+static void st_mix (long max);
+#define MOD_MINMIX 1024	/* st_mix: not less a call (polls come often) */
 static long st_unit = 512, sp_unit = 512;	/* (stage 60) rd_unit */
 static struct adisk_file *st_df, *sp_df;	/* (stage 61) adisk.c */
 static long st_pos, st_end, st_loop, st_fpos = -1;
@@ -819,12 +843,57 @@ asnd_init (void)
 					pack_name[k], (long) n, rate,
 					ch == 2 ? "stereo" : "mono");
 		}
-		if (first < 0)
+		{	/* (stage 73) MODULES.PAK */
+			long fh = -1;
+			if (mdir[0])
+			{
+				strcpy (mpath, mdir);
+				strcat (mpath, "MODULES.PAK");
+				fh = Fopen (mpath, 0);
+			}
+			if (fh < 0)
+				fh = Fopen ("MODULES.PAK", 0);
+			if (fh >= 0)
+			{
+				unsigned long n;
+				struct tune *t = NULL;
+				if (Fread (fh, 16, hdr) == 16 && !memcmp (hdr, "UQMM", 4))
+				{
+					memcpy (&n, hdr + 8, 4);
+					t = malloc (n * sizeof *t);
+					if (t && Fread (fh, n * sizeof *t, t)
+							!= (long) (n * sizeof *t))
+					{
+						free (t);
+						t = NULL;
+					}
+				}
+				if (t)
+				{
+					mpk.fh = fh;
+					mpk.t = t;
+					mpk.n = (long) n;
+					log_add (log_Info, "sound: MODULES.PAK, %ld modules;"
+							" music from %s", (long) n, atari_musmode == 0
+							? "MUSIC.PAK (setup: Music Pack)" : atari_musmode
+							== 1 ? "the modules (setup: Music Modules)"
+							: "the modules at 6 kHz (setup: Music Mod 6 kHz)");
+				}
+				else
+					Fclose (fh);
+			}
+			else if (atari_musmode)
+				log_add (log_Info, "sound: setup asks for the modules, but"
+						" no MODULES.PAK - MUSIC.PAK");
+		}
+		if (first < 0 && !mpk.n)
 			log_add (log_Info, "sound: no MUSIC.PAK - effects only");
 		else if ((sring = malloc (SRING)) == NULL)
 			log_add (log_Warning, "sound: no memory for the music ring");
-		else
+		else if (first >= 0)
 			set_rate (rate0, ch0 == 2);
+		else
+			set_rate (12517, 0);	/* (stage 73) the modules only */
 	}
 	if (atari_test_flag ("SNDCAP.TST"))
 	{	/* test: keep what goes to the DMA ring, written at exit */
@@ -1149,6 +1218,17 @@ asnd_exit (void)
 					" first looks at or past it", hw_cb_mgmin == 0x7fff ? 0
 					: hw_cb_mgmin, hw_cb_mgmin == 0x7fff ? 0
 					: hw_cb_mgmin * 4u, hw_cb_nomg);
+		if (asnd_mod_n)
+		{	/* (stage 73) the module replay's cost: its share of the
+			 * time its sound lasts */
+			unsigned long secs10 = asnd_mod_bytes * 10
+					/ (snd_rate * (snd_st ? 2 : 1));
+			log_add (log_Info, "sound: modules played %lu (failed %lu), %lu.%lu"
+					" s of sound mixed in %lu ms: %lu %% of the CPU while one"
+					" plays%s", asnd_mod_n, asnd_mod_fail, secs10 / 10,
+					secs10 % 10, asnd_mod_ticks * 5, secs10 ? asnd_mod_ticks
+					* 5 / secs10 : 0, mod_half ? " (6 kHz)" : "");
+		}
 		{	/* (stage 72) the first looks' margins */
 			extern unsigned long hw_cb_mghist[6];
 			log_add (log_Info, "bands: frames by their least first-look margin"
@@ -1376,13 +1456,48 @@ static const char *const self_loop[] = {
 
 /* tune handle for a content path ("base/battle/battle.mod"): pack << 16 +
  * index + 1 (+ TUNE_SELFLOOP), 0 = not in MUSIC.PAK */
+#define TUNE_MOD 0x02000000L	/* (stage 73) handle bit: MODULES.PAK's */
+
 long
 asnd_tune_find (const char *path)
 {
 	int k;
 	unsigned i;
 	long h;
-	struct tune *t = pack_find (path, 0, &k);
+	struct tune *t = NULL;
+	if (atari_musmode && mpk.n)
+	{	/* (stage 73) the module, when the setup asks for them */
+		unsigned long hd = 2166136261UL;	/* FNV-1a, as pack_find */
+		const char *q = *path == '/' ? path + 1 : path;
+		long lo = 0, hi = mpk.n - 1;
+		for (; *q; q++)
+		{
+			unsigned char c = *q;
+			if (c >= 'A' && c <= 'Z')
+				c += 32;
+			hd ^= c;
+			hd = (hd << 24) + (unsigned long) (unsigned short) hd * 0x193U
+					+ ((unsigned long) (unsigned short) (hd >> 16) * 0x193U
+					<< 16);
+		}
+		while (lo <= hi)
+		{
+			long mid = (lo + hi) >> 1;
+			if (mpk.t[mid].hash == hd)
+			{
+				h = TUNE_MOD + mid + 1;
+				for (i = 0; i < sizeof self_loop / sizeof self_loop[0]; i++)
+					if (!strcmp (path, self_loop[i]))
+						h |= TUNE_SELFLOOP;
+				return h;
+			}
+			if (mpk.t[mid].hash < hd)
+				lo = mid + 1;
+			else
+				hi = mid - 1;
+		}
+	}
+	t = pack_find (path, 0, &k);
 	if (!t)
 		return 0;
 	h = ((long) k << 16) + (t - pack[k].t) + 1;
@@ -2649,7 +2764,13 @@ asnd_poll (void)
 		}
 		poll_last = t;
 		poll_prev = __builtin_return_address (0);
-		st_read_g (1);
+		if (st_mod)	/* (stage 73) a module: mixed, a little a poll */
+		{
+			long used = (unsigned short) (st_w - st_r) & (SRING - 1);
+			st_mix (used < SRING / 2 ? 4096 : 1024);
+		}
+		else
+			st_read_g (1);
 	}
 	else
 		poll_last = 0;
@@ -2657,6 +2778,115 @@ asnd_poll (void)
 		sp_read_g (1);	/* (after a music read: only if still safe) */
 	if (cap && !cap_roll && cap_n > cap_max - RING)
 		cap_write ();	/* (SNDCAP.TST: the buffer is full) */
+}
+
+/* (stage 73) the module's memory back */
+static void
+mod_free (void)
+{
+	amod_stop ();
+	st_mod = 0;
+	free (mod_file);
+	free (mod_reg);
+	mod_file = mod_reg = NULL;
+}
+
+/* (stage 73) up to max bytes of the module into the music ring (its free
+ * space but 4, 4-byte steps); the play-once end as st_read_g's */
+static void
+st_mix (long max)
+{
+	long used = (unsigned short) (st_w - st_r) & (SRING - 1);
+	long n = SRING - 4 - used, w = st_w;
+	unsigned long t0 = TICKS_200;
+	if (n > max)
+		n = max;
+	if (n < MOD_MINMIX && (st_looping || st_end - st_pos > n))
+		return;	/* a few bytes a call cost the voices' set-up each */
+	if (!st_looping && n > st_end - st_pos)
+		n = st_end - st_pos;
+	n &= ~3L;
+	while (n > 0)
+	{
+		long k = n < SRING - w ? n : SRING - w;
+		if (snd_st)
+		{	/* stereo ring: mono, then each sample both sides */
+			long j, m = k / 2;
+			if (m > (long) sizeof mod_tmp)
+				m = sizeof mod_tmp;
+			k = m * 2;
+			if (mod_half)
+				amod_mixh (mod_tmp, m);
+			else
+				amod_mix (mod_tmp, m);
+			for (j = 0; j < m; j++)
+				sring[w + 2 * j] = sring[w + 2 * j + 1] = mod_tmp[j];
+		}
+		else if (mod_half)
+			amod_mixh ((signed char *) sring + w, k);
+		else
+			amod_mix ((signed char *) sring + w, k);
+		w = (w + k) & (SRING - 1);
+		st_w = w;
+		st_pos += k;
+		n -= k;
+		asnd_mod_bytes += k;
+	}
+	asnd_mod_ticks += TICKS_200 - t0;
+	if (st_looping)
+		st_pos = 0;
+	else if (st_pos >= st_end)
+		st_eof = 1;
+}
+
+/* (stage 73) a module tune's start: the file read whole, its samples
+ * padded into a region (amod.s), the ring primed for ~0.5 s; 0 failed */
+static int
+mod_start (long i, int loop)
+{
+	struct tune *t = mpk.t + i;
+	long reg = (long) t->total + 31L * (MOD_PAD + 16);
+	long once = (long) t->loop;
+	mod_free ();
+	mod_file = malloc (t->total);
+	mod_reg = malloc (reg);
+	if (!mod_file || !mod_reg || Fseek (t->off, mpk.fh, 0) != (long) t->off
+			|| Fread (mpk.fh, t->total, mod_file) != (long) t->total)
+	{
+		if (asnd_mod_fail++ < 10)
+			log_add (log_Warning, "sound: module %ld not loaded (%s)", i,
+					mod_file && mod_reg ? "a read error" : "no memory");
+		mod_free ();
+		return 0;
+	}
+	amod_region (mod_reg, reg);
+	amod_gain ((long) t->once);
+	mod_half = atari_musmode == 2 && snd_rate > 9000;
+	amod_rate (mod_half ? 6258 : snd_rate);
+	if (amod_init (mod_file) < 0)
+	{
+		if (asnd_mod_fail++ < 10)
+			log_add (log_Warning, "sound: module %ld not playable", i);
+		mod_free ();
+		return 0;
+	}
+	asnd_mod_n++;
+	st_mod = 1;
+	st_r = st_w = 0;
+	st_eof = 0;
+	st_pause = 0;
+	st_pos = 0;
+	st_df = NULL;
+	st_looping = loop || !once;
+	st_loop = 0;
+	st_end = st_looping ? 0x7fffffffL
+			: (snd_rate > 9000 ? once : once / 2) * (snd_st ? 2 : 1);
+	cap_go = 1;
+	st_primed = 0;
+	st_on = 1;
+	st_mix ((long) (snd_rate / 2) * (snd_st ? 2 : 1));	/* ~0.5 s */
+	st_primed = 1;
+	return 1;
 }
 
 void
@@ -2676,6 +2906,14 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 	mplay = 1;
 	mloop = loop;
 	mend = TICKS_200 + 3 * 200;
+	if (h & TUNE_MOD)
+	{	/* (stage 73) a module */
+		if (sring && asnd_on && mod_start ((h & 0xffff) - 1, loop))
+			mend = 0;
+		return;
+	}
+	if (st_mod || mod_file)
+		mod_free ();
 	if (h <= 0 || k >= NPACK || i < 0 || i >= pack[k].n || !asnd_on
 			|| !sring)
 		return;
@@ -2736,7 +2974,7 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 	mend = 0;
 }
 
-void asnd_music_stop (void) { st_on = 0; mplay = 0; st_gen++; }
+void asnd_music_stop (void) { st_on = 0; mplay = 0; st_gen++; if (st_mod) mod_free (); }
 
 int
 asnd_music_playing (void)

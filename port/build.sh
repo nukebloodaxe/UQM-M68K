@@ -43,7 +43,9 @@ vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_alsurf.o atari/alsurf.s || { ech
 vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_amisc.o atari/amisc.s || { echo "FAILED: amisc.s"; exit 1; }
 vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_asurfs.o atari/asurf.s || { echo "FAILED: asurf.s"; exit 1; }
 vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_adisks.o atari/adisk.s || { echo "FAILED: adisk.s"; exit 1; }
+# (stage 73) the module replay (Iron Seed's, a mono mixer)
+vasmm68k_mot -Felf -m68000 -quiet -Iatari -o $OBJ/atari_amod.o atari/amod.s || { echo "FAILED: amod.s"; exit 1; }
 OBJS=$(for s in $LIST; do echo $OBJ/$(echo ${s%.c} | tr / _).o; done)
 cd ..
 mkdir -p dist
-../tc/link.sh dist/UQM.PRG $OBJS $OBJ/atari_hw.o $OBJ/atari_ablit.o $OBJ/atari_astamp.o $OBJ/atari_alogic.o $OBJ/atari_asnd.o $OBJ/atari_aplan.o $OBJ/atari_alsurf.o $OBJ/atari_amisc.o $OBJ/atari_asurfs.o $OBJ/atari_adisks.o 2>&1 | grep -v "GNU-stack\|deprecated\|RWX" || true
+../tc/link.sh dist/UQM.PRG $OBJS $OBJ/atari_hw.o $OBJ/atari_ablit.o $OBJ/atari_astamp.o $OBJ/atari_alogic.o $OBJ/atari_asnd.o $OBJ/atari_aplan.o $OBJ/atari_alsurf.o $OBJ/atari_amisc.o $OBJ/atari_asurfs.o $OBJ/atari_adisks.o $OBJ/atari_amod.o 2>&1 | grep -v "GNU-stack\|deprecated\|RWX" || true
