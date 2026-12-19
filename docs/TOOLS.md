@@ -16,6 +16,10 @@ tc/            toolchain glue: m68k-elf-gcc 13.3 (tc/build-gcc.sh builds it into
   src/           (stage-1 leftovers: lb1sf68.S, fpconv.c - not used any more)
   include/       header shims (stdint, inttypes, sys/stat, assert, math...)
 tools/
+  mkmods.py      (stage 73) MODULES.PAK from the content zip(s): the .mod files,
+                 their first pass and gain (modref.py: Iron Seed's reference replay)
+  modtest/       (stage 73) run.sh MOD RATE HALF [SECS]: amod.s's CPU in Hatari
+                 (modtest.s), OUT.wav; gen_amodtab.py: amod_tab.i
   hatari-slow/   (stage 71) build.sh + cpu-div.patch: /usr/local/bin/hatari-slow,
                  Hatari 2.4.1 whose CPU cycles count double with env
                  HATARI_CPU_DIV=2 (a 4 MHz 68000 on the STE's 8 MHz bus,

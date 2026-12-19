@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 72)
+## Where things stand (after stage 73)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -411,8 +411,23 @@ Goal now: something **playable** first (Super Melee), then grow.
   tail has a deadline (the next split, armed at the start, fires two
   lines after the write) - ~70 cycles more there made 8 MHz splits late
   in Hatari (STAGE-72). **UQM.PRG**.
+- **Stage 73** (David: why stream so much? play the modules on the STE,
+  a setup choice, measure): comm animations are cels (efficient, read
+  once); the streams are music + speech. amod.s = Iron Seed's MOD replay +
+  a mono mixer; MODULES.PAK (tools/mkmods.py, 2.4 MB, per-song gain);
+  setup Audio "Music": Pack (default) / Modules / Mod 6 kHz. Mixer alone:
+  12-32 % (median 22.7) at 12517 Hz, 10-21 % (15.7) at 6 kHz; in the game
+  conversations had ~10 % to spare and slow down (42 -> 132 ms a frame).
+  Pack mode unchanged (STAGE-73). **UQM.PRG + MODULES.PAK**.
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
+
+## Next (after stage 73)
+Stage 73 (20 Dec): UQM.PRG and MODULES.PAK (game folder). David listens
+to eval/stage73_*.wav and chooses where modules are worth their CPU
+(conversations: too much now). Not done from stage 72's list: speech
+clips read whole, a tune held whole when it fits. Still waiting: DharkStar
+on stage 72 (input, the margin histogram).
 
 ## Next (after stage 72)
 Stage 72 (20 Dec): copy **UQM.PRG**. DharkStar: menus with the joystick
@@ -582,6 +597,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 73 | 20 Dec | module playback: amod.s (Iron Seed's replay, mono mixer), MODULES.PAK (tools/mkmods.py), setup Music Pack/Modules/Mod 6 kHz (config.atari_musmode); measured: mixer 12-32 % / 10-21 %, conversations slow; tools/modtest; MODS.TST, MODS6.TST |
 | 72 | 20 Dec | the chain drains the keyboard ACIA (acia_drain; overrun -> all let go, IKBD $16, $FD decoded); stick-held menu directions repeat after 1 s (gameinp.c, atari_menu_stick); chain under 32 bytes, 25 frames; per-frame margin histogram (VBL); cb_split's tail deadline found; NOACIAPOLL.TST, CHAIN.TST; UQM.PRG only |
 | 71 | 19 Dec | a 4 MHz CPU in Hatari (tools/hatari-slow: HATARI_CPU_DIV=2; strun.sh HATARI=): stage 70's bands collapse there (91 % late); chained splits (`cb_starved`, `CB_CHAIN` macro in cb_split and cb_split2: a slowed first look -> poll on to each next split up to 8 lines away, 50 frames, catch-up skip) - 4 MHz 0.07 % late, 8 MHz unchanged; NOCHAIN.TST; UQM.PRG only |
 | 70 | 19 Dec | every split a line early, Timer B armed at the handler's start (`cb_pre`); margin logged (`hw_cb_mgmin`, `hw_cb_nomg`); border resume L-202; 50Hz 200: `cb_split2` (stage 69's); UQM.PRG only |
@@ -728,7 +744,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
