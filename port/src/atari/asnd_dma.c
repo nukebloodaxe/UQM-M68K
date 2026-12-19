@@ -1149,6 +1149,22 @@ asnd_exit (void)
 					" first looks at or past it", hw_cb_mgmin == 0x7fff ? 0
 					: hw_cb_mgmin, hw_cb_mgmin == 0x7fff ? 0
 					: hw_cb_mgmin * 4u, hw_cb_nomg);
+		{	/* (stage 72) the first looks' margins */
+			extern unsigned long hw_cb_mghist[6];
+			log_add (log_Info, "bands: frames by their least first-look margin"
+					" (bytes before the line's end; under 32 the splits"
+					" chain): under 16 %lu,"
+					" 16-31 %lu, 32-63 %lu, 64-127 %lu, 128-255 %lu, 256+ %lu",
+					hw_cb_mghist[0], hw_cb_mghist[1], hw_cb_mghist[2],
+					hw_cb_mghist[3], hw_cb_mghist[4], hw_cb_mghist[5]);
+		}
+		{	/* (stage 72) keyboard / joystick bytes lost */
+			extern unsigned long hw_acia_ovr, hw_acia_cpoll;
+			log_add (log_Info, "input: keyboard ACIA overruns %lu (each: keys"
+					" and sticks let go, the IKBD asked for the sticks);"
+					" bytes read by the band chain %lu", hw_acia_ovr,
+					hw_acia_cpoll);
+		}
 		{	/* (stage 71) chained splits: a slowed CPU seen */
 			extern unsigned long hw_cb_chained, hw_cb_chfr, hw_cb_chlate;
 			extern unsigned short hw_cb_chmin;

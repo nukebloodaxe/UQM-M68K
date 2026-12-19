@@ -76,6 +76,14 @@ static int nign;
 #define JR(j) (JS (j) & 8)
 #define JF(j) (JS (j) & 0x80)
 
+/* (stage 72) The stick in menus (David's suggestion, after DharkStar's
+ * "menu skipping, input repetition"): the directions held by a stick and
+ * no key (bits 0-3: up down left right), for gameinp.c, whose menu
+ * repeat for them starts only after a second's hold (UQM's: half a
+ * second) - a push steps once, a new push steps again. The held state
+ * itself is untouched (the planet scan's cursor moves while held). */
+unsigned char atari_menu_stick;
+
 static void
 set_ctl (volatile int *t, int down)
 {
@@ -340,7 +348,9 @@ TFB_ProcessEvents (void)
 {
 	extern volatile long hw_input_seq;
 	static long seen = -1;
+	extern void hw_acia_resync (void);
 	int i, t;
+	hw_acia_resync ();	/* (stage 72) after an ACIA overrun */
 	poll_chars ();
 	/* the controls only change when the IKBD sent something: set_ctl is
 	 * idempotent otherwise */
@@ -367,8 +377,14 @@ TFB_ProcessEvents (void)
 		nign = n;
 	}
 	if (menu_vec)
+	{
+		int keys = (K (SC_UP) || K (SC_K8)) | (K (SC_DOWN) || K (SC_K2)) << 1
+				| (K (SC_LEFT) || K (SC_K4)) << 2
+				| (K (SC_RIGHT) || K (SC_K6)) << 3;
+		atari_menu_stick = (JS (0) | JS (1)) & 0x0f & ~keys;	/* (stage 72) */
 		for (i = 0; i < num_menu; i++)
 			set_ctl (&menu_vec[i], menu_down (i));
+	}
 	if (flight_vec)
 	{
 		auto_sticks_update ();

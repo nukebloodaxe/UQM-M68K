@@ -339,6 +339,28 @@ pulses:
 			else
 				_check_for_pulse (pu, c, o, rd, &NewTime, tm);
 		}
+		{	/* (stage 72) a menu direction held by a stick and no key
+			 * (ainput.c): its first repeat after a second (UQM's: half a
+			 * second), then UQM's own - a push steps once */
+			extern unsigned char atari_menu_stick;
+			static const int dir[4] = { KEY_MENU_UP, KEY_MENU_DOWN,
+					KEY_MENU_LEFT, KEY_MENU_RIGHT };
+			int k;
+			if (atari_menu_stick)
+				for (k = 0; k < 4; k++)
+				{
+					int d = dir[k];
+					if (!(atari_menu_stick & (1 << k))
+							|| !CachedInputState.menu[d])
+						continue;
+					if (!OldInputState.menu[d])	/* the push */
+						RepeatDelays.menu[d] = ONE_SECOND;
+					else if (PulsedInputState.menu[d]
+							&& RepeatDelays.menu[d] > MENU_REPEAT_DELAY)
+						RepeatDelays.menu[d] = MENU_REPEAT_DELAY
+								- ACCELERATION_INCREMENT;	/* repeating */
+				}
+		}
 #else
 		for (i = 0; i < NUM_TEMPLATES; i++)
 		{

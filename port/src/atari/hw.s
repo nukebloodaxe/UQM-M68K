@@ -721,7 +721,26 @@ vbl:
 	move.l	d0,hw_vbl_hmax
 	move.l	hw_vbl_count,hw_vbl_hwhen
 .nh:
-	movem.l	(sp)+,d0-d7/a0-a1
+	; (stage 72) the last frame's least first-look margin (cb_split's,
+	; no work added there: its tail is tight - the next split, armed at
+	; the start, fires two lines after the write) into hw_cb_mghist:
+	; frames whose least was under 16, 32, 64, 128, 256 bytes, more
+	move.w	cb_fmin,d0
+	cmp.w	#$7fff,d0
+	beq.s	.nm
+	move.w	#$7fff,cb_fmin
+	cmp.w	hw_cb_mgmin,d0
+	bhs.s	.nm0
+	move.w	d0,hw_cb_mgmin
+.nm0:	lea	hw_cb_mghist,a0
+	moveq	#4,d1			; (16 << 4 = 256)
+.nm1:	cmp.w	#16,d0
+	blo.s	.nm2
+	addq.l	#4,a0
+	lsr.w	#1,d0
+	dbra	d1,.nm1
+.nm2:	addq.l	#1,(a0)
+.nm:	movem.l	(sp)+,d0-d7/a0-a1
 	tst.b	hw_lean
 	beq.s	.tos
 	; lean (battle): TOS's VBL work (floppy, cursor, VBL queue) only
@@ -1134,8 +1153,18 @@ CB_CHAIN	macro
 	bpl.s	.cl
 	neg.w	d7
 	cmp.w	hw_cb_chmin,d7
-	bhs.s	.cw
+	bhs.s	.ca
 	move.w	d7,hw_cb_chmin
+.ca:	cmp.w	#CB_ACIA_SLACK,d7	; (stage 72) room for the keyboard:
+	blo.s	.cw			; a byte waiting is read now (the
+	tst.b	acia_busy		; chain holds the ACIA's interrupt
+	bne.s	.cw			; out); not inside a drain it broke
+	tst.b	hw_nopoll_acia		; (NOACIAPOLL.TST)
+	bne.s	.cw
+	btst	#0,ACIA.w		; into
+	beq.s	.cw
+	addq.l	#1,hw_acia_cpoll
+	bsr	acia_drain
 .cw:	movep.w	0(a2),d7
 	sub.w	d2,d7
 	beq.s	.cg
@@ -1229,10 +1258,10 @@ cb_split:
 	tst.w	d7			; (.rdy branches on it)
 	bra.s	.rdy
 .w1:	neg.w	d7			; (stage 70) the margin: bytes short of
-	cmp.w	hw_cb_mgmin,d7		; the target at the first look
-	bhs.s	.w1a
-	move.w	d7,hw_cb_mgmin
-.w1a:	cmp.w	#CB_CHAIN_MG,d7		; (stage 71) little margin: the CPU is
+	cmp.w	cb_fmin,d7		; the target at the first look (stage 72:
+	bhs.s	.w1a			; this frame's least; the VBL keeps the
+	move.w	d7,cb_fmin		; least of all and the histogram)
+.w1a:	cmp.w	cb_chain_mg,d7		; (stage 71) little margin: the CPU is
 	bhs.s	.w1d			; slowed (the DMA's bus use, a long
 	bsr	cb_starved		; instruction) - chain the next splits
 .w1d:	neg.w	d7
@@ -1822,17 +1851,29 @@ HOLD_NOPS	equ	1
 	endif
 HOLDJ	equ	6
 CB_TMO	equ	80			; (stage 57) cb_split's polls: ~2.5 lines
-CB_CHAIN_MG	equ	64		; (stage 71) a first look under this many
+CB_CHAIN_MG	equ	32		; (stage 71: 64; stage 72: 32) a first look under this many
 					; bytes short of its target: chain
 CB_CHAIN_GAP	equ	8		; chained only to a split this many lines on
 CB_CHAIN_TMO	equ	400		; a chained split's polls
 CB_CHAIN_WIN	equ	64		; then the low byte's wait within this
-CB_CHAIN_FR	equ	50		; frames chained after a slowed CPU is seen
+CB_CHAIN_FR	equ	25		; frames chained after a slowed CPU is seen
+				; (stage 71: 50)
+CB_ACIA_SLACK	equ	256		; (stage 72) the chain reads the ACIA with this
+				; many bytes to spare (a drain: ~80 bytes at 8 MHz, ~160 at 4)
 
 ; ---------------------------------------------------------------- ACIA
 ; Keyboard ACIA: make/break codes and joystick packets ($fe/$ff + byte).
+; (stage 72) The work is acia_drain's: the interrupt and the band chain
+; (CB_CHAIN, which holds Timer B's in-service bit - and so the ACIA - for
+; the whole band region, ~7 ms against a byte every ~1.3 ms) both call it;
+; acia_busy keeps the chain out of a drain it interrupted.
 acia:
 	move.w	#$2500,sr		; Timer B (raster splits, border) first
+	bsr.s	acia_drain
+	bclr	#6,ISRB.w
+	rte
+acia_drain:
+	st	acia_busy
 	movem.l	d0-d1/a0,-(sp)
 .again:
 	move.b	MIDI.w,d0		; MIDI ACIA: just drain it
@@ -1842,6 +1883,8 @@ acia:
 	bpl	.done			; no interrupt request
 	btst	#0,d0
 	beq	.done			; receive register empty
+	btst	#5,d0			; (stage 72) overrun: bytes were lost
+	bne	.ovr
 	move.b	ACIA+2.w,d0
 	addq.l	#1,hw_input_seq		; anything from the IKBD: inputs may change
 	move.b	pkt_left,d1
@@ -1907,14 +1950,52 @@ acia:
 	or.b	d0,joy_latch
 	bra	.again
 .j1:	cmp.b	#$ff,d1
-	bne	.again
-	move.b	d0,joy_state+1		; joystick 1
+	bne.s	.j2
+.j1s:	move.b	d0,joy_state+1		; joystick 1
 	or.b	d0,joy_latch+1
+	bra	.again
+.j2:	cmp.b	#$fd,d1			; (stage 72) both sticks (interrogate's
+	bne	.again			; answer): joystick 0, then 1
+	tst.b	pkt_left
+	beq.s	.j1s
+	move.b	d0,joy_state
+	or.b	d0,joy_latch
+	bra	.again
+	; (stage 72) Overrun: a byte came before the last was read, so at
+	; least one is gone - a joystick packet's header (its direction then
+	; read as a key: up = $01 = Esc) or a release (a key or the stick
+	; held for ever). Everything is let go, the packet decoder restarts,
+	; and the input pump (hw_acia_resync) asks the IKBD for both sticks.
+.ovr:	move.b	ACIA+2.w,d0		; (clears it; this byte is no use)
+	addq.l	#1,hw_acia_ovr
+	addq.l	#1,hw_input_seq
+	clr.b	pkt_left
+	clr.b	joy_state
+	clr.b	joy_state+1
+	lea	kbd_state,a0
+	moveq	#127,d1
+.ov1:	clr.b	(a0)+
+	dbra	d1,.ov1
+	st	acia_resync
 	bra	.again
 .done:
 	movem.l	(sp)+,d0-d1/a0
-	bclr	#6,ISRB.w
-	rte
+	sf	acia_busy
+	rts
+
+; (stage 72) after an overrun: the IKBD asked for both sticks (its $FD
+; answer sets joy_state) - from the input pump, as the send may wait for
+; the ACIA's last byte out (~1.3 ms)
+	xdef	hw_acia_resync,hw_acia_ovr,hw_nopoll_acia,hw_acia_cpoll,hw_cb_mghist,cb_chain_mg
+hw_acia_resync:
+	tst.b	acia_resync
+	beq.s	.x
+	sf	acia_resync
+	move.l	d0,-(sp)
+	moveq	#$16,d0			; joystick interrogate
+	bsr	ikbd_send
+	move.l	(sp)+,d0
+.x:	rts
 
 ; ---------------------------------------------------------------- crash
 ; (stage 55) A CPU exception in the game (bus / address error, illegal
@@ -2035,6 +2116,8 @@ cr_all:
 	section	.data,data
 hw_cb_mgmin:	dc.w	$7fff		; (stage 70) the least margin at a first
 hw_cb_chmin:	dc.w	$7fff		; (stage 71) the chain's least slack
+cb_fmin:	dc.w	$7fff		; (stage 72) this frame's least first-look margin
+cb_chain_mg:	dc.w	CB_CHAIN_MG	; (stage 72) CHAIN.TST: $7FFF (always)
 				; look (bytes short of the target)
 	even
 hw_tb_pmin:	dc.w	$7fff		; (stage 20) switch: bytes past the sync point, least
@@ -2134,6 +2217,14 @@ border_on:
 hw_border_on:	ds.b	1
 	even
 border_target:	ds.l	1
+acia_busy:	ds.b	1		; (stage 72) acia_drain running
+hw_nopoll_acia:	ds.b	1		; (stage 72) NOACIAPOLL.TST
+	even
+hw_cb_mghist:	ds.l	6		; (stage 72) first-look margins
+acia_resync:	ds.b	1		; (stage 72) ask the IKBD for the sticks
+	even
+hw_acia_ovr:	ds.l	1		; (stage 72) ACIA overruns
+hw_acia_cpoll:	ds.l	1		; (stage 72) bytes the band chain read
 pkt_left:	ds.b	1
 pkt_type:	ds.b	1
 kbd_state:	ds.b	128
