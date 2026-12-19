@@ -2682,7 +2682,7 @@ cb_scan (void)
 	memset (m, 0, sizeof m);
 	/* (stage 21) a 16-pixel group at a time: the pens present among the
 	 * group's pixels outside the window, found by plane logic (each round
-	 * takes every pixel with the first one's pen); was pen_at per pixel,
+	 * takes every pixel with the first one's pen); was chk_pen_at per pixel,
 	 * ~400 cycles each (0.42 s at every conversation's start) */
 	for (x = 0; x < 20; x++)
 	{
@@ -3294,7 +3294,9 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 	const char *a, *z;
 	const unsigned char *q;
 	int b, i;
+	extern void atari_overlay_prep (void);
 	atari_comm_end ();
+	atari_overlay_prep ();	/* (stage 75: before any hold) */
 	if (atari_flag_present ("NOCBANDS.TST"))
 		return;
 	/* "comm.<race>.graphics" -> _comm/<race> */
@@ -4048,14 +4050,22 @@ atari_comm_hold (void)
 	}
 }
 
+extern long atari_chk_runs[4], atari_chk_bad[4];
+static int chk_on;
+long atari_ovl_nomem (void);
 void
 atari_comm_end (void)
 {
 	extern long atari_ovl_n;
 	extern void atari_overlay_drop (void);
-	if (atari_ovl_n)
-		log_add (log_Info, "comm: %ld stamps composed with the subtitle",
-				atari_ovl_n);
+	if (chk_on > 0)
+		log_add (log_Info, "SUBCHK: checks between steps %ld (%ld bad), after"
+				" the frames %ld (%ld bad)", atari_chk_runs[0], atari_chk_bad[0],
+				atari_chk_runs[1], atari_chk_bad[1]);
+	if (atari_ovl_n || atari_ovl_nomem ())
+		log_add (log_Info, "comm: %ld stamps composed with the subtitle, %ld"
+				" drawn without (no memory for the scratch copy)", atari_ovl_n,
+				atari_ovl_nomem ());
 	atari_ovl_n = 0;
 	atari_overlay_drop ();
 	if (cb.loaded)
@@ -5939,8 +5949,16 @@ sparse_stamp (Canvas *c, TFB_ColorMap *cmap, int x, int y, int x0, int y0,
  * subtitle cache's box is made in a scratch copy of its 16-pixel groups -
  * the screen's pixels, the frame, the text over it - and copied back in
  * one pass. comm.c names the cache by calling atari_overlay_capture
- * around its stamp of it (position as drawn). NOSUBCMP.TST: off. */
+ * around its stamp of it (position as drawn). NOSUBCMP.TST: off.
+ * (stage 75) The scratch copy is made when the conversation begins
+ * (atari_overlay_prep), before a tune or speech is held whole in RAM: it
+ * was made at the first stamp under the text, after the holds, and with
+ * less than 96 KB free then the composition was off for good - the eyes
+ * ate the subtitle again (Steem: 49 KB free under the Ur-Quan tune's
+ * hold). If it cannot be had, it is tried again at the next stamp; the
+ * stamps drawn without it are counted (comm end). */
 #define OVL_H 112
+static long ovl_nomem;
 static TFB_Image *ovl_img;
 static int ovl_x, ovl_y, ovl_cap, ovl_on, ovl_off = -1;
 static Canvas *ovl_s;
@@ -5960,9 +5978,41 @@ atari_overlay_use (int on)
 	ovl_on = on && ovl_img && !ovl_off;
 }
 
+static int
+ovl_scratch (void)
+{
+	if (ovl_s)
+		return 1;
+	if (!(ovl_s = new_planar (320, OVL_H, 0)) || !ovl_s->pl)
+	{
+		if (ovl_s)
+			free_canvas (ovl_s);
+		ovl_s = NULL;
+		return 0;
+	}
+	return 1;
+}
+
+/* (stage 75) at the conversation's start (atari_comm_begin) */
+void
+atari_overlay_prep (void)
+{
+	if (ovl_off < 0)
+		ovl_off = atari_flag_present ("NOSUBCMP.TST");
+	if (!ovl_off)
+		ovl_scratch ();
+}
+
+long
+atari_ovl_nomem (void)
+{
+	return ovl_nomem;
+}
+
 void
 atari_overlay_drop (void)
 {
+	ovl_nomem = 0;
 	ovl_img = NULL;
 	ovl_on = ovl_cap = 0;
 	if (ovl_s)
@@ -5977,7 +6027,7 @@ ovl_compose (int x, int y, Canvas *src, int sx, int sy, int w, int h)
 {
 	Canvas *ov = ovl_img->NormalImg, *op;
 	int ix0, iy0, ix1, iy1, g0, ng, r;
-	if (mainc->wpl != 20 || mainc->mask || h > OVL_H || !ov)
+	if (!ov)
 		return 0;
 	ix0 = x > ovl_x ? x : ovl_x;
 	iy0 = y > ovl_y ? y : ovl_y;
@@ -5985,16 +6035,14 @@ ovl_compose (int x, int y, Canvas *src, int sx, int sy, int w, int h)
 	iy1 = y + h < ovl_y + ov->h ? y + h : ovl_y + ov->h;
 	if (ix1 <= ix0 || iy1 <= iy0)
 		return 0;	/* not under the subtitle: a plain blit */
+	if (mainc->wpl != 20 || mainc->mask || h > OVL_H)
+		return 0;
 	op = planar_of (ov, NULL);
 	if (!op || !op->mask || op->mask_full)
 		return 0;
-	if (!ovl_s && (atari_heap_free (NULL) < 96L * 1024
-			|| !(ovl_s = new_planar (320, OVL_H, 0)) || !ovl_s->pl))
+	if (!ovl_scratch ())
 	{
-		if (ovl_s)
-			free_canvas (ovl_s);
-		ovl_s = NULL;
-		ovl_off = 1;	/* (no memory: as before) */
+		ovl_nomem++;	/* (drawn as before; tried again next time) */
 		return 0;
 	}
 	g0 = x >> 4;
@@ -6035,6 +6083,105 @@ ovl_compose (int x, int y, Canvas *src, int sx, int sy, int w, int h)
 	}
 	atari_ovl_n++;
 	return 1;
+}
+
+/* (stage 75) SUBCHK.TST: the subtitle's text pixels on the screen are
+ * noted after each animation step's redraw (comm.c UpdateAnimations) and
+ * compared at the next step's start and after its frames: any that
+ * changed - a frame drawn over the text - are logged (UQM.LOG "SUBCHK").
+ * Slow (a pixel at a time): a test, not for play. */
+#define CHK_MAX 16000
+extern volatile long hw_vbl_count;
+static short *chk_x, *chk_y;
+static unsigned char *chk_p;
+static int chk_n, chk_on = -1;
+long atari_chk_bad[4], atari_chk_runs[4];
+
+static int
+chk_pen_at (const Canvas *c, int x, int y)
+{
+	const unsigned short *w = (const unsigned short *) c->pl
+			+ ((long) y * c->wpl + (x >> 4)) * 4;
+	unsigned short b = 0x8000 >> (x & 15);
+	return ((w[0] & b) ? 1 : 0) | ((w[1] & b) ? 2 : 0)
+			| ((w[2] & b) ? 4 : 0) | ((w[3] & b) ? 8 : 0);
+}
+
+int
+atari_ovl_chk_on (void)
+{
+	if (chk_on < 0)
+	{
+		chk_on = atari_flag_present ("SUBCHK.TST");
+		if (chk_on)
+		{
+			chk_x = malloc (CHK_MAX * 2L);
+			chk_y = malloc (CHK_MAX * 2L);
+			chk_p = malloc (CHK_MAX);
+			if (!chk_x || !chk_y || !chk_p)
+				chk_on = 0;
+		}
+	}
+	return chk_on;
+}
+
+void
+atari_ovl_snap (void)
+{
+	Canvas *ov, *op;
+	int x, y;
+	chk_n = 0;
+	if (!atari_ovl_chk_on () || !ovl_img || !mainc || mainc->wpl != 20)
+		return;
+	ov = ovl_img->NormalImg;
+	op = ov ? planar_of (ov, NULL) : NULL;
+	if (!op || !op->mask)
+		return;
+	for (y = 0; y < op->h; y++)
+	{
+		int sy = ovl_y + y;
+		if (sy < 0 || sy >= 240)
+			continue;
+		for (x = 0; x < op->w && chk_n < CHK_MAX; x++)
+		{
+			int sx = ovl_x + x, pp;
+			if (sx < 0 || sx >= 320 || !(op->mask[(long) y * op->wpl
+					+ (x >> 4)] & (0x8000 >> (x & 15))))
+				continue;
+			pp = chk_pen_at (op, x, y);
+			if (chk_pen_at (mainc, sx, sy) != pp)
+				continue;	/* (clipped off: not on the screen) */
+			chk_x[chk_n] = sx;
+			chk_y[chk_n] = sy;
+			chk_p[chk_n++] = pp;
+		}
+	}
+}
+
+void
+atari_ovl_check (int where)
+{
+	int i, bad = 0, x0 = 999, x1 = -1, y0 = 999, y1 = -1;
+	if (!chk_on || !chk_n)
+		return;
+	atari_chk_runs[where]++;
+	for (i = 0; i < chk_n; i++)
+		if (chk_pen_at (mainc, chk_x[i], chk_y[i]) != chk_p[i])
+		{
+			bad++;
+			if (chk_x[i] < x0) x0 = chk_x[i];
+			if (chk_x[i] > x1) x1 = chk_x[i];
+			if (chk_y[i] < y0) y0 = chk_y[i];
+			if (chk_y[i] > y1) y1 = chk_y[i];
+		}
+	if (bad)
+	{
+		if (atari_chk_bad[where]++ < 12)
+			log_add (log_Info, "SUBCHK: %s: %d of %d text pixels changed at"
+					" %d-%d, %d-%d (vbl %ld)", where == 0 ? "between steps"
+					: where == 1 ? "after the frames" : "other", bad, chk_n,
+					x0, x1, y0, y1, *(volatile long *) &hw_vbl_count);
+	}
 }
 
 /* Stamp straight onto the main screen (TFB_Prim_Stamp, unscaled):

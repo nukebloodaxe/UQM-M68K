@@ -753,6 +753,8 @@ UpdateAnimations (bool paused)
 	// Advance and draw ambient, transit and talk animations
 #ifdef __ATARI__
 	{
+		extern void atari_ovl_check (int), atari_ovl_snap (void);
+		atari_ovl_check (0);
 		extern COORD ste_anim_y0, ste_anim_y1, ste_anim_x0, ste_anim_x1;
 		extern void ste_DrawAlienBand (COORD yofs);
 		BOOLEAN full = clear_subtitles;
@@ -781,6 +783,8 @@ UpdateAnimations (bool paused)
 		atari_overlay_use (ste_sub_y1 > ste_sub_y0);
 		change = ProcessCommAnimations (full, paused);
 		atari_overlay_use (0);
+		if (!clear_subtitles)
+			atari_ovl_check (1);
 		if (clear_subtitles || (change && ste_anim_y1 > ste_sub_y0
 				&& ste_anim_y0 < ste_sub_y1))
 		{
@@ -795,6 +799,7 @@ UpdateAnimations (bool paused)
 			RedrawSubtitles ();
 			ste_nar = FALSE;
 		}
+		atari_ovl_snap ();
 	}
 #else
 	change = ProcessCommAnimations (clear_subtitles, paused);

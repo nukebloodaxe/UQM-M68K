@@ -275,7 +275,7 @@ static void st_mix (long max);
  * DMA was DharkStar's flicker). Within HOLD_KEEP of the heap's largest
  * block left free, at most ST_HOLD_MAX / SP_HOLD_MAX; anything longer
  * streams as before. NOHOLD.TST: never. */
-#define ST_HOLD_MAX (320L * 1024)
+#define ST_HOLD_MAX (448L * 1024)	/* (stage 75: was 320, not kept to) */
 #define SP_HOLD_MAX (256L * 1024)
 #define HOLD_KEEP (192L * 1024)
 static unsigned char *st_hold, *sp_hold;
@@ -3159,8 +3159,10 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 		st_looping = 0;
 	cap_go = 1;
 	st_primed = 0;
-	if (hold_tunes && st_end > 0 && hold_room (st_end, ST_HOLD_MAX))
-	{	/* (stage 74) the whole tune at once, then no disk */
+	if (hold_tunes && st_end > 0 && hold_room (st_end, ST_HOLD_MAX) == st_end)
+	{	/* (stage 74) the whole tune at once, then no disk (stage 75: only
+		 * if all of it fits - a part was room enough to take all of it,
+		 * past the cap and the HOLD_KEEP left) */
 		st_hold = hold_alloc (st_end);
 		if (st_hold && !hold_read (st_df, mus_fh, st_base, st_end, st_hold))
 		{
