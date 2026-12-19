@@ -1615,6 +1615,10 @@ HailAlien (void)
 		atari_comm_begin (CommData.AlienFrameRes, CommData.AlienTextFColor,
 				CommData.AlienTextBColor, CommWndRect.corner.x,
 				CommWndRect.corner.y, CommWndRect.extent.width);
+		{	/* (stage 74) its tune held whole if it fits (asnd_dma.c) */
+			extern void asnd_hold_tunes (int);
+			asnd_hold_tunes (1);
+		}
 	}
 #endif
 
@@ -1643,6 +1647,7 @@ HailAlien (void)
 		atari_comm_end ();
 		atari_view60_pop ();	/* (stage 40) the window is black, bands off */
 		{ extern void asnd_spk_close (void); asnd_spk_close (); }
+		{ extern void asnd_hold_tunes (int); asnd_hold_tunes (0); }
 	}
 #endif
 

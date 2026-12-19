@@ -269,6 +269,24 @@ extern void amod_stop (void);
 extern void amod_gain (long g);
 #define MOD_PAD 2600	/* amod.s: a sample's padding */
 static void st_mix (long max);
+/* (stage 74) Held whole: a tune that fits is read into RAM at its start
+ * (st_hold) and a speech track's clips at theirs (sp_hold, per segment
+ * sp_hoff) - large reads once, then no disk while they play (the reads'
+ * DMA was DharkStar's flicker). Within HOLD_KEEP of the heap's largest
+ * block left free, at most ST_HOLD_MAX / SP_HOLD_MAX; anything longer
+ * streams as before. NOHOLD.TST: never. */
+#define ST_HOLD_MAX (320L * 1024)
+#define SP_HOLD_MAX (256L * 1024)
+#define HOLD_KEEP (192L * 1024)
+static unsigned char *st_hold, *sp_hold;
+static long *sp_hoff;
+static unsigned char hold_off_tst, hold_tunes;
+unsigned long hold_st_n, hold_st_kb, hold_st_no, hold_sp_n, hold_sp_kb,
+		hold_sp_part, hold_sp_no, hold_fail, hold_chk_n, hold_chk_bad;
+static int hold_read (struct adisk_file *df, long fh, long off, long n,
+		void *dst);
+static long hold_room (long want, long cap);
+static void *hold_alloc (long n);
 #define MOD_MINMIX 1024	/* st_mix: not less a call (polls come often) */
 static long st_unit = 512, sp_unit = 512;	/* (stage 60) rd_unit */
 static struct adisk_file *st_df, *sp_df;	/* (stage 61) adisk.c */
@@ -716,6 +734,7 @@ asnd_init (void)
 	}
 	nosfx = atari_test_flag ("NOSFX.TST");
 	rd_nogate = atari_test_flag ("NORDGATE.TST");
+	hold_off_tst = atari_test_flag ("NOHOLD.TST");	/* (stage 74) */
 	rd_log = atari_test_flag ("RDLOG.TST");
 	rd_nofit = atari_test_flag ("NORDFIT.TST");
 	rd_nopkw = atari_test_flag ("NOPKWAIT.TST");
@@ -1218,6 +1237,15 @@ asnd_exit (void)
 					" first looks at or past it", hw_cb_mgmin == 0x7fff ? 0
 					: hw_cb_mgmin, hw_cb_mgmin == 0x7fff ? 0
 					: hw_cb_mgmin * 4u, hw_cb_nomg);
+		if (hold_st_n + hold_st_no + hold_sp_n + hold_sp_no)
+			log_add (log_Info, "sound: held whole in RAM (no disk while they"
+					" play): tunes %lu (%lu KB), streamed %lu; speech tracks"
+					" %lu (%lu KB, %lu of them in part), streamed %lu; read"
+					" errors %lu", hold_st_n, hold_st_kb, hold_st_no, hold_sp_n,
+					hold_sp_kb, hold_sp_part, hold_sp_no, hold_fail);
+		if (hold_chk_n)
+			log_add (log_Info, "disk: DDCHK: %lu held reads compared with"
+					" GEMDOS's, %lu differ", hold_chk_n, hold_chk_bad);
 		if (asnd_mod_n)
 		{	/* (stage 73) the module replay's cost: its share of the
 			 * time its sound lasts */
@@ -2299,6 +2327,31 @@ st_read_g (int gated)
 	long used, n, w, r;
 	if (!st_on || st_eof)
 		return 0;
+	if (st_hold)
+	{	/* (stage 74) held whole: from RAM, as much as the ring takes */
+		w = st_w;
+		used = (unsigned short) (w - st_r) & (SRING - 1);
+		n = SRING - 4 - used;
+		if (n > st_end - st_pos)
+			n = st_end - st_pos;
+		if (n > SRING - w)
+			n = SRING - w;
+		n &= ~3L;
+		if (n > 0)
+		{
+			memcpy (sring + w, st_hold + st_pos, n);
+			st_pos += n;
+			st_w = (w + n) & (SRING - 1);
+		}
+		if (st_pos >= st_end)
+		{
+			if (st_looping)
+				st_pos = st_loop;
+			else
+				st_eof = 1;
+		}
+		return n > 0;
+	}
 	if (st_df)
 		return st_aread (gated);	/* (stage 62) */
 	w = st_w;
@@ -2417,6 +2470,10 @@ asnd_spk_stop (void)
 	sp_on = 0;
 	sp_seg = NULL;
 	sp_gen++;	/* (stage 62) a read in flight: its bytes dropped */
+	free (sp_hold);	/* (stage 74) */
+	free (sp_hoff);
+	sp_hold = NULL;
+	sp_hoff = NULL;
 }
 
 /* conversation over: the pack, its table and the ring go */
@@ -2593,6 +2650,8 @@ sp_read_g (int gated)
 		n = VRING - w;
 	if (s->off < 0)
 		memset (vring + w, 0, n);
+	else if (sp_hoff && sp_hoff[sp_iseg] >= 0)	/* (stage 74) held */
+		memcpy (vring + w, sp_hold + sp_hoff[sp_iseg] + sp_segpos, n);
 	else if (dd)
 	{	/* (stage 62) without the driver, in the background: ending on a
 		 * 512-byte sector of the pack (then straight into the ring) */
@@ -2656,6 +2715,72 @@ asnd_spk_play (const struct spk_seg *s, int n, int first, unsigned long skip)
 	{
 		sp_seg = NULL;
 		return;
+	}
+	free (sp_hold);		/* (stage 74) the last track's */
+	free (sp_hoff);
+	sp_hold = NULL;
+	sp_hoff = NULL;
+	{	/* (stage 74) the track's clips from the first played, in order,
+		 * as many as fit - read at once, then no disk for them */
+		long tot = 0, room;
+		int i, held = 0;
+		for (i = first; i < n; i++)
+			if (s[i].off >= 0)
+				tot += s[i].len;
+		room = tot ? hold_room (tot, SP_HOLD_MAX) : 0;
+		if (room > 0 && (sp_hoff = malloc (n * sizeof *sp_hoff)) != NULL)
+		{
+			long at = 0;
+			for (i = 0; i < n; i++)
+				sp_hoff[i] = -1;
+			for (i = first; i < n; i++)
+				if (s[i].off >= 0 && at + s[i].len <= room)
+					sp_hoff[i] = at, at += s[i].len;
+				else if (s[i].off >= 0)
+					break;	/* (the rest streams, in order) */
+			sp_hold = at ? hold_alloc (at) : NULL;
+			if (sp_hold)
+			{
+				long j0 = -1, run = 0;
+				for (i = first; i <= n; i++)
+				{	/* runs of clips next to each other in the pack:
+					 * one read each */
+					int in = i < n && sp_hoff[i] >= 0;
+					if (in && j0 >= 0 && s[i].off == s[j0].off + run
+							&& sp_hoff[i] == sp_hoff[j0] + run)
+					{
+						run += s[i].len;
+						continue;
+					}
+					if (j0 >= 0 && !hold_read (sp_df, sp_fh, s[j0].off, run,
+							sp_hold + sp_hoff[j0]))
+					{
+						hold_fail++;
+						free (sp_hold);
+						sp_hold = NULL;
+						break;
+					}
+					j0 = in ? i : -1;
+					run = in ? s[i].len : 0;
+				}
+				sp_fpos = -1;
+			}
+			if (sp_hold)
+			{
+				held = 1;
+				hold_sp_n++;
+				hold_sp_kb += at >> 10;
+				if (at < tot)
+					hold_sp_part++;
+			}
+			else
+			{
+				free (sp_hoff);
+				sp_hoff = NULL;
+			}
+		}
+		if (!held && tot)
+			hold_sp_no++;
 	}
 	sp_seg = s;
 	sp_nseg = n;
@@ -2778,6 +2903,101 @@ asnd_poll (void)
 		sp_read_g (1);	/* (after a music read: only if still safe) */
 	if (cap && !cap_roll && cap_n > cap_max - RING)
 		cap_write ();	/* (SNDCAP.TST: the buffer is full) */
+}
+
+/* (stage 74) tunes are held whole only in a conversation (comm.c: from
+ * its window's bands to its end) - elsewhere memory is wanted (the arena,
+ * planets). At its end a held tune goes back to streaming where it is
+ * (st_pos: st_read_g and st_aread read the pack from there). */
+void
+asnd_hold_tunes (int on)
+{
+	hold_tunes = on;
+	if (!on && st_hold)
+	{
+		free (st_hold);
+		st_hold = NULL;
+		st_fpos = -1;
+	}
+}
+
+/* (stage 74) how much of want may be held whole (0: none): within the
+ * cap, and HOLD_KEEP of the heap's largest block left */
+static long
+hold_room (long want, long cap)
+{
+	extern long atari_heap_free (long *largest);
+	long big;
+	if (hold_off_tst || want <= 0)
+		return 0;
+	atari_heap_free (&big);
+	big -= HOLD_KEEP;
+	if (cap > big)
+		cap = big;
+	if (cap <= 0)
+		return 0;
+	return want < cap ? want : cap;
+}
+
+/* (stage 74) a hold's memory at the top of the heap's largest block (a
+ * filler below it while it is taken, then freed): the conversation's own
+ * small blocks go below, and the hold's space joins the block again when
+ * it is freed - taken from the bottom it split the block for good (557 ->
+ * 422 KB after the conversations) */
+static void *
+hold_alloc (long n)
+{
+	extern long atari_heap_free (long *largest);
+	long big;
+	void *fill = NULL, *p;
+	atari_heap_free (&big);
+	if (big - n > 1024)
+		fill = malloc (big - n - 512);
+	p = malloc (n);
+	free (fill);
+	return p;
+}
+
+/* (stage 74) n bytes at off of a pack into dst: by own ACSI reads where
+ * the file is mapped (no interrupt hold), else GEMDOS; 1 done */
+static int
+hold_read (struct adisk_file *df, long fh, long off, long n, void *dst)
+{
+	if (df && df->n)
+	{
+		ar_settle ();	/* (one read at a time on the DMA chip) */
+		if (!adisk_read (df, (unsigned long) off, n, dst))
+		{
+			if (dd_chk)
+			{	/* DDCHK.TST: the same bytes through GEMDOS */
+				unsigned char *g = malloc (n);
+				if (g && Fseek (off, fh, 0) == off && rd_fread (fh, n, g) == n)
+				{
+					hold_chk_n++;
+					if (memcmp (g, dst, n))
+					{
+						long k = 0, last = 0, nd = 0;
+						while (k < n && g[k] == ((unsigned char *) dst)[k])
+							k++;
+						for (last = n - 1; last > k
+								&& g[last] == ((unsigned char *) dst)[last]; last--)
+							;
+						for (nd = 0; k + nd <= last; nd++)
+							;
+						hold_chk_bad++;
+						log_add (log_Warning, "disk: DDCHK: held read at %ld,"
+								" %ld bytes: differs from byte %ld to %ld",
+								off, n, k, last);
+					}
+				}
+				free (g);
+			}
+			return 1;
+		}
+	}
+	if (Fseek (off, fh, 0) != off)
+		return 0;
+	return rd_fread (fh, n, dst) == n;
 }
 
 /* (stage 73) the module's memory back */
@@ -2906,6 +3126,8 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 	mplay = 1;
 	mloop = loop;
 	mend = TICKS_200 + 3 * 200;
+	free (st_hold);		/* (stage 74) the last tune's */
+	st_hold = NULL;
 	if (h & TUNE_MOD)
 	{	/* (stage 73) a module */
 		if (sring && asnd_on && mod_start ((h & 0xffff) - 1, loop))
@@ -2914,6 +3136,8 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 	}
 	if (st_mod || mod_file)
 		mod_free ();
+	free (st_hold);		/* (stage 74) */
+	st_hold = NULL;
 	if (h <= 0 || k >= NPACK || i < 0 || i >= pack[k].n || !asnd_on
 			|| !sring)
 		return;
@@ -2935,6 +3159,21 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 		st_looping = 0;
 	cap_go = 1;
 	st_primed = 0;
+	if (hold_tunes && st_end > 0 && hold_room (st_end, ST_HOLD_MAX))
+	{	/* (stage 74) the whole tune at once, then no disk */
+		st_hold = hold_alloc (st_end);
+		if (st_hold && !hold_read (st_df, mus_fh, st_base, st_end, st_hold))
+		{
+			free (st_hold);
+			st_hold = NULL;
+			hold_fail++;
+		}
+		if (st_hold)
+			hold_st_n++, hold_st_kb += st_end >> 10;
+		st_fpos = -1;	/* (a GEMDOS read moved the file) */
+	}
+	else if (hold_tunes)
+		hold_st_no++;
 	st_on = 1;	/* (the ring is empty: the VBL plays silence) */
 	if (rd_log)
 	{
@@ -2974,7 +3213,7 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 	mend = 0;
 }
 
-void asnd_music_stop (void) { st_on = 0; mplay = 0; st_gen++; if (st_mod) mod_free (); }
+void asnd_music_stop (void) { st_on = 0; mplay = 0; st_gen++; if (st_mod) mod_free (); free (st_hold); st_hold = NULL; }
 
 int
 asnd_music_playing (void)

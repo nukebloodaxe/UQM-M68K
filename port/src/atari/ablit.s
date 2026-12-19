@@ -2274,7 +2274,8 @@ memcmp:
 	move.l	d1,d0
 	lsr.l	#4,d0			; 16-byte blocks
 	beq.s	.mc_tail
-	and.w	#15,d1
+	and.l	#15,d1			; (stage 74: was and.w - n >= 64 KB left
+					; the high word: compared past the end)
 .mc_blk:
 	cmpm.l	(a1)+,(a0)+
 	bne.s	.mc_back4
