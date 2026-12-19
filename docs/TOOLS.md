@@ -322,6 +322,15 @@ game/          ready run folder: UQM.PRG, UQM.PAK, SAVE\ TEAMS\ (rebuild the pac
   /home/claude/ctools/steem/Steem.SSE.4.2.1.Linux64 - from David's
   Compilers-TOS-Emulators-Disk-Tools tar), GAME, PRG, TOS (default
   Steem's tos.img: 2.06), FLAGS, SPEECH=1, DISP. Set-up: STAGE-63 "Tools".
+  (stage 75) DUMPS.TXT reaches the host only when the game closes it, so a
+  key cannot be waited for during the run: to watch it, grab Steem's
+  window from the start - `DISPLAY=:99 ffmpeg -f x11grab -framerate 50
+  -video_size 842x570 -i :99.0+200,220 -t SECS -c:v ffv1 cap.mkv` - and
+  look for the conversation (probe talk ~45-90 s in). A script that ends
+  in `quit` mid-game does not write "== quit": stop Steem by timeout.
+  SUBCHK.TST (stage 75): the subtitle's text pixels checked after every
+  comm animation step ("SUBCHK:" lines) - the way to catch frames drawn
+  over the text; slow, a test only.
 - **tools/steem/steem.ini**: the template (@STEEM@, @GAME@, @TOS@).
 - tools/autoplay/st_cmd.txt (New Game -> the probe -> the Commander's
   first talk), st_melee.txt (main menu -> Super Melee's menu).
