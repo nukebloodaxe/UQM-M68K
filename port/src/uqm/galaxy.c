@@ -120,7 +120,38 @@ ste_tw_steps (int k)
 	FRAME f25 = f0 + 25, f57 = f0 + 57, f89 = f0 + 89;
 	PRIMITIVE *pprim = DisplayArray;
 	COUNT i;
-	for (i = BIG_STAR_COUNT + MED_STAR_COUNT; i > 0; --i, ++pprim)
+	/* (stage 78) k steps at once (agame.s atw_steps): a big star's frame
+	 * is one of the 32 from 58, a medium one's of those from 26, and k
+	 * steps of the cycle are frame + k, less 32 when past its end (k <=
+	 * 32). A star outside its 32 (never in practice), and the rest after
+	 * it: the steps one by one below. NOTWJUMP.TST: all one by one */
+	static signed char tw_nojump = -1;
+	extern long atw_steps (PRIMITIVE *p, long n, const void *b,
+			const void *e, long kb);
+	if (tw_nojump < 0)
+		tw_nojump = atari_test_flag ("NOTWJUMP.TST");
+	if (!tw_nojump && k > 0 && k <= 32)
+	{
+		long kb = (const char *) (f0 + k) - (const char *) f0, d;
+		d = atw_steps (pprim, BIG_STAR_COUNT, f0 + 58, f0 + 90, kb);
+		if (d == BIG_STAR_COUNT)
+		{
+			pprim += d;
+			d = atw_steps (pprim, MED_STAR_COUNT, f0 + 26, f0 + 58, kb);
+			if (d == MED_STAR_COUNT)
+				return;
+			pprim += d;
+			i = MED_STAR_COUNT - d;
+		}
+		else
+		{
+			pprim += d;
+			i = BIG_STAR_COUNT + MED_STAR_COUNT - d;
+		}
+	}
+	else
+		i = BIG_STAR_COUNT + MED_STAR_COUNT;
+	for (; i > 0; --i, ++pprim)
 	{
 		FRAME f = pprim->Object.Stamp.frame;
 		int j;

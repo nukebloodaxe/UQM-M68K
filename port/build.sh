@@ -47,7 +47,9 @@ vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_adisks.o atari/adisk.s || { echo
 vasmm68k_mot -Felf -m68000 -quiet -Iatari -o $OBJ/atari_amod.o atari/amod.s || { echo "FAILED: amod.s"; exit 1; }
 # (stage 76) gcc's multiply / divide helpers, ahead of libgcc's
 vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_alibgcc.o atari/alibgcc.s || { echo "FAILED: alibgcc.s"; exit 1; }
+# (stage 78) game logic loops by hand
+vasmm68k_mot -Felf -m68000 -quiet -o $OBJ/atari_agame.o atari/agame.s || { echo "FAILED: agame.s"; exit 1; }
 OBJS=$(for s in $LIST; do echo $OBJ/$(echo ${s%.c} | tr / _).o; done)
 cd ..
 mkdir -p dist
-../tc/link.sh dist/UQM.PRG $OBJS $OBJ/atari_hw.o $OBJ/atari_ablit.o $OBJ/atari_astamp.o $OBJ/atari_alogic.o $OBJ/atari_asnd.o $OBJ/atari_aplan.o $OBJ/atari_alsurf.o $OBJ/atari_amisc.o $OBJ/atari_asurfs.o $OBJ/atari_adisks.o $OBJ/atari_amod.o $OBJ/atari_alibgcc.o 2>&1 | grep -v "GNU-stack\|deprecated\|RWX" || true
+../tc/link.sh dist/UQM.PRG $OBJS $OBJ/atari_hw.o $OBJ/atari_ablit.o $OBJ/atari_astamp.o $OBJ/atari_alogic.o $OBJ/atari_asnd.o $OBJ/atari_aplan.o $OBJ/atari_alsurf.o $OBJ/atari_amisc.o $OBJ/atari_asurfs.o $OBJ/atari_adisks.o $OBJ/atari_amod.o $OBJ/atari_alibgcc.o $OBJ/atari_agame.o 2>&1 | grep -v "GNU-stack\|deprecated\|RWX" || true

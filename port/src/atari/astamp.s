@@ -185,6 +185,98 @@ abatch:
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
 
+; long astars_mix (const struct star_hit *hit, const unsigned char *at,
+;                  long j, PRIMITIVE *base, long ox, long oy)
+; (stage 78) frame.c atari_stars_draw's hyperspace stars (each with its own
+; frame): from j down, the layer's stars whose slot at[j] holds a hit, in
+; the list's order - frame -> image -> current canvas (as abatch), then
+; astamp_core at the hit + (ox, oy) - hot spot. Returns -1 when all are
+; drawn, else the j the C loop must do itself (no fast stamping, no
+; image, a cache to (re)build, a full rectangle list) - it goes on from
+; j - 1 after. NOAMIX.TST: the C loop alone.
+	xdef	astars_mix
+	xref	ast_on
+MX_HIT	equ	ARG
+MX_AT	equ	ARG+4
+MX_J	equ	ARG+8
+MX_BASE	equ	ARG+12
+MX_OX	equ	ARG+16
+MX_OY	equ	ARG+20
+astars_mix:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	MX_J(sp),d3
+	tst.l	ast_on
+	beq	.mc
+.mreload:
+	move.l	MX_J(sp),d3
+	move.l	MX_AT(sp),a3
+	add.l	d3,a3
+	addq.l	#1,a3			; at + j + 1
+	move.l	MX_HIT(sp),a4
+	move.l	MX_BASE(sp),a5
+.mloop:	tst.w	d3
+	bmi	.mdone
+.mscan:	cmp.b	#$ff,-(a3)		; the empty slots: 24 cycles each
+	dbne	d3,.mscan
+	beq	.mdone			; (none left)
+	moveq	#0,d0
+	move.b	(a3),d0
+	move.w	d0,d1			; the hit: 6 bytes each
+	add.w	d1,d1
+	add.w	d0,d1
+	add.w	d1,d1
+	lea	(a4,d1.w),a6
+	move.w	(a6),d0			; its primitive: base + 24 prim
+	move.w	d0,d1
+	add.w	d1,d1
+	add.w	d0,d1
+	lsl.w	#3,d1
+	lea	(a5,d1.w),a1
+	move.l	P_FRAME(a1),d1
+	beq	.mnext			; no frame: nothing (as C)
+	move.l	d1,a2
+	move.l	F_IMAGE(a2),d1
+	beq.s	.mc
+	move.l	d1,a1
+	move.l	(a1),a0			; NormalImg
+	cmp.w	#1,C_KIND(a0)		; CV_PLANAR
+	beq.s	.mhave
+	move.l	C_OKSER(a0),d1
+	cmp.l	atari_gfx_serial,d1
+	bne.s	.mc
+	move.w	I_CMAP+2(a1),d1
+	cmp.w	C_OKCM(a0),d1
+	bne.s	.mc
+	move.l	C_CACHE(a0),d1
+	beq.s	.mc
+	move.l	d1,a0
+.mhave:	move.w	2(a6),d0
+	add.w	MX_OX+2(sp),d0
+	sub.w	F_HOT(a2),d0
+	move.w	4(a6),d1
+	add.w	MX_OY+2(sp),d1
+	sub.w	F_HOT+2(a2),d1
+	move.l	d3,MX_J(sp)
+	move.l	a2,-(sp)
+	move.l	a1,-(sp)
+	bsr	astamp_core
+	move.l	(sp)+,a1
+	move.l	(sp)+,a2
+	tst.l	d0
+	beq.s	.mful
+	move.l	F_HOT(a2),I_HS(a1)	; img->NormalHs = frame->HotSpot
+	subq.l	#1,MX_J(sp)
+	bra	.mreload
+.mnext:	subq.w	#1,d3
+	bra	.mloop
+.mful:	move.l	MX_J(sp),d3
+.mc:	move.l	d3,d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+.mdone:	moveq	#-1,d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
 ; a0 = canvas, d0.w = x, d1.w = y; returns d0 = 1 (done) / 0 (list full);
 ; all other registers are used
 astamp_core:

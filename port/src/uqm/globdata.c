@@ -49,8 +49,19 @@ FRAME PlayFrame;
 GLOBDATA GlobData;
 
 
+#ifdef __ATARI__
+/* (stage 78) getGameState is agame.s's (a field of up to 8 bits from the
+ * two bytes it can span; ~300 -> ~110 cycles, every GET_GAME_STATE): this
+ * is its reference, and what it calls for a wider field (NOAGSTATE.TST:
+ * for all) */
+char ags_off;
+BYTE getGameState_c (BYTE *state, int startBit, int endBit);
+BYTE
+getGameState_c (BYTE *state, int startBit, int endBit)
+#else
 BYTE
 getGameState (BYTE *state, int startBit, int endBit)
+#endif
 {
 	return (BYTE) (((startBit >> 3) == (endBit >> 3)
 			? (state[startBit >> 3] >> (startBit & 7))

@@ -300,6 +300,11 @@ prim_stamp (STAMP *stmp, DrawMode mode, POINT origin)
 	TFB_Prim_Stamp (stmp, mode, origin);
 }
 
+/* (stage 78) the hyperspace stars' stamping loop (astamp.s) */
+extern long astars_mix (const struct star_hit *hit, const unsigned char *at,
+		long j, PRIMITIVE *base, long ox, long oy);
+static signed char amix_off = -1;	/* NOAMIX.TST */
+
 static void	/* descending: the display list runs from the last star */
 hits_sort (struct star_hit *h, int n)
 {
@@ -440,8 +445,16 @@ atari_stars_draw (PRIMITIVE *base, POINT origin, DrawMode mode)
 			memset (at, 0xff, L->n);
 			for (i = 0; i < n; i++)
 				at[hit[i].prim - L->prim0] = i;
+			if (amix_off < 0)
+				amix_off = atari_test_flag ("NOAMIX.TST");
 			for (j = L->n; --j >= 0; )
 			{
+				if (!amix_off && !atari_nofaststamp)
+				{	/* (stage 78) astamp.s: all it can, from j down */
+					j = astars_mix (hit, at, j, base, origin.x, origin.y);
+					if (j < 0)
+						break;
+				}
 				const struct star_hit *h;
 				PRIMITIVE *q;
 				FRAME fq;

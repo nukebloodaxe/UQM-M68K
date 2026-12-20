@@ -553,6 +553,11 @@ atari_startup (void)
 				&& !atari_flag_present ("NOLEAN.TST");
 		hw_lean = atari_lean_all;
 	}
+	{	/* (stage 78) NOAGSTATE.TST: getGameState in C (globdata.c) for
+		 * every call, not agame.s's */
+		extern char ags_off;
+		ags_off = atari_flag_present ("NOAGSTATE.TST");
+	}
 	{	/* (stage 77) NOC2PUNI.TST: c2p_row_op's one-index groups the
 		 * usual way too (astamp.s) */
 		extern char c2p_nouni;

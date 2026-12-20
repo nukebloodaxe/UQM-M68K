@@ -17,14 +17,68 @@
  */
 
 #include "collide.h"
+#include <stddef.h>
 #include "races.h"
 #include "units.h"
 #include "libs/log.h"
 
 //#define DEBUG_GRAVITY
 
+#ifdef __ATARI__
+/* (stage 78) the scan in assembler (agame.s agrav): CalculateGravity_c is
+ * the reference (NOAGRAV.TST) */
+static BOOLEAN CalculateGravity_c (ELEMENT *ElementPtr);
+extern long agrav (ELEMENT *e, ELEMENT *head, long lw, long lh,
+		long hasgrav, long ofs);
+extern int atari_test_flag (const char *);
+static signed char agrav_off = -1;
+_Static_assert (offsetof (ELEMENT, succ) == 4, "agame.s E_SUCC");
+_Static_assert (offsetof (ELEMENT, state_flags) == 26, "agame.s E_FLAGS");
+_Static_assert (offsetof (ELEMENT, mass_points) == 32, "agame.s E_MASS");
+_Static_assert ((NONSOLID | DISAPPEARING) == 0x50, "agame.s SKIP_COLLISION");
+
+/* agrav's rare case: a body without gravity inside another's reach */
+void
+agrav_pull (ELEMENT *TestElementPtr, long dx, long dy)
+{
+	COUNT angle;
+
+	angle = ARCTAN ((SIZE) dx, (SIZE) dy);
+	DeltaVelocityComponents (&TestElementPtr->velocity,
+			COSINE (angle, WORLD_TO_VELOCITY (1)),
+			SINE (angle, WORLD_TO_VELOCITY (1)));
+	if (TestElementPtr->state_flags & PLAYER_SHIP)
+	{
+		STARSHIP *StarShipPtr;
+
+		GetElementStarShip (TestElementPtr, &StarShipPtr);
+		StarShipPtr->cur_status_flags &= ~SHIP_AT_MAX_SPEED;
+		StarShipPtr->cur_status_flags |= SHIP_IN_GRAVITY_WELL;
+	}
+}
+
 BOOLEAN
 CalculateGravity (ELEMENT *ElementPtr)
+{
+	if (agrav_off < 0)
+		agrav_off = atari_test_flag ("NOAGRAV.TST");
+	if (agrav_off)
+		return CalculateGravity_c (ElementPtr);
+	return (BOOLEAN) agrav (ElementPtr, (ELEMENT *) GetHeadElement (),
+			LOG_SPACE_WIDTH, LOG_SPACE_HEIGHT,
+			(CollidingElement (ElementPtr)
+			&& GRAVITY_MASS (ElementPtr->mass_points + 1)),
+			(ElementPtr->state_flags & PRE_PROCESS)
+			? offsetof (ELEMENT, next.location)
+			: offsetof (ELEMENT, current.location));
+}
+
+static BOOLEAN
+CalculateGravity_c (ELEMENT *ElementPtr)
+#else
+BOOLEAN
+CalculateGravity (ELEMENT *ElementPtr)
+#endif
 {
 	BOOLEAN retval, HasGravity;
 	HELEMENT hTestElement, hSuccElement;
