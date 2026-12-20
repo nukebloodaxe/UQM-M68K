@@ -269,6 +269,7 @@ extern void amod_stop (void);
 extern void amod_gain (long g);
 #define MOD_PAD 2600	/* amod.s: a sample's padding */
 static void st_mix (long max);
+static void asnd_poll_full (void *from);
 /* (stage 74) Held whole: a tune that fits is read into RAM at its start
  * (st_hold) and a speech track's clips at theirs (sp_hold, per segment
  * sp_hoff) - large reads once, then no disk while they play (the reads'
@@ -2855,6 +2856,33 @@ asnd_spk_volume (int v)
 void
 asnd_poll (void)
 {
+	/* (stage 77) a module playing, no speech: most polls (a dozen or more
+	 * a frame) find the ring too full for st_mix's least - out at once,
+	 * before the full poll's register saves (asnd_poll_full: the whole
+	 * poll was ~830 cycles, ~2.5 % of a conversation) */
+	if (st_mod && !sp_on && !ar_who && !sv_log && !cap && st_on && !st_eof)
+	{
+		long n = SRING - 4 - ((unsigned short) (st_w - st_r) & (SRING - 1));
+		if (n < MOD_MINMIX && (st_looping || st_end - st_pos > n))
+		{
+			unsigned long t = TICKS_200;
+			if (poll_last && t - poll_last > poll_gap)
+			{
+				poll_gap = t - poll_last;
+				poll_gap_at = __builtin_return_address (0);
+				poll_gap_from = poll_prev;
+			}
+			poll_last = t;
+			poll_prev = __builtin_return_address (0);
+			return;
+		}
+	}
+	asnd_poll_full (__builtin_return_address (0));
+}
+
+static void __attribute__ ((noinline))
+asnd_poll_full (void *from)
+{
 	int spfirst = 0;
 	if (sv_log && (asnd_starved != sv_last || asnd_spk_starved != sv_lastsp))
 	{	/* (stage 62, test) where the rings ran dry: the poll gap before */
@@ -2884,11 +2912,11 @@ asnd_poll (void)
 		if (poll_last && t - poll_last > poll_gap)
 		{
 			poll_gap = t - poll_last;
-			poll_gap_at = __builtin_return_address (0);
+			poll_gap_at = from;
 			poll_gap_from = poll_prev;
 		}
 		poll_last = t;
-		poll_prev = __builtin_return_address (0);
+		poll_prev = from;
 		if (st_mod)	/* (stage 73) a module: mixed, a little a poll */
 		{
 			long used = (unsigned short) (st_w - st_r) & (SRING - 1);
@@ -3065,17 +3093,52 @@ static int
 mod_start (long i, int loop)
 {
 	struct tune *t = mpk.t + i;
-	long reg = (long) t->total + 31L * (MOD_PAD + 16);
+	long reg;
 	long once = (long) t->loop;
 	mod_free ();
 	mod_file = malloc (t->total);
-	mod_reg = malloc (reg);
-	if (!mod_file || !mod_reg || Fseek (t->off, mpk.fh, 0) != (long) t->off
-			|| Fread (mpk.fh, t->total, mod_file) != (long) t->total)
+	/* (stage 77) the region as the file needs it (amod_size: its samples'
+	 * mixing copies, no pad for an empty one - stage 73 gave each of the
+	 * 31 a pad and the region the whole file's size besides) and, while
+	 * the heap has room for them and 64 KB more, the copies scaled for
+	 * each sample's own volume (am_chunk mixes those without the volume
+	 * table: ~27 % of the mixer) - read first, the sizes are in its
+	 * header. NOMODPRE.TST: never the scaled copies. */
+	if (mod_file && Fseek (t->off, mpk.fh, 0) == (long) t->off
+			&& Fread (mpk.fh, t->total, mod_file) == (long) t->total)
 	{
-		if (asnd_mod_fail++ < 10)
-			log_add (log_Warning, "sound: module %ld not loaded (%s)", i,
-					mod_file && mod_reg ? "a read error" : "no memory");
+		extern char am_nopre;
+		extern long amod_size (const void *mod, long pre);
+		extern long atari_heap_free (long *largest);
+		extern int atari_flag_present (const char *);
+		static signed char npre = -1;
+		long big = 0, raw = amod_size (mod_file, 0),
+				pre = amod_size (mod_file, 1);
+		if (npre < 0)
+			npre = atari_flag_present ("NOMODPRE.TST") ? 1 : 0;
+		atari_heap_free (&big);
+		am_nopre = npre || big < pre + 64 * 1024L;
+		reg = am_nopre ? raw : pre;
+		mod_reg = malloc (reg);
+		if (!mod_reg && !am_nopre)
+		{
+			am_nopre = 1;
+			reg = raw;
+			mod_reg = malloc (reg);
+		}
+		if (mod_reg && asnd_mod_n < 3)
+			log_add (log_Info, "sound: module %ld: region %ld KB (%s)", i,
+					reg >> 10, am_nopre ? "no scaled copies"
+					: "with the scaled copies");
+		if (!mod_reg && asnd_mod_fail++ < 10)
+			log_add (log_Warning, "sound: module %ld not loaded (no memory)",
+					i);
+	}
+	else if (asnd_mod_fail++ < 10)
+		log_add (log_Warning, "sound: module %ld not loaded (%s)", i,
+				mod_file ? "a read error" : "no memory");
+	if (!mod_file || !mod_reg)
+	{
 		mod_free ();
 		return 0;
 	}

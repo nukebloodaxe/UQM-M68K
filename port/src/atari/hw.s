@@ -658,12 +658,19 @@ vbl:
 	movem.l	d0-d7,PAL.w
 	lea	CB_SIZE(a0),a0
 	subq.w	#1,cb_left
-	beq.s	.nocb
+	beq	.nocb
 	bra.s	.top
 .tp1:	move.l	a0,cb_ptr
 	move.l	border_target,d0	; base of the buffer on display
 	sub.l	#199*160,d0
 	move.l	d0,cb_base
+	move.l	#cb_split,cb_vec	; (stage 77) this frame's handler (cb_nxt)
+	tst.b	border_on		; (stage 70) 200 lines: stage 69's
+	bne.s	.tpv
+	move.l	#cb_split2,cb_vec
+.tpv:	move.w	hw_vis_lines,d0		; (stage 77) cb_split's anchor check:
+	sub.w	#40,d0			; the display's last 40 lines
+	move.w	d0,cb_alim
 	move.l	a0,a1			; (stage 63) the first split made ready,
 	bsr	cb_nxt			; Timer B's vector set
 	move.w	CB_LINE(a0),d0		; first split's line L: fire at the
@@ -1378,9 +1385,31 @@ cb_split:
 	bne.s	.npr			; start: the next made ready only
 	tst.b	cb_pre
 	beq.s	.npr
+	; (stage 77) cb_nxt inline (the colours' entry: the usual case) and
+	; the anchor's line test against the frame's cb_alim: ~90 cycles a
+	; split less (~24 splits a frame in a conversation)
+	move.w	CB_LINE(a3),d0		; (this split's line L)
 	lea	CB_SIZE(a3),a3
 	move.l	a3,cb_ptr
-	move.l	a3,a1
+	move.l	(a3),d1
+	bmi.s	.nxs			; (the shadow's colours: cb_nxt)
+	add.w	cb_base+2,d1
+	move.w	d1,cb_nx_tgt
+	move.w	CB_LINE(a3),d1
+	cmp.w	hw_vis_lines,d1
+	bgt.s	.nxs			; (past the display: cb_nxt's cb_stop)
+	lea	CB_COL(a3),a1
+	move.l	a1,cb_nx_col
+	move.l	cb_vec,d1
+	move.l	d1,cb_nx_vec
+	tst.b	cb_tob
+	bne.s	.nxs
+	move.l	d1,$120.w
+	cmp.w	cb_alim,d0		; on time: the beam is at line L
+	blt	.out
+	bsr	cb_anchor
+	bra	.out
+.nxs:	move.l	a3,a1
 	bsr	cb_nxt
 	bra	.anl
 .npr:
@@ -1769,26 +1798,30 @@ cb_nxt:
 	bmi.s	.sh
 	move.l	a1,d1
 	addq.l	#CB_COL,d1
-	bra.s	.c1
-.sh:	move.l	#hw_pal_shadow,d1
-.c1:	move.l	d1,cb_nx_col
+	move.l	d1,cb_nx_col
 	add.w	cb_base+2,d0		; (low words: the poll reads 16 bits)
 	move.w	d0,cb_nx_tgt
-	move.l	#cb_split,d1
-	tst.b	border_on		; (stage 70) 200 lines: stage 69's
-	bne.s	.c0			; handler
-	move.l	#cb_split2,d1
-.c0:	move.w	CB_LINE(a1),d0
+	move.w	CB_LINE(a1),d0
 	cmp.w	hw_vis_lines,d0
-	ble.s	.c2
-	move.l	#cb_stop,d1
-.c2:	move.l	d1,cb_nx_vec
-	tst.b	cb_tob
+	bgt.s	.st
+	move.l	cb_vec,d1		; (stage 77) the frame's handler, set at
+.c2:	move.l	d1,cb_nx_vec		; the VBL (cb_split, or cb_split2 for
+	tst.b	cb_tob			; 200 lines) - was chosen here each time
 	bne.s	.c3
 	move.l	d1,$120.w
 	rts
 .c3:	move.l	#timer_b,$120.w
 	rts
+.sh:	move.l	#hw_pal_shadow,cb_nx_col
+	add.w	cb_base+2,d0
+	move.w	d0,cb_nx_tgt
+	move.w	CB_LINE(a1),d0
+	cmp.w	hw_vis_lines,d0
+	bgt.s	.st
+	move.l	cb_vec,d1
+	bra.s	.c2
+.st:	move.l	#cb_stop,d1
+	bra.s	.c2
 
 ; (stage 69) an on-time split whose colours went in after line L had
 ; started: d6 = bytes of L fetched (x 2 = pixels). Buckets 1-3, 4-11,
@@ -2210,6 +2243,9 @@ hw_cb_lfl:	ds.b	32		; and flags		; (stage 65) splits fired a line early (DMA)
 cb_nx_col:	ds.l	1		; (stage 63) the next split's colours,
 cb_nx_vec:	ds.l	1		; its vector (cb_split / cb_stop)
 cb_nx_tgt:	ds.w	1		; and its counter target (low word)
+cb_alim:	ds.w	1		; (stage 77) hw_vis_lines - 40
+	even
+cb_vec:		ds.l	1		; (stage 77) the frame's split handler
 hw_pal_dirty:	ds.b	1
 hw_lean:	ds.b	1
 vbl_div:	ds.b	1

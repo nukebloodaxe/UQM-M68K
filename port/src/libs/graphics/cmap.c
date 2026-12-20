@@ -408,6 +408,13 @@ GetFadeAmount (void)
 {
 	int newAmount;
 
+#ifdef __ATARI__
+	/* (stage 77) no fade pending: the amount as it stands, without the
+	 * lock (the port's threads only switch in TaskSwitch, and no
+	 * interrupt touches these) - asked ~8 times a conversation frame */
+	if (!fadeInterval)
+		return fadeAmount;
+#endif
 	LockMutex (fadeLock);
 
 	if (fadeInterval)

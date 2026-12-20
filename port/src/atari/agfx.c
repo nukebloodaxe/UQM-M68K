@@ -2685,8 +2685,13 @@ cb_scan (void)
 	unsigned short m[CB_MAXB];
 	unsigned short gm[20];
 	unsigned char gx[20];
+	unsigned long mlast[20][2];	/* (stage 77) each group's last planes */
+	unsigned short macc[20], g;	/* and their pens */
 	int ngx = 0;
 	memset (m, 0, sizeof m);
+	memset (mlast, 0xff, sizeof mlast);	/* (before the first row: all four */
+	for (g = 0; g < 20; g++)		/* planes $ffff, whose pens are */
+		macc[g] = 0x8000;		/* pen 15's alone - as computed) */
 	/* (stage 21) a 16-pixel group at a time: the pens present among the
 	 * group's pixels outside the window, found by plane logic (each round
 	 * takes every pixel with the first one's pen); was chk_pen_at per pixel,
@@ -2719,26 +2724,43 @@ cb_scan (void)
 		{
 			const unsigned short *pl = pr + (gx[i] << 2);
 			register unsigned short rem = gm[gx[i]];
-			register unsigned short p0 = pl[0], p1 = pl[1], p2 = pl[2],
-					p3 = pl[3];
+			register unsigned short p0, p1, p2, p3;
+			/* (stage 77) the group as on the row above (the panel's
+			 * backgrounds and frames repeat down the screen): its pens
+			 * again - two compares, not the plane rounds (cb_scan was
+			 * ~0.73M cycles of every conversation's start) */
+			if (((const unsigned long *) pl)[0] == mlast[i][0]
+					&& ((const unsigned long *) pl)[1] == mlast[i][1])
+			{
+				acc |= macc[i];
+				continue;
+			}
+			mlast[i][0] = ((const unsigned long *) pl)[0];
+			mlast[i][1] = ((const unsigned long *) pl)[1];
+			p0 = pl[0], p1 = pl[1], p2 = pl[2], p3 = pl[3];
 			if ((unsigned short) (p0 + 1) <= 1 && (unsigned short) (p1 + 1) <= 1
 					&& (unsigned short) (p2 + 1) <= 1
 					&& (unsigned short) (p3 + 1) <= 1)
 			{	/* (stage 30) one pen in the whole group */
-				acc |= 1 << ((p0 & 1) | (p1 & 2) | (p2 & 4) | (p3 & 8));
-				continue;
+				g = 1 << ((p0 & 1) | (p1 & 2) | (p2 & 4) | (p3 & 8));
 			}
-			while (rem)
+			else
 			{
-				register unsigned short bit = rem & -rem, s = rem;
-				register int k = 0;
-				if (p0 & bit) k = 1, s &= p0; else s &= ~p0;
-				if (p1 & bit) k |= 2, s &= p1; else s &= ~p1;
-				if (p2 & bit) k |= 4, s &= p2; else s &= ~p2;
-				if (p3 & bit) k |= 8, s &= p3; else s &= ~p3;
-				acc |= 1 << k;
-				rem &= ~s;
+				g = 0;
+				while (rem)
+				{
+					register unsigned short bit = rem & -rem, s = rem;
+					register int k = 0;
+					if (p0 & bit) k = 1, s &= p0; else s &= ~p0;
+					if (p1 & bit) k |= 2, s &= p1; else s &= ~p1;
+					if (p2 & bit) k |= 4, s &= p2; else s &= ~p2;
+					if (p3 & bit) k |= 8, s &= p3; else s &= ~p3;
+					g |= 1 << k;
+					rem &= ~s;
+				}
 			}
+			macc[i] = g;
+			acc |= g;
 		}
 		m[b] |= acc;
 	}
@@ -8175,6 +8197,7 @@ astamp_selftest (int n)
 /* ------------------------------------------------------------ arena API */
 extern void * volatile hw_shown;
 extern volatile unsigned char hw_lean;
+unsigned char atari_lean_all;	/* (stage 77) amain.c */
 
 long atari_flip_waits, atari_flip_n, atari_flip_bad;
 
@@ -8399,7 +8422,7 @@ atari_arena_stop (void)
 	 * next session's */
 	pre_cur_gen++;
 	pre_old_n = pre_n;
-	hw_lean = 0;
+	hw_lean = atari_lean_all;	/* (stage 77: lean outside it too) */
 	mark_rows = NULL;
 	atari_memo_valid = 0;
 	arena_bg_mode = 0;

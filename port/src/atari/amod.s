@@ -34,7 +34,8 @@ SMP_LEN		equ	4	; l
 SMP_LS		equ	8	; l
 SMP_LL		equ	12	; l  0 = not looped
 SMP_VOL		equ	16	; w
-SMP_SIZE	equ	20
+SMP_PRE		equ	20	; l  (stage 77) the copy scaled for SMP_VOL, 0 = none
+SMP_SIZE	equ	24
 
 CH_SMP		equ	0	; l  -> sample entry, 0 = none
 CH_POS		equ	4	; l
@@ -64,6 +65,7 @@ MOD_PAD		equ	2600	; > longest run of sample bytes one mixing chunk can read
 mod_init:
 	movem.l	d3-d7/a3-a5,-(sp)
 	clr.w	mod_on
+	clr.l	mod_zpad
 	move.l	a0,a5			; file
 	move.l	1080(a5),d0		; signature
 	moveq	#4,d1
@@ -139,7 +141,24 @@ mod_init:
 	beq.s	.nl
 	move.l	d5,d4
 	add.l	d6,d4
-.nl:	move.l	d4,d0
+.nl:	clr.l	SMP_PRE(a3)
+	tst.l	d4
+	bne.s	.ne
+	; (stage 77) an empty sample: the one zero pad they all share (it
+	; never plays: a trigger needs a length) - before, 2.6 KB each
+	move.l	mod_zpad,d0
+	bne.s	.zp
+	move.l	#MOD_PAD,d0
+	bsr	mod_alloc
+	bcs	.err
+	move.l	a0,mod_zpad
+	move.w	#MOD_PAD-1,d1
+.zz:	clr.b	(a0)+
+	dbf	d1,.zz
+	move.l	mod_zpad,d0
+.zp:	move.l	d0,SMP_ADDR(a3)
+	bra	.next
+.ne:	move.l	d4,d0
 	add.l	#MOD_PAD,d0
 	bsr	mod_alloc
 	bcs	.err
@@ -147,25 +166,29 @@ mod_init:
 	move.l	mod_src,a1
 	move.l	a0,a2
 	move.l	d4,d1
-	beq.s	.pad
-	subq.l	#1,d1
-.cp:	move.b	(a1)+,(a2)+
-	subq.l	#1,d1
-	bpl.s	.cp
-.pad:	move.w	#MOD_PAD-1,d1
-	tst.l	d6
-	bne.s	.cyc
-.z:	clr.b	(a2)+
-	dbf	d1,.z
-	bra.s	.next
-.cyc:	lea	0(a0,d5.l),a1		; loop start in the copy
-	move.l	d6,d2
-.cy:	move.b	(a1)+,(a2)+
-	subq.l	#1,d2
-	bne.s	.cy2
-	lea	0(a0,d5.l),a1
-	move.l	d6,d2
-.cy2:	dbf	d1,.cy
+	bsr	mod_copy		; (stage 77: by longs)
+	bsr	mod_pad			; (stage 77: zeros, or the loop again)
+	; (stage 77) the copy scaled for the sample's own volume: a voice at
+	; that volume (86 % of what MODULES.PAK's tunes play) mixes it with
+	; no volume-table look-up (am_chunk). The same bytes as the table's.
+.pre:	tst.b	am_nopre
+	bne.s	.next
+	move.l	d4,d0
+	add.l	#MOD_PAD,d0
+	move.l	a0,-(sp)
+	bsr	mod_alloc
+	move.l	(sp)+,a1		; (the raw copy; movea keeps the flags)
+	bcs.s	.next			; (no room: this one the raw way)
+	move.l	a0,SMP_PRE(a3)
+	move.w	SMP_VOL(a3),d0
+	bsr	am_vneed		; (its volume's row, if not made yet)
+	lea	amod_vtab,a2
+	lsl.w	#8,d0
+	add.w	d0,a2
+	move.l	d4,d1			; the data scaled, its pad as the raw
+	bsr	mod_scale		; one's (a zero is 0 in every row)
+	move.l	a0,a2
+	bsr	mod_pad
 .next:	add.l	d3,mod_src		; next sample in the file
 	lea	SMP_SIZE(a3),a3
 	lea	30(a4),a4
@@ -728,56 +751,198 @@ mod_alloc:
 .full:	or.b	#1,ccr
 	rts
 
+; (stage 77) mod_copy: d1.l bytes from (a1)+ to (a2)+ - by longs when
+; both are even (sample data in a MOD file always is); trashes d0-d1
+mod_copy:
+	move.w	a1,d0
+	btst	#0,d0
+	bne.s	.t
+	move.w	a2,d0
+	btst	#0,d0
+	bne.s	.t
+	move.l	d1,d0
+	lsr.l	#5,d0
+	beq.s	.t
+	subq.l	#1,d0
+.b:	rept	8
+	move.l	(a1)+,(a2)+
+	endr
+	subq.l	#1,d0
+	bpl.s	.b
+	and.l	#31,d1
+.t:	subq.l	#1,d1
+	bmi.s	.x
+.l:	move.b	(a1)+,(a2)+
+	subq.l	#1,d1
+	bpl.s	.l
+.x:	rts
+
+; (stage 77) mod_pad: MOD_PAD bytes at (a2)+ after a sample's copy: zeros,
+; or for a loop (d6 = its length, >= 4) the loop again - a forward copy
+; from a2 - d6 (each byte the one a loop length before it: what the old
+; byte loop from the loop's start made, ~3x quicker); trashes d0-d1/a1
+mod_pad:
+	move.l	#MOD_PAD,d1
+	tst.l	d6
+	bne.s	.cyc
+	move.w	a2,d0
+	btst	#0,d0
+	beq.s	.ze
+	clr.b	(a2)+
+	subq.l	#1,d1
+.ze:	move.w	d1,d0
+	lsr.w	#2,d0
+	bra.s	.z2
+.z1:	clr.l	(a2)+
+.z2:	dbf	d0,.z1
+	and.w	#3,d1
+	bra.s	.z4
+.z3:	clr.b	(a2)+
+.z4:	dbf	d1,.z3
+	rts
+.cyc:	move.l	a2,a1
+	sub.l	d6,a1
+	bra	mod_copy
+
+; (stage 77) mod_scale: d1.l bytes from (a1)+ to (a0)+ through the volume
+; row a2; trashes d0-d2
+mod_scale:
+	moveq	#0,d0
+	move.l	d1,d2
+	lsr.l	#3,d2
+	beq.s	.t
+	subq.l	#1,d2
+.b:	rept	8
+	move.b	(a1)+,d0
+	move.b	0(a2,d0.w),(a0)+
+	endr
+	subq.l	#1,d2
+	bpl.s	.b
+.t:	and.w	#7,d1
+	bra.s	.e
+.l:	move.b	(a1)+,d0
+	move.b	0(a2,d0.w),(a0)+
+.e:	dbf	d1,.l
+	rts
+
+; (stage 77) long amod_size (const void *mod, long pre): the region
+; mod_init needs for this file - each sample's mixing copy (data up to its
+; loop end + MOD_PAD), one shared pad for the empty ones, and with pre
+; the scaled copies too. The C side gives the region (amod_region).
+	xdef	amod_size
+amod_size:
+	movem.l	d2-d6,-(sp)
+	move.l	24(sp),a1
+	lea	20(a1),a1		; sample headers
+	moveq	#0,d2			; bytes
+	moveq	#0,d6			; an empty one seen
+	moveq	#31-1,d1
+.s:	moveq	#0,d3
+	move.w	22(a1),d3
+	add.l	d3,d3			; length
+	moveq	#0,d4
+	move.w	26(a1),d4
+	add.l	d4,d4			; loop start
+	moveq	#0,d5
+	move.w	28(a1),d5
+	add.l	d5,d5			; loop length
+	cmp.l	#2,d5
+	bhi.s	.lp
+	moveq	#0,d5
+.lp:	move.l	d4,d0			; (clamped as mod_init's)
+	add.l	d5,d0
+	cmp.l	d3,d0
+	bls.s	.lok
+	move.l	d3,d5
+	sub.l	d4,d5
+	bpl.s	.lok
+	moveq	#0,d5
+.lok:	move.l	d3,d0			; used: all, or up to the loop end
+	tst.l	d5
+	beq.s	.nl
+	move.l	d4,d0
+	add.l	d5,d0
+.nl:	tst.l	d0
+	bne.s	.ne
+	moveq	#1,d6
+	bra.s	.nx
+.ne:	add.l	#MOD_PAD+15,d0		; (mod_alloc's rounding)
+	and.w	#$fff0,d0
+	add.l	d0,d2
+	tst.l	28(sp)
+	beq.s	.nx
+	add.l	d0,d2
+.nx:	lea	30(a1),a1
+	dbf	d1,.s
+	tst.w	d6
+	beq.s	.x
+	add.l	#(MOD_PAD+15)&$fff0,d2
+.x:	move.l	d2,d0
+	add.l	#16,d0
+	movem.l	(sp)+,d2-d6
+	rts
+
 ; amod_gain (long g): the volume table for a gain g (8.8):
 ; vt[v][s] = floor (s * v * 7 * g / 2^20) for the signed byte s, v 0..64
 ; (g 1.0: four voices at most +-14 each, sums -56..56; MODULES.PAK gives
 ; each song its own, its peak brought to 54). A running sum: ~60 ms.
 amod_gain:
-	movem.l	d2-d4,-(sp)
-	move.l	16(sp),d3
-	bsr.s	am_vbuild
-	movem.l	(sp)+,d2-d4
-	rts
+	move.l	4(sp),d0
+	bra.s	am_vset
 amod_vinit:
 	tst.b	amod_vok
 	bne.s	.x
-	move.l	#256,d3
-	bsr.s	am_vbuild
+	move.l	#256,d0
+	bsr.s	am_vset
 .x:	rts
-; d3 = gain (8.8). trashes d0-d2/d4/a0-a1
-am_vbuild:
+; (stage 77) d0 = gain (8.8): the rows are made when first wanted
+; (am_vneed: mod_init's scaled copies, am_chunk's table voices) - a song
+; uses a few of the 65; all of them at each song's start were ~0.15 s.
+; trashes d0-d1/a0
+am_vset:
 	st	amod_vok
-	mulu	#7,d3			; 7 * g (<= 7168)
-	lea	amod_vtab,a0
-	moveq	#0,d1			; v
-.v:	move.l	d3,d4
+	mulu	#7,d0			; 7 * g (<= 7168)
+	move.l	d0,amod_g7
+	lea	am_vrowok,a0
+	moveq	#65-1,d1
+.c:	clr.b	(a0)+
+	dbf	d1,.c
+	rts
+; am_vneed: row d0.w (0..64) made if it is not yet; keeps every register
+am_vneed:
+	move.l	a0,-(sp)
+	lea	am_vrowok,a0
+	tst.b	0(a0,d0.w)
+	bne.s	.x
+	st	0(a0,d0.w)
+	movem.l	d0-d4/a1,-(sp)
+	move.w	d0,d1
+	move.l	amod_g7,d4
 	mulu	d1,d4			; x = v * 7 * g
+	lea	amod_vtab,a0
+	lsl.w	#8,d1
+	add.w	d1,a0			; the row
 	move.l	d4,d0
-	moveq	#7,d2
-	lsl.l	d2,d0			; 128 * x
+	lsl.l	#7,d0			; 128 * x
 	neg.l	d0			; s = -128
 	lea	128(a0),a1		; s -128..-1 at 128..255
 	moveq	#128-1,d2
-.n:	move.l	d0,-(sp)
-	swap	d0
-	asr.w	#4,d0			; >> 20 (as floor)
-	move.b	d0,(a1)+
-	move.l	(sp)+,d0
+.n:	move.l	d0,d1
+	swap	d1
+	asr.w	#4,d1			; >> 20 (as floor)
+	move.b	d1,(a1)+
 	add.l	d4,d0
 	dbf	d2,.n
 	move.l	a0,a1			; s 0..127 at 0..127
 	moveq	#128-1,d2
-.p:	move.l	d0,-(sp)
-	swap	d0
-	asr.w	#4,d0
-	move.b	d0,(a1)+
-	move.l	(sp)+,d0
+.p:	move.l	d0,d1
+	swap	d1
+	asr.w	#4,d1
+	move.b	d1,(a1)+
 	add.l	d4,d0
 	dbf	d2,.p
-	lea	256(a0),a0
-	addq.w	#1,d1
-	cmp.w	#65,d1
-	blo.s	.v
+	movem.l	(sp)+,d0-d4/a1
+.x:	move.l	(sp)+,a0
 	rts
 
 ; amod_mixh: n samples at half the rate into d, each twice (n even)
@@ -798,12 +963,22 @@ amod_mixh:
 	bsr	am_fill			; d0 samples to a0
 	move.l	(sp)+,d0
 	lea	amod_hbuf,a0
-	subq.w	#1,d0
+	move.w	d0,d2			; (stage 77) 8 at a time: 24 cycles a
+	lsr.w	#3,d2			; sample, were 34
+	bra.s	.d8e
+.d8:	rept	8
+	move.b	(a0)+,d1
+	move.b	d1,(a6)+
+	move.b	d1,(a6)+
+	endr
+.d8e:	dbf	d2,.d8
+	and.w	#7,d0
+	bra.s	.dupe
 .dup:	move.b	(a0)+,d1
 	move.b	d1,(a6)+
 	move.b	d1,(a6)+
-	dbf	d0,.dup
-	bra.s	.lp
+.dupe:	dbf	d0,.dup
+	bra	.lp
 .x:	movem.l	(sp)+,d2-d7/a2-a6
 	rts
 
@@ -860,11 +1035,17 @@ am_fill:
 ; other); an odd one by am_voice. The bytes add modulo 256, so the sum
 ; is the same in any grouping: the output byte for byte as before (tools/
 ; modtest: OLD=1). NOMODPR.TST (am_nopair): one voice at a time.
+; (stage 77) A voice at its sample's own volume reads the sample's scaled
+; copy (SMP_PRE: mod_init) - no volume-table look-up, 14 cycles a sample
+; less. Those are listed first, so they pair with each other: two of them
+; 52 cycles a sample (were 80), one with a table voice 66, alone 26.
+; NOMODPRE.TST (am_nopre, asnd_dma.c): no scaled copies.
 am_chunk:
 	clr.b	am_wrote
+	lea	am_vl,a1		; the scaled ones
+	lea	am_vr,a2		; the rest (after them, below)
 	lea	mod_chans,a3
-	lea	am_vl,a1
-	moveq	#0,d1
+	move.l	amod_steptab,a4
 	move.w	mod_ch,d0
 	subq.w	#1,d0
 .voice:	tst.b	CH_ON(a3)
@@ -875,12 +1056,35 @@ am_chunk:
 	bls.s	.pk
 	move.w	#1023,d2
 .pk:	lsl.w	#2,d2
-	move.l	amod_steptab,a0
+	move.l	CH_SMP(a3),a0		; scaled: a copy, and at its volume
+	tst.l	SMP_PRE(a0)
+	beq.s	.raw
+	move.w	CH_VOL(a3),d4
+	cmp.w	SMP_VOL(a0),d4
+	bne.s	.raw
 	move.l	a3,(a1)+		; the voice
-	move.l	0(a0,d2.w),(a1)+	; its step 16.16
-	addq.w	#1,d1
+	move.l	0(a4,d2.w),(a1)+	; its step 16.16
+	bra.s	.nv
+.raw:	move.w	CH_VOL(a3),d4		; (stage 77) its volume's row made
+	exg	d0,d4
+	bsr	am_vneed
+	exg	d0,d4
+	move.l	a3,(a2)+
+	move.l	0(a4,d2.w),(a2)+
 .nv:	lea	CH_SIZE(a3),a3
 	dbf	d0,.voice
+	move.l	a1,d1
+	sub.l	#am_vl,d1
+	lsr.w	#3,d1
+	move.w	d1,am_vnp		; (how many scaled)
+	lea	am_vr,a0
+	bra.s	.cpe
+.cp:	move.l	(a0)+,(a1)+
+	move.l	(a0)+,(a1)+
+	addq.w	#1,d1
+.cpe:	cmp.l	a2,a0
+	blo.s	.cp
+.listed:
 	move.w	d1,am_vn
 	move.l	#am_vl,am_vp
 .pairs:	cmp.w	#2,am_vn
@@ -894,6 +1098,16 @@ am_chunk:
 	move.l	(a1)+,am_s2
 	move.l	a1,am_vp
 	subq.w	#2,am_vn
+	moveq	#0,d0			; the kind: scaled voices in it
+	move.w	am_vnp,d1
+	beq.s	.pk0
+	moveq	#1,d0
+	subq.w	#1,d1
+	beq.s	.pk0
+	moveq	#2,d0
+	subq.w	#1,d1
+.pk0:	move.w	d1,am_vnp
+	move.b	d0,am_pk
 	bsr	am_pair
 	bra.s	.pairs
 .ones:	tst.w	am_vn
@@ -903,7 +1117,12 @@ am_chunk:
 	move.l	(a1)+,d4
 	move.l	a1,am_vp
 	subq.w	#1,am_vn
-	bsr	am_voice
+	tst.w	am_vnp
+	beq.s	.o1
+	subq.w	#1,am_vnp
+	bsr	am_pvoice
+	bra.s	.ones
+.o1:	bsr	am_voice
 	bra.s	.ones
 .end:	tst.b	am_wrote		; nobody: silence
 	bne.s	.x
@@ -916,14 +1135,20 @@ am_chunk:
 
 ; am_pair (stage 76): am_k samples of the voices a3 (step d4.l) and am_c2
 ; (step am_s2) at am_dst, written (the first) or added. Keeps a6;
-; trashes d0-d7/a0-a5.
-AP_BLK	equ	26			; bytes of code a sample
+; trashes d0-d7/a0-a5. (stage 77) am_pk: 0 both through the volume
+; table, 1 the first scaled, 2 both scaled.
+AP_BLK	equ	26			; bytes of code a sample (kind 0)
+AM_BLK	equ	22			; (kind 1)
+AQ_BLK	equ	18			; (kind 2)
 am_pair:
 	move.l	a6,-(sp)
 	move.l	a3,am_c1
 	move.l	CH_SMP(a3),a4		; voice 1
 	move.l	SMP_ADDR(a4),a1
-	add.l	CH_POS(a3),a1
+	tst.b	am_pk
+	beq.s	.r1
+	move.l	SMP_PRE(a4),a1
+.r1:	add.l	CH_POS(a3),a1
 	move.w	CH_VOL(a3),d0
 	lsl.w	#8,d0
 	lea	amod_vtab,a2
@@ -937,7 +1162,10 @@ am_pair:
 	move.l	am_s2,d7
 	move.l	CH_SMP(a0),a4
 	move.l	SMP_ADDR(a4),a3
-	add.l	CH_POS(a0),a3
+	cmp.b	#2,am_pk
+	bne.s	.r2
+	move.l	SMP_PRE(a4),a3
+.r2:	add.l	CH_POS(a0),a3
 	move.w	CH_VOL(a0),d0
 	lsl.w	#8,d0
 	lea	amod_vtab,a4
@@ -957,7 +1185,12 @@ am_pair:
 	moveq	#8,d0
 .r:	neg.w	d0
 	addq.w	#8,d0			; samples to skip in it
-	mulu	#AP_BLK,d0
+	move.b	am_pk,d6
+	beq.s	.k0
+	subq.b	#1,d6
+	beq	.k1
+	bra	.k2
+.k0:	mulu	#AP_BLK,d0
 	move.w	d0,d6
 	moveq	#0,d0
 	tst.b	am_wrote
@@ -994,6 +1227,89 @@ am_pair:
 	endr
 	cmp.l	am_end,a0
 	bne	.pa
+	bra	.done
+	; (stage 77) the first voice scaled
+.k1:	mulu	#AM_BLK,d0
+	move.w	d0,d6
+	moveq	#0,d0
+	tst.b	am_wrote
+	bne	.madd
+	st	am_wrote
+	jmp	.mw(pc,d6.w)
+.mw:
+	rept	8
+	move.b	0(a1,d2.w),d6
+	add.w	a5,d1
+	addx.w	d3,d2
+	move.b	0(a3,d5.w),d0
+	add.b	0(a4,d0.w),d6
+	add.w	a6,d4
+	addx.w	d7,d5
+	move.b	d6,(a0)+
+	endr
+.mw_e:	cmp.l	am_end,a0
+	bne	.mw
+	bra	.done
+.madd:	jmp	.ma(pc,d6.w)
+.ma:
+	rept	8
+	move.b	0(a1,d2.w),d6
+	add.w	a5,d1
+	addx.w	d3,d2
+	move.b	0(a3,d5.w),d0
+	add.b	0(a4,d0.w),d6
+	add.w	a6,d4
+	addx.w	d7,d5
+	add.b	d6,(a0)+
+	endr
+.ma_e:	cmp.l	am_end,a0
+	bne	.ma
+	bra	.done
+	; (stage 77) both scaled
+.k2:	mulu	#AQ_BLK,d0
+	move.w	d0,d6
+	tst.b	am_wrote
+	bne	.qadd
+	st	am_wrote
+	jmp	.qw(pc,d6.w)
+.qw:
+	rept	8
+	move.b	0(a1,d2.w),d6
+	add.w	a5,d1
+	addx.w	d3,d2
+	add.b	0(a3,d5.w),d6
+	add.w	a6,d4
+	addx.w	d7,d5
+	move.b	d6,(a0)+
+	endr
+.qw_e:	cmp.l	am_end,a0
+	bne	.qw
+	bra	.done
+.qadd:	jmp	.qa(pc,d6.w)
+.qa:
+	rept	8
+	move.b	0(a1,d2.w),d6
+	add.w	a5,d1
+	addx.w	d3,d2
+	add.b	0(a3,d5.w),d6
+	add.w	a6,d4
+	addx.w	d7,d5
+	add.b	d6,(a0)+
+	endr
+.qa_e:	cmp.l	am_end,a0
+	bne	.qa
+	ifne	(.mw_e-.mw)-8*AM_BLK
+	fail	"AM_BLK"
+	endc
+	ifne	(.ma_e-.ma)-8*AM_BLK
+	fail	"AM_BLK"
+	endc
+	ifne	(.qw_e-.qw)-8*AQ_BLK
+	fail	"AQ_BLK"
+	endc
+	ifne	(.qa_e-.qa)-8*AQ_BLK
+	fail	"AQ_BLK"
+	endc
 .done:	move.l	(sp)+,a6
 	move.w	d1,d6			; voice 1's frac and offset
 	move.w	d2,d7
@@ -1004,6 +1320,64 @@ am_pair:
 	move.w	d6,d1
 	move.w	d7,d2
 	move.l	am_c1,a3
+	bra	am_wb
+
+; (stage 77) am_pvoice: am_k samples of the voice a3 (step d4.l 16.16) from
+; its scaled copy at am_dst, written (the first) or added. trashes
+; d0-d7/a0-a2/a4/a5
+AV_WBLK	equ	8
+AV_ABLK	equ	10
+am_pvoice:
+	move.w	d4,d3			; frac step
+	swap	d4			; int step
+	move.l	CH_SMP(a3),a4
+	move.l	SMP_PRE(a4),a1
+	add.l	CH_POS(a3),a1
+	move.l	am_dst,a0
+	move.w	CH_FRAC(a3),d1
+	moveq	#0,d2			; offset from a1
+	move.w	am_k,d7
+	move.w	d7,d5
+	and.w	#7,d5
+	bne.s	.r
+	moveq	#8,d5
+.r:	sub.w	d5,d7
+	lsr.w	#3,d7			; full passes after the first
+	neg.w	d5
+	addq.w	#8,d5			; blocks to skip
+	tst.b	am_wrote
+	bne.s	.add
+	st	am_wrote
+	mulu	#AV_WBLK,d5
+	lea	.wl(pc),a5
+	add.w	d5,a5
+	jmp	(a5)
+.wl:
+	rept	8
+	move.b	0(a1,d2.w),(a0)+
+	add.w	d3,d1
+	addx.w	d4,d2
+	endr
+.wl_e:	dbf	d7,.wl
+	bra	am_wb
+.add:	mulu	#AV_ABLK,d5
+	lea	.al(pc),a5
+	add.w	d5,a5
+	jmp	(a5)
+.al:
+	rept	8
+	move.b	0(a1,d2.w),d6
+	add.b	d6,(a0)+
+	add.w	d3,d1
+	addx.w	d4,d2
+	endr
+.al_e:	dbf	d7,.al
+	ifne	(.wl_e-.wl)-8*AV_WBLK
+	fail	"AV_WBLK"
+	endc
+	ifne	(.al_e-.al)-8*AV_ABLK
+	fail	"AV_ABLK"
+	endc
 	bra	am_wb
 
 ; am_wb: a voice's state after a chunk - a3 the voice, d1 its frac, d2
@@ -1119,7 +1493,12 @@ am_vc:		ds.w	1
 am_wrote:	ds.b	1
 	xdef	am_nopair
 am_nopair:	ds.b	1		; (stage 76) NOMODPR.TST
+	xdef	am_nopre
+am_nopre:	ds.b	1		; (stage 77) NOMODPRE.TST, or no room
+am_pk:		ds.b	1		; (stage 77) am_pair's kind
 	even
+mod_zpad:	ds.l	1		; (stage 77) the empty samples' pad
+am_vnp:		ds.w	1		; (stage 77) scaled voices still listed
 am_c1:		ds.l	1
 am_c2:		ds.l	1
 am_s2:		ds.l	1
@@ -1127,8 +1506,11 @@ am_end:		ds.l	1
 am_vp:		ds.l	1
 am_vn:		ds.w	1
 am_vl:		ds.l	2*32		; the playing voices: (voice, step)
+am_vr:		ds.l	2*8		; (stage 77) the table voices, first
 amod_vok:	ds.b	1
+am_vrowok:	ds.b	65		; (stage 77) the rows made
 	even
+amod_g7:	ds.l	1		; (stage 77) 7 * the song's gain
 amod_vtab:	ds.b	65*256
 amod_hbuf:	ds.b	AM_CHUNK
 	even

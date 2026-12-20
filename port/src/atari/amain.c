@@ -541,6 +541,23 @@ atari_startup (void)
 	old_mste = hw_mste_speed (0);
 	{ extern void atari_video_flags (void); atari_video_flags (); }
 	hw_init ();
+	{	/* (stage 77) lean interrupts (hw.s: TOS's Timer C work and its VBL
+		 * routine but every 8th frame skipped - floppy polling with delay
+		 * loops, key repeat, etv_timer, Dosound: none of them used) from
+		 * the start, not only in the arena (stage 3): ~2.9 % of the CPU
+		 * in a conversation. NOLEANALL.TST: the arena only, as before;
+		 * NOLEAN.TST: never. */
+		extern volatile unsigned char hw_lean;
+		extern unsigned char atari_lean_all;
+		atari_lean_all = !atari_flag_present ("NOLEANALL.TST")
+				&& !atari_flag_present ("NOLEAN.TST");
+		hw_lean = atari_lean_all;
+	}
+	{	/* (stage 77) NOC2PUNI.TST: c2p_row_op's one-index groups the
+		 * usual way too (astamp.s) */
+		extern char c2p_nouni;
+		c2p_nouni = atari_flag_present ("NOC2PUNI.TST");
+	}
 	hw_crash_on ();	/* (stage 55) a CPU exception restores the machine */
 	started = 1;
 	atexit (atari_shutdown);

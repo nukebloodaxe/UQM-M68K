@@ -733,12 +733,30 @@ BOOLEAN GraphForegroundStream (uint8 *data, sint32 width, sint32 height,
 		scale = 1;
 	if (scale != tab_scale || height != tab_h)
 	{	/* a byte's row for this scale: the AGC moves it every 8 speech
-		 * updates at most (was a divide a sample) */
-		int b;
-		for (b = -128; b < 128; b++)
+		 * updates at most (was a divide a sample). (stage 77) Not 256
+		 * divides either (~60k cycles each time, ~20 times a minute of
+		 * speech): b * 256 / scale for b = 1..128 by its quotient and
+		 * remainder stepped (256 = dq * scale + dr), and a negative byte
+		 * the positive's quotient negated (divs truncates toward zero) -
+		 * the same row */
+		int b, q = 0, r = 0, dq = 256 / scale, dr = 256 % scale, v;
+		tab[0] = half > height - 1 ? height - 1 : half;
+		for (b = 1; b <= 128; b++)
 		{
-			int v = atari_divs16 ((long) b << 8, scale) + half;
-			tab[b & 255] = v < 0 ? 0 : v > height - 1 ? height - 1 : v;
+			q += dq;
+			r += dr;
+			if (r >= scale)
+			{
+				r -= scale;
+				q++;
+			}
+			if (b < 128)
+			{
+				v = q + half;
+				tab[b] = v < 0 ? 0 : v > height - 1 ? height - 1 : v;
+			}
+			v = half - q;
+			tab[(256 - b) & 255] = v < 0 ? 0 : v > height - 1 ? height - 1 : v;
 		}
 		tab_scale = scale;
 		tab_h = height;
@@ -746,13 +764,34 @@ BOOLEAN GraphForegroundStream (uint8 *data, sint32 width, sint32 height,
 	if (!sq[1])
 		for (i = 0; i < 128; i++)
 			sq[i] = i * i;
-	for (i = 0; i < width; i++)
-	{
-		int b = buf[i], t = b < 0 ? -b : b;
-		energy += sq[t];	/* = s * s / 0x10000 */
-		if (t > max_a)
-			max_a = t;
-		data[i] = tab[b & 255];
+	{	/* (stage 77) the samples: their row, energy and peak (the C loop
+		 * was ~120 cycles a sample) */
+		const signed char *p = buf;
+		unsigned char *o = (unsigned char *) data;
+		long e = 0;
+		short mx = 0, n = (short) width - 1;
+		__asm__ volatile (
+			"	moveq	#0,%%d0\n"
+			"1:	move.b	(%[p])+,%%d0\n"	/* the byte, unsigned */
+			"	move.b	0(%[tab],%%d0.w),(%[o])+\n"
+			"	move.b	%%d0,%%d1\n"
+			"	ext.w	%%d1\n"
+			"	bpl.s	2f\n"
+			"	neg.w	%%d1\n"		/* |b| (-128: 128) */
+			"2:	cmp.w	%[mx],%%d1\n"
+			"	ble.s	3f\n"
+			"	move.w	%%d1,%[mx]\n"
+			"3:	add.w	%%d1,%%d1\n"
+			"	moveq	#0,%%d2\n"
+			"	move.w	0(%[sq],%%d1.w),%%d2\n"
+			"	add.l	%%d2,%[e]\n"
+			"	dbf	%[n],1b\n"
+			: [p] "+a" (p), [o] "+a" (o), [e] "+d" (e), [mx] "+d" (mx),
+			  [n] "+d" (n)
+			: [tab] "a" (tab), [sq] "a" (sq)
+			: "d0", "d1", "d2", "cc", "memory");
+		energy = e;
+		max_a = mx;
 	}
 	max_a <<= 8;
 	energy /= width;

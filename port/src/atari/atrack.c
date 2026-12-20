@@ -189,12 +189,32 @@ track_pos (void)
 			static unsigned long l_pl = ~0UL, l_rt;
 			static long l_base, l_pos;
 			unsigned long pl = asnd_spk_played (), rt = asnd_spk_rate ();
+			/* (stage 77) the ms count carried from the last one (pl *
+			 * 1000 = l_ms * rt + l_r): a few VBLs' samples on is one
+			 * divu, not three 32-bit divides; else the full sum */
+			static unsigned long l_ms, l_r;
 			if (pl == l_pl && rt == l_rt && spk_base == l_base)
 				pos = l_pos;
 			else
 			{
-				pos = units (spk_base + (long) (pl / rt * 1000
-						+ pl % rt * 1000 / rt));
+				unsigned long d = pl - l_pl;
+				if (rt == l_rt && l_pl != ~0UL && pl > l_pl && d < 4000
+						&& rt >= 1000 && rt < 65536)
+				{	/* d * 1000 + l_r < 4 000 000 + rt: the quotient
+					 * < 4100 for rt >= 1000 - fits divu.w */
+					unsigned long a = d * 1000u + l_r;
+					__asm__ ("divu.w %1,%0" : "+d" (a)
+							: "d" ((unsigned short) rt) : "cc");
+					l_ms += (unsigned short) a;
+					l_r = a >> 16;
+				}
+				else
+				{
+					l_ms = pl / rt * 1000 + pl % rt * 1000 / rt;
+					l_r = pl * 1000 - l_ms * rt;	/* (mod 2^32: the
+								 * true remainder < rt) */
+				}
+				pos = units (spk_base + (long) l_ms);
 				l_pl = pl;
 				l_rt = rt;
 				l_base = spk_base;

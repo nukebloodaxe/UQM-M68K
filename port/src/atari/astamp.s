@@ -552,13 +552,62 @@ C2PX	macro
 	or.l	(a1,d0.w),\1
 	endm
 c2p_row_op:
-	movem.l	d2/d4/a3,-(sp)
-	move.l	16(sp),a0
-	move.l	20(sp),a3
-	move.l	24(sp),d1
-	move.l	28(sp),a1
+	movem.l	d2-d4/a2-a3,-(sp)
+	move.l	24(sp),a0
+	move.l	28(sp),a3
+	move.l	32(sp),d1
+	move.l	36(sp),a1
 	subq.w	#1,d1
 	bmi	.oout
+	; (stage 77) A group of 16 pixels of one index (backgrounds: 56-73 %
+	; of the setup menu's pages' groups - their conversion was 54 % of a
+	; page's 1 s build): its four plane words straight from the index's
+	; plane bits, ~200 cycles, not ~750. Found by three long compares and
+	; the first long against the index repeated (c2p_rep); a different
+	; group costs ~40 cycles more. Only with the source even (its longs):
+	; else every group the usual way. NOC2PUNI.TST: never.
+	move.w	a0,d0
+	btst	#0,d0
+	bne	.og
+	tst.b	c2p_nouni
+	bne	.og
+	lea	c2p_rep,a2
+.ug:	move.l	(a0),d3
+	cmp.l	4(a0),d3
+	bne.s	.um
+	cmp.l	8(a0),d3
+	bne.s	.um
+	cmp.l	12(a0),d3
+	bne.s	.um
+	moveq	#0,d0
+	move.b	d3,d0
+	add.w	d0,d0
+	add.w	d0,d0
+	cmp.l	0(a2,d0.w),d3
+	bne.s	.um
+	move.l	0(a1,d0.w),d2		; the pen's plane bits (bit 0 a byte)
+	move.l	d2,d4
+	lsl.l	#8,d4
+	sub.l	d2,d4			; x 255: each byte 0 or $ff
+	movep.l	d4,0(a3)
+	movep.l	d4,1(a3)
+	lea	16(a0),a0
+	addq.l	#8,a3
+	dbf	d1,.ug
+	bra	.oout
+.um:	moveq	#0,d2
+	moveq	#0,d4
+	rept	8
+	C2PX	d2
+	endr
+	rept	8
+	C2PX	d4
+	endr
+	movep.l	d2,0(a3)
+	movep.l	d4,1(a3)
+	addq.l	#8,a3
+	dbf	d1,.ug
+	bra	.oout
 .og:	moveq	#0,d2
 	moveq	#0,d4
 	rept	8
@@ -571,8 +620,20 @@ c2p_row_op:
 	movep.l	d4,1(a3)
 	addq.l	#8,a3
 	dbf	d1,.og
-.oout:	movem.l	(sp)+,d2/d4/a3
+.oout:	movem.l	(sp)+,d2-d4/a2-a3
 	rts
+
+	xdef	c2p_nouni
+	section	.data,data
+c2p_rep:				; (stage 77) the index in all four bytes
+C2PN	set	0
+	rept	256
+	dc.l	C2PN*$01010101
+C2PN	set	C2PN+1
+	endr
+c2p_nouni:	dc.b	0		; NOC2PUNI.TST
+	even
+	section	.text,code
 
 ;-------------------------------------------------------------------------
 ; (stage 33) void adither_c2p(const uint8 *src, uint16 *pl, long groups,

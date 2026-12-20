@@ -23,41 +23,49 @@ void NativeInitTimeSystem (void) { t0 = hw_ticks (); last_t = ~0UL; }
 void NativeUnInitTimeSystem (void) { }
 
 /* ONE_SECOND = 840 = 4.2 per 5 ms tick */
+static TimeCount last_r;
+static unsigned short rem;
+
+/* (stage 76) a new tick: carried on from the last answer and its
+ * remainder (last_r * 5 + rem == last_t * 21) - a step of a few ticks is
+ * a mulu and a divu, not __udivsi3's ~700 cycles; a long gap (or the
+ * clock's start) the full divide */
+static TimeCount __attribute__ ((noinline))
+new_tick (unsigned long t)
+{
+	unsigned long d = t - last_t;
+	if (last_t != ~0UL && d < 3000)
+	{
+		unsigned long a = (unsigned long) (unsigned short) d * 21u
+				+ rem;	/* < 63005: one divu */
+		unsigned short q, r;
+		__asm__ ("divu.w #5,%0" : "+d" (a));
+		q = (unsigned short) a;
+		r = (unsigned short) (a >> 16);
+		last_r += q;
+		rem = r;
+	}
+	else
+	{
+		last_r = (TimeCount) ((t * 21) / 5);
+		rem = (unsigned short) (t * 21 - (unsigned long) last_r * 5);
+	}
+	last_t = t;
+	return last_r;
+}
+
 TimeCount
 NativeGetTimeCounter (void)
 {
 	/* (stage 21) the same tick as the last call: the same answer (the
 	 * game polls the clock far more often than 200 times a second; each
-	 * was a 32-bit divide) */
-	/* (stage 76) a new tick: carried on from the last answer and its
-	 * remainder (last_r * 5 + rem == last_t * 21) - a step of a few
-	 * ticks is a mulu and a divu, not __udivsi3's ~700 cycles; a long
-	 * gap (or the clock's start) the full divide */
-	static TimeCount last_r;
-	static unsigned short rem;
-	unsigned long t = hw_ticks () - t0;
-	if (t != last_t)
-	{
-		unsigned long d = t - last_t;
-		if (last_t != ~0UL && d < 3000)
-		{
-			unsigned long a = (unsigned long) (unsigned short) d * 21u
-					+ rem;	/* < 63005: one divu */
-			unsigned short q, r;
-			__asm__ ("divu.w #5,%0" : "+d" (a));
-			q = (unsigned short) a;
-			r = (unsigned short) (a >> 16);
-			last_r += q;
-			rem = r;
-		}
-		else
-		{
-			last_r = (TimeCount) ((t * 21) / 5);
-			rem = (unsigned short) (t * 21 - (unsigned long) last_r * 5);
-		}
-		last_t = t;
-	}
-	return last_r;
+	 * was a 32-bit divide). (stage 77) That path without a call or a
+	 * register save: $4ba read here (hw_ticks' own read), the new tick's
+	 * work in new_tick - ~16 calls a conversation frame. */
+	unsigned long t = *(volatile unsigned long *) 0x4baL - t0;
+	if (t == last_t)
+		return last_r;
+	return new_tick (t);
 }
 
 unsigned long
