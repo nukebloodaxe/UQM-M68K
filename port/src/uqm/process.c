@@ -223,6 +223,12 @@ void	/* (apreq, alogic.s, calls it for the unusual cases) */
 PreProcess (ELEMENT *ElementPtr)
 {
 	ELEMENT_FLAGS state_flags;
+#ifdef __ATARI__
+	{	/* (stage 81) anything may change: bp_build again */
+		extern long atari_bp_gen;
+		atari_bp_gen++;
+	}
+#endif
 
 	if (ElementPtr->life_span == 0)
 	{
@@ -487,6 +493,56 @@ _Static_assert (offsetof (ELEMENT, succ) == 4
 		&& IGNORE_SIMILAR == 0x100 && FINITE_LIFE == 0x400 && APPEARING == 8,
 		"ELEMENT layout (alogic.s)");
 int atari_noswept;	/* test hook: NOSWEPT.TST */
+
+/* (stage 81) the collision scans' broad phase: PreProcessQueue scans
+ * every colliding element against all elements after it (O(n^2)), and
+ * acoll_skip walked the whole queue each time - most of it non-solid
+ * (ion trails, explosions: the last battle's queue). Once every element
+ * is pre-processed (after the first colliding element's scan), the
+ * queue's solid elements in their order (bp_v) and, for every element,
+ * where in bp_v the solid ones at or after it begin (bp_from, keyed by
+ * its slot in the queue's table) let acoll_vec test only those - the
+ * same first element acoll_skip finds. Valid until anything may have
+ * changed a flag, a box or the queue: atari_bp_gen moves at every
+ * PreProcess (C and apre1), at the start of PreProcessQueue, and in
+ * ProcessCollisions wherever a pair really touches (the boxes and the
+ * collision functions). Only for PreProcessQueue's scans (process_flags
+ * PRE_PROCESS). NOBP.TST: acoll_skip as before. */
+long atari_bp_gen;
+static long bp_built = -1;
+static int bp_ok, bp_n, bp_off = -1;
+struct bp_ent { ELEMENT *e; short x0, x1; };
+static struct bp_ent bp_v[MAX_DISPLAY_ELEMENTS + 1];
+static unsigned char bp_from[256];
+extern ELEMENT *acoll_vec (const ELEMENT *e, const struct bp_ent *v, long n);
+extern long abp_build (ELEMENT *head, const BYTE *tab, unsigned char *from,
+		struct bp_ent *v);
+_Static_assert (sizeof (ELEMENT) == 102 && MAX_DISPLAY_ELEMENTS <= 255
+		&& sizeof (struct bp_ent) == 8 && PRE_PROCESS == (1 << 11),
+		"bp_from: a slot's key ((offset >> 1) & 255) is its own while the "
+		"element's size / 2 is odd; abp_build");
+#define BP_KEY(e) ((unsigned char) (((const BYTE *) (e) - disp_q.pq_tab) >> 1))
+
+/* (a short queue - Super Melee's ~20-30 elements, mostly solid - gains
+ * less than the lists cost to make after every collision: there it is
+ * left to acoll_skip, the queue's length looked at again a second later) */
+#define BP_MIN 32
+static int bp_small;
+
+static void
+bp_build (void)
+{
+	long n = abp_build ((ELEMENT *) GetHeadElement (), disp_q.pq_tab,
+			bp_from, bp_v);
+	bp_built = atari_bp_gen;
+	bp_ok = n >= 0;
+	bp_n = (int) (n & 0xffff);
+	if (bp_ok && (n >> 16) < BP_MIN)
+	{
+		bp_ok = 0;
+		bp_small = 24;	/* (frames) */
+	}
+}
 /* TRUE if the boxes the two objects sweep this frame cannot touch (then
  * DrawablesIntersect would return 0 too); saves its call on a 68000 */
 static inline BOOLEAN
@@ -531,11 +587,29 @@ ProcessCollisions (HELEMENT hSuccElement, ELEMENT *ElementPtr,
 		/* the elements this loop would do nothing for, in assembler */
 		if (!atari_noswept)
 		{
+			if (bp_off < 0)
+				bp_off = atari_flag_present ("NOBP.TST");
+			if (!bp_off && !bp_small && process_flags == PRE_PROCESS
+					&& ElementPtr->IntersectControl.IntersectStamp.frame)
+			{
+				if (bp_built != atari_bp_gen)
+					bp_build ();
+				if (bp_ok && bp_built == atari_bp_gen)
+				{
+					int k = bp_from[BP_KEY (hTestElement)];
+					hTestElement = (HELEMENT) acoll_vec (ElementPtr,
+							bp_v + k, bp_n - k);
+					if (!hTestElement)
+						break;
+					goto bp_have;
+				}
+			}
 			hTestElement = (HELEMENT) acoll_skip (ElementPtr,
 					(ELEMENT *) hTestElement, process_flags);
 			if (!hTestElement)
 				break;
 		}
+bp_have:
 #endif
 		LockElement (hTestElement, &TestElementPtr);
 		if (!(TestElementPtr->state_flags & process_flags))
@@ -572,6 +646,9 @@ ProcessCollisions (HELEMENT hSuccElement, ELEMENT *ElementPtr,
 						&TestElementPtr->IntersectControl, min_time)) == 1
 						&& !((state_flags | test_state_flags) & FINITE_LIFE))
 				{
+#ifdef __ATARI__
+					atari_bp_gen++;	/* (the boxes change) */
+#endif
 #ifdef DEBUG_PROCESS
 					log_add (log_Debug, "BAD NEWS 0x%x <--> 0x%x", ElementPtr,
 							TestElementPtr);
@@ -619,7 +696,11 @@ ProcessCollisions (HELEMENT hSuccElement, ELEMENT *ElementPtr,
 									(*ElementPtr->death_func) (ElementPtr);
 
 								UnlockElement (hTestElement);
-								return (COLLISION);
+								{
+#ifdef __ATARI__
+						atari_bp_gen++;	/* (flags changed) */
+#endif
+						return (COLLISION); }
 							}
 
 							time_val = 0;
@@ -693,6 +774,9 @@ ProcessCollisions (HELEMENT hSuccElement, ELEMENT *ElementPtr,
 			if (time_val > 0)
 			{
 				POINT SavePt, TestSavePt;
+#ifdef __ATARI__
+				atari_bp_gen++;	/* (a collision: anything may change) */
+#endif
 
 #ifdef DEBUG_PROCESS
 				log_add (log_Debug, "0x%x <--> 0x%x at %u", ElementPtr,
@@ -743,6 +827,11 @@ ProcessCollisions (HELEMENT hSuccElement, ELEMENT *ElementPtr,
 								);
 					}
 
+#ifdef __ATARI__
+					/* (stage 81) the collision functions may change any
+					 * element's flags, spawn or remove elements */
+					atari_bp_gen++;
+#endif
 					if (TestElementPtr->state_flags & COLLISION)
 					{
 						if (!(test_state_flags & COLLISION))
@@ -781,14 +870,22 @@ ProcessCollisions (HELEMENT hSuccElement, ELEMENT *ElementPtr,
 							}
 						}
 						UnlockElement (hTestElement);
-						return (COLLISION);
+						{
+#ifdef __ATARI__
+						atari_bp_gen++;	/* (flags changed) */
+#endif
+						return (COLLISION); }
 					}
 
 					if (!CollidingElement (ElementPtr))
 					{
 						ElementPtr->state_flags |= COLLISION;
 						UnlockElement (hTestElement);
-						return (COLLISION);
+						{
+#ifdef __ATARI__
+						atari_bp_gen++;	/* (flags changed) */
+#endif
+						return (COLLISION); }
 					}
 				}
 			}
@@ -824,6 +921,9 @@ PreProcessQueue (SIZE *pscroll_x, SIZE *pscroll_y)
 	Origin.y = (COORD)(LOG_SPACE_HEIGHT >> 1);
 
 #ifdef __ATARI__
+	atari_bp_gen++;	/* (stage 81) a new frame's queue */
+	if (bp_small)
+		bp_small--;
 	static int apreq_on = -1;
 	if (apreq_on < 0)
 		apreq_on = !atari_flag_present ("NOAPREQ.TST");

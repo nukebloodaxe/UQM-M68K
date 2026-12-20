@@ -33,6 +33,163 @@ SKIP_COLLISION equ $50			; NONSOLID | DISAPPEARING
 
 	section	.text,code
 ;-------------------------------------------------------------------------
+; long abp_build(ELEMENT *head, const BYTE *tab, unsigned char *from,
+;                struct bp_ent *v)
+; (stage 81) process.c bp_build: the queue walked once - -1 if an element
+; is not pre-processed yet; else, for every element, from[its key] = the
+; count of solid elements before it, and each solid element into v
+; {element, x0, x1}: its swept box's columns as acoll_skip takes them
+; ([min(org, end) - hot, max(org, end) - hot + width]; no frame: the
+; widest range, the box test then left to acoll_vec's frame check).
+; Returns the elements' count << 16 | the solid ones'. key = ((element -
+; tab) >> 1) & 255 (process.c).
+	xdef	abp_build
+abp_build:
+	movem.l	d2-d5/a2-a3,-(sp)
+	move.l	28(sp),a0		; element
+	move.l	32(sp),d2		; tab
+	move.l	36(sp),a1		; from
+	move.l	40(sp),a2		; v
+	moveq	#0,d3			; n
+	move.l	a0,d0
+	beq.s	.bdone
+.bl:	add.l	#$10000,d3		; (the elements: high word)
+	move.w	E_FLAGS(a0),d1
+	btst	#11,d1			; PRE_PROCESS
+	beq.s	.bnot
+	move.l	a0,d0
+	sub.l	d2,d0
+	lsr.l	#1,d0
+	and.w	#255,d0
+	move.b	d3,(a1,d0.w)
+	and.w	#SKIP_COLLISION,d1
+	bne.s	.bnext
+	move.l	a0,(a2)+
+	move.l	E_FRAME(a0),d0
+	beq.s	.bwide
+	move.l	d0,a3
+	move.w	E_ORG(a0),d4
+	move.w	E_END(a0),d5
+	cmp.w	d5,d4
+	ble.s	.bx
+	exg	d4,d5
+.bx:	move.w	FR_HOT(a3),d0
+	sub.w	d0,d4
+	sub.w	d0,d5
+	add.w	FR_BOUNDS(a3),d5
+	move.w	d4,(a2)+
+	move.w	d5,(a2)+
+	addq.w	#1,d3
+	bra.s	.bnext
+.bwide:	move.l	#$80007fff,(a2)+
+	addq.w	#1,d3
+.bnext:	move.l	E_SUCC(a0),d0
+	move.l	d0,a0
+	bne.s	.bl
+.bdone:	move.l	d3,d0
+	movem.l	(sp)+,d2-d5/a2-a3
+	rts
+.bnot:	moveq	#-1,d0
+	movem.l	(sp)+,d2-d5/a2-a3
+	rts
+
+;-------------------------------------------------------------------------
+; ELEMENT *acoll_vec(const ELEMENT *e, const struct bp_ent *v, long n)
+; (stage 81) acoll_skip's tests for the solid elements v[0..n-1] (abp_build:
+; the queue's solid elements in its order, all pre-processed, from the
+; test element on; their columns kept, as nothing moves until process.c's
+; generation does): the first that is not e, whose swept box touches e's
+; and that passes CollisionPossible and the finite-life rule - what
+; acoll_skip returns walking the queue itself (the non-solid ones it
+; passes over are not in v). NULL: none. e has a frame (the caller).
+	xdef	acoll_vec
+	xref	atari_bp_gen
+acoll_vec:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	48(sp),a4		; e
+	move.l	52(sp),a6		; v
+	move.l	56(sp),d3		; n
+	move.l	E_FRAME(a4),a2
+	move.w	E_ORG(a4),d6
+	move.w	E_END(a4),d7
+	cmp.w	d7,d6
+	ble.s	.ve1
+	exg	d6,d7
+.ve1:	move.w	FR_HOT(a2),d2
+	sub.w	d2,d6
+	sub.w	d2,d7
+	add.w	FR_BOUNDS(a2),d7
+	subq.l	#1,d3
+	bmi	.vnone
+.vloop:	move.l	(a6)+,a5
+	move.w	(a6)+,d4		; x0
+	move.w	(a6)+,d5		; x1
+	cmp.w	d4,d7
+	blt	.vnext
+	cmp.w	d6,d5
+	blt	.vnext
+	cmp.l	a4,a5
+	beq	.vnext
+	move.l	E_FRAME(a5),d0
+	beq.s	.vrules
+	move.l	d0,a3
+	move.w	E_ORG+2(a4),d0
+	move.w	E_END+2(a4),d2
+	cmp.w	d2,d0
+	ble.s	.vy1
+	exg	d0,d2
+.vy1:	sub.w	FR_HOT+2(a2),d0
+	sub.w	FR_HOT+2(a2),d2
+	add.w	FR_BOUNDS+2(a2),d2
+	move.w	E_ORG+2(a5),d4
+	move.w	E_END+2(a5),d5
+	cmp.w	d5,d4
+	ble.s	.vy2
+	exg	d4,d5
+.vy2:	sub.w	FR_HOT+2(a3),d4
+	cmp.w	d4,d2
+	blt	.vnext
+	sub.w	FR_HOT+2(a3),d5
+	add.w	FR_BOUNDS+2(a3),d5
+	cmp.w	d0,d5
+	blt	.vnext
+.vrules:
+	move.w	E_FLAGS(a5),d1
+	move.w	E_FLAGS(a4),d2
+	move.w	d2,d0
+	and.w	d1,d0
+	btst	#B_COLLISION,d0
+	bne	.vnext
+	btst	#B_IGNORE_SIMILAR,d0
+	beq.s	.vc1
+	move.l	E_PARENT(a4),d4
+	cmp.l	E_PARENT(a5),d4
+	beq	.vnext
+.vc1:	tst.b	E_MASS(a4)
+	bne.s	.vc2
+	tst.b	E_MASS(a5)
+	beq	.vnext
+.vc2:	move.w	d2,d0
+	or.w	d1,d0
+	btst	#B_FINITE_LIFE,d0
+	beq.s	.vret
+	btst	#B_APPEARING,d2
+	beq.s	.vf1
+	cmp.w	#1,E_LIFE(a4)
+	bhi	.vnext
+.vf1:	btst	#B_APPEARING,d1
+	beq.s	.vret
+	cmp.w	#1,E_LIFE(a5)
+	bls.s	.vret
+.vnext:	dbf	d3,.vloop
+.vnone:	moveq	#0,d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+.vret:	move.l	a5,d0
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+;-------------------------------------------------------------------------
 ; void auntarget (ELEMENT *e, ELEMENT *head) - (stage 25) Untarget's walk:
 ; every element whose hTarget is e gets 0
 E_TARGET equ	98
@@ -446,6 +603,7 @@ apreq:
 ; one (alive, neither appearing nor disappearing), else the C function.
 ; d0-d1/a0-a1 are scratch, the other registers are kept.
 apre1:
+	addq.l	#1,atari_bp_gen		; (stage 80b: process.c's solid list)
 	movem.l	d2/d4-d5/d7/a2,-(sp)
 	move.l	a1,a2
 	move.w	E_FLAGS(a2),d7
