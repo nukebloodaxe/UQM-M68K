@@ -290,6 +290,14 @@ dcache_absent (uio_DirHandle *dir, const char *name)
 	return 1;
 }
 
+/* (stage 79) gameopt.c's slot list: 1 if dir/name certainly cannot be
+ * opened for reading (uio_fopen would say ENOENT at once) */
+int
+atari_file_absent (uio_DirHandle *dir, const char *name)
+{
+	return dir && dir->kind != K_PACK && dcache_absent (dir, name);
+}
+
 int
 auio_hostpath (char *out, int outsize, uio_DirHandle *dir, const char *name)
 {

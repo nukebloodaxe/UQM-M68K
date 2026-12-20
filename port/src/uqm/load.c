@@ -38,10 +38,89 @@
 
 ACTIVITY NextActivity;
 
+#ifdef __ATARI__
+/* (stage 79) the save file read whole into memory at its opening and
+ * parsed from there: every field was a read_8 -> ReadResFile -> uio_fread
+ * call chain (~450 cycles a byte, ~0.2 s a game's load). lb_fp is the
+ * stream the buffer stands for; any other stream (or NOLBUF.TST, or no
+ * memory for it) reads as before. */
+static void *lb_fp;
+static BYTE *lb_buf;
+static const BYTE *lb_p, *lb_end;
+static signed char lb_off = -1;
+
+static void
+lb_open (void *fp)
+{
+	long cap = 4096, n = 0, r;
+	BYTE *b;
+	extern int atari_flag_present (const char *);
+	lb_fp = NULL;
+	if (lb_off < 0)
+		lb_off = atari_flag_present ("NOLBUF.TST");
+	if (lb_off || !fp)
+		return;
+	b = HMalloc (cap);
+	while (b)
+	{
+		r = ReadResFile (b + n, 1, cap - n, fp);
+		if (r > 0)
+			n += r;
+		if (n < cap)
+			break;	/* (a short read: the end) */
+		{
+			BYTE *nb = HRealloc (b, cap * 2);
+			if (!nb)
+			{	/* no room: back to the file's start, as before */
+				HFree (b);
+				b = NULL;
+				SeekResFile (fp, 0, SEEK_SET);
+				return;
+			}
+			b = nb;
+			cap *= 2;
+		}
+	}
+	if (!b)
+	{
+		SeekResFile (fp, 0, SEEK_SET);
+		return;
+	}
+	lb_buf = b;
+	lb_p = b;
+	lb_end = b + n;
+	lb_fp = fp;
+}
+
+static void
+lb_close (void *fp)
+{
+	if (lb_fp && lb_fp == fp)
+	{
+		HFree (lb_buf);
+		lb_buf = NULL;
+		lb_fp = NULL;
+	}
+	res_CloseResFile (fp);
+}
+#define res_CloseResFile(f) lb_close (f)
+#endif
+
 static inline size_t
 read_8 (void *fp, BYTE *v)
 {
 	BYTE t;
+#ifdef __ATARI__
+	if (fp == lb_fp)
+	{
+		if (lb_p >= lb_end)
+			return 0;
+		if (v)
+			*v = *lb_p;
+		lb_p++;
+		return 1;
+	}
+#endif
 	if (!v) /* read value ignored */
 		v = &t;
 	return ReadResFile (v, 1, 1, fp);
@@ -101,6 +180,17 @@ static inline size_t
 read_a8 (void *fp, BYTE *ar, COUNT count)
 {
 	assert (ar != NULL);
+#ifdef __ATARI__
+	if (fp == lb_fp)
+	{
+		size_t n = lb_end - lb_p;
+		if (n > count)
+			n = count;
+		memcpy (ar, lb_p, n);
+		lb_p += n;
+		return n == count;
+	}
+#endif
 	return ReadResFile (ar, 1, count, fp) == count;
 }
 
@@ -455,6 +545,24 @@ static void
 LoadScanInfo (uio_Stream *fh, DWORD flen)
 {
 	GAME_STATE_FILE *fp = OpenStateFile (STARINFO_FILE, "wb");
+#ifdef __ATARI__
+	if (fp && fh == lb_fp && !(flen & 3) && (DWORD) (lb_end - lb_p) >= flen
+			&& flen / 4 <= 0xffff)
+	{	/* (stage 79) the file's little-endian longs to native in place,
+		 * then one write (was a read_32 and a WriteStateFile each) */
+		BYTE *q = (BYTE *) lb_p, t;
+		DWORD k;
+		for (k = 0; k < flen; k += 4, q += 4)
+		{
+			t = q[0]; q[0] = q[3]; q[3] = t;
+			t = q[1]; q[1] = q[2]; q[2] = t;
+		}
+		WriteStateFile (lb_p, 4, (COUNT) (flen / 4), fp);
+		lb_p += flen;
+		CloseStateFile (fp);
+		return;
+	}
+#endif
 	if (fp)
 	{
 		while (flen)
@@ -631,6 +739,9 @@ LoadGame (COUNT which_game, SUMMARY_DESC *SummPtr)
 	in_fp = res_OpenResFile (saveDir, file, "rb");
 	if (!in_fp)
 		return LoadLegacyGame (which_game, SummPtr);
+#ifdef __ATARI__
+	lb_open (in_fp);
+#endif
 
 	if (!LoadSummary (&loc_sd, in_fp))
 	{

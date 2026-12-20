@@ -1027,6 +1027,35 @@ LoadGameDescriptions (SUMMARY_DESC *pSD)
 
 	for (i = 0; i < MAX_SAVED_GAMES; ++i, ++pSD)
 	{
+#ifdef __ATARI__
+		/* (stage 79) a slot with neither file (the folder listed once,
+		 * auio.c): empty without LoadGame's two failed opens (~25k
+		 * cycles a slot, ~0.15 s each time the list opens).
+		 * NOSLOTSKIP.TST: LoadGame for every slot */
+		extern int atari_file_absent (uio_DirHandle *, const char *);
+		extern int atari_flag_present (const char *);
+		static signed char skip = -1;
+		if (skip < 0)
+			skip = !atari_flag_present ("NOSLOTSKIP.TST");
+		if (skip && i < 100)
+		{
+			char a[16], b[16];
+			strcpy (a, "uqmsave.");
+			a[8] = (char) ('0' + i / 10);
+			a[9] = (char) ('0' + i % 10);
+			a[10] = 0;
+			strcpy (b, "starcon2.");
+			b[9] = a[8];
+			b[10] = a[9];
+			b[11] = 0;
+			if (atari_file_absent (saveDir, a)
+					&& atari_file_absent (saveDir, b))
+			{
+				pSD->year_index = 0;
+				continue;
+			}
+		}
+#endif
 		if (!LoadGame (i, pSD))
 			pSD->year_index = 0;
 	}
