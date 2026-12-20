@@ -284,6 +284,47 @@ TextRect (TEXT *lpText, RECT *pRect, BYTE *pdelta)
 			if (next_ch == '\0')
 				num_chars = 0;
 		}
+#ifdef __ATARI__
+		{	/* (stage 79) the ASCII steps in agame.s atextrect_run (the
+			 * same state in and out; NOATR.TST: not) */
+			extern int atari_noatr;
+			extern void atextrect_run (void *);
+			if (!atari_noatr && num_chars)
+			{
+				struct {
+					const char *p;
+					unsigned long next, n;
+					short w, top, bot, pad;
+					BYTE *pd;
+					const TFB_Char *cd;
+					unsigned long first, num;
+					COUNT *cc;
+				} R;
+				FONT_PAGE *pg = FontPtr->fontPages;
+				while (pg && pg->pageStart != 0)
+					pg = pg->next;
+				R.p = pStr;
+				R.next = next_ch;
+				R.n = num_chars;
+				R.w = width;
+				R.top = top_y;
+				R.bot = bot_y;
+				R.pd = pdelta;
+				R.cd = pg ? pg->charDesc : NULL;
+				R.first = pg ? pg->firstChar : 0;
+				R.num = pg ? pg->numChars : 0;
+				R.cc = &lpText->CharCount;
+				atextrect_run (&R);
+				pStr = R.p;
+				next_ch = (UniChar) R.next;
+				num_chars = (COUNT) R.n;
+				width = R.w;
+				top_y = R.top;
+				bot_y = R.bot;
+				pdelta = R.pd;
+			}
+		}
+#endif
 		while (num_chars--)
 		{
 			UniChar ch;
@@ -428,6 +469,32 @@ _text_blt (RECT *pClipRect, TEXT *TextPtr, POINT ctxOrigin)
 		atari_text_line_begin (atari_tlbuf, origin.y + ctxOrigin.y);
 		if (atari_text_line_memo (origin.y + ctxOrigin.y))
 			return;	/* (the trace pass's glyphs, in this pen) */
+	}
+	if (atari_fast == 1 && !atari_text_trace)
+	{	/* (stage 79) the ASCII characters in agame.s atext_run (agfx.c
+		 * atari_text_run: when it may); the rest below as before */
+		extern int atari_text_run (const unsigned char **, long *,
+				short *, int, int, int, const RECT *, const TFB_Char *,
+				long, long, TFB_Image *, DrawMode);
+		FONT_PAGE *pg = FontPtr->fontPages;
+		const unsigned char *p = (const unsigned char *) pStr;
+		long n = num_chars;
+		short ox = origin.x;
+		while (pg && pg->pageStart != 0)
+			pg = pg->next;
+		if (atari_text_run (&p, &n, &ox, origin.y, ctxOrigin.x, ctxOrigin.y,
+				pClipRect, pg ? pg->charDesc : NULL, pg ? (long) pg->firstChar
+				: 0, pg ? (long) pg->numChars : 0, backing, mode))
+		{
+			pStr = (const char *) p;
+			num_chars = (COUNT) n;
+			origin.x = ox;
+			if (!num_chars)
+			{
+				atari_text_line_end ();
+				return;
+			}
+		}
 	}
 #endif
 	next_ch = ATARI_NEXTCH (pStr);

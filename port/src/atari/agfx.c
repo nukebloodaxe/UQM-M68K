@@ -7716,6 +7716,96 @@ atari_text_char (TFB_Char *fc, TFB_Image *backing, int x, int y, DrawMode mode)
 			h, wpl, gx & 15, t->wpl * 8L, txt.pen);
 }
 
+/* (stage 79) a plain string's characters in one assembler loop
+ * (agame.s atext_run): font.c _text_blt's loop and atari_text_char's
+ * usual path - ASCII, the glyph's mask cached, not clipped sideways -
+ * with this canvas' set-up once a string; any other glyph through
+ * atari_text_char (atr_char_c), a byte over 127 back to font.c's loop.
+ * The same glyphs, places and order. NOATR.TST: font.c's loop alone. */
+struct atr_job {
+	const unsigned char *p;
+	long n;
+	short ox, oy, cx, cy, clx, cly, clw, clh;
+	const TFB_Char *cd;
+	long first, num;
+	short x0, y0, x1, y1, bw, bh, pen, twpl;
+	unsigned short *pl;
+	Canvas *t;
+	const struct gmask *gc;
+	short domark, pad;
+	short *solidp;
+};
+_Static_assert (offsetof (struct atr_job, cd) == 24
+		&& offsetof (struct atr_job, x0) == 36
+		&& offsetof (struct atr_job, pl) == 52
+		&& offsetof (struct atr_job, domark) == 64
+		&& sizeof (struct gmask) == 16 && GCACHE == 1024
+		&& offsetof (struct atr_job, solidp) == 68
+		&& sizeof (TFB_Char) == 20 && offsetof (TFB_Char, data) == 12,
+		"atr_job (agame.s atext_run)");
+extern void atext_run (struct atr_job *j);
+static TFB_Image *atr_bk;
+static DrawMode atr_mode;
+int atari_noatr;	/* NOATR.TST */
+
+void
+atr_char_c (const TFB_Char *fc, long x, long y)
+{
+	atari_text_char ((TFB_Char *) fc, atr_bk, (int) x, (int) y, atr_mode);
+}
+
+void
+atr_mark (long x, long y, long w, long h)
+{
+	mark ((int) x, (int) y, (int) w, (int) h);
+}
+
+/* 1: done from *pp on (*pp, *pn, *pox where it stopped); 0: not here */
+int
+atari_text_run (const unsigned char **pp, long *pn, short *pox, int oy,
+		int cx, int cy, const RECT *clip, const TFB_Char *cd, long first,
+		long num, TFB_Image *backing, DrawMode mode)
+{
+	struct atr_job J;
+	Canvas *t = txt.t;
+	if (atari_noatr || !t || txt.rowmode || tl.on || PROBING (t) || t->pkey
+			|| t->kind != CV_PLANAR)
+		return 0;
+	J.p = *pp;
+	J.n = *pn;
+	J.ox = *pox;
+	J.oy = oy;
+	J.cx = cx;
+	J.cy = cy;
+	J.clx = clip->corner.x;
+	J.cly = clip->corner.y;
+	J.clw = clip->extent.width;
+	J.clh = clip->extent.height;
+	J.cd = cd;
+	J.first = first;
+	J.num = num;
+	J.x0 = txt.x0;
+	J.y0 = txt.y0;
+	J.x1 = txt.x1;
+	J.y1 = txt.y1;
+	J.bw = txt.bw;
+	J.bh = txt.bh;
+	J.pen = txt.pen;
+	J.twpl = t->wpl;
+	J.pl = t->pl;
+	J.t = t;
+	J.gc = gcache;
+	J.domark = t == mainc && mark_rows;
+	J.solidp = &t->solid;
+	atr_bk = backing;
+	atr_mode = mode;
+	atext_run (&J);
+	*pp = J.p;
+	*pn = J.n;
+	*pox = J.ox;
+	return 1;
+}
+
 /* Arena phase: put the back buffer's window (x, y, w, h) back to its
  * background "key" (a pen: cleared to it; 0x100 + n: a picture the caller
  * draws). 1 = done from the buffer's own records; 0 = the caller must
@@ -10311,7 +10401,7 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 	atari_plnchk = atari_test_flag ("PLNCHK.TST");
 	atari_memlog = atari_flag_present ("MEMMAP.TST");
 	{ extern int atari_noanib; atari_noanib = atari_test_flag ("NOANIB.TST"); }
-	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); cb_convlog = atari_flag_present ("CBCONV.TST"); atari_notline = atari_flag_present ("NOTLINE.TST"); atari_nocbpl = atari_flag_present ("NOCBPL.TST"); atari_cbplchk = atari_flag_present ("CBPLCHK.TST"); atari_nopark = atari_flag_present ("NOPARK.TST"); atari_park1 = atari_flag_present ("PARK1.TST"); c2p1_off = atari_flag_present ("NOC2P1.TST"); c2p1_chk = atari_flag_present ("C2P1CHK.TST"); }
+	{ extern int atari_flag_present (const char *); atari_c2plog = atari_flag_present ("C2PLOG.TST"); cb_convlog = atari_flag_present ("CBCONV.TST"); atari_notline = atari_flag_present ("NOTLINE.TST"); atari_noatr = atari_flag_present ("NOATR.TST"); atari_nocbpl = atari_flag_present ("NOCBPL.TST"); atari_cbplchk = atari_flag_present ("CBPLCHK.TST"); atari_nopark = atari_flag_present ("NOPARK.TST"); atari_park1 = atari_flag_present ("PARK1.TST"); c2p1_off = atari_flag_present ("NOC2P1.TST"); c2p1_chk = atari_flag_present ("C2P1CHK.TST"); }
 	{	/* stage 12 test flags, read once (a GEMDOS call each) */
 		extern int pb_noflag, cb_logflag, cb_bltflag;
 		pb_noflag = atari_flag_present ("NOPBANDS.TST");
