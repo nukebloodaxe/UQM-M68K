@@ -3081,6 +3081,14 @@ mod_start (long i, int loop)
 	}
 	amod_region (mod_reg, reg);
 	amod_gain ((long) t->once);
+	{	/* (stage 76) NOMODPR.TST: the voices mixed one at a time */
+		extern char am_nopair;
+		extern int atari_flag_present (const char *);
+		static signed char np = -1;
+		if (np < 0)
+			np = atari_flag_present ("NOMODPR.TST") ? 1 : 0;
+		am_nopair = np;
+	}
 	mod_half = atari_musmode == 2 && snd_rate > 9000;
 	amod_rate (mod_half ? 6258 : snd_rate);
 	if (amod_init (mod_file) < 0)

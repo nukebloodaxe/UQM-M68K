@@ -854,27 +854,58 @@ am_fill:
 .done:	rts
 
 ; am_chunk: am_k samples of every voice at am_dst
+; (stage 76) The playing voices are listed first and mixed two at a time
+; (am_pair: both summed in a register, one store a sample - 80 cycles a
+; sample for two voices; one at a time 40 for the first, 48 for each
+; other); an odd one by am_voice. The bytes add modulo 256, so the sum
+; is the same in any grouping: the output byte for byte as before (tools/
+; modtest: OLD=1). NOMODPR.TST (am_nopair): one voice at a time.
 am_chunk:
 	clr.b	am_wrote
 	lea	mod_chans,a3
+	lea	am_vl,a1
+	moveq	#0,d1
 	move.w	mod_ch,d0
 	subq.w	#1,d0
-	move.w	d0,am_vc
 .voice:	tst.b	CH_ON(a3)
 	beq.s	.nv
-	move.w	CH_OUTPER(a3),d0
+	move.w	CH_OUTPER(a3),d2
 	beq.s	.nv
-	cmp.w	#1023,d0
+	cmp.w	#1023,d2
 	bls.s	.pk
-	move.w	#1023,d0
-.pk:	lsl.w	#2,d0
+	move.w	#1023,d2
+.pk:	lsl.w	#2,d2
 	move.l	amod_steptab,a0
-	move.l	0(a0,d0.w),d4		; step 16.16
-	bsr	am_voice
+	move.l	a3,(a1)+		; the voice
+	move.l	0(a0,d2.w),(a1)+	; its step 16.16
+	addq.w	#1,d1
 .nv:	lea	CH_SIZE(a3),a3
-	subq.w	#1,am_vc
-	bpl.s	.voice
-	tst.b	am_wrote		; nobody: silence
+	dbf	d0,.voice
+	move.w	d1,am_vn
+	move.l	#am_vl,am_vp
+.pairs:	cmp.w	#2,am_vn
+	blo.s	.ones
+	tst.b	am_nopair
+	bne.s	.ones
+	move.l	am_vp,a1
+	move.l	(a1)+,a3
+	move.l	(a1)+,d4
+	move.l	(a1)+,am_c2
+	move.l	(a1)+,am_s2
+	move.l	a1,am_vp
+	subq.w	#2,am_vn
+	bsr	am_pair
+	bra.s	.pairs
+.ones:	tst.w	am_vn
+	beq.s	.end
+	move.l	am_vp,a1
+	move.l	(a1)+,a3
+	move.l	(a1)+,d4
+	move.l	a1,am_vp
+	subq.w	#1,am_vn
+	bsr	am_voice
+	bra.s	.ones
+.end:	tst.b	am_wrote		; nobody: silence
 	bne.s	.x
 	move.l	am_dst,a0
 	move.w	am_k,d0
@@ -882,6 +913,119 @@ am_chunk:
 .z:	clr.b	(a0)+
 	dbf	d0,.z
 .x:	rts
+
+; am_pair (stage 76): am_k samples of the voices a3 (step d4.l) and am_c2
+; (step am_s2) at am_dst, written (the first) or added. Keeps a6;
+; trashes d0-d7/a0-a5.
+AP_BLK	equ	26			; bytes of code a sample
+am_pair:
+	move.l	a6,-(sp)
+	move.l	a3,am_c1
+	move.l	CH_SMP(a3),a4		; voice 1
+	move.l	SMP_ADDR(a4),a1
+	add.l	CH_POS(a3),a1
+	move.w	CH_VOL(a3),d0
+	lsl.w	#8,d0
+	lea	amod_vtab,a2
+	add.w	d0,a2
+	move.w	CH_FRAC(a3),d1
+	moveq	#0,d2
+	move.w	d4,a5			; frac step (its low word is used)
+	swap	d4
+	move.w	d4,d3			; int step
+	move.l	am_c2,a0		; voice 2
+	move.l	am_s2,d7
+	move.l	CH_SMP(a0),a4
+	move.l	SMP_ADDR(a4),a3
+	add.l	CH_POS(a0),a3
+	move.w	CH_VOL(a0),d0
+	lsl.w	#8,d0
+	lea	amod_vtab,a4
+	add.w	d0,a4
+	move.w	CH_FRAC(a0),d4
+	moveq	#0,d5
+	move.w	d7,a6			; frac step
+	swap	d7			; int step
+	move.l	am_dst,a0
+	moveq	#0,d6
+	move.w	am_k,d6
+	move.l	d6,d0
+	add.l	a0,d6
+	move.l	d6,am_end
+	and.w	#7,d0			; the first block: k & 7 (8 if 0)
+	bne.s	.r
+	moveq	#8,d0
+.r:	neg.w	d0
+	addq.w	#8,d0			; samples to skip in it
+	mulu	#AP_BLK,d0
+	move.w	d0,d6
+	moveq	#0,d0
+	tst.b	am_wrote
+	bne	.add
+	st	am_wrote
+	jmp	.pw(pc,d6.w)
+.pw:
+	rept	8
+	move.b	0(a1,d2.w),d0
+	move.b	0(a2,d0.w),d6
+	add.w	a5,d1
+	addx.w	d3,d2
+	move.b	0(a3,d5.w),d0
+	add.b	0(a4,d0.w),d6
+	add.w	a6,d4
+	addx.w	d7,d5
+	move.b	d6,(a0)+
+	endr
+	cmp.l	am_end,a0
+	bne	.pw
+	bra	.done
+.add:	jmp	.pa(pc,d6.w)
+.pa:
+	rept	8
+	move.b	0(a1,d2.w),d0
+	move.b	0(a2,d0.w),d6
+	add.w	a5,d1
+	addx.w	d3,d2
+	move.b	0(a3,d5.w),d0
+	add.b	0(a4,d0.w),d6
+	add.w	a6,d4
+	addx.w	d7,d5
+	add.b	d6,(a0)+
+	endr
+	cmp.l	am_end,a0
+	bne	.pa
+.done:	move.l	(sp)+,a6
+	move.w	d1,d6			; voice 1's frac and offset
+	move.w	d2,d7
+	move.w	d4,d1			; voice 2
+	move.w	d5,d2
+	move.l	am_c2,a3
+	bsr	am_wb
+	move.w	d6,d1
+	move.w	d7,d2
+	move.l	am_c1,a3
+	bra	am_wb
+
+; am_wb: a voice's state after a chunk - a3 the voice, d1 its frac, d2
+; its offset from the chunk's start (as am_voice's .done)
+am_wb:	move.l	CH_SMP(a3),a4
+	move.w	d1,CH_FRAC(a3)
+	ext.l	d2
+	add.l	CH_POS(a3),d2
+	move.l	SMP_LL(a4),d0
+	beq.s	.noloop
+	move.l	SMP_LS(a4),d1
+	add.l	d0,d1			; loop end
+.wr:	cmp.l	d1,d2
+	blo.s	.st
+	sub.l	d0,d2
+	bra.s	.wr
+.noloop:
+	cmp.l	SMP_LEN(a4),d2
+	blo.s	.st
+	clr.b	CH_ON(a3)
+.st:	move.l	d2,CH_POS(a3)
+	rts
 
 ; am_voice: am_k samples of the voice a3 (step d4.l 16.16) at am_dst,
 ; written (the first) or added. trashes d0-d7/a0-a2/a4/a5
@@ -973,6 +1117,16 @@ amod_cyc:	ds.l	1
 am_k:		ds.w	1
 am_vc:		ds.w	1
 am_wrote:	ds.b	1
+	xdef	am_nopair
+am_nopair:	ds.b	1		; (stage 76) NOMODPR.TST
+	even
+am_c1:		ds.l	1
+am_c2:		ds.l	1
+am_s2:		ds.l	1
+am_end:		ds.l	1
+am_vp:		ds.l	1
+am_vn:		ds.w	1
+am_vl:		ds.l	2*32		; the playing voices: (voice, step)
 amod_vok:	ds.b	1
 	even
 amod_vtab:	ds.b	65*256

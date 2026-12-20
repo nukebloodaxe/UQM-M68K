@@ -216,6 +216,21 @@ advance (void)
 	if (!cur_chunk || paused)
 		return;
 	pos = track_pos ();
+	{	/* (stage 76) the current chunk's end kept (units' divide, ~1000
+		 * cycles, at every look - several a frame) */
+		static const TChunk *e_c;
+		static long e_start, e_len, e_end;
+		if (cur_chunk && (cur_chunk != e_c || cur_chunk->start != e_start
+				|| cur_chunk->len != e_len))
+		{
+			e_c = cur_chunk;
+			e_start = cur_chunk->start;
+			e_len = cur_chunk->len;
+			e_end = chunk_end (cur_chunk);
+		}
+		if (cur_chunk && pos < e_end)
+			return;
+	}
 	while (cur_chunk && pos >= chunk_end (cur_chunk))
 	{
 		cur_chunk = cur_chunk->next;
@@ -729,7 +744,25 @@ GetTrackPosition (int in_units)
 	if (!head || tracks_len == 0)
 		return 0;
 	advance ();
-	return (int) (((long long) in_units * current_pos ()) / tracks_len);
+	{	/* (stage 76) a slider's width times a position: 32 bits do
+		 * while the product fits (the 64-bit divide was ~6600 cycles,
+		 * DrawSlider every animation step); the same answer kept while
+		 * the position stands */
+		static long l_pos = -1, l_len;
+		static int l_units, l_r;
+		long pos = current_pos ();
+		if (pos == l_pos && tracks_len == l_len && in_units == l_units)
+			return l_r;
+		l_pos = pos;
+		l_len = tracks_len;
+		l_units = in_units;
+		if ((unsigned) in_units < 512 && (unsigned long) pos < (1UL << 22))
+			l_r = (int) ((unsigned long) (in_units * pos)
+					/ (unsigned long) tracks_len);
+		else
+			l_r = (int) (((long long) in_units * pos) / tracks_len);
+		return l_r;
+	}
 }
 
 SUBTITLE_REF GetFirstTrackSubtitle (void) { return (SUBTITLE_REF) head; }

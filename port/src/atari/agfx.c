@@ -216,6 +216,13 @@ long atari_gfx_serial = 1;
 
 static struct Canvas *screens[TFB_GFX_NUMSCREENS];
 static struct Canvas *mainc;	/* == screens[TFB_SCREEN_MAIN] */
+/* (stage 76) a draw onto the screen while a comm animation step runs with
+ * the subtitle up, not through ovl_compose: comm.c must stamp the text
+ * again after the step (atari_overlay_clean) */
+static int ovl_on;
+static long ovl_plain;
+#define OVL_TOUCH(t) do { if (ovl_on && (struct Canvas *) (t) == mainc) \
+		ovl_plain++; } while (0)
 long atari_stat_rect, atari_stat_rect_px, atari_stat_img, atari_stat_rebuild;
 long atari_stat_full;
 
@@ -4056,17 +4063,18 @@ long atari_ovl_nomem (void);
 void
 atari_comm_end (void)
 {
-	extern long atari_ovl_n;
+	extern long atari_ovl_n, atari_ovl_nm;
 	extern void atari_overlay_drop (void);
 	if (chk_on > 0)
 		log_add (log_Info, "SUBCHK: checks between steps %ld (%ld bad), after"
 				" the frames %ld (%ld bad)", atari_chk_runs[0], atari_chk_bad[0],
 				atari_chk_runs[1], atari_chk_bad[1]);
 	if (atari_ovl_n || atari_ovl_nomem ())
-		log_add (log_Info, "comm: %ld stamps composed with the subtitle, %ld"
-				" drawn without (no memory for the scratch copy)", atari_ovl_n,
+		log_add (log_Info, "comm: %ld stamps composed with the subtitle (%ld"
+				" of them under it by its mask), %ld drawn without (no memory"
+				" for the scratch copy)", atari_ovl_n, atari_ovl_nm,
 				atari_ovl_nomem ());
-	atari_ovl_n = 0;
+	atari_ovl_n = atari_ovl_nm = 0;
 	atari_overlay_drop ();
 	if (cb.loaded)
 	{
@@ -4910,6 +4918,10 @@ static void blit_core (Canvas *dst, int dx, int dy, Canvas *src, int sx,
 		int sy, int w, int h, int mode, int col, unsigned short *xmask,
 		int xwpl);
 
+extern void afill_cvm (unsigned short *pl, unsigned short *mask, long h,
+		long wpl, long last, long c01, long c23);
+int atari_nofillcvm;	/* (stage 76) NOFILCVM.TST: blit_core's C loop */
+
 static void
 blit (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w, int h,
 		int mode, int col, unsigned short *xmask, int xwpl)
@@ -4937,6 +4949,13 @@ blit_core (Canvas *dst, int dx, int dy, Canvas *src, int sx, int sy, int w,
 		unsigned short c2 = (col & 4) ? 0xffff : 0, c3 = (col & 8) ? 0xffff : 0;
 		unsigned short *d = dst->pl, *dm = dst->mask;
 		int g, n = dst->wpl - 1;
+		if (dst->wpl <= 41 && !atari_nofillcvm)
+		{	/* (stage 76) in assembler: ClearDrawable of the subtitle
+			 * cache was ~126k cycles a page */
+			afill_cvm (d, dm, h, dst->wpl, last,
+					((long) c0 << 16) | c1, ((long) c2 << 16) | c3);
+			return;
+		}
 		for (y = 0; y < h; y++)
 		{
 			for (g = 0; g < n; g++, d += 4)
@@ -5806,6 +5825,7 @@ TFB_DrawCanvas_Image (TFB_Image *img, int x, int y, int scale,
 		int scaleMode, TFB_ColorMap *cmap, DrawMode mode, TFB_Canvas target)
 {
 	KD (target);
+	OVL_TOUCH (target);
 	Canvas *src;
 	Color none = {0, 0, 0, 0};
 	if (!img)
@@ -5963,6 +5983,19 @@ static TFB_Image *ovl_img;
 static int ovl_x, ovl_y, ovl_cap, ovl_on, ovl_off = -1;
 static Canvas *ovl_s;
 long atari_ovl_n;	/* stamps composed (logged at comm end) */
+/* (stage 76) the text mask way (ovl_compose): comm.c bumps atari_ovl_gen
+ * when new text goes into the subtitle cache; atari_stamp notes where the
+ * first stamp of each text landed (ovl_v*: its clipped rectangle on the
+ * screen); ovl_tmask makes the text's 1-plane mask at its place on the
+ * screen (20 words a row) once a text. */
+long atari_ovl_gen;
+long atari_ovl_nm;	/* of atari_ovl_n: drawn under the text by its mask */
+static long ovl_vgen = -1, ovl_tmgen = -1;
+static int ovl_vx0, ovl_vy0, ovl_vx1, ovl_vy1;
+static unsigned short *ovl_tm;
+static int ovl_tmcap, ovl_tmx, ovl_tmy, ovl_tmrows;
+static Canvas *ovl_tmop;
+static signed char ovl_nomask = -1;	/* NOSUBMSK.TST: the scratch way */
 
 void
 atari_overlay_capture (int on)
@@ -5970,12 +6003,33 @@ atari_overlay_capture (int on)
 	ovl_cap = on;
 }
 
+/* (stage 76) a step's stamps that met the text but were drawn plainly
+ * over it (ovl_compose returned 0 after its intersection test): with none
+ * (and the composition on), comm.c need not stamp the text again after
+ * the step - every frame under it came by its mask or the scratch copy,
+ * which leave the text whole. NOSUBSKP.TST: always again. */
+static int ovl_step_on;
+static signed char ovl_noskip = -1;
+
 void
 atari_overlay_use (int on)
 {
 	if (ovl_off < 0)
 		ovl_off = atari_flag_present ("NOSUBCMP.TST");
 	ovl_on = on && ovl_img && !ovl_off;
+	if (on)
+	{
+		ovl_plain = 0;
+		ovl_step_on = ovl_on;
+	}
+}
+
+int
+atari_overlay_clean (void)
+{
+	if (ovl_noskip < 0)
+		ovl_noskip = atari_flag_present ("NOSUBSKP.TST");
+	return ovl_step_on && !ovl_plain && !ovl_noskip;
 }
 
 static int
@@ -6015,6 +6069,10 @@ atari_overlay_drop (void)
 	ovl_nomem = 0;
 	ovl_img = NULL;
 	ovl_on = ovl_cap = 0;
+	ovl_vgen = ovl_tmgen = -1;
+	free (ovl_tm);
+	ovl_tm = NULL;
+	ovl_tmcap = 0;
 	if (ovl_s)
 	{
 		free_canvas (ovl_s);
@@ -6022,11 +6080,95 @@ atari_overlay_drop (void)
 	}
 }
 
+/* (stage 76) Only the rows that meet the subtitle's box are composed;
+ * the frame's rows above and below it go straight onto the screen (they
+ * have no text to lose). The copies in and out are acopy_grp (ablit.s,
+ * half the cycles of gcc's loop), and an opaque frame's copy in is its
+ * edge groups only (the blit overwrites the groups between). Stage 75:
+ * ~44k cycles a conversation frame in the two copies. NOSUBROW.TST: the
+ * whole frame composed and copied as before. */
+extern void acopy_grp (void *dst, const void *src, long rows, long ng,
+		long dstride, long sstride);
+extern void ablit_maskx (unsigned short *d, const unsigned short *s,
+		const unsigned short *m, const unsigned short *t, long h, long ng,
+		long dstride, long sstride, long mstride, long tstride, long lmask,
+		long rmask);
+static signed char ovl_allrows = -1;
+
+/* (stage 76) The subtitle's text pixels as a 1-plane mask at their place
+ * on the screen, for the rows and columns where the text's first stamp
+ * landed (atari_stamp: ovl_v*) - that is where the text is on the
+ * screen: ovl_tm row r is screen row ovl_vy0 + r, 20 words (16 pixels
+ * each). Made once a text (atari_ovl_gen) and place; 0 = cannot (no full
+ * stamp seen for this text, no memory). */
+static int
+ovl_tmask (Canvas *op)
+{
+	unsigned short col[20];
+	int y, k, g, sh, rows = ovl_vy1 - ovl_vy0, k0, k1;
+	if (ovl_vgen != atari_ovl_gen || rows <= 0)
+		return 0;
+	if (ovl_tm && ovl_tmgen == atari_ovl_gen && ovl_tmop == op
+			&& ovl_tmx == ovl_x && ovl_tmy == ovl_y)
+		return 1;
+	if (rows > ovl_tmcap)
+	{
+		free (ovl_tm);
+		ovl_tm = malloc (rows * 40L);
+		ovl_tmcap = ovl_tm ? rows : 0;
+		if (!ovl_tm)
+			return 0;
+	}
+	memset (ovl_tm, 0, rows * 40L);
+	for (g = 0; g < 20; g++)
+	{	/* the columns the stamp reached */
+		int g0 = g << 4, a = ovl_vx0 > g0 ? ovl_vx0 - g0 : 0;
+		int z = ovl_vx1 < g0 + 16 ? ovl_vx1 - g0 : 16;
+		col[g] = z > a ? (unsigned short) ((0xffffu >> a)
+				& (0xffffu << (16 - z))) : 0;
+	}
+	sh = ovl_x & 15;
+	/* the cache's words that reach the stamp's columns */
+	k0 = (ovl_vx0 - (ovl_x & ~15)) >> 4;
+	k1 = ((ovl_vx1 - 1 - (ovl_x & ~15)) >> 4) + 1;
+	if (k0 < 0)
+		k0 = 0;
+	if (k1 > op->wpl)
+		k1 = op->wpl;
+	for (y = ovl_vy0; y < ovl_vy1; y++)
+	{
+		int r = y - ovl_y;
+		const unsigned short *m;
+		unsigned short *t = ovl_tm + MUL16 (y - ovl_vy0, 20);
+		if (r < 0 || r >= op->h)
+			continue;
+		m = op->mask + MUL16 (r, op->wpl);
+		for (k = k0, g = (ovl_x >> 4) + k0; k < k1; k++, g++)
+		{	/* (ovl_x may be negative: its groups off the left skipped) */
+			unsigned short w = m[k];
+			if (!w)
+				continue;
+			if (g >= 0 && g < 20)
+				t[g] |= w >> sh;
+			if (sh && g + 1 >= 0 && g + 1 < 20)
+				t[g + 1] |= (unsigned short) (w << (16 - sh));
+		}
+		for (g = (ovl_vx0 >> 4); g <= ((ovl_vx1 - 1) >> 4); g++)
+			t[g] &= col[g];
+	}
+	ovl_tmgen = atari_ovl_gen;
+	ovl_tmop = op;
+	ovl_tmx = ovl_x;
+	ovl_tmy = ovl_y;
+	return 1;
+}
+
 static int
 ovl_compose (int x, int y, Canvas *src, int sx, int sy, int w, int h)
 {
 	Canvas *ov = ovl_img->NormalImg, *op;
-	int ix0, iy0, ix1, iy1, g0, ng, r;
+	int ix0, iy0, ix1, iy1, cy0, cy1, g0, ng, direct;
+	unsigned short *scr, *scp;
 	if (!ov)
 		return 0;
 	ix0 = x > ovl_x ? x : ovl_x;
@@ -6035,30 +6177,112 @@ ovl_compose (int x, int y, Canvas *src, int sx, int sy, int w, int h)
 	iy1 = y + h < ovl_y + ov->h ? y + h : ovl_y + ov->h;
 	if (ix1 <= ix0 || iy1 <= iy0)
 		return 0;	/* not under the subtitle: a plain blit */
-	if (mainc->wpl != 20 || mainc->mask || h > OVL_H)
+	ovl_plain++;	/* (until it is drawn here: below) */
+	if (ovl_allrows < 0)
+		ovl_allrows = atari_flag_present ("NOSUBROW.TST");
+	cy0 = iy0;	/* the rows composed */
+	cy1 = iy1;
+	if (ovl_allrows)
+	{	/* (as before stage 76) */
+		cy0 = y;
+		cy1 = y + h;
+	}
+	if (mainc->wpl != 20 || mainc->mask)
 		return 0;
 	op = planar_of (ov, NULL);
 	if (!op || !op->mask || op->mask_full)
+		return 0;
+	if (ovl_nomask < 0)
+		ovl_nomask = atari_flag_present ("NOSUBMSK.TST");
+	/* (stage 76) the text's mask at the frame's place: the cache's own
+	 * when it sits on a group boundary and the frame lies inside the
+	 * columns its stamp reached (the usual: no mask to make); else
+	 * ovl_tmask's */
+	direct = !(ovl_x & 15) && ovl_x >= 0 && ovl_vgen == atari_ovl_gen
+			&& x >= ovl_vx0 && x + w <= ovl_vx1;
+	if (!ovl_nomask && !ovl_allrows && !((sx - x) & 15)
+			&& (direct || ovl_tmask (op)))
+	{	/* (stage 76) The text is on the screen already: the frame goes
+		 * straight onto it through its mask less the text's pixels -
+		 * each group written once, the text never touched (what the
+		 * scratch way below shows, without its copies) */
+		int g0 = x >> 4, ng = ((x + w - 1) >> 4) - g0 + 1;
+		int sg0 = (sx - x + (g0 << 4)) >> 4;
+		const unsigned short *tp;
+		long ts;
+		/* the rows with text on the screen (the stamp's rectangle);
+		 * the frame's others straight on */
+		int ty0 = y > ovl_vy0 ? y : ovl_vy0, ty1 = y + h < ovl_vy1
+				? y + h : ovl_vy1;
+		if (ty1 <= ty0)
+			ty0 = ty1 = y + h;
+		if (ty0 > y)
+			blit (mainc, x, y, src, sx, sy, w, ty0 - y, 0, 0, NULL, 0);
+		if (y + h > ty1)
+			blit (mainc, x, ty1, src, sx, sy + (ty1 - y), w, y + h - ty1,
+					0, 0, NULL, 0);
+		if (ty1 <= ty0)
+		{	/* (no text on the screen in its rows) */
+			ovl_plain--;
+			return 1;
+		}
+		sy += ty0 - y;
+		if (direct)
+		{
+			tp = op->mask + MUL16 (ty0 - ovl_y, op->wpl) + (g0 - (ovl_x >> 4));
+			ts = op->wpl * 2L;
+		}
+		else
+		{
+			tp = ovl_tm + MUL16 (ty0 - ovl_vy0, 20) + g0;
+			ts = 40;
+		}
+		KD (mainc);
+		if (mark_rows)
+			mark (x, ty0, w, ty1 - ty0);
+		mainc->solid = -1;
+		ablit_maskx (mainc->pl + (MUL16 (ty0, 20) + g0) * 4,
+				src->pl + (MUL16 (sy, src->wpl) + sg0) * 4,
+				(src->mask && !src->mask_full)
+				? src->mask + MUL16 (sy, src->wpl) + sg0 : NULL,
+				tp, ty1 - ty0, ng, 160, src->wpl * 8L, src->wpl * 2L, ts,
+				0xffff >> (x & 15),
+				(0xffff << (15 - ((x + w - 1) & 15))) & 0xffff);
+		atari_ovl_n++;
+		atari_ovl_nm++;
+		ovl_plain--;
+		return 1;
+	}
+	if (cy1 - cy0 > OVL_H)
 		return 0;
 	if (!ovl_scratch ())
 	{
 		ovl_nomem++;	/* (drawn as before; tried again next time) */
 		return 0;
 	}
+	/* the rows above and below the subtitle's: straight on */
+	if (cy0 > y)
+		blit (mainc, x, y, src, sx, sy, w, cy0 - y, 0, 0, NULL, 0);
+	if (y + h > cy1)
+		blit (mainc, x, cy1, src, sx, sy + (cy1 - y), w, y + h - cy1,
+				0, 0, NULL, 0);
+	sy += cy0 - y;
+	h = cy1 - cy0;
+	y = cy0;
 	g0 = x >> 4;
 	ng = ((x + w - 1) >> 4) - g0 + 1;
-	for (r = 0; r < h; r++)
-	{	/* the screen's groups ... */
-		const unsigned long *a = (const unsigned long *) (mainc->pl
-				+ (MUL16 (y + r, 20) + g0) * 4);
-		unsigned long *b = (unsigned long *) (ovl_s->pl
-				+ (MUL16 (r, 20) + g0) * 4);
-		int n = ng;
-		while (n--)
-		{
-			*b++ = *a++;
-			*b++ = *a++;
-		}
+	scr = mainc->pl + (MUL16 (y, 20) + g0) * 4;
+	scp = ovl_s->pl + g0 * 4;
+	/* the screen's groups ... */
+	if ((src->mask && !src->mask_full) || ovl_allrows)
+		acopy_grp (scp, scr, h, ng, 160, 160);
+	else
+	{	/* an opaque frame: only its edge groups keep screen pixels */
+		if (x & 15)
+			acopy_grp (scp, scr, h, 1, 160, 160);
+		if (((x + w) & 15) && (ng > 1 || !(x & 15)))
+			acopy_grp (scp + (ng - 1) * 4, scr + (ng - 1) * 4, h, 1,
+					160, 160);
 	}
 	/* ... the frame, the text over it ... */
 	blit_core (ovl_s, x, 0, src, sx, sy, w, h, 0, 0, NULL, 0);
@@ -6068,20 +6292,9 @@ ovl_compose (int x, int y, Canvas *src, int sx, int sy, int w, int h)
 	KD (mainc);
 	if (mark_rows)
 		mark (g0 << 4, y, ng << 4, h);
-	for (r = 0; r < h; r++)
-	{
-		const unsigned long *a = (const unsigned long *) (ovl_s->pl
-				+ (MUL16 (r, 20) + g0) * 4);
-		unsigned long *b = (unsigned long *) (mainc->pl
-				+ (MUL16 (y + r, 20) + g0) * 4);
-		int n = ng;
-		while (n--)
-		{
-			*b++ = *a++;
-			*b++ = *a++;
-		}
-	}
+	acopy_grp (scr, scp, h, ng, 160, 160);
 	atari_ovl_n++;
+	ovl_plain--;
 	return 1;
 }
 
@@ -6142,9 +6355,13 @@ atari_ovl_snap (void)
 		int sy = ovl_y + y;
 		if (sy < 0 || sy >= 240)
 			continue;
+		if (ovl_vgen == atari_ovl_gen && (sy < ovl_vy0 || sy >= ovl_vy1))
+			continue;	/* (stage 76) only where its stamp put the text */
 		for (x = 0; x < op->w && chk_n < CHK_MAX; x++)
 		{
 			int sx = ovl_x + x, pp;
+			if (ovl_vgen == atari_ovl_gen && (sx < ovl_vx0 || sx >= ovl_vx1))
+				continue;
 			if (sx < 0 || sx >= 320 || !(op->mask[(long) y * op->wpl
 					+ (x >> 4)] & (0x8000 >> (x & 15))))
 				continue;
@@ -6207,12 +6424,14 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 	src = img->NormalImg;
 	x -= img->NormalHs.x;
 	y -= img->NormalHs.y;
+	int capd = 0;
 	if (ovl_cap)
 	{	/* (comm.c: this is the subtitle cache, see ovl_compose) */
 		ovl_cap = 0;
 		ovl_img = img;
 		ovl_x = x;
 		ovl_y = y;
+		capd = ovl_vgen != atari_ovl_gen;	/* (a new text's first) */
 	}
 	w = src->w;
 	h = src->h;
@@ -6231,6 +6450,14 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 	if (y < y0) { sy = y0 - y; h -= sy; y = y0; }
 	if (x + w > x1) w = x1 - x;
 	if (y + h > y1) h = y1 - y;
+	if (capd)
+	{	/* (stage 76) where this text's full stamp is on the screen */
+		ovl_vgen = atari_ovl_gen;
+		ovl_vx0 = x;
+		ovl_vy0 = y;
+		ovl_vx1 = w > 0 && h > 0 ? x + w : x;
+		ovl_vy1 = w > 0 && h > 0 ? y + h : y;
+	}
 	if (w > 0 && h > 0)
 	{	/* only now (visible) make sure the planar version is current */
 		Canvas *bsrc = cb.draw ? cb_stamp (src, x - sx, y - sy, cmap) : NULL;
@@ -6242,6 +6469,7 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 				&& !mainc->mask && sparse_stamp (src, cmap, x - sx, y - sy,
 				x, y, x + w, y + h))
 		{
+			OVL_TOUCH (mainc);	/* (stage 76: the sparse way is not composed) */
 			if (mark_rows)
 				mark (x, y, w, h);
 			pal_push ();
@@ -6353,6 +6581,7 @@ void
 atari_stampfill (TFB_Image *img, int x, int y, Color color, DrawMode mode,
 		const RECT *clip)
 {
+	OVL_TOUCH (mainc);
 	Canvas *src = img->NormalImg, *p;
 	int sx = 0, sy = 0, w, h, x0 = 0, y0 = 0, x1 = 320, y1 = 240;
 	PROBE (mainc, 2, x, y, (long) img->NormalImg,
@@ -6622,6 +6851,7 @@ TFB_DrawCanvas_FilledImage (TFB_Image *img, int x, int y, int scale,
 		int scaleMode, Color color, DrawMode mode, TFB_Canvas target)
 {
 	KD (target);
+	OVL_TOUCH (target);
 	Canvas *src;
 	if (!img || mode_skips (mode))
 		return;
@@ -6709,6 +6939,7 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
 		DrawMode mode, TFB_Canvas target)
 {
 	KD (target);
+	OVL_TOUCH (target);
 	Canvas *t = target, *bk;
 	int w, h, sx = 0, sy = 0, i, j, wpl;
 	static unsigned short *mbuf;
@@ -7750,6 +7981,7 @@ int atari_rectslow;
 int
 atari_rect_fast (RECT *r, Color color, DrawMode mode)
 {
+	OVL_TOUCH (mainc);
 	extern void atari_sync_scissor (void);
 	extern int atari_dcq_dirty;
 	Canvas *t = mainc;
@@ -7800,6 +8032,7 @@ void
 TFB_DrawCanvas_Rect (RECT *rect, Color color, DrawMode mode, TFB_Canvas target)
 {
 	KD (target);
+	OVL_TOUCH (target);
 	atari_stat_rect++;
 	atari_stat_rect_px += MUL16 (rect->extent.width, rect->extent.height);
 	Canvas *t = target;
@@ -8416,6 +8649,7 @@ TFB_DrawCanvas_Line (int x1, int y1, int x2, int y2, Color color,
 		DrawMode mode, TFB_Canvas target)
 {
 	KD (target);
+	OVL_TOUCH (target);
 	Canvas *t = target;
 	int dx = abs (x2 - x1), dy = -abs (y2 - y1);
 	int sxs = x1 < x2 ? 1 : -1, sys = y1 < y2 ? 1 : -1;
@@ -10037,6 +10271,8 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			: atari_flag_present ("ISECTCHK.TST") ? 2 : 0; }
 	{ extern int atari_flag_present (const char *); atari_rectslow = atari_flag_present ("RECTSLOW.TST"); }
 	{ extern int atari_flag_present (const char *); extern short ablit_noosh; ablit_noosh = atari_flag_present ("NOOSH.TST"); }
+	{ extern int atari_flag_present (const char *); extern short ablit_noal; ablit_noal = atari_flag_present ("NOALBLIT.TST"); }	/* (stage 76) */
+	atari_nofillcvm = atari_flag_present ("NOFILCVM.TST");	/* (stage 76) */
 	{ extern int atari_flag_present (const char *); extern short afill_no1; afill_no1 = atari_flag_present ("NOAFILL1.TST"); }
 	dith_noasm = atari_flag_present ("NODITHASM.TST");
 	atari_nostampinto = atari_flag_present ("NOSTAMPINTO.TST");

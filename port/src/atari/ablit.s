@@ -128,6 +128,39 @@ ablit_mask:
 ; ---- (stage 19) source and destination groups line up (sh = 0): the comm
 ; screens' alien frames (cached at their screen alignment) and any other
 ; aligned CPU blit. A group is two longs; d = (d & ~m) | (s & m).
+; (stage 76) Masked: the first and last groups (the edge masks) apart,
+; the middle ones in their own loop - a run of transparent groups is
+; scanned at 18 cycles a group (was ~60), a full one is two long moves,
+; a part one d ^= (d ^ s) & m. Opaque: the middle groups by a jump into
+; unrolled long moves (5 cycles a byte, was 6.25). The alien's frames in
+; a conversation: ~40 % of ablit_mask's cycles each. NOALBLIT.TST
+; (atari ablit_noal): the stage 75 loops.
+AMP	macro				; a part group, mask word in d4
+	move.w	d4,d0
+	swap	d4
+	move.w	d0,d4			; m : m
+	rept	2
+	move.l	(a0),d1
+	move.l	(a1)+,d0
+	eor.l	d1,d0
+	and.l	d4,d0
+	eor.l	d0,d1
+	move.l	d1,(a0)+
+	endr
+	endm
+AMG	macro				; an edge group (flags: its mask in d4)
+	beq.s	.z\@
+	cmp.w	#-1,d4
+	beq.s	.f\@
+	AMP
+	bra.s	.e\@
+.f\@:	move.l	(a1)+,(a0)+
+	move.l	(a1)+,(a0)+
+	bra.s	.e\@
+.z\@:	addq.l	#8,a0
+	addq.l	#8,a1
+.e\@:
+	endm
 .aligned:
 	move.w	rows,d2			; rows - 1
 	move.l	A_NG(sp),d6
@@ -136,52 +169,57 @@ ablit_mask:
 	move.w	A_RM+2(sp),d7		;  only its low word is used)
 	move.l	A_DST(sp),d3
 	move.l	A_SST(sp),a5
+	tst.w	ablit_noal
+	bne	.oaligned
 	move.l	a4,d0
 	beq	.aop
 
 	; -- masked
 .amrow:	move.l	a2,a0
 	move.l	a3,a1
-	move.l	a4,-(sp)
-	move.w	d6,d5			; group counter
+	move.l	a4,a5			; (the mask's row)
 	move.w	a6,d4			; first group: left mask
-	tst.w	d5
-	bne.s	.amg
-	and.w	d7,d4
-.amg:	and.w	(a4)+,d4
-	beq.s	.amskip
-	cmp.w	#-1,d4
-	beq.s	.amfull
-	move.w	d4,d0
-	swap	d4
-	move.w	d0,d4			; d4 = m:m
-	move.l	d4,d1
-	not.l	d1
-	rept	2
-	move.l	(a1)+,d0
-	and.l	d4,d0
-	move.l	(a0),d3
-	and.l	d1,d3
-	or.l	d0,d3
-	move.l	d3,(a0)+
-	endr
-	bra.s	.amnext
-.amfull:
+	tst.w	d6
+	bne.s	.am2
+	and.w	d7,d4			; one group: both edges
+	and.w	(a5)+,d4
+	AMG
+	bra	.amrd
+.am2:	and.w	(a5)+,d4
+	AMG
+	move.w	d6,d5
+	subq.w	#2,d5			; middle groups - 1
+	bmi	.amlast
+.amm:	move.w	(a5)+,d4
+	beq.s	.amz
+.amg2:	cmp.w	#-1,d4
+	beq.s	.amf
+	AMP
+	dbra	d5,.amm
+	bra.s	.amlast
+.amf:	move.l	(a1)+,(a0)+
 	move.l	(a1)+,(a0)+
-	move.l	(a1)+,(a0)+
-	bra.s	.amnext
-.amskip:
-	addq.l	#8,a0
-	addq.l	#8,a1
-.amnext:
-	moveq	#-1,d4
+	dbra	d5,.amm
+	bra.s	.amlast
+.amz:	move.w	d5,d0			; middle groups after this one
+	beq.s	.amz1
 	subq.w	#1,d5
-	bmi.s	.amrd
-	bne.s	.amg
+.amzl:	move.w	(a5)+,d4		; a transparent run: on to its end
+	dbne	d5,.amzl
+	sub.w	d5,d0			; transparent groups passed (d5 is
+	lsl.w	#3,d0			;  the count after the one found, or
+	add.w	d0,a0			;  -1: none found)
+	add.w	d0,a1
+	tst.w	d4
+	bne.s	.amg2
+	bra.s	.amlast
+.amz1:	addq.l	#8,a0
+	addq.l	#8,a1
+.amlast:
 	move.w	d7,d4			; last group: right mask
-	bra.s	.amg
-.amrd:	move.l	(sp)+,a4
-	add.l	A_DST(sp),a2
+	and.w	(a5)+,d4
+	AMG
+.amrd:	add.l	d3,a2
 	add.l	A_SST(sp),a3
 	add.l	A_MST(sp),a4
 	dbra	d2,.amrow
@@ -196,9 +234,123 @@ ablit_mask:
 	swap	d5
 	move.w	d7,d5			; d5 = rm:rm
 	tst.w	d6
-	bne.s	.aoprow
+	bne.s	.aop2
 	and.l	d5,d4			; one group: both edges
+.aop2:	move.w	d6,d0
+	subq.w	#1,d0			; middle groups (-1: one group)
+	cmp.w	#20,d0
+	bgt	.oaoprow		; (wider: the loop)
+	tst.w	d0
+	bpl.s	.aop3
+	moveq	#0,d0
+.aop3:	lsl.w	#2,d0			; 4 bytes of moves a group
+	neg.w	d0
+	lea	.aopje(pc),a4		; (no mask: a4 is free)
+	add.w	d0,a4
 .aoprow:
+	move.l	a2,a0
+	move.l	a3,a1
+	move.l	(a0),d1			; first group
+	move.l	(a1)+,d0
+	eor.l	d1,d0
+	and.l	d4,d0
+	eor.l	d0,d1
+	move.l	d1,(a0)+
+	move.l	(a0),d1
+	move.l	(a1)+,d0
+	eor.l	d1,d0
+	and.l	d4,d0
+	eor.l	d0,d1
+	move.l	d1,(a0)+
+	tst.w	d6
+	beq.s	.aoprd
+	jmp	(a4)
+	rept	20
+	move.l	(a1)+,(a0)+
+	move.l	(a1)+,(a0)+
+	endr
+.aopje:	move.l	(a0),d1			; last group
+	move.l	(a1)+,d0
+	eor.l	d1,d0
+	and.l	d5,d0
+	eor.l	d0,d1
+	move.l	d1,(a0)+
+	move.l	(a0),d1
+	move.l	(a1)+,d0
+	eor.l	d1,d0
+	and.l	d5,d0
+	eor.l	d0,d1
+	move.l	d1,(a0)+
+.aoprd:	add.l	d3,a2
+	add.l	a5,a3
+	dbra	d2,.aoprow
+	bra	.out
+
+; ---- the stage 75 aligned loops (NOALBLIT.TST; and an opaque middle of
+; more than 20 groups)
+.oaligned:
+	move.l	a4,d0
+	beq	.oaop
+
+	; -- masked
+.oamrow:	move.l	a2,a0
+	move.l	a3,a1
+	move.l	a4,-(sp)
+	move.w	d6,d5			; group counter
+	move.w	a6,d4			; first group: left mask
+	tst.w	d5
+	bne.s	.oamg
+	and.w	d7,d4
+.oamg:	and.w	(a4)+,d4
+	beq.s	.oamskip
+	cmp.w	#-1,d4
+	beq.s	.oamfull
+	move.w	d4,d0
+	swap	d4
+	move.w	d0,d4			; d4 = m:m
+	move.l	d4,d1
+	not.l	d1
+	rept	2
+	move.l	(a1)+,d0
+	and.l	d4,d0
+	move.l	(a0),d3
+	and.l	d1,d3
+	or.l	d0,d3
+	move.l	d3,(a0)+
+	endr
+	bra.s	.oamnext
+.oamfull:
+	move.l	(a1)+,(a0)+
+	move.l	(a1)+,(a0)+
+	bra.s	.oamnext
+.oamskip:
+	addq.l	#8,a0
+	addq.l	#8,a1
+.oamnext:
+	moveq	#-1,d4
+	subq.w	#1,d5
+	bmi.s	.oamrd
+	bne.s	.oamg
+	move.w	d7,d4			; last group: right mask
+	bra.s	.oamg
+.oamrd:	move.l	(sp)+,a4
+	add.l	A_DST(sp),a2
+	add.l	A_SST(sp),a3
+	add.l	A_MST(sp),a4
+	dbra	d2,.oamrow
+	bra	.out
+
+.oaop:	move.w	a6,d4
+	move.w	d4,d0
+	swap	d4
+	move.w	d0,d4			; d4 = lm:lm
+	move.w	d7,d5
+	swap	d5
+	move.w	d7,d5			; d5 = rm:rm
+	tst.w	d6
+	bne.s	.oaoprow
+	and.l	d5,d4			; one group: both edges
+.oaoprow:
 	move.l	a2,a0
 	move.l	a3,a1
 	move.l	d4,d1			; first group
@@ -212,14 +364,14 @@ ablit_mask:
 	move.l	d7,(a0)+
 	endr
 	move.w	d6,d7
-	beq.s	.aoprd
+	beq.s	.oaoprd
 	subq.w	#2,d7			; middle groups - 1
-	bmi.s	.aoplast
-.aopmid:
+	bmi.s	.oaoplast
+.oaopmid:
 	move.l	(a1)+,(a0)+
 	move.l	(a1)+,(a0)+
-	dbra	d7,.aopmid
-.aoplast:
+	dbra	d7,.oaopmid
+.oaoplast:
 	move.l	d5,d1
 	not.l	d1
 	rept	2
@@ -230,9 +382,9 @@ ablit_mask:
 	or.l	d0,d7
 	move.l	d7,(a0)+
 	endr
-.aoprd:	add.l	d3,a2
+.oaoprd:	add.l	d3,a2
 	add.l	a5,a3
-	dbra	d2,.aoprow
+	dbra	d2,.oaoprow
 	bra	.out
 
 
@@ -343,6 +495,8 @@ OSH_ROW	macro				; \1 = l or r
 rows:	ds.w	1
 osh_ng:	ds.w	1
 ablit_noosh:	ds.w	1		; NOOSH.TST: the generic loop
+	xdef	ablit_noal
+ablit_noal:	ds.w	1		; (stage 76) NOALBLIT.TST: stage 75's aligned loops
 	xdef	afill_no1
 afill_no1:	ds.w	1		; (stage 46) NOAFILL1.TST
 
@@ -2339,4 +2493,189 @@ atari_native_plut:
 	move.b	d1,(a1)+
 	endr
 	dbra	d0,.np
+	rts
+
+; (stage 76) void acopy_grp(void *dst, const void *src, long rows, long ng,
+;                           long dstride, long sstride)
+; rows of ng 16-pixel groups (8 bytes each, ng 1..20) from src to dst;
+; strides in bytes. Each row by a computed jump into 40 unrolled long
+; moves: 5 cycles a byte (gcc's loop for agfx.c ovl_compose: 10).
+	section	.text,code
+	xdef	acopy_grp
+acopy_grp:
+	movem.l	d2-d3/a2,-(sp)
+	move.l	16(sp),a1		; dst
+	move.l	20(sp),a0		; src
+	move.l	24(sp),d0		; rows
+	subq.w	#1,d0
+	bmi.s	.gout
+	move.l	28(sp),d1		; groups
+	lsl.w	#3,d1			; bytes a row
+	move.l	32(sp),d2
+	sub.l	d1,d2			; dst: to the next row
+	move.l	36(sp),d3
+	sub.l	d1,d3			; src: to the next row
+	lsr.w	#1,d1			; 2 moves of 2 bytes a group: bytes / 2
+	neg.w	d1
+	lea	.gend(pc),a2
+	add.w	d1,a2			; (sign-extended)
+	bra.s	.gin
+.grow:	add.l	d2,a1
+	add.l	d3,a0
+.gin:	jmp	(a2)
+	rept	40
+	move.l	(a0)+,(a1)+
+	endr
+.gend:	dbra	d0,.grow
+.gout:	movem.l	(sp)+,d2-d3/a2
+	rts
+
+; (stage 76) void ablit_maskx(uint16 *d, const uint16 *s, const uint16 *m,
+;       const uint16 *t, long h, long ng, long dstride, long sstride,
+;       long mstride, long tstride, long lmask, long rmask)
+; An aligned masked copy (source and destination groups line up) whose
+; mask is m & ~t: m the source's mask (NULL: opaque), t a second 1-plane
+; mask (one word a group) whose pixels are left alone - agfx.c
+; ovl_compose: an alien's frame drawn under the subtitle already on the
+; screen, every group written once and the text's pixels never touched.
+	section	.text,code
+	xdef	ablit_maskx
+XG	macro				; an edge group: mask d4 & (a5)+ & ~(a6)+
+	and.w	(a5)+,d4
+	move.w	(a6)+,d0
+	not.w	d0
+	and.w	d0,d4
+	AMG
+	endm
+X_D	equ	48
+X_S	equ	52
+X_M	equ	56
+X_T	equ	60
+X_H	equ	64
+X_NG	equ	68
+X_DST	equ	72
+X_SST	equ	76
+X_MST	equ	80
+X_TST	equ	84
+X_LM	equ	88
+X_RM	equ	92
+ablit_maskx:
+	movem.l	d2-d7/a2-a6,-(sp)
+	move.l	X_H(sp),d2
+	subq.w	#1,d2
+	bmi	.xout
+	move.l	X_D(sp),a2
+	move.l	X_S(sp),a3
+	move.l	X_M(sp),a4
+	move.l	X_T(sp),d7		; t's row
+	move.l	X_MST(sp),d6
+	cmp.w	#0,a4
+	bne.s	.xmo
+	lea	xones,a4		; opaque: a row of full words, again
+	moveq	#0,d6			;  and again
+.xmo:	move.l	d6,xmst
+	move.w	X_LM+2(sp),d3
+	swap	d3
+	move.w	X_RM+2(sp),d3		; d3 = lm : rm
+	move.l	X_NG(sp),d6
+	subq.w	#1,d6			; groups - 1
+	; (rows: first group, the middle ones in their own loop, the last)
+.xrow:	move.l	a2,a0
+	move.l	a3,a1
+	move.l	a4,a5
+	move.l	d7,a6
+	move.l	d3,d4
+	swap	d4			; first group: left mask
+	tst.w	d6
+	bne.s	.x2
+	and.w	d3,d4			; one group: both edges
+	XG
+	bra	.xrd
+.x2:	XG
+	move.w	d6,d5
+	subq.w	#2,d5			; middle groups - 1
+	bmi.s	.xlast
+.xm:	move.w	(a6)+,d4		; the middle ones: no edges
+	not.w	d4
+	and.w	(a5)+,d4
+	beq.s	.xmz
+	cmp.w	#-1,d4
+	beq.s	.xmf
+	AMP
+	dbra	d5,.xm
+	bra.s	.xlast
+.xmf:	move.l	(a1)+,(a0)+
+	move.l	(a1)+,(a0)+
+	dbra	d5,.xm
+	bra.s	.xlast
+.xmz:	addq.l	#8,a0
+	addq.l	#8,a1
+	dbra	d5,.xm
+.xlast:	move.w	d3,d4			; last group: right mask
+	XG
+.xrd:	add.l	X_DST(sp),a2
+	add.l	X_SST(sp),a3
+	add.l	xmst,a4
+	add.l	X_TST(sp),d7
+	dbra	d2,.xrow
+.xout:	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+xones:	dcb.w	24,$ffff
+	section	.bss,bss
+xmst:	ds.l	1
+	section	.text,code
+
+; (stage 76) void afill_cvm(uint16 *pl, uint16 *mask, long h, long wpl,
+;                           long last, long c01, long c23)
+; A whole masked canvas in one pen (agfx.c blit_core: ClearDrawable of
+; the subtitle cache, font backings): each row's wpl - 1 groups set to the
+; pen (c01 = planes 0:1, c23 = 2:3) and their mask words to $ffff, the
+; last group merged through `last' (its mask word ORed with it). By a
+; jump into unrolled moves: ~32 cycles a group (gcc's loop ~70). wpl 1..41.
+	section	.text,code
+	xdef	afill_cvm
+afill_cvm:
+	movem.l	d2-d7/a2-a3,-(sp)
+	move.l	36(sp),a0		; planes
+	move.l	40(sp),a1		; mask
+	move.l	44(sp),d5		; rows
+	move.l	48(sp),d6		; groups a row
+	move.w	54(sp),d4		; last
+	move.l	56(sp),d0		; c01
+	move.l	60(sp),d1		; c23
+	subq.w	#1,d5
+	bmi	.fout
+	move.w	d4,a3
+	move.w	d4,d3
+	swap	d3
+	move.w	d4,d3			; last : last
+	move.l	d0,d6
+	and.l	d3,d6			; c01 & last
+	move.l	d1,d7
+	and.l	d3,d7			; c23 & last
+	not.l	d3			; ~last : ~last
+	move.l	48(sp),d2
+	subq.w	#1,d2			; full groups
+	mulu	#6,d2			; 6 bytes of moves a group
+	lea	.fend(pc),a2
+	sub.w	d2,a2
+	moveq	#-1,d2
+.frow:	jmp	(a2)
+	rept	40
+	move.l	d0,(a0)+
+	move.l	d1,(a0)+
+	move.w	d2,(a1)+
+	endr
+.fend:	move.l	(a0),d4			; the last group
+	and.l	d3,d4
+	or.l	d6,d4
+	move.l	d4,(a0)+
+	move.l	(a0),d4
+	and.l	d3,d4
+	or.l	d7,d4
+	move.l	d4,(a0)+
+	move.w	a3,d4
+	or.w	d4,(a1)+
+	dbra	d5,.frow
+.fout:	movem.l	(sp)+,d2-d7/a2-a3
 	rts

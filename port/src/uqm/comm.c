@@ -311,6 +311,12 @@ add_text (int status, TEXT *pTextIn)
 #endif
 			OldContext = SetContext (TextCacheContext);
 			ClearDrawable ();
+#ifdef __ATARI__
+			{	/* (stage 76) a new text in the cache (agfx.c ovl_tmask) */
+				extern long atari_ovl_gen;
+				atari_ovl_gen++;
+			}
+#endif
 
 			last_subtitle = pTextIn->pStr;
 		}
@@ -785,6 +791,13 @@ UpdateAnimations (bool paused)
 		atari_overlay_use (0);
 		if (!clear_subtitles)
 			atari_ovl_check (1);
+		/* (stage 76) every frame that met the text came by its mask or
+		 * the scratch copy (agfx.c): the text on the screen is whole, the
+		 * same text is still up - no stamp of it again */
+		extern int atari_overlay_clean (void);
+		if (!clear_subtitles && change && last_subtitle == SubtitleText.pStr
+				&& SubtitleText.pStr && atari_overlay_clean ())
+			change = FALSE;
 		if (clear_subtitles || (change && ste_anim_y1 > ste_sub_y0
 				&& ste_anim_y0 < ste_sub_y1))
 		{
