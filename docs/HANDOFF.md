@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 78)
+## Where things stand (after stage 79)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -467,8 +467,27 @@ Goal now: something **playable** first (Super Melee), then grow.
   (-4.5 %), melee 35.8 -> 36.0 fps; sessions identical to stage 77
   (STAGE-78). tools/dprof.sh (unpaced battle profile: prof.sh's paced one
   is ~15 % idle polls), tools/profloops.py. **UQM.PRG**.
+- **Stage 79** (David: review the C for old algorithms - "a 34 year
+  development gap"): the waits profiled whole and the C under them read.
+  The save file was read a byte at a time through the resource layer
+  (~450 cycles a byte) - now read whole and parsed from memory; the save
+  list tried all 50 slots with two failed opens each - now only the slots
+  the folder's listing has. A game's load 1.51 -> 1.11 s, the list's
+  opening 1.17 -> 1.06 s. Most of the original's algorithms were already
+  replaced in stages 7-77 (STAGE-79 lists them); three tries measured no
+  gain and were dropped. Sessions identical to stage 78 (STAGE-79).
+  **UQM.PRG**.
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
+
+## Next (after stage 79)
+Stage 79 (21 Dec): copy **UQM.PRG**. David / DharkStar: a saved game
+loads ~0.5 s sooner from the menu; the rest as stage 78. If a save loads
+wrong: NOLBUF.TST; a slot shown empty that is not: NOSLOTSKIP.TST.
+Bigger algorithmic steps for David to choose (STAGE-79 "Next"): a
+broad-phase collision pass (the last battle), the text path's
+per-character bookkeeping in assembler (menus), a battle start's image
+conversion. Stage 78's list.
 
 ## Next (after stage 78)
 Stage 78 (20 Dec): copy **UQM.PRG**. David / DharkStar: hyperspace a
@@ -695,6 +714,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 79 | 21 Dec | the C reviewed for old algorithms: the save file read whole and parsed from memory (was a byte at a time through the resource layer), the save list without the failed opens of empty slots; a game's load 1.51 -> 1.11 s, the list 1.17 -> 1.06 s; what was already modern, three tries dropped, where the time is now; NOLBUF, NOSLOTSKIP; UQM.PRG only |
 | 78 | 20 Dec | gcc vs hand-written measured (straight code within ~15 %, loops not): hyperspace star stamps in one loop (astamp.s astars_mix), the twinkle k steps at once (atw_steps), CalculateGravity's scan (agrav), getGameState (agame.s, new); hyperspace -4.5 % a frame, melee 36.0 fps; tools/dprof.sh, profloops.py; NOAMIX, NOTWJUMP, NOAGRAV, NOAGSTATE; UQM.PRG only |
 | 77 | 20 Dec | the module mixer's scaled copies (a voice at its sample's own volume: no table look-up; pairs 52 cycles a sample, were 80; 63 tunes byte for byte), volume rows on demand, pads by copies, amod_size; lean interrupts everywhere (atari_lean_all); cb_nxt inline in cb_split (cb_vec, cb_alim); c2p_row_op's one-index groups; the speech scope / slider without divides; asnd_poll / clock / fade fast paths; cb_scan memo; modtest NOPRE; NOMODPRE / NOLEANALL / NOC2PUNI.TST; UQM.PRG only |
 | 76 | 20 Dec | the conversation screen in assembler: the alien's frames under the subtitle by a mask (ablit_maskx, no scratch copies), no re-stamp of an untouched text, ablit_mask's aligned loops, alibgcc.s (gcc's mul / div helpers, bit for bit), the clock and the slider without libgcc's divides, the module mixer in pairs; tools/profcomm.sh, divtest, blittest; NOSUBMSK / NOSUBROW / NOSUBSKP / NOALBLIT / NOMODPR / NOFILCVM.TST; UQM.PRG only |
@@ -847,7 +867,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b, stage 78: 912c233), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b, stage 78: 912c233, stage 79: ba24348), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
