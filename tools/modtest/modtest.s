@@ -81,6 +81,9 @@ start:	clr.l	-(sp)
 	jsr	amod_gain
 	addq.l	#4,sp
 	endc
+	ifd	NOPRE			; (stage 77) no scaled copies
+	st	am_nopre
+	endc
 	pea	modbuf
 	jsr	amod_init
 	addq.l	#4,sp

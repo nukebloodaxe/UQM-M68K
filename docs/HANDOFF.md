@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 76)
+## Where things stand (after stage 77)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -444,8 +444,35 @@ Goal now: something **playable** first (Super Melee), then grow.
   (the same bytes). Conversation frames on the real clock: Pack 40.9 ->
   32.6 ms, Modules 89.2 -> 60.4 ms, Mod 6 kHz 69.4 -> 45.4 ms. 21 sessions
   identical to stage 75 (dumps and shots) (STAGE-76). **UQM.PRG**.
+- **Stage 77** (David: more of gcc's code in assembler, "the more we
+  squeeze out, the more CPU time is free"): with Music = Modules the mixer
+  was the game's biggest cost (Super Melee 35.7 -> 25.6 fps against the
+  Pack). Each sample now has a copy scaled to its own volume (86 % of
+  what the tunes play): two such voices 52 cycles a sample, were 80 - all
+  63 tunes byte for byte as before, the mixer 19.2 -> 14.8 % on average;
+  volume rows made on demand, pads by copies (a module's start ~0.4 s
+  shorter); TOS's interrupt work skipped everywhere (lean, as battle's);
+  cb_nxt inline in cb_split's on-time path; c2p_row_op's one-colour groups
+  (setup pages -34 %); the speech scope and slider without divides;
+  polls / clock / fade fast paths; cb_scan memo. Conversations: Pack 32.6
+  -> 30.9 ms, Modules 60.4 -> 46.3, Mod 6 kHz 45.4 -> 38.7, speech 45.7 ->
+  39.6; melee Modules 25.6 -> 29.0 fps, Mod 6 kHz 29.2 -> 31.1 (slowest
+  second 24.7). 21 sessions identical to stage 76 (STAGE-77). **UQM.PRG**.
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
+
+## Next (after stage 77)
+Stage 77 (20 Dec): copy **UQM.PRG**. David / DharkStar: everything as
+before, quicker - most of all Music = Modules / Mod 6 kHz (melee 29 / 31
+fps), conversations in every music mode and with speech, setup pages,
+IP / hyperspace entries with Modules. UQM.LOG "sound: module N: region K
+KB (with the scaled copies)". If anything sounds or looks wrong:
+NOMODPRE.TST (the mixer's table way), NOLEANALL.TST (TOS's interrupts
+outside battle as stage 76), NOC2PUNI.TST. Open: SUBCHK's one "between
+steps" check in the Commander's talk (stage 76's PRG too); star_fast /
+CalculateGravity in asm (~1-2 % of a melee frame each); the setup menu's
+text path (~70 % of a partial redraw); the scaled copies made lazily;
+stage 76's list.
 
 ## Next (after stage 76)
 Stage 76 (20 Dec): copy **UQM.PRG**. David / DharkStar: conversations look
@@ -650,6 +677,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 77 | 20 Dec | the module mixer's scaled copies (a voice at its sample's own volume: no table look-up; pairs 52 cycles a sample, were 80; 63 tunes byte for byte), volume rows on demand, pads by copies, amod_size; lean interrupts everywhere (atari_lean_all); cb_nxt inline in cb_split (cb_vec, cb_alim); c2p_row_op's one-index groups; the speech scope / slider without divides; asnd_poll / clock / fade fast paths; cb_scan memo; modtest NOPRE; NOMODPRE / NOLEANALL / NOC2PUNI.TST; UQM.PRG only |
 | 76 | 20 Dec | the conversation screen in assembler: the alien's frames under the subtitle by a mask (ablit_maskx, no scratch copies), no re-stamp of an untouched text, ablit_mask's aligned loops, alibgcc.s (gcc's mul / div helpers, bit for bit), the clock and the slider without libgcc's divides, the module mixer in pairs; tools/profcomm.sh, divtest, blittest; NOSUBMSK / NOSUBROW / NOSUBSKP / NOALBLIT / NOMODPR / NOFILCVM.TST; UQM.PRG only |
 | 75 | 20 Dec | the subtitle overlay's scratch copy made at the conversation's start (stage 74's holds left < 96 KB and switched the composition off for good: the eyes ate the text again); a tune held only if all of it fits (cap 448 KB); SUBCHK.TST (text pixels checked after each comm step); UQM.PRG only |
 | 74 | 20 Dec | conversations' tune and speech tracks held whole in RAM (st_hold, sp_hold; asnd_hold_tunes from comm.c; hold_alloc at the block's top); NOHOLD.TST; DDCHK covers held reads; memcmp and.l fix; UQM.PRG only |
@@ -800,7 +828,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -824,8 +852,9 @@ is UQM's log (flushed per line).
 ## Platform layer (port/src/atari)
 | File | What |
 |---|---|
-| hw.s | kernel: hw_init/exit, VBL (palette shadow, screen flip confirmed by the video counter, Timer B set-up, hook, TOS VBL every 8th frame when `hw_lean`), Timer C (lean: tick only), IKBD ACIA handler (keys state+FIFO, joystick 0/1 event mode, `hw_input_seq`), bottom border, 200 Hz ticks |
-| astamp.s | astamp (battle sprite: clip, dirty rect, BLiTTER passes / pre-shifted / CPU), abatch (DrawBatch's loop over sprite runs), aerase_rects, c2p_row_op |
+| hw.s | kernel: hw_init/exit, VBL (palette shadow, screen flip confirmed by the video counter, Timer B set-up, hook, TOS VBL every 8th frame when `hw_lean` - stage 77: from hw_init on, atari_lean_all), Timer C (lean: tick only), IKBD ACIA handler (keys state+FIFO, joystick 0/1 event mode, `hw_input_seq`), bottom border, 200 Hz ticks |
+| astamp.s | astamp (battle sprite: clip, dirty rect, BLiTTER passes / pre-shifted / CPU), abatch (DrawBatch's loop over sprite runs), aerase_rects, c2p_row_op (stage 77: one-index groups from the plane bits) |
+| amod.s (stage 73, 77) | Iron Seed's MOD replay + the mono mixer: voices in pairs (am_pair kinds: table / scaled+table / scaled), am_pvoice, am_voice; per-sample scaled copies (SMP_PRE), rows on demand (am_vneed), amod_size |
 | alogic.s | acoll_skip (collision loop pre-scan, pre-processes on the way), apreq + apre1 (PreProcessQueue loop, PreProcess), apost (PostProcessQueue loop) |
 | ablit.s | ablit_mask (CPU masked shifted blit), afill, aerase (row masks), aerase_list (star groups), async_rows (buffer sync), apoints (star runs from the prim list), astars_layer (visible runs of a sorted star layer: plot or list), atext (solid-pen glyphs, 16 pen variants), c2p_row (indexed -> planar), square_root, star_project / star_project2 (MoveGalaxy loops) |
 | amain.c | Super(), malloc arena (`__mallocChunkSize`), atexit restore, main pump |
@@ -885,6 +914,16 @@ UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 77) **Look for what the data repeats before tuning the loop**:
+  86 % of the module voices play at their instrument's own volume (a
+  scaled copy drops the table look-up: -35 % for a pair), 56-73 % of a
+  menu background's 16-pixel groups are one colour (c2p ~4x faster
+  there) - each found by a simulation or a count on the host first.
+- (Stage 77) **gcc's noinline and -O3 are not wins here**: noinline on
+  frame.c's star helpers cost 0.3 % of a melee frame, -O3 on the battle's
+  hot files bought 0.7 % for 7 KB of code.
+- (Stage 77) **strun.sh measures game/UQM.PRG unless PRG= is given**;
+  Hatari's breakpoint skip count must be >= 2.
 - (Stage 76) **Test hook names must fit 8.3** (8 characters, then .TST):
   atari_flag_present compares GEMDOS's 8.3 form, and Steem's GEMDOS drive
   mangles a longer name (NOSUBMASK.TST was never seen there; Hatari cuts

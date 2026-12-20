@@ -9,12 +9,13 @@
 # and leaves /tmp/modtest/OUT.wav (the first 20 s). HATARI= another binary;
 # GAIN= the song's gain (8.8, as MODULES.PAK's: tools/mkmods.py prints it).
 # (stage 76) AMODDIR= another folder with amod.s and amod_tab.i (e.g. the
-# last stage's, to compare OUT.wav byte for byte).
+# last stage's, to compare OUT.wav byte for byte). (stage 77) NOPRE=1: the
+# mixer without its scaled copies (am_nopre).
 R=$(cd "$(dirname "$0")/../.."; pwd)
 M=$1; RATE=${2:-12517}; HALF=${3:-0}; SECS=${4:-60}
 TOS=${TOS:-/home/claude/rom/tos162us.img}
 W=$(mktemp -d); mkdir -p $W/c
-vasmm68k_mot -Ftos -m68000 -quiet -DRATE=$RATE -DHALF=$HALF -DSECS=$SECS ${GAIN:+-DGAIN=$GAIN} \
+vasmm68k_mot -Ftos -m68000 -quiet -DRATE=$RATE -DHALF=$HALF -DSECS=$SECS ${GAIN:+-DGAIN=$GAIN} ${NOPRE:+-DNOPRE=1} \
   -I "${AMODDIR:-$R/port/src/atari}" -o $W/c/MODTEST.PRG "$R/tools/modtest/modtest.s" || exit 1
 cp "$M" $W/c/TEST.MOD
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ${HATARI:-hatari} --machine ste \

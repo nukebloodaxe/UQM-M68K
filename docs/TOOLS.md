@@ -22,6 +22,8 @@ tools/
                  (modtest.s), OUT.wav; gen_amodtab.py: amod_tab.i. (stage 76)
                  env AMODDIR: another folder with amod.s + amod_tab.i (the
                  last stage's) - cmp the two OUT.wav
+                 (stage 77) env NOPRE=1: the mixer without its scaled copies
+                 (am_nopre); GAIN= a song's gain (MODULES.PAK's)
   profcomm.sh    (stage 76) OUT [SKIP [N]]: N conversation frames (DoTalkSegue)
                  after SKIP of SCRIPT (default autoplay/st_cmd.txt) profiled in
                  Hatari -> OUT/prof.sum; CALLERS=1 + profcalls.py
