@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 75)
+## Where things stand (after stage 76)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -432,8 +432,32 @@ Goal now: something **playable** first (Super Melee), then grow.
   192 KB keep). Scratch copy made at the conversation's start, never
   switched off; tunes held only whole (cap 448 KB). SUBCHK.TST checks the
   text pixels after each step. Steem: 9 of 13 checks bad -> 0. **UQM.PRG**.
+- **Stage 76** (David: gcc's output for the conversation screen, "hit that
+  area hard"): a conversation frame's work 211k -> 147k cycles (st_cmd,
+  Hatari). The alien's frames under the subtitle go straight onto the
+  screen through their mask less the text's (ablit.s ablit_maskx: no
+  scratch copy - its two gcc copy loops were 44k cycles a frame), the
+  text is not stamped again after a step that left it whole, ablit_mask's
+  aligned loops tighter, gcc's multiply / divide helpers in assembler for
+  the whole game (alibgcc.s, bit for bit as libgcc's), the clock and the
+  speech slider without libgcc's divides, the module mixer two voices at a time
+  (the same bytes). Conversation frames on the real clock: Pack 40.9 ->
+  32.6 ms, Modules 89.2 -> 60.4 ms, Mod 6 kHz 69.4 -> 45.4 ms. 21 sessions
+  identical to stage 75 (dumps and shots) (STAGE-76). **UQM.PRG**.
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
+
+## Next (after stage 76)
+Stage 76 (20 Dec): copy **UQM.PRG**. David / DharkStar: conversations look
+the same and run smoother - most of all with Setup -> Audio -> Music =
+Modules or Mod 6 kHz (stage 73's choice: now ~50 % more frames there).
+UQM.LOG "comm: N stamps composed with the subtitle (M of them under it by
+its mask)": M near N. If an alien's frames or the subtitle ever look
+wrong: NOSUBMSK.TST (stage 75's scratch way), NOSUBSKP.TST, NOALBLIT.TST,
+NOMODPR.TST say which part (test hook names must fit 8.3: Steem's GEMDOS
+drive mangles longer ones). Open: cb_nxt made once per band table (~4 %
+of a conversation's CPU), a conversation's start (malloc, cb_scan), the
+mixer's volume step; stage 75's list.
 
 ## Next (after stage 75)
 Stage 75 (20 Dec): copy **UQM.PRG**. David / DharkStar: the Ur-Quan
@@ -626,6 +650,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 76 | 20 Dec | the conversation screen in assembler: the alien's frames under the subtitle by a mask (ablit_maskx, no scratch copies), no re-stamp of an untouched text, ablit_mask's aligned loops, alibgcc.s (gcc's mul / div helpers, bit for bit), the clock and the slider without libgcc's divides, the module mixer in pairs; tools/profcomm.sh, divtest, blittest; NOSUBMSK / NOSUBROW / NOSUBSKP / NOALBLIT / NOMODPR / NOFILCVM.TST; UQM.PRG only |
 | 75 | 20 Dec | the subtitle overlay's scratch copy made at the conversation's start (stage 74's holds left < 96 KB and switched the composition off for good: the eyes ate the text again); a tune held only if all of it fits (cap 448 KB); SUBCHK.TST (text pixels checked after each comm step); UQM.PRG only |
 | 74 | 20 Dec | conversations' tune and speech tracks held whole in RAM (st_hold, sp_hold; asnd_hold_tunes from comm.c; hold_alloc at the block's top); NOHOLD.TST; DDCHK covers held reads; memcmp and.l fix; UQM.PRG only |
 | 73 | 20 Dec | module playback: amod.s (Iron Seed's replay, mono mixer), MODULES.PAK (tools/mkmods.py), setup Music Pack/Modules/Mod 6 kHz (config.atari_musmode); measured: mixer 12-32 % / 10-21 %, conversations slow; tools/modtest; MODS.TST, MODS6.TST |
@@ -775,7 +800,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -825,6 +850,8 @@ is UQM's log (flushed per line).
 | (stage 12) | hw.s `cb_split` (raster band chain, Timer B), agfx.c "comm bands" (atari_comm_begin/suspend/end, cb_planar) and "hardware bands" (hwb_push/hwb_off: the tables hw.s walks), picture bands (pic_palette, spal_row, pb_push) |
 | amisc.s (stage 21) | `amark` (palette indices present in a byte run: cb_planar) |
 | amisc.s (stage 26) | `apath_hash` (auio.c pack_find_rel's path hash) |
+| alibgcc.s (stage 76) | gcc's `__mulsi3` / `__udivsi3` / `__umodsi3` / `__divsi3` / `__modsi3`, linked ahead of libgcc (the same results, checked by tools/divtest; remainders straight from divu) |
+| ablit.s (stage 76) | `acopy_grp` (group rows), `ablit_maskx` (an aligned masked copy less a second mask: the alien's frame under the subtitle), `afill_cvm` (a whole masked canvas in one pen); ablit_mask's aligned loops (transparent runs by dbne) |
 | asigil.c (stage 30) | the start-up sigil: VBL hook (amisc.s `asigil_copy`), data at the heap's low end, freed after |
 | (stage 31) | amain.c `atari_dev_run` (a *.TST or AUTOPLAY.TXT: the CPU self-tests run, the sigil does not), agfx.c `atari_blitter_init` (the BLiTTER's self-test, while the sigil turns) |
 | amisc.s (stage 28) | `axlat` (bytes through a table), `acount` (byte counts), `atexrow` (orbit texture rows), `avalid` (ValidateMap), `alut_free` (the orbit pens' LUT) |
@@ -858,6 +885,21 @@ UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 76) **Test hook names must fit 8.3** (8 characters, then .TST):
+  atari_flag_present compares GEMDOS's 8.3 form, and Steem's GEMDOS drive
+  mangles a longer name (NOSUBMASK.TST was never seen there; Hatari cuts
+  it to NOSUBMAS.TST, which matched). Stage 76's hooks were renamed.
+- (Stage 76) **Hatari's "profile callers" exclusive cycles include the
+  interrupts that came inside a function**: in a conversation the band
+  splits are ~30 % of the CPU, so e.g. blit_core showed 407k "exclusive"
+  where the flat profile has 24k. Exclusive costs from the flat profile
+  (profsum.py, the address list); the callers table for calls and
+  inclusive costs.
+- (Stage 76) **What is on the screen already need not be composed**: a
+  frame drawn under a text that is on the screen equals the frame drawn
+  through (its mask less the text's) - one write a group, the text never
+  touched, no copy. The text is only where its stamp's clip put it
+  (ovl_v*), not the whole cache.
 - (Stage 70) **Measure the margin, not only the misses**: the band
   split's first look came a few dozen cycles before its line's end in
   both emulators - 0 late there, yet any real-hardware difference

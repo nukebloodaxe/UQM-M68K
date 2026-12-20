@@ -19,7 +19,24 @@ tools/
   mkmods.py      (stage 73) MODULES.PAK from the content zip(s): the .mod files,
                  their first pass and gain (modref.py: Iron Seed's reference replay)
   modtest/       (stage 73) run.sh MOD RATE HALF [SECS]: amod.s's CPU in Hatari
-                 (modtest.s), OUT.wav; gen_amodtab.py: amod_tab.i
+                 (modtest.s), OUT.wav; gen_amodtab.py: amod_tab.i. (stage 76)
+                 env AMODDIR: another folder with amod.s + amod_tab.i (the
+                 last stage's) - cmp the two OUT.wav
+  profcomm.sh    (stage 76) OUT [SKIP [N]]: N conversation frames (DoTalkSegue)
+                 after SKIP of SCRIPT (default autoplay/st_cmd.txt) profiled in
+                 Hatari -> OUT/prof.sum; CALLERS=1 + profcalls.py
+                 OUT/run/hatari.log N 60 /tmp/uqm.sym for the tree; a span:
+                 BPON=f (its SKIP-th call) BPOFF=g NOFF=n (g's n-th call after
+                 it), e.g. a conversation's start BPON=InitCommunication
+                 BPOFF=DoTalkSegue NOFF=3 (SCRIPT=autoplay/t_comm.txt, SKIP 2).
+                 Note: the callers table's "exclusive" counts the interrupts
+                 that came inside a function - use the flat profile for that
+  divtest/       (stage 76) run.sh [N]: port/src/atari/alibgcc.s against
+                 libgcc's own __mulsi3 / __udivsi3 / __umodsi3 / __divsi3 /
+                 __modsi3 on the STE in Hatari (edge pairs + N random)
+  blittest/      (stage 76) run.sh [N]: ablit.s - ablit_mask's aligned loops
+                 against stage 75's (ablit_noal), acopy_grp, ablit_maskx and
+                 afill_cvm against C references, N random cases
   hatari-slow/   (stage 71) build.sh + cpu-div.patch: /usr/local/bin/hatari-slow,
                  Hatari 2.4.1 whose CPU cycles count double with env
                  HATARI_CPU_DIV=2 (a 4 MHz 68000 on the STE's 8 MHz bus,
