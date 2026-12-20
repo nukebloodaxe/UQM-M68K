@@ -24,6 +24,12 @@ tools/
                  last stage's) - cmp the two OUT.wav
                  (stage 77) env NOPRE=1: the mixer without its scaled copies
                  (am_nopre); GAIN= a song's gain (MODULES.PAK's)
+  dprof.sh       (stage 78) [N [SKIP]]: profile of N frames (300 after 100)
+                 of dbench's seeded battle - unpaced, no idle (prof.sh's
+                 paced melee is ~15 % idle polls) -> /tmp/prof.txt
+  profloops.py   (stage 78) PROF NFRAMES [SYMS]: C functions by cycles a
+                 frame, the part in their loops beside it (SYMS: the nm
+                 list the profile was taken with; profx.sh: OUT/uqm.sym)
   profcomm.sh    (stage 76) OUT [SKIP [N]]: N conversation frames (DoTalkSegue)
                  after SKIP of SCRIPT (default autoplay/st_cmd.txt) profiled in
                  Hatari -> OUT/prof.sum; CALLERS=1 + profcalls.py
