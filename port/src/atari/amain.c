@@ -377,6 +377,16 @@ atari_shutdown (void)
 					"around it; %ld early, counted again", hw_tb_ok ? hw_tb_pmin
 					: 0, hw_tb_pmax,	/* (stage 58: 32767 with no switch) */ hw_tb_pslow, hw_tb_bhalt, hw_tb_rearm);
 		}
+		{	/* (stage 82) the switches timed by Timer D */
+			extern volatile long hw_bt_n, hw_bt_end, hw_bt_lt, hw_bt_arm;
+			extern volatile unsigned char hw_bt_lmax;
+			log_add (log_Info, "border: %ld switches timed by Timer D (an own"
+					" read, a disk read, a slowed CPU, or %ld times after a"
+					" lost or slow switch); %ld with the beam already at line"
+					" 199's end, %ld with the first write 3+ ticks late, at"
+					" most %u ticks (~13 cycles a tick)", hw_bt_n, hw_bt_arm,
+					hw_bt_end, hw_bt_lt, (unsigned) hw_bt_lmax);
+		}
 		{
 			extern volatile long hw_vbl_lmax, hw_vbl_lwhen, hw_vbl_lcnt;
 			log_add (log_Info, "vbl: latest %ld bytes into the display (%ld"

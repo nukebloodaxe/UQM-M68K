@@ -63,6 +63,8 @@
 	xdef	hw_cb_nomg,hw_cb_mgmin	; (stage 70)
 	xdef	hw_cb_chained,hw_cb_chfr,hw_cb_nochain,hw_cb_chlate,hw_cb_chmin	; (stage 71)
 	xdef	hw_fp_prev,hw_fp_on,hw_an_ta,hw_an_line,hw_an_vbl	; (stage 58)
+	xdef	hw_bt_force,hw_bt_off,hw_bt_fr,hw_bt_n,hw_bt_end,hw_bt_lt	; (stage 82)
+	xdef	hw_bt_lmax,hw_bt_arm,old_tdd,old_tdc
 
 PAL	equ	$ffff8240
 VBASEH	equ	$ffff8201
@@ -82,6 +84,8 @@ TBCR	equ	$fffffa1b
 TBDR	equ	$fffffa21
 TACR	equ	$fffffa19		; (stage 57) Timer A: the frame timer
 TADR	equ	$fffffa1f
+TCDCR	equ	$fffffa1d		; (stage 82) Timer C (high) / D (low)
+TDDR	equ	$fffffa25		; (stage 82) Timer D: the border's clock
 VR	equ	$fffffa17
 
 ; ---------------------------------------------------------------- init
@@ -109,6 +113,24 @@ hw_init:
 	bne.s	.nfp
 	move.b	#7,TACR.w
 .nfp:	sf	hw_fp_on
+	; (stage 82) Timer D free-running at 2.4576 MHz / 4 over 256 ticks:
+	; the border switch's clock while the DMA may take the bus. TOS uses
+	; it for the serial port's baud rate (no interrupt): its reload value
+	; (the largest count seen) and prescaler are put back at hw_exit
+	move.b	TCDCR.w,d0
+	and.b	#7,d0
+	move.b	d0,old_tdc
+	moveq	#0,d1
+	move.w	#2000,d2
+.td:	move.b	TDDR.w,d0
+	cmp.b	d1,d0
+	bls.s	.td1
+	move.b	d0,d1
+.td1:	dbf	d2,.td
+	move.b	d1,old_tdd
+	and.b	#$f0,TCDCR.w		; stopped: the data write loads the count
+	clr.b	TDDR.w			; (0 = 256)
+	or.b	#1,TCDCR.w		; / 4
 	move.b	VBASEH.w,old_vb
 	move.b	VBASEM.w,old_vb+1
 	move.b	VBASEL.w,old_vb+2
@@ -163,6 +185,10 @@ hw_exit:
 	move.b	old_iera,IERA.w
 	move.b	old_imra,IMRA.w
 	move.b	old_tacr,TACR.w
+	and.b	#$f0,TCDCR.w		; (stage 82) Timer D as it was
+	move.b	old_tdd,TDDR.w
+	move.b	old_tdc,d0
+	or.b	d0,TCDCR.w
 	move.l	old_vbl,$70.w
 	move.l	old_acia,$118.w
 	move.l	old_tb,$120.w
@@ -495,11 +521,16 @@ vbl:
 	addq.l	#1,hw_bc_late
 	bra.s	.bc9
 .bcm:	addq.l	#1,hw_bc_miss
+	move.b	#BT_ARM,hw_bt_fr	; (stage 82) the timed switch a while
+	addq.l	#1,hw_bt_arm
 	move.l	hw_vbl_count,hw_bc_mlast
 	tst.l	hw_bc_mfirst
 	bne.s	.bc9
 	move.l	hw_vbl_count,hw_bc_mfirst
-.bc9:
+.bc9:	tst.b	hw_bt_fr		; (stage 82) frames left timed
+	beq.s	.bc10
+	subq.b	#1,hw_bt_fr
+.bc10:
 	; (stage 57) the video registers as the game set them: low resolution,
 	; the rate, no line offset or fine scroll. Something else changing
 	; them (an accessory, a driver, TOS) is counted and put right.
@@ -623,8 +654,16 @@ vbl:
 	; slack -> 5; the handler polls the 2 lines at IPL 7 meanwhile
 	move.w	hw_border_line,d0
 	tst.b	hw_rd_busy
+	bne.s	.be0
+	cmp.b	#1,adisk_state		; (stage 82) an own read in flight, a
+	beq.s	.be0			; slowed CPU, the timed switch on: the
+	tst.b	cb_chain		; same 2 lines (at half speed the
+	bne.s	.be0			; handler's way to the sync point took
+	tst.b	hw_bt_fr		; most of the old slack)
+	bne.s	.be0
+	tst.b	hw_bt_force
 	beq.s	.be
-	subq.w	#2,d0
+.be0:	subq.w	#2,d0
 .be:	move.w	d0,hw_bl_eff
 	; raster bands (comm screens): a new table from C takes effect here
 	move.l	hw_cb_pend,d0
@@ -847,6 +886,26 @@ timer_b_border:
 	addq.l	#4,a0
 .sh1:	addq.l	#1,(a0)
 	lea	$ffff8207.w,a0		; counter mid/low
+	; (stage 82) where the DMA may take the bus now (an own ACSI read in
+	; flight, a GEMDOS read, a slowed CPU seen by the bands, a border
+	; lost lately), the switch by MFP Timer D's clock instead of counted
+	; cycles: DharkStar's STE ran its CPU at ~half speed during a read, so
+	; the ~200 cycles from the sync point to the switch took ~400 and the
+	; 60 Hz write came after the check at 500 - the bottom 40 lines black
+	; that frame (his menus and loads: NOT 6-11 % of their frames)
+	tst.b	hw_bt_force
+	bne	.bt
+	tst.b	hw_bt_off
+	bne.s	.ex
+	tst.b	hw_rd_busy
+	bne	.bt
+	cmp.b	#1,adisk_state
+	beq	.bt
+	tst.b	cb_chain
+	bne	.bt
+	tst.b	hw_bt_fr
+	bne	.bt
+.ex:	sf	bt_now
 	tst.b	hw_hz60
 	bne	.b60
 .w1:	movep.w	0(a0),d0		; wait for the sync point...
@@ -881,6 +940,10 @@ timer_b_border:
 	cmp.w	d1,d0
 	bls.s	.pm3
 	addq.l	#1,hw_tb_pslow
+	tst.b	bt_now			; (stage 82) a counted switch slowed:
+	bne.s	.pm3			; the bus was taken - timed for a while
+	move.b	#BT_ARM,hw_bt_fr
+	addq.l	#1,hw_bt_arm
 .pm3:	addq.l	#1,hw_tb_ok
 	moveq	#1,d3			; (stage 58) switched: note the beam at .nob
 	; (stage 57) did the border open? Count 39 more display lines (23 at
@@ -962,6 +1025,102 @@ timer_b_border:
 .nob3:	movem.l	(sp)+,d0-d3/a0-a1
 	bclr	#0,ISRA.w
 	rte
+
+	; (stage 82) The switch timed by MFP Timer D (free-running from
+	; hw_init: 2.4576 MHz / 4, a tick ~13.04 CPU cycles, 256 ticks a
+	; turn). Timer D is read, then the beam's place, until the beam is
+	; past byte BT_REF of line 199 (cycle 104); the bytes past it at that
+	; read (a table: ticks) come off both waits. The two SYNC writes then
+	; wait for Timer D's ticks from that read, so each lands late by at
+	; most one look (~28 cycles; ~60 at half speed) and the burst around
+	; it - the cycles the CPU lost before them no longer add up. Hatari 8
+	; MHz (BTIMED.TST, video_sync trace): the 60 Hz write at 444-484 (the
+	; counted path: 476), the return at 508-548 (counted: 528; at 552 line
+	; 200 starts as a 60 Hz line: "odd"); 60 Hz frames 444-488 / 504-544
+	; of a 508-cycle line. The return's ticks are rounded 5 cycles on
+	; (.btt2) to keep it inside that stretch. Under hatari-slow's
+	; HATARI_CPU_BURST=83,40 (the CPU at half speed ~half the time, as a
+	; DMA's bursts left DharkStar's), a title + menu session: counted
+	; (NOBTIMED) borders lost 196 + odd 19 of ~350, timed when needed 8 +
+	; 6 (60 Hz: 217 + 36 -> 12 + 4). A beam already past the line's
+	; display (a late
+	; entry): the first write at once, the second BT_KEND ticks on.
+.bt:	movem.l	d4-d7/a2-a3,-(sp)
+	st	bt_now
+	addq.l	#1,hw_bt_n
+	moveq	#BT_K1,d1		; 50 Hz: ticks to the 60 Hz write, the
+	moveq	#BT_K2,d5		; return; the two values
+	moveq	#0,d6
+	moveq	#2,d3
+	tst.b	hw_hz60
+	beq.s	.bt0
+	moveq	#BT_K1_60,d1		; 60 Hz: to the 50 Hz write, the return
+	moveq	#BT_K2_60,d5
+	moveq	#2,d6
+	moveq	#0,d3
+.bt0:	lea	TDDR.w,a2
+	move.w	d2,a3
+	add.w	#BT_REF-SYNC_OFS,a3	; byte BT_REF of line 199
+	move.w	#1000,d7		; (bounded: IPL 7)
+.bt1:	move.b	(a2),d4			; Timer D first, then the beam
+	movep.w	0(a0),d0
+	sub.w	a3,d0
+	dbpl	d7,.bt1
+	cmp.w	#BT_PMAX,d0		; (unsigned: past the line's display or
+	bls.s	.bt3			; never reached)
+	addq.l	#1,hw_bt_end		; the beam already near or past the
+	move.b	(a2),d4			; display's end (a late entry): the
+	moveq	#0,d1			; first write at once, the second
+	moveq	#BT_KEND,d5		; BT_KEND ticks after it
+	bra.s	.bt9
+.bt3:	lea	.btt2(pc),a3
+	move.b	0(a3,d0.w),d7		; (the return's: rounded 5 cycles on)
+	lea	.btt(pc),a3
+	move.b	0(a3,d0.w),d0		; the beam's bytes past BT_REF at the
+	sub.b	d0,d1			; timer's read -> ticks less to wait
+	bcc.s	.bt4
+	moveq	#0,d1
+.bt4:	sub.b	d7,d5
+	bcc.s	.bt9
+	moveq	#0,d5
+.bt9:
+.bt7:	move.b	d4,d0			; ticks since the reference
+	sub.b	(a2),d0
+	cmp.b	d1,d0
+	bcs.s	.bt7
+	move.b	d6,SYNC.w		; across the check
+	move.b	d0,d7
+.bt8:	move.b	d4,d0
+	sub.b	(a2),d0
+	cmp.b	d5,d0
+	bcs.s	.bt8
+	move.b	d3,SYNC.w		; back before line 200's display start
+	sub.b	d1,d7			; ticks past k1 at the first write
+	cmp.b	#3,d7
+	blo.s	.bt11
+	addq.l	#1,hw_bt_lt		; (3+ ticks: ~40 cycles late)
+.bt11:	cmp.b	hw_bt_lmax,d7
+	bls.s	.bt10
+	move.b	d7,hw_bt_lmax
+.bt10:
+	movem.l	(sp)+,d4-d7/a2-a3
+	bra	.bsw
+.btt:	; round (2 x bytes / 13.04), bytes 0..BT_PMAX (line 199's display end)
+	dc.b	0,0,0,0,1,1,1,1,1,1,2,2,2,2,2,2,2,3,3,3,3,3,3,4
+	dc.b	4,4,4,4,4,4,5,5,5,5,5,5,6,6,6,6,6,6,6,7,7,7,7,7
+	dc.b	7,8,8,8,8,8,8,8,9,9,9,9,9,9,10,10,10,10,10,10,10,11,11,11
+	dc.b	11,11,11,12,12,12,12,12,12,12,13,13,13,13,13,13,13,14,14,14,14,14,14,15
+	dc.b	15,15,15,15,15,15,16,16,16,16,16,16,17,17,17,17,17,17,17,18,18,18,18,18
+	dc.b	18,19,19,19,19,19,19,19,20,20,20,20,20,20,21,21,21
+	; (the return's: round ((2 x bytes + 5) / 13.04))
+.btt2:
+	dc.b	0,1,1,1,1,1,1,1,2,2,2,2,2,2,3,3,3,3,3,3,3,4,4,4
+	dc.b	4,4,4,5,5,5,5,5,5,5,6,6,6,6,6,6,7,7,7,7,7,7,7,8
+	dc.b	8,8,8,8,8,9,9,9,9,9,9,9,10,10,10,10,10,10,11,11,11,11,11,11
+	dc.b	11,12,12,12,12,12,12,12,13,13,13,13,13,13,14,14,14,14,14,14,14,15,15,15
+	dc.b	15,15,15,16,16,16,16,16,16,16,17,17,17,17,17,17,18,18,18,18,18,18,18,19
+	dc.b	19,19,19,19,19,20,20,20,20,20,20,20,21,21,21,21,21
+	even
 
 	; (stage 40) A 60 Hz frame: its display ends where the GLUE's line
 	; counter equals 234 at 60 Hz (display line 199 + 1), checked at
@@ -1876,6 +2035,25 @@ SYNC_OFS	equ	110
 	; timings (video.c), measured on real STEs. The return stays at ~16.
 	; Adding hw_bsh (add.w 16 + bpl 12 on the ST bus v the old 12 NOPs. 48)
 	; hold's move.w + lsl.l (16 + 8 + 2 x HOLDJ) keep the old total.
+	; (stage 82) the timed switch (.bt): the beam's reference byte in line
+	; 199, cycles from it to each write (less the polls' own time), frames
+	; it stays on after a lost border or a slow counted switch
+BT_REF	equ	24			; (cycle 56 + 48 = 104; 60 Hz: 100)
+BT_PMAX	equ	160-BT_REF-1
+	ifnd	BT_K1
+BT_K1	equ	26
+	endif
+	ifnd	BT_K2
+BT_K2	equ	31
+	endif
+	ifnd	BT_K1_60
+BT_K1_60	equ	26
+	endif
+	ifnd	BT_K2_60
+BT_K2_60	equ	31
+	endif
+BT_KEND	equ	4
+BT_ARM	equ	200
 	ifnd	BORDER_NOPS
 BORDER_NOPS	equ	6
 	endif
@@ -2286,6 +2464,18 @@ old_sync:	ds.b	1
 old_tacr:	ds.b	1
 hw_old_sync:	ds.b	1		; (stage 57) $ff820a as the desktop had it
 hw_rd_busy:	ds.b	1		; (stage 57) set by C around a disk read
+hw_bt_force:	ds.b	1		; (stage 82) BTIMED.TST: always timed
+hw_bt_off:	ds.b	1		; NOBTIMED.TST: never
+hw_bt_fr:	ds.b	1		; frames left timed (a lost border...)
+hw_bt_lmax:	ds.b	1
+bt_now:		ds.b	1		; (stage 82) this frame's switch timed		; ticks past k1 at the 60 Hz write, most
+old_tdd:	ds.b	1		; Timer D's reload and prescaler as TOS had
+old_tdc:	ds.b	1
+	even
+hw_bt_n:	ds.l	1		; switches timed by Timer D
+hw_bt_end:	ds.l	1		; ...the beam already at the line's end
+hw_bt_lt:	ds.l	1		; ...the first write 3+ ticks late
+hw_bt_arm:	ds.l	1
 hw_200:		ds.b	1		; (stage 57) no overscan (200 lines)
 hw_bc_off:	ds.b	1		; NOBCHK.TST
 hw_cb_nowait:	ds.b	1		; NOCBWAIT.TST

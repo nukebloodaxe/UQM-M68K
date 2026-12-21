@@ -78,7 +78,7 @@ static struct
 {
 	long vbl, t, tb_ok, tb_late, tb_wrong, bc_ok, bc_late, bc_odd, bc_miss,
 			bc_skip, fp_ok, fp_short, fp_long, rw, cb_splits, cb_late,
-			cb_lrd, tb_lrd, sh2, vlcnt;
+			cb_lrd, tb_lrd, sh2, vlcnt, bt_n, bt_arm, bc_miss2;
 	int marks;
 } last;
 
@@ -187,6 +187,17 @@ video_line (const char *where, int force)
 			cl, hw_cb_lrd - last.cb_lrd, vl);
 	if (cl)
 		atari_cb_lpc_log (where);
+	{	/* (stage 82) the border switches timed by Timer D (a DMA or a
+		 * slowed CPU), and lost borders that turned it on */
+		extern volatile long hw_bt_n, hw_bt_arm;
+		if (hw_bt_n != last.bt_n)
+			log_add (log_Info, "border at %s: %ld switches timed by Timer"
+					" D (DMA / slow CPU), turned on %ld times by a lost or"
+					" slow switch", where, hw_bt_n - last.bt_n,
+					hw_bt_arm - last.bt_arm);
+		last.bt_n = hw_bt_n;
+		last.bt_arm = hw_bt_arm;
+	}
 	last.vbl = hw_vbl_count;
 	last.t = t;
 	last.tb_ok = hw_tb_ok;
@@ -322,6 +333,11 @@ atari_video_flags (void)
 	hw_cb_nowait = atari_flag_present ("NOCBWAIT.TST");
 	hw_cb_nochain = atari_flag_present ("NOCHAIN.TST");	/* (stage 71) */
 	hw_nopoll_acia = atari_flag_present ("NOACIAPOLL.TST");	/* (stage 72) */
+	{	/* (stage 82) the border switch by Timer D: always / never */
+		extern volatile char hw_bt_force, hw_bt_off;
+		hw_bt_force = atari_flag_present ("BTIMED.TST");
+		hw_bt_off = atari_flag_present ("NOBTIMED.TST");
+	}
 	if (atari_flag_present ("CHAIN.TST"))	/* (stage 72) chain always */
 		cb_chain_mg = 0x7fff;
 }

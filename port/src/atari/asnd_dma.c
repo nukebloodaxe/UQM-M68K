@@ -2020,6 +2020,11 @@ sp_commit (unsigned short w, long n)
 	sp_w = (w + n) & (VRING - 1);
 }
 
+/* (stage 82) own read failures: strikes, forgiven one a AR_GOODS good
+ * reads (ar_poll) */
+#define AR_GOODS 32
+static int ar_fails, ar_goods;
+static long ar_fails_all;
 /* (stage 62) the own read in flight: ended? (wait: wait for its end) - its
  * bytes go to their stream (if it is still the same tune / clip). An
  * error: that stream reads through GEMDOS from now on, this chunk too.
@@ -2088,16 +2093,31 @@ ar_poll (int wait)
 			free (tb);
 		}
 	}
+	if (r == 2 && ar_fails && ++ar_goods >= AR_GOODS)
+	{	/* (stage 82) a strike forgiven after AR_GOODS good reads */
+		ar_goods = 0;
+		ar_fails--;
+	}
 	if (r != 2)
 	{	/* this chunk through GEMDOS; (stage 65) the stream too from now
 		 * on after the third failure (one slow read - a disk spinning
-		 * up - no longer ends the own reads for good) */
-		static int fails;
+		 * up - no longer ends the own reads for good); (stage 82) three
+		 * strikes close together: DharkStar's SD4ST missed the end of a
+		 * read four times in ~700 (the same few sectors in both his
+		 * runs, each fine through GEMDOS), and the third, a minute
+		 * after the first two, sent his music through the driver for
+		 * the rest of the run - its reads hold the interrupts (the
+		 * late band splits marked "d") */
+		int fails;
 		struct adisk_file *df = who == 1 ? st_df : sp_df;
-		if (++fails >= 3)
+		ar_goods = 0;
+		fails = ++ar_fails;
+		ar_fails_all++;
+		if (fails >= 3)
 		{
-			log_add (log_Warning, "disk: own ACSI read failed (%d) - the %s"
-					" reads through GEMDOS from now on", fails, who == 1
+			log_add (log_Warning, "disk: own ACSI read failed (%d close"
+					" together, %ld in all) - the %s"
+					" reads through GEMDOS from now on", fails, ar_fails_all, who == 1
 					? "music" : "speech");
 			if (df)
 				df->n = 0;
@@ -2105,8 +2125,9 @@ ar_poll (int wait)
 				st_df = NULL;
 		}
 		else
-			log_add (log_Warning, "disk: own ACSI read failed (%d) - this"
-					" %s chunk through GEMDOS", fails, who == 1 ? "music"
+			log_add (log_Warning, "disk: own ACSI read failed (%d close"
+					" together, %ld in all) - this"
+					" %s chunk through GEMDOS", fails, ar_fails_all, who == 1 ? "music"
 					: "speech");
 		ar_redo++;
 		if (Fseek (ar_at, (short) fh, 0) != ar_at || rd_fread (fh, n, dst)
