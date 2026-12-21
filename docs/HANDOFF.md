@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 82)
+## Where things stand (after stage 83)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -509,8 +509,35 @@ Goal now: something **playable** first (Super Melee), then grow.
   and copied back instead of drawn: key presses 54-97 -> 12-13 ticks
   (sub pages 84-156 -> 29-34) once seen; NOMBC / MBCHK.TST
   (STAGE-82). **UQM.PRG** (and DISPTEST.PRG).
+- **Stage 83** (David: the main menu is slow and shows the same
+  graphical problems as elsewhere): the menu's pulsing highlight made
+  each of its 9 steps in 0.3-0.45 s and all of them again after every
+  move (2-3 s stalls) - now made offline in UQM.PAK (`_mflash/all`,
+  tools/mkmflash.py; checked against the canvas, copied by amisc.s
+  amf_put; MFCHK 45 / 0), the run-time path in groups (aidx_gm, aadd_grp;
+  ADDGCHK 84 / 0) and an item's steps kept between moves: a menu
+  session's work 41 036 -> 3 979 ticks, 200 ms+ frames 66 -> 1. The
+  highlight's pens had been matched against the picture's top bands
+  (`atari_add_yoff`). Opening Setup took 7.0 s + 1.1 s every visit -
+  StringBank_AddOrFindString's byte-by-byte search of every earlier
+  string (O(n^2)): a hash index, the strings / pictures / SplitString's
+  answers kept while the menu is up, the backgrounds planar in UQM.PAK:
+  1.3 + 0.5 s the first time, < 0.2 + 0.44 s after; shots identical.
+  Leaving it: SaveResourceIndex's walk of every resource kept per
+  prefix. The one-row streaks in the title / menu / intro pictures were
+  the converter's (scrpal.py: error carried into the next band) - gone
+  (STAGE-83). **UQM.PRG and UQM.PAK.**
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
+
+## Next (after stage 83)
+Stage 83 (21 Dec): copy **UQM.PRG and UQM.PAK**. David / DharkStar: the
+main menu's cursor and highlight, opening Setup and back, the title /
+menu / intro pictures without the thin lines; UQM.LOG's two "main menu:"
+lines. If the highlight looks wrong: NOMFLASH.TST; a wrong Setup on a
+second visit: NOSETKEEP.TST. Open (STAGE-83 "Next"): cb_split's polling
+(~30 % of the CPU on every banded screen - only with real-machine logs);
+the menu's two 0.5 s fades; stage 82's list (DharkStar's logs).
 
 ## Next (after stage 82)
 Stage 82 (21 Dec): copy **UQM.PRG** (and DISPTEST.PRG). DharkStar: the
@@ -769,6 +796,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 83 | 21 Dec | the main menu: the flash's 9 frames a item offline in UQM.PAK (mkmflash.py, `_mflash/all`, amf_put; MFCHK) and in groups at run time (aidx_gm, aadd_grp, adisp_near; ADDGCHK), kept between moves (fl_stash), matched against their own lines' bands (atari_add_yoff): menu work 41 036 -> 3 979 ticks; Setup's string bank hashed, its strings / pictures / SplitString answers kept at the menu, backgrounds planar in the pack: opening Setup 7.0 + 1.1 s -> 1.3 + 0.5 s (later < 0.2 + 0.44); SaveResourceIndex by prefix (hashtable `changes`); scrpal's band-start streaks gone; NOADDG, ADDGCHK, NOADN, NOFLKEEP, NOMFLASH, MFCHK, MFPUTCHK, NOSETKEEP, NOSPLITMEMO, NOSAVEKEYS; UQM.PRG and UQM.PAK |
 | 82 | 21 Dec | DharkStar's stage-77 logs: the bottom border lost in DMA frames (his CPU at half speed under a read); the switch timed by MFP Timer D when the DMA may run (hw.s .bt, Timer D free-running from hw_init), the border's Timer B 2 lines earlier then; own read failures forgiven after 32 good reads; hatari-slow HATARI_CPU_BURST (a DMA's bus bursts): bottoms lost or shifted 215 -> 14 of ~350; the setup pages' bands kept as rows and copied back (key presses ~5x quicker; atari_mb_*, tools/menuwalk.sh); BTIMED, NOBTIMED, NOMBC, MBCHK; UQM.PRG only |
 | 81 | 21 Dec | collision broad phase: the solid elements' list with kept columns (alogic.s abp_build, acoll_vec), valid by a generation counter (process.c atari_bp_gen), not for queues under 32; exact, last battle -1.5 %; x-sorting measured and dropped; NOBP; UQM.PRG only |
 | 80 | 21 Dec | the text path's per-character bookkeeping in assembler: agame.s atext_run (_text_blt + atari_text_char's usual path), atextrect_run (TextRect); setup menu key presses -7 to -16 %; the quad-tree question answered (x-sort with margins planned); NOATR; UQM.PRG only |
@@ -1006,9 +1034,11 @@ is UQM's log (flushed per line).
 | (stage 60) | asnd_dma.c rd_learn's 7-in-8 factor (`rd_smax`, OLDSLOW.TST), rd_fit (n, unit, space), `rd_unit` (Getbpb, `pack[].unit`, `st_unit` / `sp_unit`, UNIT8K.TST), `rd_note` / `asnd_rd_report` (adiag.c's mark), `hd_sim` (SLOWX15/X2/X3, SLOWJIT); hw.s `hw_hdsim_us`; amain.c `get_mch`'s cookie names, `log_auto`; comm.c `ste_view_top`, `ste_resp_bottom` / RESP_BOTTOM |
 | (stage 61) | adisk.s `adisk_cmd`; adisk.c / adisk.h `adisk_map`, `adisk_read`, `locate` (Rwabs, PUN_INFO, `starts`), `bpb`, `fat_next`, `dir_find`, `runs`; asnd_dma.c `rd_dread`, `pack[].df`, `st_df` / `sp_df`, DDCHK; build.sh atari_adisks.o |
 | (stage 63) | hw.s `cb_nxt` (the next split's `cb_nx_col` / `cb_nx_tgt` / `cb_nx_vec`, Timer B's vector), `cb_stop`, cb_split's lean entry (no dispatch, no IPL 7, `cb_ptr` after the write), `hw_cb_lpc` / `hw_cb_lsr` / `hw_cb_lpi` (late splits' stacked PC / SR); adiag.c `atari_cb_lpc_log` |
+| (stage 83) | amisc.s `aidx_gm` (an indexed row's pixels of one index as group masks), `aadd_grp` (a 16-pen map onto masked planar groups by plane-logic rounds), `adisp_near` (the 3/4/2 nearest of 16 from a squares table), `amf_put` (a planar canvas checked against one and overwritten by another); agfx.c `atari_add_yoff`, `atari_mflash_frame` / `_check` / `_free`; flash.c `fl_stash` / `fl_unstash` / `Flash_forgetKept`; setupmenu.c `SetupMenu_release`, `ste_split`; stringbank.c `sb_*`; resinit.c SaveResourceIndex's `sk` |
 | avideo.c, afile.c, amath.c | stubs / small libm / strtod |
 
-UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
+UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (stage
+83: libs/resource/stringbank.c / .h, resinit.c, libs/uio/hashtable.c / .h too; see
 `git log -p` in port/).
 
 ## Hard-won facts

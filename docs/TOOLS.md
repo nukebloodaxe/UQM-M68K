@@ -190,6 +190,12 @@ tools/
    SLOWHD.TST / SLOWSTR.TST (L200.TST: 200 lines) UQM.LOG's "disk: late
    band splits during ..." and "video total: band splits" lines show the
    bands under disk reads; without a slow hook "late 0" is the baseline)
+  (stage 83: autoplay/rt_menuwalk.txt = the main menu, 4 moves down and 4
+   up, then Super Melee: UQM.LOG's "main menu:" lines; rt_setupwalk.txt =
+   Setup and back twice (tprof's frames before DoSetupMenu, MENUTIME.TST);
+   t_setupshots.txt = Setup's pages as shots. No vtime in them: the menu's
+   idle time-out under autoplay's virtual clock went to the credits after
+   one frame)
   (stage 20: autoplay/rtburst.sh + rt_probe.txt / rt_orbit.txt = real-time
    screenshot bursts, see "Stage 20")
   hplay.sh       scripted Hatari session via --cmd-fifo: wait/key/ff/shot/send
@@ -255,6 +261,10 @@ tools/
                  preview (original, 6/9/11 free pens). env COMMBAND (4)
   commshot.sh    NN OUT [flags]: New Game -> conversation NN (COMMnn.TST)
                  -> Return -> shots OUT-1/2/3.png + OUT.log (GAME=folder)
+  mkmflash.py    (stage 83) the main menu's flash frames (5 items x 9, the
+                 picture under each with its text added at -3/16..+3/16)
+                 for mkpack: _mflash/all (NOMFLASH=1: none); `python3 -I
+                 mkmflash.py content.uqm` prints its size
   scrpal.py      full-screen pictures with their own palettes (SCREEN_PICS;
                  used by mkpack; `python3 -I scrpal.py IN.png OUT.png [H]` =
                  preview, H = banded (stage 12); env NOSCRPAL=1 = none,
