@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 81)
+## Where things stand (after stage 82)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -493,8 +493,34 @@ Goal now: something **playable** first (Super Melee), then grow.
   melee unchanged. Sorting by x did not pay: the list is made again at
   every real collision (STAGE-81). 18 sessions identical to stage 80
   (t_ships, s12, s16 included). **UQM.PRG**.
+- **Stage 82** (DharkStar's stage-77 logs: "very playable", but the
+  bottom edge flickers in the first menus and during loads): the late
+  splits are down to 0.03 %; the flicker is the bottom border not opening
+  (NOT 6-11 % of the menus' and loads' frames, 0 in conversations) - in
+  frames with a DMA read running, which halves his CPU's speed, so the
+  counted cycles to the 60 Hz write ran past the check at 500. Now the
+  switch is timed by MFP Timer D (free-running, hw_init) whenever the DMA
+  may run, or for 200 frames after a lost border; the counted path
+  otherwise (476 / 16). Hatari with a DMA-like bus model
+  (hatari-slow HATARI_CPU_BURST=83,40): lost or plane-shifted 215 of ~350 -> 14.
+  Own ACSI read failures forgiven one a 32 good reads (his third failure
+  had sent the music through the driver). BTIMED / NOBTIMED.TST. And
+  (David) the setup pages' changed bands kept as rows under their look
+  and copied back instead of drawn: key presses 54-97 -> 12-13 ticks
+  (sub pages 84-156 -> 29-34) once seen; NOMBC / MBCHK.TST
+  (STAGE-82). **UQM.PRG** (and DISPTEST.PRG).
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
+
+## Next (after stage 82)
+Stage 82 (21 Dec): copy **UQM.PRG** (and DISPTEST.PRG). DharkStar: the
+bottom edge at the title, the menu and during loads; UQM.LOG's "border: N
+switches timed by Timer D" and the NOT counts at Alt+Help marks; the log
+of his second Mod 6 kHz run ("serious graphical issues"). If the edge is
+worse: NOBTIMED.TST; a wrong setup line: NOMBC.TST. Open (STAGE-82
+"Next"): band frames' reads started after the border, BT_K1 a tick
+earlier; the setup pages' probe pass (what is left of a key press)
+keyed by the widgets' state; stage 81's list.
 
 ## Next (after stage 81)
 Stage 81 (21 Dec): copy **UQM.PRG**. David / DharkStar: the last battle a
@@ -743,6 +769,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 82 | 21 Dec | DharkStar's stage-77 logs: the bottom border lost in DMA frames (his CPU at half speed under a read); the switch timed by MFP Timer D when the DMA may run (hw.s .bt, Timer D free-running from hw_init), the border's Timer B 2 lines earlier then; own read failures forgiven after 32 good reads; hatari-slow HATARI_CPU_BURST (a DMA's bus bursts): bottoms lost or shifted 215 -> 14 of ~350; the setup pages' bands kept as rows and copied back (key presses ~5x quicker; atari_mb_*, tools/menuwalk.sh); BTIMED, NOBTIMED, NOMBC, MBCHK; UQM.PRG only |
 | 81 | 21 Dec | collision broad phase: the solid elements' list with kept columns (alogic.s abp_build, acoll_vec), valid by a generation counter (process.c atari_bp_gen), not for queues under 32; exact, last battle -1.5 %; x-sorting measured and dropped; NOBP; UQM.PRG only |
 | 80 | 21 Dec | the text path's per-character bookkeeping in assembler: agame.s atext_run (_text_blt + atari_text_char's usual path), atextrect_run (TextRect); setup menu key presses -7 to -16 %; the quad-tree question answered (x-sort with margins planned); NOATR; UQM.PRG only |
 | 79 | 21 Dec | the C reviewed for old algorithms: the save file read whole and parsed from memory (was a byte at a time through the resource layer), the save list without the failed opens of empty slots; a game's load 1.51 -> 1.11 s, the list 1.17 -> 1.06 s; what was already modern, three tries dropped, where the time is now; NOLBUF, NOSLOTSKIP; UQM.PRG only |
@@ -898,7 +925,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b, stage 78: 912c233, stage 79: ba24348, stage 80: e691cfd, stage 81: 08fac9b), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b, stage 78: 912c233, stage 79: ba24348, stage 80: e691cfd, stage 81: 08fac9b, stage 82: 73b3df6), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -1124,6 +1151,14 @@ UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (see
   log it at screen changes (a GEMDOS write there disturbs nothing) and at
   a player's key (Alt+Help): a tester's log then says which of the causes
   it was. A log written only at exit is lost when the player resets.
+- (Stage 82) **A DMA read slows a counted wait, not just one
+  instruction**: an ACSI read's 16-byte bursts took ~half of DharkStar's
+  bus, so the ~200 counted cycles from the border's sync point to the 60
+  Hz write took ~400 and missed the check at 500 - the bottom border
+  lost in 6-11 % of the frames with reads. Stage 71 set the uniform 4 MHz
+  case aside as "not a real machine's"; for any wait across the DMA it
+  is. Time such waits by a clock the DMA does not slow (MFP Timer D, 13
+  cycles a tick) and model it with hatari-slow's HATARI_CPU_BURST.
 - (Stage 57) **The bottom-border switch has a safe stretch, not just a
   deadline**: 60 Hz must be in force at the check (STE cycle 500), but
   written before HSYNC starts (460; 456 at 60 Hz) it moves the pulse's

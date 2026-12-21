@@ -12,6 +12,8 @@
 # M68000_AddCycles_CE; fdc.c's DMA FIFO cycles use the unscaled
 # M68000_AddCycles_CE_raw. Within an instruction (CE mode's currcycle) the
 # position is not scaled: a register read lands at most ~16 cycles early.
+# (stage 82) HATARI_CPU_BURST=83,40: the CPU at half speed for 40 of every 83
+# cycles - a DMA's 16-byte bursts taking ~half the bus (DharkStar's STE: 48 %).
 # Use: HATARI=hatari-slow HATARI_CPU_DIV=2 tools/autoplay/strun.sh ...
 # Needs deb-src (HANDOFF "Build from scratch") and apt-get build-dep hatari.
 set -e
@@ -20,6 +22,7 @@ W=${W:-/tmp/hslow}; rm -rf $W; mkdir -p $W; cd $W
 apt-get source hatari >/dev/null
 cd hatari-2.4.1+dfsg
 patch -p1 < $D/cpu-div.patch
+patch -p1 < $D/cpu-burst.patch	# (stage 82) env HATARI_CPU_BURST=per,len: x2 for len of every per cycles
 mkdir -p b; cd b
 cmake .. -DCMAKE_BUILD_TYPE=Release > cmake.log
 make -j$(nproc) hatari > make.log

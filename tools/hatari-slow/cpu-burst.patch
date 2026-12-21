@@ -1,0 +1,75 @@
+diff -ru a/src/includes/m68000.h b/src/includes/m68000.h
+--- a/src/includes/m68000.h	2026-12-21 20:33:24.400921171 +1300
++++ b/src/includes/m68000.h	2026-12-21 20:33:24.403652002 +1300
+@@ -214,7 +214,8 @@
+ extern Uint32 BusErrorAddress;
+ extern bool bBusErrorReadWrite;
+ extern int nCpuFreqShift;
+-extern int nCpuSlowMul;	/* UQM-STE stage 71: >1 = a slower CPU (2 = 4 MHz), env HATARI_CPU_DIV */
++extern int nCpuSlowMul;
++extern Uint64 nCpuBurstPer, nCpuBurstLen;	/* UQM-STE stage 82: env HATARI_CPU_BURST=per,len - x2 for len of every per cycles (a DMA's bus bursts) */	/* UQM-STE stage 71: >1 = a slower CPU (2 = 4 MHz), env HATARI_CPU_DIV */
+ extern int WaitStateCycles;
+ extern int BusMode;
+ extern bool	CPU_IACK;
+@@ -232,9 +233,10 @@
+  * Add CPU cycles.
+  * NOTE: All times are rounded up to nearest 4 cycles.
+  */
++static inline int M68000_SlowMul(void);
+ static inline void M68000_AddCycles(int cycles)
+ {
+-	cycles *= nCpuSlowMul;
++	cycles *= M68000_SlowMul();
+ 	cycles = (cycles + 3) & ~3;
+ #ifndef CYCINT_NEW
+ 	PendingInterruptCount -= INT_CONVERT_TO_INTERNAL ( cycles , INT_CPU_CYCLE );
+@@ -276,7 +278,7 @@
+ static inline void M68000_AddCyclesWithPairing_1(int cycles);
+ static inline void M68000_AddCyclesWithPairing(int cycles)
+ {
+-	if (nCpuSlowMul != 1) { M68000_AddCycles(cycles + BusCyclePenalty); BusCyclePenalty = 0; return; }
++	if (nCpuSlowMul != 1 || nCpuBurstPer) { M68000_AddCycles(cycles + BusCyclePenalty); BusCyclePenalty = 0; return; }
+ 	M68000_AddCyclesWithPairing_1(cycles);
+ }
+ static inline void M68000_AddCyclesWithPairing_1(int cycles)
+@@ -354,6 +356,12 @@
+  * opcodes/addressing mode, without requiring tables/heuristics (in the
+  * same way that it's done in real hardware)
+  */
++static inline int M68000_SlowMul(void)
++{
++	if (nCpuBurstPer)
++		return (CyclesGlobalClockCounter % nCpuBurstPer) < nCpuBurstLen ? 2 : 1;
++	return nCpuSlowMul;
++}
+ static inline void M68000_AddCycles_CE_raw(int cycles)
+ {
+ #ifndef CYCINT_NEW
+@@ -364,7 +372,7 @@
+ }
+ static inline void M68000_AddCycles_CE(int cycles)
+ {
+-	cycles *= nCpuSlowMul;
++	cycles *= M68000_SlowMul();
+ #ifndef CYCINT_NEW
+ 	PendingInterruptCount -= INT_CONVERT_TO_INTERNAL ( cycles , INT_CPU_CYCLE );
+ #endif
+diff -ru a/src/m68000.c b/src/m68000.c
+--- a/src/m68000.c	2026-12-21 20:33:24.402365075 +1300
++++ b/src/m68000.c	2026-12-21 20:33:24.404870876 +1300
+@@ -104,6 +104,7 @@
+ Uint32 BusErrorAddress;		/* Stores the offending address for bus-/address errors */
+ bool bBusErrorReadWrite;	/* 0 for write error, 1 for read error */
+ int nCpuSlowMul = 1;
++Uint64 nCpuBurstPer, nCpuBurstLen;
+ int nCpuFreqShift;		/* Used to emulate higher CPU frequencies: 0=8MHz, 1=16MHz, 2=32Mhz */
+ int WaitStateCycles = 0;	/* Used to emulate the wait state cycles of certain IO registers */
+ int BusMode = BUS_MODE_CPU;	/* Used to tell which part is owning the bus (cpu, blitter, ...) */
+@@ -229,6 +230,7 @@
+ void M68000_Init(void)
+ {
+ 	{ const char *e = getenv("HATARI_CPU_DIV"); if (e && atoi(e) > 1) { nCpuSlowMul = atoi(e); fprintf(stderr, "CPU slowed: every CPU cycle counts x%d (8 MHz / %d)\n", nCpuSlowMul, nCpuSlowMul); } }
++	{ const char *e = getenv("HATARI_CPU_BURST"); if (e) { unsigned long p = 0, l = 0; if (sscanf(e, "%lu,%lu", &p, &l) == 2 && p > l) { nCpuBurstPer = p; nCpuBurstLen = l; fprintf(stderr, "CPU slowed x2 for %lu of every %lu cycles\n", l, p); } } }
+ 	/* Init UAE CPU core */
+ 	Init680x0();
+ 
