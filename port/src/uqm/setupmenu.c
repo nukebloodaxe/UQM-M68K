@@ -1454,6 +1454,18 @@ SetupMenu (void)
 	done = FALSE;
 
 	DoInput (&s, TRUE);
+#ifdef __ATARI__
+	{	/* (stage 82) the setup pages' kept bands go back to the heap */
+		extern void atari_mb_flush (void);
+		extern long atari_mb_hits, atari_mb_puts, atari_mb_bad,
+				atari_mb_flushes, atari_mb_chk;
+		atari_mb_flush ();
+		log_add (log_Info, "setup menu: %ld bands put back, %ld drawn and"
+				" kept, %ld kept ones differed (MBCHK.TST), %ld times all"
+				" dropped; %ld compared", atari_mb_hits, atari_mb_puts, atari_mb_bad,
+				atari_mb_flushes, atari_mb_chk);
+	}
+#endif
 	GLOBAL (CurrentActivity) &= ~CHECK_ABORT;
 	PropagateResults ();
 	if (SetupTab)

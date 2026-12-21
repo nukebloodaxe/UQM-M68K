@@ -11431,6 +11431,138 @@ static short snap_rx0, snap_ry0, snap_rx1, snap_ry1;
 static int snap_off = -1, snap_chk, snap_chkpend;
 long atari_snap_hits, atari_snap_checked, atari_snap_bad, atari_snap_takes;
 
+extern void atari_sync_scissor (void);
+/* (stage 82) The setup pages' band cache. A key press redraws only the
+ * row bands of the widgets that look different (widgets.c, stage 21):
+ * the background, the title and every widget reaching into the band,
+ * clipped to it - each a function of the page and the widgets' probe
+ * signatures. The rows such a redraw makes are kept under that key, and
+ * the same band with the same key later (the highlight moved back, a
+ * choice put back) is copied in instead of drawn: no text, no stamp.
+ * Up to MB_MAX bands / MB_BYTES, all dropped when full and when Setup
+ * ends (atari_mb_flush); kept only with MB_KEEP of the heap's largest
+ * block to spare. NOMBC.TST: off; MBCHK.TST: drawn anyway and
+ * compared with the kept rows (UQM.LOG at the end of Setup). */
+#define MB_MAX 64
+#define MB_BYTES (48L * 1024)
+#define MB_KEEP (128L * 1024)
+struct mb_ent
+{
+	unsigned long key;
+	void *menu;
+	long pal;
+	short y0, y1;
+	unsigned short *rows;
+};
+static struct mb_ent mb_tab[MB_MAX];
+static int mb_n;
+static long mb_bytes;
+static signed char mb_off = -1, mb_chk;
+long atari_mb_hits, atari_mb_puts, atari_mb_bad, atari_mb_flushes, atari_mb_chk;
+
+static int
+mb_usable (int y0, int y1)
+{
+	if (mb_off < 0)
+	{
+		mb_off = atari_flag_present ("NOMBC.TST");
+		mb_chk = atari_flag_present ("MBCHK.TST");
+	}
+	return !mb_off && mainc && mainc->kind == CV_PLANAR && !mainc->mask
+			&& mainc->wpl == 20 && mainc->h == 240 && !atari_probe
+			&& !arena_rec && !spal_on && !cb.draw && y0 >= 0 && y1 <= 240
+			&& y0 < y1;
+}
+
+static struct mb_ent *
+mb_find (void *menu, unsigned long key, int y0, int y1)
+{
+	int i;
+	for (i = 0; i < mb_n; i++)
+	{
+		struct mb_ent *e = &mb_tab[i];
+		if (e->key == key && e->menu == menu && e->y0 == y0 && e->y1 == y1
+				&& e->pal == atari_pal_version)
+			return e;
+	}
+	return NULL;
+}
+
+void
+atari_mb_flush (void)
+{
+	int i;
+	for (i = 0; i < mb_n; i++)
+		free (mb_tab[i].rows);
+	if (mb_n)
+		atari_mb_flushes++;
+	mb_n = 0;
+	mb_bytes = 0;
+}
+
+/* 1: the band's rows put back (the caller draws nothing) */
+int
+atari_mb_get (void *menu, unsigned long key, int y0, int y1)
+{
+	extern int atari_dcq_dirty;
+	struct mb_ent *e;
+	if (!mb_usable (y0, y1) || !(e = mb_find (menu, key, y0, y1)))
+		return 0;
+	if (mb_chk)
+		return 0;	/* (drawn; atari_mb_put compares) */
+	atari_sync_scissor ();
+	memcpy ((char *) mainc->pl + y0 * 160L, e->rows, (y1 - y0) * 160L);
+	if (mark_rows)
+		mark (0, y0, 320, y1 - y0);
+	mainc->solid = -1;
+	atari_dcq_dirty = 1;
+	atari_mb_hits++;
+	return 1;
+}
+
+/* after the band was drawn: keep its rows (MBCHK: compare) */
+void
+atari_mb_put (void *menu, unsigned long key, int y0, int y1)
+{
+	struct mb_ent *e;
+	long n = (y1 - y0) * 160L;
+	if (!mb_usable (y0, y1))
+		return;
+	if ((e = mb_find (menu, key, y0, y1)))
+	{
+		if (mb_chk)
+		{
+			atari_mb_chk++;
+			if (memcmp (e->rows, (char *) mainc->pl + y0 * 160L, n))
+				atari_mb_bad++;
+		}
+		return;
+	}
+	if (mb_n == MB_MAX || mb_bytes + n > MB_BYTES)
+		atari_mb_flush ();
+	{	/* never at the cost of anything kept (a failed malloc squeezes
+		 * the lander surface and the pre-shifted sprites): only with
+		 * MB_KEEP of the largest block left */
+		extern long atari_heap_free (long *largest);
+		long big;
+		atari_heap_free (&big);
+		if (big < n + MB_KEEP)
+			return;
+	}
+	e = &mb_tab[mb_n];
+	if (!(e->rows = malloc (n)))
+		return;
+	memcpy (e->rows, (char *) mainc->pl + y0 * 160L, n);
+	e->key = key;
+	e->menu = menu;
+	e->pal = atari_pal_version;
+	e->y0 = y0;
+	e->y1 = y1;
+	mb_n++;
+	mb_bytes += n;
+	atari_mb_puts++;
+}
+
 static int
 snap_usable (void)
 {

@@ -181,6 +181,8 @@ int atari_menu_nopartial;	/* test hook NOPARTIAL.TST */
 extern void atari_probe_begin (void);
 extern unsigned long atari_probe_end (short *iv, char *n);
 extern void atari_set_band (int y0, int y1);
+extern int atari_mb_get (void *, unsigned long, int, int);	/* (stage 82) */
+extern void atari_mb_put (void *, unsigned long, int, int);
 #endif
 
 static void
@@ -311,7 +313,23 @@ Widget_DrawMenuScreen (WIDGET *_self, int x, int y)
 			for (i = 0; i < nb; i++)
 			{
 				int j;
+				unsigned long bkey;
 				if (band[i][1] <= band[i][0])
+					continue;
+				/* (stage 82) the band's look: its rows, the title's
+				 * place, every widget drawn into it (signature, place) */
+				bkey = ((unsigned long) band[i][0] << 16) ^ band[i][1];
+				for (j = 0; j < cur.n; j++)
+				{
+					for (k = 0; k < cur.niv[j]; k++)
+						if (cur.iv[j][k][0] < band[i][1]
+								&& band[i][0] < cur.iv[j][k][1])
+							break;
+					if (k < cur.niv[j])
+						bkey = ((bkey << 7) | (bkey >> 25)) ^ cur.sig[j]
+								^ ((unsigned long) (j + 1) << 24) ^ cur.y[j];
+				}
+				if (atari_mb_get (self, bkey, band[i][0], band[i][1]))
 					continue;
 				atari_set_band (band[i][0], band[i][1]);
 				DrawStamp (&self->bgStamp);
@@ -338,6 +356,8 @@ Widget_DrawMenuScreen (WIDGET *_self, int x, int y)
 					if (k < cur.niv[j])
 						(*c->draw)(c, 0, cur.y[j]);
 				}
+				atari_set_band (0, 32767);
+				atari_mb_put (self, bkey, band[i][0], band[i][1]);
 			}
 			atari_set_band (0, 32767);
 			at_prev = cur;
