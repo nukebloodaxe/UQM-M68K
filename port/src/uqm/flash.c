@@ -35,6 +35,10 @@
 
 #define FLASH_INTERNAL
 #include "flash.h"
+#ifdef __ATARI__
+#include "atari/atari.h"
+#endif
+#include <string.h>
 
 #include "libs/log.h"
 #include "libs/memlib.h"
@@ -209,6 +213,9 @@ Flash_start (FlashContext *context)
 void
 Flash_terminate (FlashContext *context)
 {
+#ifdef __ATARI__
+	Flash_forgetKept (context);
+#endif
 	if (context->started)
 	{
 		// Restore the flash rectangle:
@@ -424,6 +431,109 @@ Flash_clearCache (FlashContext *context)
 	}
 }
 
+#ifdef __ATARI__
+/* (stage 83) an overlay's frames kept when the overlay changes (the main
+ * menu's items): each item's 8 blended frames are made once, not again
+ * at every cursor move onto it. Valid while the screen under the items
+ * stays as it was: dropped by Flash_preUpdate, Flash_terminate and
+ * Flash_forgetKept (restart.c: after Setup and the mouse's message box).
+ * NOFLKEEP.TST: made again every time, as before. */
+#define FL_KEEP 8
+static struct
+{
+	FlashContext *ctx;
+	FRAME overlay, original, *cache;
+	RECT rect;
+	COUNT size;
+} fl_keep[FL_KEEP];
+long atari_flash_kept, atari_flash_reused;
+
+static void
+fl_keep_free (int i)
+{
+	COUNT k;
+	for (k = 0; k < fl_keep[i].size; k++)
+		if (fl_keep[i].cache[k] != (FRAME) 0)
+			DestroyDrawable (ReleaseDrawable (fl_keep[i].cache[k]));
+	HFree (fl_keep[i].cache);
+	if (fl_keep[i].original != (FRAME) 0)
+		DestroyDrawable (ReleaseDrawable (fl_keep[i].original));
+	fl_keep[i].ctx = NULL;
+}
+
+void
+Flash_forgetKept (FlashContext *context)
+{
+	int i;
+	for (i = 0; i < FL_KEEP; i++)
+		if (fl_keep[i].ctx != NULL
+				&& (context == NULL || fl_keep[i].ctx == context))
+			fl_keep_free (i);
+}
+
+static int
+fl_keep_on (const FlashContext *context)
+{
+	static int no = -1;
+	if (no < 0)
+		no = atari_test_flag ("NOFLKEEP.TST") ? 1 : 0;
+	return !no && context->type == FlashType_overlay
+			&& context->cache != NULL && context->cacheSize > 0;
+}
+
+/* the leaving overlay's original and frames into a free place (the
+ * oldest goes if none) and a new empty cache for the next */
+static void
+fl_stash (FlashContext *context)
+{
+	int i, f = -1;
+	for (i = 0; i < FL_KEEP && f < 0; i++)
+		if (fl_keep[i].ctx == NULL)
+			f = i;
+	if (f < 0)
+	{
+		fl_keep_free (0);
+		memmove (&fl_keep[0], &fl_keep[1],
+				(FL_KEEP - 1) * sizeof fl_keep[0]);
+		fl_keep[FL_KEEP - 1].ctx = NULL;
+		f = FL_KEEP - 1;
+	}
+	fl_keep[f].ctx = context;
+	fl_keep[f].overlay = context->u.overlay.frame;
+	fl_keep[f].original = context->original;
+	fl_keep[f].cache = context->cache;
+	fl_keep[f].rect = context->rect;
+	fl_keep[f].size = context->cacheSize;
+	atari_flash_kept++;
+	context->original = (FRAME) 0;
+	Flash_initCache (context);
+}
+
+/* the new overlay's kept original and frames, if any */
+static int
+fl_unstash (FlashContext *context)
+{
+	int i;
+	for (i = 0; i < FL_KEEP; i++)
+		if (fl_keep[i].ctx == context
+				&& fl_keep[i].overlay == context->u.overlay.frame
+				&& fl_keep[i].size == context->cacheSize
+				&& !memcmp (&fl_keep[i].rect, &context->rect,
+						sizeof context->rect))
+		{
+			if (context->original != (FRAME) 0)
+				DestroyDrawable (ReleaseDrawable (context->original));
+			context->original = fl_keep[i].original;
+			HFree (context->cache);
+			context->cache = fl_keep[i].cache;
+			fl_keep[i].ctx = NULL;
+			atari_flash_reused++;
+			return 1;
+		}
+	return 0;
+}
+#endif
+
 void
 Flash_setRect (FlashContext *context, const RECT *rect)
 {
@@ -461,6 +571,11 @@ Flash_setOverlay (FlashContext *context, const POINT *origin, FRAME overlay)
 	if (context->started)
 	{
 		Flash_drawFrame (context, context->original);
+#ifdef __ATARI__
+		if (fl_keep_on (context))
+			fl_stash (context);
+		else
+#endif
 		Flash_clearCache (context);
 	}
 	
@@ -471,6 +586,12 @@ Flash_setOverlay (FlashContext *context, const POINT *origin, FRAME overlay)
 
 	if (context->started)
 	{
+#ifdef __ATARI__
+		/* (the last frame drawn was the old item's: draw the new one's
+		 * even at the same index) */
+		context->lastFrameIndex = (COUNT) -1;
+		if (!(fl_keep_on (context) && fl_unstash (context)))
+#endif
 		Flash_grabOriginal (context);
 		Flash_drawCurrentFrame (context);
 	}
@@ -481,6 +602,9 @@ Flash_setOverlay (FlashContext *context, const POINT *origin, FRAME overlay)
 void
 Flash_preUpdate (FlashContext *context)
 {
+#ifdef __ATARI__
+	Flash_forgetKept (context);
+#endif
 	if (context->started)
 	{
 		Flash_drawFrame (context, context->original);
@@ -585,6 +709,14 @@ Flash_makeFrame (FlashContext *context, FRAME dest, int numer, int denom)
 
 	Flash_blendFraction (context, numer, denom, &blendedNumer, &blendedDenom);
 
+#ifdef __ATARI__
+	{	/* (stage 83) the frame's rows are the screen's from the
+		 * rectangle's top on: agfx.c matches them against those lines'
+		 * picture bands (the main menu's) */
+		extern int atari_add_yoff;
+		atari_add_yoff = context->rect.corner.y;
+	}
+#endif
 	oldGfxContext = SetContext (workGfxContext);
 	SetContextFGFrame (dest);
 
@@ -632,6 +764,16 @@ Flash_makeFrame (FlashContext *context, FRAME dest, int numer, int denom)
 			SetContextDrawMode (DRAW_REPLACE_MODE);
 			s.frame = context->original;
 			DrawStamp (&s);
+#ifdef __ATARI__
+			{	/* (stage 83) the main menu's frames from UQM.PAK */
+				extern int atari_mflash_frame (FRAME, int, int, int, int,
+						int, int);
+				if (atari_mflash_frame (dest, context->rect.corner.x,
+						context->rect.corner.y, context->rect.extent.width,
+						context->rect.extent.height, numer, denom))
+					break;
+			}
+#endif
 			// Add or subtract the overlay at partial strength
 			SetContextDrawMode (MAKE_DRAW_MODE (DRAW_ADDITIVE,
 					DRAW_FACTOR_1 * blendedNumer / blendedDenom));
@@ -640,11 +782,23 @@ Flash_makeFrame (FlashContext *context, FRAME dest, int numer, int denom)
 			oldOrigin = SetContextOrigin (GetFrameHot (s.frame));
 			DrawStamp (&s);
 			SetContextOrigin (oldOrigin);
+#ifdef __ATARI__
+			{
+				extern void atari_mflash_check (FRAME);
+				atari_mflash_check (dest);
+			}
+#endif
 			break;
 		}
 	}
 
 	SetContext (oldGfxContext);
+#ifdef __ATARI__
+	{
+		extern int atari_add_yoff;
+		atari_add_yoff = 0;
+	}
+#endif
 }
 
 // Prepare an entry in the cache.

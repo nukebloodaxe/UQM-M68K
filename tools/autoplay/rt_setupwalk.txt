@@ -1,0 +1,26 @@
+# rt_setupwalk (stage 83): main menu -> Setup -> back, twice, then Super
+# Melee, on the real clock: tprof's frames before DoSetupMenu (opening
+# Setup), MENUTIME.TST's first redraw, "main menu: ... Setup returns"
+until DoRestart
+seed 31
+wait 60
+press down
+wait 10
+press down
+wait 10
+press down
+wait 20
+press select
+wait 90
+press cancel
+wait 90
+press select
+wait 90
+press cancel
+wait 90
+press up
+wait 20
+press select
+until DoMelee
+wait 5
+quit

@@ -118,6 +118,12 @@ def planar_wanted(path):
     if p in ('base/ui/playmenu-060.png', 'base/ui/playmenu-063.png') \
             and not os.environ.get('NOSBPLN'):
         return True
+    # (stage 83) the setup menu's three backgrounds (320 x 240, drawn in
+    # the default palette): loaded and converted at every visit to Setup
+    # (c2p ~2.4M cycles, over a quarter of its first page's draw)
+    if re.match(r'base/ui/setupmenu-00[0-9]\.png$', p) \
+            and not os.environ.get('NOSETPLN'):
+        return True
     # (stage 50) the flagship in hyperspace (load_ship at every entry to
     # hyperspace: 32 frames, ~0.5 s of c2p each time); NOHSPLN=1: not
     # and the two weapons whose frames have no size in their names (the
@@ -467,6 +473,13 @@ def main():
         gif = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
                            'assets', 'SIGIL_SPIN.gif')
         files.update(mksigil.build(sys.argv[2:], gif)[0])
+    # (stage 83) the main menu's flash frames (tools/mkmflash.py):
+    # _mflash/all, read by agfx.c atari_mflash_frame. NOMFLASH=1: none.
+    if not os.environ.get('NOMFLASH'):
+        import mkmflash
+        mf = mkmflash.build(sys.argv[2:])
+        files.update(mf)
+        print('menu flash frames:', sum(len(v) for v in mf.values()), 'bytes')
     # (stage 29) conversations parsed: <txt>.cvb next to each comm .txt,
     # read by getstr.c _GetConversationData instead of parsing the text
     # (the same table: STRHASH.TST). NOCVB=1: none.

@@ -1,3 +1,4 @@
+/* Atari STE port (UQM-M68K): changed 2026 by Nuke Bloodaxe; see the git history. */
 /*
  * Copyright (C) 2003  Serge van den Boom
  *
@@ -105,6 +106,13 @@ struct HASHTABLE_(HashTable) {
 			// The actual entries
 
 	uio_uint32 numEntries;
+#ifdef __ATARI__
+	uio_uint32 changes;
+			// (Atari STE port, stage 83) counts adds and removes (and so
+			// the resizes they cause): the iteration order is the same
+			// while it is (resinit.c SaveResourceIndex keeps a prefix's
+			// keys by it)
+#endif
 #ifdef HashTable_PROFILE
 	uio_uint32 numCollisions;
 #endif

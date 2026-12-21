@@ -1645,3 +1645,303 @@ arp_out:
 	lea	12(sp),sp
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
+
+; void aidx_gm (const unsigned char *idx, long w, long v, unsigned short *gm)
+;
+; (stage 83) one row of an indexed picture as 16-pixel group masks: bit
+; 15 - (i & 15) of gm[i >> 4] set where idx[i] == v, for i < w (the last
+; group's bits past w clear). The main menu's flash (agfx.c draw_additive,
+; the overlay's text pixels). ~22 cycles a pixel.
+	xdef	aidx_gm
+aidx_gm:
+	movem.l	d2-d4,-(sp)
+	move.l	16(sp),a0
+	move.l	20(sp),d1
+	move.l	24(sp),d2
+	move.l	28(sp),a1
+	move.w	d1,d4
+	lsr.w	#4,d1			; whole groups
+	beq	ag_part
+	subq.w	#1,d1
+ag_grp:
+	moveq	#0,d3
+	rept	16
+	add.w	d3,d3
+	cmp.b	(a0)+,d2
+	seq	d0
+	sub.b	d0,d3
+	endr
+	move.w	d3,(a1)+
+	dbra	d1,ag_grp
+ag_part:
+	and.w	#15,d4
+	beq.s	ag_out
+	moveq	#16,d1
+	sub.w	d4,d1			; shift left at the end
+	subq.w	#1,d4
+	moveq	#0,d3
+ag_px:
+	add.w	d3,d3
+	cmp.b	(a0)+,d2
+	seq	d0
+	sub.b	d0,d3
+	dbra	d4,ag_px
+	lsl.w	d1,d3
+	move.w	d3,(a1)+
+ag_out:
+	movem.l	(sp)+,d2-d4
+	rts
+
+; void aadd_grp (unsigned short *tp, const unsigned short *gm, long ng,
+;                const unsigned char *map, unsigned short *tm)
+;
+; (stage 83) a pen map applied to the pixels of a planar row that a mask
+; selects: tp = the row's first group (4 interleaved plane words a group),
+; gm[ng] = the pixels to change, map[16] = for each pen 0x80 | the pen to
+; write, or 0x40 to leave the pixel; tm = the row's mask words (bits of the
+; pixels written are set), or 0. Each round takes every selected pixel of
+; the group with the pen of the lowest one left (plane logic) and writes
+; them together: a flat area is 1-3 rounds a group. ~150 cycles a round.
+	xdef	aadd_grp
+aadd_grp:
+	movem.l	d2-d7/a2-a5,-(sp)
+	move.l	44(sp),a0		; tp
+	move.l	48(sp),a3		; gm
+	move.l	52(sp),d0		; ng
+	move.l	56(sp),a1		; map
+	move.l	60(sp),a4		; tm (0: none)
+	add.l	d0,d0
+	lea	(a3,d0.l),a5		; gm's end
+	subq.l	#2,sp			; the group's written bits
+ad_grp:
+	cmpa.l	a5,a3
+	beq	ad_out
+	move.w	(a3)+,d3		; m
+	bne.s	ad_go
+	addq.l	#8,a0
+	move.l	a4,d1			; (no tst on An on the 68000)
+	beq.s	ad_grp
+	addq.l	#2,a4
+	bra.s	ad_grp
+ad_go:
+	clr.w	(sp)
+	movem.w	(a0),d4-d7		; (sign-extends; only the words are used)
+ad_round:
+	move.w	d3,d0
+	neg.w	d0
+	and.w	d3,d0			; b = the lowest pixel left
+	move.w	d3,d1			; eq
+	suba.l	a2,a2			; k
+	move.w	d4,d2
+	and.w	d0,d2
+	beq.s	ad_z0
+	and.w	d4,d1
+	addq.w	#1,a2
+	bra.s	ad_n0
+ad_z0:	move.w	d4,d2
+	not.w	d2
+	and.w	d2,d1
+ad_n0:	move.w	d5,d2
+	and.w	d0,d2
+	beq.s	ad_z1
+	and.w	d5,d1
+	addq.w	#2,a2
+	bra.s	ad_n1
+ad_z1:	move.w	d5,d2
+	not.w	d2
+	and.w	d2,d1
+ad_n1:	move.w	d6,d2
+	and.w	d0,d2
+	beq.s	ad_z2
+	and.w	d6,d1
+	addq.w	#4,a2
+	bra.s	ad_n2
+ad_z2:	move.w	d6,d2
+	not.w	d2
+	and.w	d2,d1
+ad_n2:	move.w	d7,d2
+	and.w	d0,d2
+	beq.s	ad_z3
+	and.w	d7,d1
+	addq.w	#8,a2
+	bra.s	ad_n3
+ad_z3:	move.w	d7,d2
+	not.w	d2
+	and.w	d2,d1
+ad_n3:	move.w	d1,d0
+	not.w	d0			; ~eq
+	and.w	d0,d3			; m &= ~eq
+	move.b	(a1,a2.w),d2		; np
+	btst	#6,d2
+	bne.s	ad_next			; leave these
+	or.w	d1,(sp)
+	btst	#0,d2
+	beq.s	ad_c0
+	or.w	d1,d4
+	bra.s	ad_p1
+ad_c0:	and.w	d0,d4
+ad_p1:	btst	#1,d2
+	beq.s	ad_c1
+	or.w	d1,d5
+	bra.s	ad_p2
+ad_c1:	and.w	d0,d5
+ad_p2:	btst	#2,d2
+	beq.s	ad_c2
+	or.w	d1,d6
+	bra.s	ad_p3
+ad_c2:	and.w	d0,d6
+ad_p3:	btst	#3,d2
+	beq.s	ad_c3
+	or.w	d1,d7
+	bra.s	ad_next
+ad_c3:	and.w	d0,d7
+ad_next:
+	tst.w	d3
+	bne	ad_round
+	move.w	(sp),d0
+	beq.s	ad_none
+	move.w	d4,(a0)+
+	move.w	d5,(a0)+
+	move.w	d6,(a0)+
+	move.w	d7,(a0)+
+	move.l	a4,d1
+	beq	ad_grp
+	or.w	d0,(a4)+
+	bra	ad_grp
+ad_none:
+	addq.l	#8,a0
+	move.l	a4,d1
+	beq	ad_grp
+	addq.l	#2,a4
+	bra	ad_grp
+ad_out:
+	addq.l	#2,sp
+	movem.l	(sp)+,d2-d7/a2-a5
+	rts
+
+; long adisp_near (const unsigned char *sc, long r, long g, long b,
+;                  const unsigned long *q)
+;
+; (stage 83) agfx.c disp_nearest's search: of 16 colours (r, g, b, a bytes
+; each) the first with the least 3 dr2 + 4 dg2 + 2 db2; q = a table of
+; squares centred on its 255th entry (q[d] = d * d, d = -255..255). The C
+; was ~5700 cycles a call under gcc; ~2000 here.
+	xdef	adisp_near
+adisp_near:
+	movem.l	d2-d7/a2,-(sp)
+	move.l	32(sp),a0
+	move.l	36(sp),d2
+	move.l	40(sp),d3
+	move.l	44(sp),d4
+	move.l	48(sp),a1
+	move.l	#$7fffffff,d5
+	moveq	#0,d6
+	moveq	#15,d7
+dn_loop:
+	moveq	#0,d0
+	move.b	(a0)+,d0
+	move.w	d2,a2
+	suba.w	d0,a2
+	adda.l	a2,a2
+	adda.l	a2,a2
+	move.l	(a1,a2.l),d0
+	move.l	d0,d1
+	add.l	d1,d1
+	add.l	d0,d1			; 3 dr2
+	moveq	#0,d0
+	move.b	(a0)+,d0
+	move.w	d3,a2
+	suba.w	d0,a2
+	adda.l	a2,a2
+	adda.l	a2,a2
+	move.l	(a1,a2.l),d0
+	add.l	d0,d0
+	add.l	d0,d0
+	add.l	d0,d1			; + 4 dg2
+	moveq	#0,d0
+	move.b	(a0)+,d0
+	move.w	d4,a2
+	suba.w	d0,a2
+	adda.l	a2,a2
+	adda.l	a2,a2
+	move.l	(a1,a2.l),d0
+	add.l	d0,d0
+	add.l	d0,d1			; + 2 db2
+	addq.l	#1,a0			; (alpha)
+	cmp.l	d5,d1
+	bge.s	dn_next
+	move.l	d1,d5
+	moveq	#15,d6
+	sub.w	d7,d6
+dn_next:
+	dbra	d7,dn_loop
+	move.l	d6,d0
+	movem.l	(sp)+,d2-d7/a2
+	rts
+
+; long amf_put (unsigned short *t, const unsigned short *chk,
+;               const unsigned short *src, long h, long ng, long lastm)
+;
+; (stage 83) agfx.c atari_mflash_frame: a planar canvas of h rows x ng
+; groups (4 plane words a group) checked against chk - the pixels of each
+; row's last group outside lastm not compared - and, if equal, src copied
+; over it (the last group's pixels outside lastm kept). 1: copied, 0:
+; different (nothing written).
+	xdef	amf_put
+amf_put:
+	movem.l	d2-d6/a2-a4,-(sp)
+	move.l	36(sp),a0		; t
+	move.l	40(sp),a1		; chk
+	move.l	44(sp),a2		; src
+	move.l	48(sp),d4		; h
+	move.l	52(sp),d5		; ng
+	move.l	56(sp),d3		; lastm
+	move.l	a0,a3
+	subq.w	#1,d4
+	bmi	mf_ok
+	subq.w	#2,d5			; whole groups - 1 per row (-1: none)
+	move.w	d4,d6
+mf_crow:
+	move.w	d5,d2
+	bmi.s	mf_clast
+mf_cgrp:
+	cmpm.l	(a1)+,(a0)+
+	bne.s	mf_diff
+	cmpm.l	(a1)+,(a0)+
+	bne.s	mf_diff
+	dbra	d2,mf_cgrp
+mf_clast:
+	rept	4
+	move.w	(a0)+,d0
+	move.w	(a1)+,d1
+	eor.w	d1,d0
+	and.w	d3,d0
+	bne.s	mf_diff
+	endr
+	dbra	d6,mf_crow
+	move.l	a3,a0			; equal: the copy
+mf_prow:
+	move.w	d5,d2
+	bmi.s	mf_plast
+mf_pgrp:
+	move.l	(a2)+,(a0)+
+	move.l	(a2)+,(a0)+
+	dbra	d2,mf_pgrp
+mf_plast:
+	rept	4
+	move.w	(a0),d0
+	move.w	(a2)+,d1
+	eor.w	d0,d1
+	and.w	d3,d1
+	eor.w	d1,d0
+	move.w	d0,(a0)+
+	endr
+	dbra	d4,mf_prow
+mf_ok:
+	moveq	#1,d0
+	bra.s	mf_out
+mf_diff:
+	moveq	#0,d0
+mf_out:
+	movem.l	(sp)+,d2-d6/a2-a4
+	rts

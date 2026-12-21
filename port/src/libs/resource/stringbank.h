@@ -1,3 +1,4 @@
+/* Atari STE port (UQM-M68K): changed 2026 by Nuke Bloodaxe; see the git history. */
 /*  stringbank.h, Copyright (c) 2005 Michael C. Martin */
 
 /*
@@ -29,6 +30,10 @@ typedef struct _stringbank_chunk {
 	char data[STRBANK_CHUNK_SIZE];
 	int len;
 	struct _stringbank_chunk *next;
+#ifdef __ATARI__
+	void *index;	/* (Atari STE port, stage 83) first chunk only: the
+			 * strings' hash index (stringbank.c) */
+#endif
 } stringbank;
 
 /* Constructors and destructors */

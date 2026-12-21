@@ -1,3 +1,4 @@
+/* Atari STE port (UQM-M68K): changed 2026 by Nuke Bloodaxe; see the git history. */
 //Copyright Paul Reiche, Fred Ford. 1992-2002
 
 /*
@@ -383,6 +384,109 @@ SaveResourceIndex (uio_DirHandle *dir, const char *rmpfile, const char *root, BO
 		return;
 	}
 	prefix_len = root ? strlen (root) : 0;
+#ifdef __ATARI__
+	/* (stage 83) the keys under the prefix, kept while the map is
+	 * unchanged: every save walked the whole map (~12000 resources) with a
+	 * strncmp each - leaving Setup saved twice (config., keys.), ~0.15 s
+	 * of the way back to the main menu. The same keys in the same order. */
+	{
+		static struct
+		{
+			const void *map;
+			uio_uint32 changes;
+			char root[16];
+			int n, cap;
+			char **key;
+			ResourceDesc **val;
+		} sk[2];
+		static int sk_next;
+		extern int atari_test_flag (const char *);
+		CharHashTable_HashTable *map = _get_current_index_header ()->map;
+		int c, i, broke = 0;
+		if (root && prefix_len < sizeof sk[0].root)
+		{
+			for (c = 0; c < 2; c++)
+				if (sk[c].map == map && sk[c].changes == map->changes
+						&& !strcmp (sk[c].root, root))
+					break;
+			if (c == 2)
+			{	/* (made again: the walk as below) */
+				c = sk_next;
+				sk_next ^= 1;
+				sk[c].map = NULL;
+				sk[c].n = 0;
+				for (it = CharHashTable_getIterator (map);
+						!CharHashTable_iteratorDone (it);
+						it = CharHashTable_iteratorNext (it))
+				{
+					char *key = CharHashTable_iteratorKey (it);
+					if (strncmp (root, key, prefix_len))
+						continue;
+					if (sk[c].n == sk[c].cap)
+					{
+						int nc = sk[c].cap ? sk[c].cap * 2 : 64;
+						char **k2 = realloc (sk[c].key, nc * sizeof *k2);
+						ResourceDesc **v2;
+						if (k2)
+							sk[c].key = k2;
+						v2 = realloc (sk[c].val, nc * sizeof *v2);
+						if (v2)
+							sk[c].val = v2;
+						if (!k2 || !v2)
+						{
+							broke = 1;
+							break;
+						}
+						sk[c].cap = nc;
+					}
+					sk[c].key[sk[c].n] = key;
+					sk[c].val[sk[c].n] = CharHashTable_iteratorValue (it);
+					sk[c].n++;
+				}
+				CharHashTable_freeIterator (it);
+				if (broke)
+					c = -1;		/* (no memory: the walk below) */
+				else
+				{
+					sk[c].map = map;
+					sk[c].changes = map->changes;
+					strcpy (sk[c].root, root);
+				}
+			}
+			if (c >= 0 && !atari_test_flag ("NOSAVEKEYS.TST"))
+			{
+				for (i = 0; i < sk[c].n; i++)
+				{
+					char *key = sk[c].key[i];
+					ResourceDesc *value = sk[c].val[i];
+					if (!value || !value->vtable
+							|| !value->vtable->toString)
+						continue;
+					{
+						char buf[256];
+						value->vtable->toString (&value->resdata, buf, 256);
+						buf[255] = 0;
+						if (strip_root)
+							WriteResFile (key + prefix_len, 1,
+									strlen (key) - prefix_len, f);
+						else
+							WriteResFile (key, 1, strlen (key), f);
+						PutResFileChar (' ', f);
+						PutResFileChar ('=', f);
+						PutResFileChar (' ', f);
+						WriteResFile (value->vtable->resType, 1,
+								strlen (value->vtable->resType), f);
+						PutResFileChar (':', f);
+						WriteResFile (buf, 1, strlen (buf), f);
+						PutResFileNewline (f);
+					}
+				}
+				res_CloseResFile (f);
+				return;
+			}
+		}
+	}
+#endif
 	for (it = CharHashTable_getIterator (_get_current_index_header ()->map);
 	     !CharHashTable_iteratorDone (it);
 	     it = CharHashTable_iteratorNext (it)) {

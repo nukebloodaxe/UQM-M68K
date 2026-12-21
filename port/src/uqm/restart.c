@@ -20,6 +20,7 @@
 #include "restart.h"
 #ifdef __ATARI__
 #include "atari/atari.h"
+#include "libs/log.h"
 #endif
 
 #include "colors.h"
@@ -101,6 +102,34 @@ DrawRestartMenu (MENU_STATE *pMS, BYTE NewState, FRAME f)
 			&origin, SetAbsFrameIndex (f, NewState + 1));
 }
 
+#ifdef __ATARI__
+/* (stage 83) the main menu's costs on the real clock (840 ticks a second),
+ * one UQM.LOG line as the menu is left: the entry (RestartMenu's start to
+ * the first frame of DoRestart's loop), the frames' work, the cursor moves
+ * (the press's own frame), the return from Setup */
+static struct
+{
+	long t0, entry, frames, work, wmax, moves, mwork, mmax, setup, smax;
+} mm;
+
+static void
+mm_frame (TimeCount t, int moved)
+{
+	long w = (long) (GetTimeCounter () - t);
+	mm.frames++;
+	mm.work += w;
+	if (w > mm.wmax)
+		mm.wmax = w;
+	if (moved)
+	{
+		mm.moves++;
+		mm.mwork += w;
+		if (w > mm.mmax)
+			mm.mmax = w;
+	}
+}
+#endif
+
 static BOOLEAN
 DoRestart (MENU_STATE *pMS)
 {
@@ -159,6 +188,9 @@ DoRestart (MENU_STATE *pMS)
 		pMS->Initialized = TRUE;
 
 		SleepThreadUntil (FadeScreen (FadeAllToColor, ONE_SECOND / 2));
+#ifdef __ATARI__
+		mm.entry = (long) (GetTimeCounter () - mm.t0);
+#endif
 	}
 	else if (GLOBAL (CurrentActivity) & CHECK_ABORT)
 	{
@@ -192,6 +224,10 @@ DoRestart (MENU_STATE *pMS)
 				Flash_setState(pMS->flashContext, FlashState_fadeIn,
 						(3 * ONE_SECOND) / 16);
 				SetupMenu ();
+#ifdef __ATARI__
+				TimeIn = GetTimeCounter ();	/* the return's cost */
+				Flash_forgetKept (pMS->flashContext);	/* (stage 83) */
+#endif
 				SetMenuSounds (MENU_SOUND_UP | MENU_SOUND_DOWN,
 						MENU_SOUND_SELECT);
 				LastInputTime = GetTimeCounter ();
@@ -202,6 +238,14 @@ DoRestart (MENU_STATE *pMS)
 				DrawRestartMenu (pMS, pMS->CurState, pMS->CurFrame);
 				Flash_continue(pMS->flashContext);
 				UnbatchGraphics ();
+#ifdef __ATARI__
+				{
+					long w = (long) (GetTimeCounter () - TimeIn);
+					mm.setup += w;
+					if (w > mm.smax)
+						mm.smax = w;
+				}
+#endif
 				return TRUE;
 			case QUIT_GAME:
 				SleepThreadUntil (FadeScreen (FadeAllToBlack, ONE_SECOND / 2));
@@ -242,6 +286,11 @@ DoRestart (MENU_STATE *pMS)
 		}
 
 		LastInputTime = GetTimeCounter ();
+#ifdef __ATARI__
+		mm_frame (TimeIn, 1);
+		SleepThreadUntil (TimeIn + ONE_SECOND / 30);
+		return TRUE;
+#endif
 	}
 	else if (PulsedInputState.menu[KEY_MENU_LEFT] ||
 			PulsedInputState.menu[KEY_MENU_RIGHT])
@@ -252,6 +301,9 @@ DoRestart (MENU_STATE *pMS)
 	{
 		Flash_pause(pMS->flashContext);
 		DoPopupWindow (GAME_STRING (MAINMENU_STRING_BASE + 54));
+#ifdef __ATARI__
+		Flash_forgetKept (pMS->flashContext);	/* (stage 83) */
+#endif
 				// Mouse not supported message
 		SetMenuSounds (MENU_SOUND_UP | MENU_SOUND_DOWN, MENU_SOUND_SELECT);	
 		SetTransitionSource (NULL);
@@ -277,6 +329,9 @@ DoRestart (MENU_STATE *pMS)
 		}
 	}
 
+#ifdef __ATARI__
+	mm_frame (TimeIn, 0);
+#endif
 	SleepThreadUntil (TimeIn + ONE_SECOND / 30);
 
 	return TRUE;
@@ -287,6 +342,10 @@ RestartMenu (MENU_STATE *pMS)
 {
 	TimeCount TimeOut;
 
+#ifdef __ATARI__
+	memset (&mm, 0, sizeof mm);
+	mm.t0 = (long) GetTimeCounter ();
+#endif
 	ReinitQueue (&race_q[0]);
 	ReinitQueue (&race_q[1]);
 
@@ -359,6 +418,27 @@ RestartMenu (MENU_STATE *pMS)
 #endif
 	DoInput (pMS, TRUE);
 #ifdef __ATARI__
+	log_add (log_Info, "main menu: entry %ld ticks; %ld frames, work %ld "
+			"(most %ld); %ld moves, %ld (most %ld); Setup returns %ld "
+			"(most %ld) - ticks of 1/840 s", mm.entry, mm.frames, mm.work,
+			mm.wmax, mm.moves, mm.mwork, mm.mmax, mm.setup, mm.smax);
+	{
+		extern long atari_addg_n, atari_addg_chk, atari_addg_diff;
+		extern long atari_flash_kept, atari_flash_reused;
+		extern long atari_mf_used, atari_mf_miss, atari_mf_chk,
+				atari_mf_diff;
+		extern void atari_mflash_free (void);
+		extern void SetupMenu_release (void);
+		log_add (log_Info, "main menu: %ld flash frames from UQM.PAK, %ld "
+				"made (MFCHK: %ld checked, %ld differ); %ld by groups "
+				"(ADDGCHK: %ld checked, %ld differ); items' frames kept %ld "
+				"times, taken back %ld", atari_mf_used, atari_mf_miss,
+				atari_mf_chk, atari_mf_diff, atari_addg_n, atari_addg_chk,
+				atari_addg_diff, atari_flash_kept, atari_flash_reused);
+		atari_mflash_free ();
+		/* (stage 83) Setup's strings were kept while the menu was up */
+		SetupMenu_release ();
+	}
 	{	/* the menu picture has its own colours: out to black, the default
 		 * colours back before the next screen draws anything */
 		extern void atari_pic_palette_leave (void);

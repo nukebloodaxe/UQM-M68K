@@ -5483,6 +5483,20 @@ mode_skips (DrawMode mode)
 	return 0;
 }
 
+static unsigned long dsq[511];	/* (stage 83) d * d for d = -255..255 */
+static char dsq_ok;
+int atari_noadn;	/* (stage 83) NOADN.TST: disp_nearest's search in C */
+extern long adisp_near (const unsigned char *sc, long r, long g, long b,
+		const unsigned long *q);
+
+/* (stage 83) the screen line of a work canvas's row 0 while the flash
+ * makes a frame of a rectangle of the screen (flash.c): its rows are
+ * matched against the picture bands of the lines they will be shown on.
+ * Before, the frame's row j took the bands of screen line j - the main
+ * menu's highlighted item was worked out in the colours of the top of the
+ * picture (wrong pens in its text). */
+int atari_add_yoff;
+
 /* nearest pen of what the screen shows: a picture's own 16 colours when
  * one is up (pens = its indices), else the default palette's LUT */
 static int
@@ -5494,15 +5508,30 @@ disp_nearest (int r, int g, int b, int y)
 	if (!spal_on)
 		return lutv (((r & 0xf0) << 4) | (g & 0xf0) | (b >> 4));
 	sc = spal_row (y);
-	for (i = 0; i < 16; i++)
+	/* (stage 83) the squares from a table: the same sums (3 r2 + 4 g2 +
+	 * 2 b2), no multiplies - the main menu's flash asks this 16 times for
+	 * each pen map */
+	if (!dsq_ok)
 	{
-		short dr = r - sc[i].r, dg = g - sc[i].g,
-				db = b - sc[i].b;
-		long d = MUL16 (dr, dr) * 3 + MUL16 (dg, dg) * 4 + MUL16 (db, db) * 2;
-		if (d < bd)
+		for (i = 0; i < 256; i++)
+			dsq[255 + i] = dsq[255 - i] = (unsigned long) i * i;
+		dsq_ok = 1;
+	}
+	if (!atari_noadn)
+		return (int) adisp_near ((const unsigned char *) sc, r, g, b,
+				dsq + 255);
+	{
+		const unsigned long *q = dsq + 255;
+		for (i = 0; i < 16; i++)
 		{
-			bd = d;
-			best = i;
+			unsigned long a = q[r - sc[i].r], c = q[g - sc[i].g],
+					e = q[b - sc[i].b];
+			long d = (long) ((a << 1) + a + (c << 2) + (e << 1));
+			if (d < bd)
+			{
+				bd = d;
+				best = i;
+			}
 		}
 	}
 	return best;
@@ -5552,12 +5581,20 @@ add_pair (int k, const Color *dpal, int factor, int lift, int ty, int masked)
 }
 
 int atari_noaddfast;	/* NOADDF.TST: per pixel through get_any / put_any */
+int atari_noaddgrp;	/* (stage 83) NOADDG.TST: the IDX overlay pixel by pixel */
+int atari_addgchk;	/* (stage 83) ADDGCHK.TST: both, compared */
+long atari_addg_n, atari_addg_chk, atari_addg_diff;
+extern void aidx_gm (const unsigned char *idx, long w, long v,
+		unsigned short *gm);
+extern void aadd_grp (unsigned short *tp, const unsigned short *gm, long ng,
+		const unsigned char *map, unsigned short *tm);
 int atari_nosparse;	/* NOSPARSE.TST: colour-cycled overlays by c2p + blit */
 
 static void
 draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 {
 	int i, j, x0, y0, x1, y1, lift = 0;
+	int yo = t == mainc ? 0 : atari_add_yoff;	/* (stage 83) */
 	/* a highlight (the melee ship pick, the game's menus: the original at
 	 * 1.0 <-> 1.5 times its brightness) hardly moves a pen of 16 - the
 	 * cursor was invisible: above 1.0 the cell is also lifted towards
@@ -5591,7 +5628,7 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 			const Color *rp;
 			if (ty < y0 || ty >= y1)
 				continue;
-			rp = spal_on ? spal_row (ty) : atari_pal;
+			rp = spal_on ? spal_row (ty + yo) : atari_pal;
 			if (rp != dpal)
 			{
 				dpal = rp;
@@ -5643,7 +5680,7 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 						np = memo[k];
 						if (np == 0xff)
 							np = memo[k] = add_pair (k, dpal, factor, lift,
-									ty, tm != NULL);
+									ty + yo, tm != NULL);
 						if (np & 0x40)
 							continue;
 						wrote |= m;
@@ -5689,7 +5726,7 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 						np = memo[k];
 						if (np == 0xff)
 							np = memo[k] = add_pair (k, dpal, factor, lift,
-									ty, tm != NULL);
+									ty + yo, tm != NULL);
 						if (!(np & 0x40))
 						{
 							if (np & 1) q[0] |= tb; else q[0] &= ~tb;
@@ -5734,7 +5771,101 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 		 * row's colours): memoised per palette run of rows. Same pixels
 		 * as the loop below (NOADDF.TST). */
 		int nc = src->ncolors;
-		unsigned char *memo = malloc ((size_t) nc << 4);
+		unsigned char *memo;
+		unsigned short *chk_res = NULL, *chk_pl = NULL;
+		long chk_n = 0, chk_m = 0;
+		/* (stage 83) the overlay in groups: the main menu's flash frames
+		 * (114 x 21 .. 139 x 27, two colours: black and the text's) took
+		 * 230-380 ticks each through the loop below - 8 of them after
+		 * every cursor move, the menu stalling ~2-3 s. Each colour that
+		 * adds anything gets a 16-pen map per band of rows (16
+		 * disp_nearest), its pixels a mask a group (aidx_gm), and the map
+		 * goes onto the planes by rounds of plane logic (aadd_grp): the
+		 * same pens as the loop below (add_col for every pen pair).
+		 * Needs the source's left edge on a group's: the flash's frames
+		 * (at 0, 0) are. NOADDG.TST: the loop below. */
+		if (!(x & 15) && x >= x0 && x + src->w <= x1 && nc <= 16
+				&& !atari_noaddgrp)
+		{
+			int ng = (src->w + 15) >> 4, v, nact = 0;
+			unsigned char act[16], map[16][16];
+			unsigned short *gm = malloc ((size_t) ng * 2);
+			const Color *dpal = NULL;
+			int masked = t->mask != NULL;
+			if (gm && atari_addgchk && y >= 0 && y + src->h <= t->h)
+			{	/* the rows as they were, to run the loop below too */
+				chk_n = MUL16 (src->h, t->wpl) << 2;
+				chk_m = t->mask ? MUL16 (src->h, t->wpl) : 0;
+				chk_pl = malloc ((size_t) (chk_n + chk_m) * 4);
+				if (chk_pl)
+				{
+					memcpy (chk_pl, t->pl + (MUL16 (y, t->wpl) << 2),
+							chk_n * 2);
+					if (chk_m)
+						memcpy (chk_pl + chk_n, t->mask
+								+ MUL16 (y, t->wpl), chk_m * 2);
+				}
+			}
+			if (gm)
+			{
+				atari_addg_n++;
+				for (v = 0; v < nc; v++)
+				{
+					Color c = src->pal[v];
+					if (v != src->trans && ((c.r | c.g | c.b) || lift))
+						act[nact++] = v;
+				}
+				for (j = 0; j < src->h && nact; j++)
+				{
+					int ty = y + j, k;
+					const Color *rp;
+					unsigned short *tp, *tmr;
+					if (ty < y0 || ty >= y1)
+						continue;
+					rp = spal_on ? spal_row (ty + yo) : atari_pal;
+					if (rp != dpal)
+					{
+						dpal = rp;
+						for (k = 0; k < nact; k++)
+						{
+							int p;
+							for (p = 0; p < 16; p++)
+								map[k][p] = add_col (src->pal[act[k]], p,
+										dpal, factor, lift, ty + yo, masked);
+						}
+					}
+					tp = t->pl + (MUL16 (ty, t->wpl) << 2) + ((x >> 4) << 2);
+					tmr = masked ? t->mask + MUL16 (ty, t->wpl) + (x >> 4)
+							: NULL;
+					for (k = 0; k < nact; k++)
+					{
+						aidx_gm (src->idx + MUL16 (j, src->w), src->w,
+								act[k], gm);
+						aadd_grp (tp, gm, ng, map[k], tmr);
+					}
+				}
+				free (gm);
+				if (!chk_pl)
+				{
+					t->solid = -1;
+					invalidate (t);
+					return;
+				}
+				/* ADDGCHK: keep this result, the old rows back, then
+				 * the loop below; compared at its end */
+				chk_res = chk_pl + chk_n + chk_m;
+				memcpy (chk_res, t->pl + (MUL16 (y, t->wpl) << 2),
+						chk_n * 2);
+				if (chk_m)
+					memcpy (chk_res + chk_n, t->mask + MUL16 (y, t->wpl),
+							chk_m * 2);
+				memcpy (t->pl + (MUL16 (y, t->wpl) << 2), chk_pl, chk_n * 2);
+				if (chk_m)
+					memcpy (t->mask + MUL16 (y, t->wpl), chk_pl + chk_n,
+							chk_m * 2);
+			}
+		}
+		memo = malloc ((size_t) nc << 4);
 		if (memo)
 		{
 			const Color *dpal = NULL;
@@ -5752,7 +5883,7 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 				unsigned short *tmq;
 				if (ty < y0 || ty >= y1)
 					continue;
-				rp = spal_on ? spal_row (ty) : atari_pal;
+				rp = spal_on ? spal_row (ty + yo) : atari_pal;
 				if (rp != dpal)
 				{
 					dpal = rp;
@@ -5779,7 +5910,7 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 						np = *mp;
 						if (np == 0xff)
 							np = *mp = add_col (src->pal[v], tp, dpal,
-									factor, lift, ty, masked);
+									factor, lift, ty + yo, masked);
 						if (!(np & 0x40))
 						{
 							if (np & 1) q[0] |= tb; else q[0] &= ~tb;
@@ -5801,6 +5932,20 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 				while (--n);
 			}
 			free (memo);
+			if (chk_res)
+			{
+				long k, d = 0;
+				const unsigned short *a = t->pl + (MUL16 (y, t->wpl) << 2);
+				for (k = 0; k < chk_n; k++)
+					d += a[k] != chk_res[k];
+				a = t->mask + MUL16 (y, t->wpl);
+				for (k = 0; k < chk_m; k++)
+					d += a[k] != chk_res[chk_n + k];
+				atari_addg_chk++;
+				if (d)
+					atari_addg_diff++;
+			}
+			free (chk_pl);
 			t->solid = -1;
 			invalidate (t);
 			return;
@@ -5821,7 +5966,7 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 			if (!(s.r | s.g | s.b) && !lift)
 				continue;
 			if (t->kind == CV_PLANAR)
-				d = (spal_on ? spal_row (ty) : atari_pal)[pget (t, tx, ty)];
+				d = (spal_on ? spal_row (ty + yo) : atari_pal)[pget (t, tx, ty)];
 			else
 				d = get_any (t, tx, ty);
 			r = d.r + (MUL16 (s.r, factor) >> 8) + lift;
@@ -5831,7 +5976,7 @@ draw_additive (Canvas *src, int x, int y, Canvas *t, int factor)
 			g = g < 0 ? 0 : g > 255 ? 255 : g;
 			b = b < 0 ? 0 : b > 255 ? 255 : b;
 			if (t->kind == CV_PLANAR)
-				pset (t, tx, ty, disp_nearest (r, g, b, ty));
+				pset (t, tx, ty, disp_nearest (r, g, b, ty + yo));
 			else
 			{
 				d.r = r; d.g = g; d.b = b;
@@ -10458,6 +10603,9 @@ TFB_InitGraphics (int driver, int flags, const char *renderer, int width,
 			atari_notrasm = atari_flag_present ("NOTRASM.TST");
 		}
 		atari_noaddfast = atari_flag_present ("NOADDF.TST");
+		atari_noaddgrp = atari_flag_present ("NOADDG.TST");
+		atari_noadn = atari_flag_present ("NOADN.TST");
+		atari_addgchk = atari_flag_present ("ADDGCHK.TST");
 		{
 			extern int atari_noscope;
 			atari_noscope = atari_flag_present ("NOSCOPE.TST");
@@ -10747,6 +10895,170 @@ frame_canvas (FRAME f)
 	if (!f || !f->image)
 		return NULL;
 	return (Canvas *) f->image->NormalImg;
+}
+
+/* (stage 83) the main menu's flash frames from UQM.PAK (_mflash/all,
+ * tools/mkmflash.py): the selected item's 9 frames (the picture under it
+ * with its text added at -3/16 .. +3/16) made offline with draw_additive's
+ * arithmetic. flash.c calls this after the frame's canvas got the picture
+ * under the item (the REPLACE stamp of the original): if the canvas holds
+ * the pens the pack expects there, the frame is copied in and the additive
+ * stamp is not needed. Else (another picture, a pack without it, the 60 Hz
+ * view if it ever moved the picture) 0: made at run time as before.
+ * NOMFLASH.TST: never; MFCHK.TST: made at run time and compared. */
+static unsigned char *mf_data;
+static long mf_size;
+static char mf_tried;
+long atari_mf_used, atari_mf_miss, atari_mf_chk, atari_mf_diff;
+static unsigned short *mf_want;	/* MFCHK: the pack's frame, for the check */
+static long mf_wn;
+static Canvas *mf_wc;
+extern long amf_put (unsigned short *t, const unsigned short *chk,
+		const unsigned short *src, long h, long ng, long lastm);
+
+void
+atari_mflash_free (void)
+{
+	free (mf_data);
+	mf_data = NULL;
+	mf_tried = 0;
+	free (mf_want);
+	mf_want = NULL;
+	mf_wc = NULL;
+}
+
+int
+atari_mflash_frame (FRAME dest, int x, int y, int w, int h, int numer,
+		int denom)
+{
+	extern uio_DirHandle *contentDir;
+	extern long auio_pack_locate (void *, const char *, unsigned long *);
+	extern long auio_pack_read (unsigned long, void *, long);
+	Canvas *t = frame_canvas (dest);
+	const unsigned char *p, *end;
+	int n, k;
+	if (denom != 8 || numer < 0 || numer > 8 || !t || t->kind != CV_PLANAR
+			|| atari_flag_present ("NOMFLASH.TST"))
+		return 0;
+	if (!mf_tried)
+	{
+		unsigned long off;
+		mf_tried = 1;
+		mf_size = auio_pack_locate (contentDir, "_mflash/all", &off);
+		if (mf_size > 6 && (mf_data = malloc (mf_size)) != NULL
+				&& (auio_pack_read (off, mf_data, mf_size) != mf_size
+				|| memcmp (mf_data, "NBMF", 4)))
+		{
+			free (mf_data);
+			mf_data = NULL;
+		}
+	}
+	if (!mf_data)
+		return 0;
+	p = mf_data + 6;
+	end = mf_data + mf_size;
+	n = rd16 (mf_data + 4);
+	for (k = 0; k < n && p + 10 <= end; k++)
+	{
+		int ix = rd16 (p), iy = rd16 (p + 2), iw = rd16 (p + 4),
+				ih = rd16 (p + 6), ng = rd16 (p + 8);
+		long blk = MUL16 (ih, ng) << 3;	/* bytes */
+		p += 10;
+		if (p + blk * 10 > end)
+			break;
+		if (ix == x && iy == y && iw == w && ih == h)
+		{
+			const unsigned short *chk = (const unsigned short *) p;
+			const unsigned short *src = (const unsigned short *)
+					(p + blk * (1 + numer));
+			unsigned short *q = t->pl;
+			unsigned short lastm = (w & 15) ? (unsigned short)
+					(0xffff << (16 - (w & 15))) : 0xffff;
+			int j, g, c;
+			if (t->w != w || t->h != h || t->wpl != ng)
+				break;
+			if (!atari_flag_present ("MFCHK.TST"))
+			{	/* the canvas must hold the picture's pens under the
+				 * item: then the frame over it (amisc.s) */
+				if (!amf_put (t->pl, chk, src, h, ng, lastm))
+				{
+					atari_mf_miss++;
+					return 0;
+				}
+				if (atari_flag_present ("MFPUTCHK.TST"))
+				{	/* amf_put's copy against the pack's frame */
+					long d = 0;
+					for (j = 0; j < h; j++)
+						for (g = 0; g < ng; g++)
+						{
+							unsigned short m = g == ng - 1 ? lastm : 0xffff;
+							for (c = 0; c < 4; c++, q++, src++)
+								d += ((*q ^ *src) & m) != 0;
+						}
+					atari_mf_chk++;
+					if (d)
+						atari_mf_diff++;
+				}
+				t->solid = -1;
+				invalidate (t);
+				atari_mf_used++;
+				return 1;
+			}
+			/* MFCHK: the same check in C, the frame made at run time and
+			 * compared with this one in atari_mflash_check */
+			for (j = 0; j < h; j++)
+				for (g = 0; g < ng; g++)
+				{
+					unsigned short m = g == ng - 1 ? lastm : 0xffff;
+					for (c = 0; c < 4; c++, q++, chk++)
+						if ((*q ^ *chk) & m)
+						{
+							atari_mf_miss++;
+							return 0;
+						}
+				}
+			free (mf_want);
+			mf_wn = MUL16 (h, ng) << 2;
+			mf_want = malloc (mf_wn * 2);
+			if (mf_want)
+				memcpy (mf_want, src, mf_wn * 2);
+			mf_wc = t;
+			return 0;
+		}
+		p += blk * 10;
+	}
+	atari_mf_miss++;
+	return 0;
+}
+
+/* MFCHK.TST: the frame made at run time against the pack's */
+void
+atari_mflash_check (FRAME dest)
+{
+	Canvas *t = frame_canvas (dest);
+	long i, d = 0;
+	if (!mf_want || t != mf_wc)
+		return;
+	{
+		int ng = t->wpl, g, j, c;
+		unsigned short lastm = (t->w & 15) ? (unsigned short)
+				(0xffff << (16 - (t->w & 15))) : 0xffff;
+		const unsigned short *q = t->pl, *w = mf_want;
+		for (j = 0; j < t->h; j++)
+			for (g = 0; g < ng; g++)
+			{
+				unsigned short m = g == ng - 1 ? lastm : 0xffff;
+				for (c = 0; c < 4; c++, q++, w++)
+					d += ((*q ^ *w) & m) != 0;
+			}
+	}
+	(void) i;
+	atari_mf_chk++;
+	if (d)
+		atari_mf_diff++;
+	free (mf_want);
+	mf_want = NULL;
+	mf_wc = NULL;
 }
 
 /* (stage 47) see pkr_c: f = NULL forgets it */

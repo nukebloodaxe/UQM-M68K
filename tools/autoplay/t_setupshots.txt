@@ -1,0 +1,42 @@
+# t_setupshots (stage 83): shots of Setup's main page, two sub pages and
+# the main menu after (set1-4, menuback) - for comparing builds
+until DoRestart
+seed 31
+wait 40
+press down
+wait 5
+press down
+wait 5
+press down
+wait 10
+press select
+wait 60
+shot set1
+press select
+wait 40
+shot set2
+press cancel
+wait 40
+press down
+wait 10
+press select
+wait 40
+shot set3
+press cancel
+wait 40
+press down
+wait 10
+press select
+wait 40
+shot set4
+press cancel
+wait 40
+press cancel
+wait 60
+shot menuback
+press up
+wait 10
+press select
+until DoMelee
+wait 5
+quit

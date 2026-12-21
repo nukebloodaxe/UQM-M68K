@@ -1,0 +1,30 @@
+# rt_menuwalk (stage 83): the main menu on the real clock - settle, 4 moves
+# down and 4 up 30 frames apart, then Super Melee: UQM.LOG's "main menu:"
+# lines (work, moves, flash frames); TPROF200.TST lists 200 ms+ frames
+until DoRestart
+seed 31
+wait 90
+press down
+wait 30
+press down
+wait 30
+press down
+wait 30
+press down
+wait 30
+press up
+wait 30
+press up
+wait 30
+press up
+wait 30
+press up
+wait 30
+press down
+wait 10
+press down
+wait 10
+press select
+until DoMelee
+wait 5
+quit

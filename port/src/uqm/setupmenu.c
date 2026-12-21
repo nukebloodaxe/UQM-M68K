@@ -744,19 +744,55 @@ solveGammaCurve (float y)
 static int
 gammaToSlider (float gamma)
 {
+#ifdef __ATARI__
+	/* (stage 83) the last answer kept: the STE asks the same thing (gamma
+	 * 1.0) at every Setup visit, and log () in software doubles was a
+	 * tenth of the first page's draw */
+	static float lg = -1.0f, lmin, lmax;
+	static int lr;
+	if (gamma == lg && minGammaX == lmin && maxGammaX == lmax)
+		return lr;
+	{
+		const float x = solveGammaCurve (gamma);
+		const float step = (maxGammaX - minGammaX) / 100;
+		lr = (int) ((x - minGammaX) / step + 0.5);
+		lg = gamma;
+		lmin = minGammaX;
+		lmax = maxGammaX;
+		return lr;
+	}
+#else
 	const float x = solveGammaCurve (gamma);
 	const float step = (maxGammaX - minGammaX) / 100;
 	return (int) ((x - minGammaX) / step + 0.5);
+#endif
 }
 
 static float
 sliderToGamma (int value)
 {
+#ifdef __ATARI__
+	static int lv = -1;
+	static float lmin, lmax, lr;
+	if (value == lv && minGammaX == lmin && maxGammaX == lmax)
+		return lr;
+	{
+		const float step = (maxGammaX - minGammaX) / 100;
+		const float x = minGammaX + step * value;
+		const float g = gammaCurve (x);
+		lr = (fabs (g - 1.0f) < 0.001f) ? 1.0f : g;
+		lv = value;
+		lmin = minGammaX;
+		lmax = maxGammaX;
+		return lr;
+	}
+#else
 	const float step = (maxGammaX - minGammaX) / 100;
 	const float x = minGammaX + step * value;
 	const float g = gammaCurve (x);
 	// report any value that is close enough as 1.0
 	return (fabs (g - 1.0f) < 0.001f) ? 1.0f : g;
+#endif
 }
 
 static void
@@ -895,6 +931,95 @@ count_widgets (WIDGET **widgets)
 static stringbank *bank = NULL;
 static FRAME setup_frame = NULL;
 
+#ifdef __ATARI__
+/* (stage 83) SplitString's answers kept with the string table (both stay
+ * while the main menu is up): init_widgets asks the same ~150 questions in
+ * the same order at every visit to Setup; the strings in the bank are
+ * found again each time (~2M cycles). Checked in call order, then by a
+ * search. NOSPLITMEMO.TST: as before. */
+typedef struct
+{
+	const char *s;
+	char c;
+	short n, cnt;
+	int r;		/* its answers' place in sm_pool */
+} SplitMemo;
+static SplitMemo *sm_tab;
+static const char **sm_pool;
+static int sm_n, sm_cap, sm_cur, sm_pn, sm_pcap;
+static char sm_done;	/* a whole init_widgets kept: look answers up */
+
+static int
+ste_split (const char *str, char splitchar, int n, const char **result,
+		stringbank *b)
+{
+	static int no = -1;
+	int i, k;
+	if (no < 0)
+		no = atari_test_flag ("NOSPLITMEMO.TST") ? 1 : 0;
+	if (no)
+		return SplitString (str, splitchar, n, result, b);
+	/* (from the last one found on, then from the start: no divides) */
+	for (k = sm_cur; sm_done && k < sm_n + sm_cur; k++)
+	{
+		int j = k < sm_n ? k : k - sm_n;
+		const SplitMemo *m = &sm_tab[j];
+		if (m->s == str && m->c == splitchar && m->n == n)
+		{
+			const char **r = sm_pool + m->r;
+			for (i = 0; i < m->cnt; i++)
+				result[i] = r[i];
+			sm_cur = j + 1 < sm_n ? j + 1 : 0;
+			return m->cnt;
+		}
+	}
+	k = SplitString (str, splitchar, n, result, b);
+	if (sm_n == sm_cap)
+	{
+		int nc = sm_cap ? sm_cap * 2 : 128;
+		SplitMemo *t = HRealloc (sm_tab, nc * sizeof *t);
+		if (!t)
+			return k;
+		sm_tab = t;
+		sm_cap = nc;
+	}
+	if (sm_pn + k > sm_pcap)
+	{
+		int nc = sm_pcap ? sm_pcap * 2 : 512;
+		const char **t;
+		while (nc < sm_pn + k)
+			nc *= 2;
+		t = HRealloc ((void *) sm_pool, nc * sizeof *t);
+		if (!t)
+			return k;
+		sm_pool = t;
+		sm_pcap = nc;
+	}
+	for (i = 0; i < k; i++)
+		sm_pool[sm_pn + i] = result[i];
+	sm_tab[sm_n].s = str;
+	sm_tab[sm_n].c = splitchar;
+	sm_tab[sm_n].n = n;
+	sm_tab[sm_n].cnt = k;
+	sm_tab[sm_n].r = sm_pn;
+	sm_pn += k;
+	sm_n++;
+	return k;
+}
+
+static void
+ste_split_forget (void)
+{
+	HFree (sm_tab);
+	HFree ((void *) sm_pool);
+	sm_tab = NULL;
+	sm_pool = NULL;
+	sm_n = sm_cap = sm_cur = sm_pn = sm_pcap = 0;
+	sm_done = 0;
+}
+#define SplitString ste_split
+#endif
+
 static void
 init_widgets (void)
 {
@@ -905,6 +1030,9 @@ init_widgets (void)
 	{
 		bank = StringBank_Create ();
 	}
+#ifdef __ATARI__
+	sm_cur = 0;
+#endif
 	
 	if (setup_frame == NULL)
 	{
@@ -1391,6 +1519,9 @@ init_widgets (void)
 		log_add (log_Warning, "WARNING: Setup strings had %d garbage entries at the end.",
 				count - index);
 	}
+#ifdef __ATARI__
+	sm_done = 1;
+#endif
 }
 
 static void
@@ -1416,6 +1547,15 @@ clean_up_widgets (void)
 
 	/* Clear out the master tables */
 	
+#ifdef __ATARI__
+	/* (stage 83) the string table, the bank and the backgrounds stay
+	 * while the main menu is up (SetupMenu_release when it is left): the
+	 * next Setup finds its strings instead of loading and storing them
+	 * again, and its pictures as they were drawn */
+	if (!atari_test_flag ("NOSETKEEP.TST"))
+		goto keep;
+	ste_split_forget ();
+#endif
 	if (SetupTab)
 	{
 		DestroyStringTable (ReleaseStringTable (SetupTab));
@@ -1431,7 +1571,35 @@ clean_up_widgets (void)
 		DestroyDrawable (ReleaseDrawable (setup_frame));
 		setup_frame = NULL;
 	}
+#ifdef __ATARI__
+keep:
+	;
+#endif
 }
+
+#ifdef __ATARI__
+/* (stage 83) the main menu is left: Setup's kept strings go */
+void
+SetupMenu_release (void)
+{
+	ste_split_forget ();
+	if (SetupTab)
+	{
+		DestroyStringTable (ReleaseStringTable (SetupTab));
+		SetupTab = 0;
+	}
+	if (bank)
+	{
+		StringBank_Free (bank);
+		bank = NULL;
+	}
+	if (setup_frame)
+	{	/* (and its pictures) */
+		DestroyDrawable (ReleaseDrawable (setup_frame));
+		setup_frame = NULL;
+	}
+}
+#endif
 
 void
 SetupMenu (void)
@@ -1441,6 +1609,9 @@ SetupMenu (void)
 	s.InputFunc = DoSetupMenu; AP_NAME (DoSetupMenu);
 	s.initialized = FALSE;
 	SetMenuSounds (MENU_SOUND_ARROWS, MENU_SOUND_SELECT);
+#ifdef __ATARI__
+	if (!SetupTab)	/* (stage 83) kept from the last visit */
+#endif
 	SetupTab = CaptureStringTable (LoadStringTable (SETUP_MENU_STRTAB));
 	if (SetupTab) 
 	{

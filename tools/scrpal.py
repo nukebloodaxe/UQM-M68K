@@ -131,10 +131,20 @@ def band_starts(h, H):
 
 
 def dither_bands(rgb, pals, starts):
-    """Floyd-Steinberg, serpentine, each row with its band's palette"""
+    """Floyd-Steinberg, serpentine, each row with its band's palette.
+    (stage 83) The error of a band's last row is not carried down into the
+    next band: that band's 16 colours are fitted to its own rows, and the
+    previous band's error pushed its first row onto whatever pen absorbed
+    it - one-row streaks at band starts (the main menu's green line across
+    the box at line 104 and the blue one beside "Super Melee!", the
+    title's lines 87-90 and 120). Blurred error -10 %, streak rows
+    4 -> 0 (menu), 8 -> 1 (title). env OLDDITHER=1: as before."""
+    import os
+    keep = bool(os.environ.get('OLDDITHER'))
     h, w, _ = rgb.shape
     img = rgb.astype(float).copy()
     idx = np.zeros((h, w), np.uint8)
+    nxt = set(starts[1:])
     b = 0
     for y in range(h):
         while b + 1 < len(starts) and starts[b + 1] <= y:
@@ -142,6 +152,7 @@ def dither_bands(rgb, pals, starts):
         P = pals[b]
         fwd = y % 2 == 0
         dx = 1 if fwd else -1
+        down = y + 1 < h and (keep or (y + 1) not in nxt)
         for x in (range(w) if fwd else range(w - 1, -1, -1)):
             c = img[y, x]
             k = int((((P - c) * W) ** 2).sum(1).argmin())
@@ -149,7 +160,7 @@ def dither_bands(rgb, pals, starts):
             e = c - P[k]
             if 0 <= x + dx < w:
                 img[y, x + dx] += e * (7 / 16)
-            if y + 1 < h:
+            if down:
                 if 0 <= x - dx < w:
                     img[y + 1, x - dx] += e * (3 / 16)
                 img[y + 1, x] += e * (5 / 16)

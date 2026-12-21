@@ -63,6 +63,9 @@ HASHTABLE_(newHashTable)(
 	assert(maxFillQuotient >= minFillQuotient);
 	
 	hashTable = HASHTABLE_(allocHashTable)();
+#ifdef __ATARI__
+	hashTable->changes = 0;
+#endif
 	hashTable->hashFunction = hashFunction;
 	hashTable->equalFunction = equalFunction;
 	hashTable->copyFunction = copyFunction;
@@ -103,6 +106,9 @@ HASHTABLE_(add)(HASHTABLE_(HashTable) *hashTable,
 			hashTable->entries[hash & hashTable->hashMask]);
 
 	hashTable->numEntries++;
+#ifdef __ATARI__
+	hashTable->changes++;
+#endif
 	if (hashTable->numEntries > hashTable->maxSize)
 		HASHTABLE_(resize)(hashTable);
 
@@ -134,6 +140,9 @@ HASHTABLE_(remove)(HASHTABLE_(HashTable) *hashTable,
 	*entry = next;
 
 	hashTable->numEntries--;
+#ifdef __ATARI__
+	hashTable->changes++;
+#endif
 	if (hashTable->numEntries < hashTable->minSize)
 		HASHTABLE_(resize)(hashTable);
 	

@@ -107,6 +107,9 @@ typedef enum {
 } FlashState;
 
 typedef struct FlashContext FlashContext;
+#ifdef __ATARI__
+void Flash_forgetKept (FlashContext *context);	/* (stage 83) */
+#endif
 
 #ifdef FLASH_INTERNAL
 typedef enum {
