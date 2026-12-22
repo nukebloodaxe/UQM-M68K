@@ -1,0 +1,5 @@
+# rt_menu300 (stage 84): the title and 300 frames of the main menu on the
+# real clock; with CHAIN.TST / BTIMED.TST / 60HZ.TST: every frame's border
+until DoRestart
+wait 300
+quit

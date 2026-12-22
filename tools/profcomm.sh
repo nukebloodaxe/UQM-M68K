@@ -19,7 +19,7 @@ P=$(readlink -f ${PRG:-$D/../port/dist/UQM.PRG})
 m68k-elf-nm -n $P.elf0 | grep -i ' [tT] ' > /tmp/uqm.sym
 echo "profile on" > $O/pon.ini
 # (a span: the end's breakpoint made at the start, its count from there)
-[ -n "$BPOFF" ] && echo "b pc = $BPOFF :${NOFF:-1} :once :trace :file $O/poff.ini" >> $O/pon.ini
+[ -n "$BPOFF" ] && echo "b pc = $BPOFF $([ ${NOFF:-1} -gt 1 ] && echo ":$NOFF") :once :trace :file $O/poff.ini" >> $O/pon.ini
 printf "profile cycles 9000\n${CALLERS:+profile callers 80\n}" > $O/poff.ini
 cat > $O/pstart.ini <<E2
 symbols /tmp/uqm.sym $TB $TB $TB

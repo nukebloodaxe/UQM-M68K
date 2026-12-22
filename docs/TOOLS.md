@@ -147,6 +147,10 @@ tools/
                  AUTO\ZRUN.PRG (icdrun/: runs C:\UQM.PRG), IMG on ACSI 0;
                  IMG holds the game folder (AUTOPLAY.TXT, test hooks,
                  LOWMEM.TST); OUT gets DUMPS.TXT, UQM.LOG, shots (mtools)
+  steemtwice.sh  (stage 84) OUT [SECS2]: two runs of the game in one Steem
+                 session, filmed; steem/lost.py FILM.mkv: the frames
+                 without their bottom 40 lines (the start-up sigil's
+                 ~230 count too: it is black there)
   soak.sh        SECONDS [flags]: unattended melees (BENCH + CPU2), last
                  heap / sound lines
   textbase.sh    where TOS loads the program's text -> /tmp/uqm.base, read

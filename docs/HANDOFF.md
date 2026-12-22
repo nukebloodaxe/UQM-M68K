@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 83)
+## Where things stand (after stage 84)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -530,6 +530,15 @@ Goal now: something **playable** first (Super Melee), then grow.
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
 
+## Next (after stage 84)
+Stage 84 (22 Dec): copy **UQM.PRG** (UQM.PAK as stage 83). David /
+DharkStar: the bottom of the title, the main menu and the intro (the
+chain's lost border arm, stage 71-83); the intro's subtitles (they fade
+now); UQM.LOG "frames without the border's interrupt" (0, or 1-2). A wrong
+subtitle: NOSLT.TST. Open (STAGE-84 "Next"): 60 Hz's band edges near the
+border (view offset by picture), 60 Hz under heavy DMA; the loads after
+the intro; stage 83's list.
+
 ## Next (after stage 83)
 Stage 83 (21 Dec): copy **UQM.PRG and UQM.PAK**. David / DharkStar: the
 main menu's cursor and highlight, opening Setup and back, the title /
@@ -796,6 +805,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 84 | 22 Dec | the bottom border lost for 25 frames after a slow split where bands follow below it (CB_CHAIN left `cb_pre` set; `hw_tb_none` counts such frames now); the timed switch arms the split below itself; the intro: subtitles as masks faded by pens (atari_slt_*, aslt_rows, atari_trans_hook), text rows redrawn only, the tune fades with the last slide, splash flash; INTROTIME / NOSLT.TST; steemtwice.sh; UQM.PRG only |
 | 83 | 21 Dec | the main menu: the flash's 9 frames a item offline in UQM.PAK (mkmflash.py, `_mflash/all`, amf_put; MFCHK) and in groups at run time (aidx_gm, aadd_grp, adisp_near; ADDGCHK), kept between moves (fl_stash), matched against their own lines' bands (atari_add_yoff): menu work 41 036 -> 3 979 ticks; Setup's string bank hashed, its strings / pictures / SplitString answers kept at the menu, backgrounds planar in the pack: opening Setup 7.0 + 1.1 s -> 1.3 + 0.5 s (later < 0.2 + 0.44); SaveResourceIndex by prefix (hashtable `changes`); scrpal's band-start streaks gone; NOADDG, ADDGCHK, NOADN, NOFLKEEP, NOMFLASH, MFCHK, MFPUTCHK, NOSETKEEP, NOSPLITMEMO, NOSAVEKEYS; UQM.PRG and UQM.PAK |
 | 82 | 21 Dec | DharkStar's stage-77 logs: the bottom border lost in DMA frames (his CPU at half speed under a read); the switch timed by MFP Timer D when the DMA may run (hw.s .bt, Timer D free-running from hw_init), the border's Timer B 2 lines earlier then; own read failures forgiven after 32 good reads; hatari-slow HATARI_CPU_BURST (a DMA's bus bursts): bottoms lost or shifted 215 -> 14 of ~350; the setup pages' bands kept as rows and copied back (key presses ~5x quicker; atari_mb_*, tools/menuwalk.sh); BTIMED, NOBTIMED, NOMBC, MBCHK; UQM.PRG only |
 | 81 | 21 Dec | collision broad phase: the solid elements' list with kept columns (alogic.s abp_build, acoll_vec), valid by a generation counter (process.c atari_bp_gen), not for queues under 32; exact, last battle -1.5 %; x-sorting measured and dropped; NOBP; UQM.PRG only |
@@ -953,7 +963,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b, stage 78: 912c233, stage 79: ba24348, stage 80: e691cfd, stage 81: 08fac9b, stage 82: 73b3df6, stage 83: a617e9b), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b, stage 78: 912c233, stage 79: ba24348, stage 80: e691cfd, stage 81: 08fac9b, stage 82: 73b3df6, stage 83: a617e9b, stage 84: aa2cdbe), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -1757,6 +1767,19 @@ UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (stage
 - The DMA chip may be driven by one party at a time: while an own read
   runs, flock is set (TOS's floppy VBL keeps off) and the trap guards make
   any GEMDOS / BIOS / XBIOS call wait - the drivers never meet it.
+
+### Stage 84's facts (timer_b_border has no spare cycles)
+- With bands below the border, the time from the switch's return write to
+  the end of line 200's display must hold the arm of the next split, and
+  the handler must be gone soon after: ~100 cycles added anywhere in
+  timer_b_border's normal path make a split below late in Steem (Hatari
+  still shows 0). Count things in the VBL instead.
+- A flag that says "Timer B is armed" must be cleared by whoever stops it.
+- "NOT opened 0" in a log says nothing about frames whose handler never
+  ran: look at "frames without the border's interrupt" and compare
+  "border: N frames" with the VBLs.
+- Steem SSE 4.2.1 here runs David's TOS 1.62 image now (TOS=...); a player
+  without UQM.CFG on a 60 Hz desktop gets 60 Hz, 224 lines.
 
 ## Reading a real machine's video lines (stage 57)
 UQM.LOG's "video" lines (adiag.c). At start: the desktop's rate and sync,
