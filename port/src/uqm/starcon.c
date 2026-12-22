@@ -260,8 +260,8 @@ while (--ac > 0)
 			{
 #ifdef __ATARI__
 				{	/* (stage 50) the kept IP graphics go first */
-					extern int ste_ip_release (void);
-					ste_ip_release ();
+					extern void ste_ip_talk (void);
+					ste_ip_talk ();	/* (stage 86: or stay for a talk) */
 				}
 #endif
 				if (GET_GAME_STATE (CHMMR_BOMB_STATE) == 2

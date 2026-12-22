@@ -811,3 +811,14 @@ GetTrackSubtitle (void)
 	advance ();
 	return cur_sub ? cur_sub->text : NULL;
 }
+
+/* (stage 86) the text of the page after the one showing (comm.c draws it
+ * ahead of time); NULL: none, nothing playing, or the track is past the
+ * page now already (any look at its position can move it on) */
+const UNICODE *
+atari_next_subtitle (const UNICODE *now)
+{
+	TChunk *c = cur_sub && cur_sub->text == now ? find_next_page (cur_sub)
+			: NULL;
+	return c ? c->text : NULL;
+}

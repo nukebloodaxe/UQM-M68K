@@ -357,3 +357,44 @@ atari_keep_old_log (void)
 	(void) Fdelete ("UQMOLD.LOG");
 	return Frename (0, "UQM.LOG", "UQMOLD.LOG");
 }
+
+/* (stage 86) COMMTIME.TST: a conversation's start and end step by step -
+ * each atari_ct (name) notes the 200 Hz clock and the pack bytes read so
+ * far; atari_ct (NULL) writes them into UQM.LOG */
+#define CT_N 80
+static struct { const char *s; unsigned long t, b, w; } *ct_m;
+extern unsigned long pk_own_kb, pk_own_t;	/* bytes, 26 us */
+static int ct_on = -1, ct_n;
+void
+atari_ct (const char *s)
+{
+	extern int atari_flag_present (const char *name);
+	int i;
+	if (!ct_on)
+		return;
+	if (ct_on < 0)
+	{
+		ct_on = atari_flag_present ("COMMTIME.TST") != 0;
+		if (ct_on && !(ct_m = malloc (CT_N * sizeof *ct_m)))
+			ct_on = 0;
+		if (!ct_on)
+			return;
+	}
+	if (s)
+	{
+		if (ct_n < CT_N)
+		{
+			ct_m[ct_n].s = s;
+			ct_m[ct_n].b = pk_own_kb;
+			ct_m[ct_n].w = pk_own_t;
+			ct_m[ct_n++].t = *(volatile unsigned long *) 0x4baL;
+		}
+		return;
+	}
+	for (i = 1; i < ct_n; i++)
+		log_add (log_Info, "ct: %6lu %5lu ms to %s (pack: %lu bytes, %lu ms)",
+				(ct_m[i].t - ct_m[0].t) * 5, (ct_m[i].t - ct_m[i - 1].t) * 5,
+				ct_m[i].s, ct_m[i].b - ct_m[i - 1].b,
+				(ct_m[i].w - ct_m[i - 1].w) * 26 / 1000);
+	ct_n = 0;
+}

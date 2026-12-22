@@ -119,7 +119,9 @@ static unsigned long dd_chk_n, dd_chk_bad;
  * one at a time - the stream whose read it is, the ring position it
  * fills, its bytes and the pack's offset; the stream's generation at its
  * start (a tune's or a clip's change in between: its bytes dropped) */
-static unsigned char ar_who;	/* 0 none, 1 music, 2 speech */
+static unsigned char ar_who;	/* 0 none, 1 music, 2 speech; (stage 86) into
+		 * the memory they are held in: 3 the speech's, 4 the tune's */
+#define WHO_M(w) ((w) == 1 || (w) == 4)
 static unsigned char ar_nobg;	/* NOBGREAD.TST: each waited for (stage 61) */
 static unsigned short ar_w, ar_gen, st_gen, sp_gen;
 static long ar_n, ar_at, ar_l0;
@@ -127,7 +129,9 @@ static unsigned long ar_t0;
 static unsigned long ar_nbg, ar_nwait, ar_fly, ar_flymax, ar_cpu, ar_redo;
 static unsigned long ar_cmax, ar_wt;
 static int ar_simr;	/* (SLOWACSI) */
-static unsigned long pk_own_n, pk_own_kb, pk_own_t, pk_own_late, pk_own_cmd;
+static unsigned long pk_own_n;
+unsigned long pk_own_kb, pk_own_t;
+static unsigned long pk_own_late, pk_own_cmd;
 static unsigned char sv_log;	/* STARVLOG.TST: a line at each starving (test) */
 static unsigned long sv_last, sv_lastsp;
 static unsigned char ar_sim;	/* SLOWACSI.TST: a real drive's time (test) */	/* (the waits: in 26 us) */
@@ -294,6 +298,21 @@ static long *sp_hoff;
 static unsigned char hold_off_tst, hold_tunes;
 unsigned long hold_st_n, hold_st_kb, hold_st_no, hold_sp_n, hold_sp_kb,
 		hold_sp_part, hold_sp_no, hold_fail, hold_chk_n, hold_chk_bad;
+/* (stage 86) a hold is filled in the background while it plays already:
+ * sp_hf / st_hf bytes are there, of sp_hn / st_end (HOLDSYNC.TST: read
+ * whole first, as before - 0.6 s of a talk's start on a hard disk) */
+static long sp_hf, sp_hn, st_hf;
+static int sp_hi;	/* the segment sp_hf is in */
+static unsigned char hold_sync;
+static unsigned long hold_t0;
+static void hold_bg (void);
+static int hold_piece (int who, long max);
+static void hold_start (int who);
+extern short am_pend;	/* (stage 86) amod.s */
+extern void amod_prestep (long n);
+static unsigned long pre_t;
+static long mod_low = SRING / 4;	/* st_mix at once below it */
+static unsigned short mod_pq, mod_ps;	/* bytes a 200 Hz tick: 2 x, 1.25 x */
 static int hold_read (struct adisk_file *df, long fh, long off, long n,
 		void *dst);
 static long hold_room (long want, long cap);
@@ -746,6 +765,7 @@ asnd_init (void)
 	nosfx = atari_test_flag ("NOSFX.TST");
 	rd_nogate = atari_test_flag ("NORDGATE.TST");
 	hold_off_tst = atari_test_flag ("NOHOLD.TST");	/* (stage 74) */
+	hold_sync = atari_test_flag ("HOLDSYNC.TST");	/* (stage 86) */
 	rd_log = atari_test_flag ("RDLOG.TST");
 	rd_nofit = atari_test_flag ("NORDFIT.TST");
 	rd_nopkw = atari_test_flag ("NOPKWAIT.TST");
@@ -2110,10 +2130,12 @@ ar_poll (int wait)
 	rd_late += hw_cb_late - ar_l0;
 	rd_bytes += n;
 	rd_note (c, n, hw_cb_late - ar_l0);
-	if (who == 1 ? ar_gen != st_gen : ar_gen != sp_gen)
+	if (WHO_M (who) ? ar_gen != st_gen : ar_gen != sp_gen)
 		return 1;	/* (the tune / clip changed: dropped) */
-	dst = (who == 1 ? sring : vring) + ar_w;
-	fh = who == 1 ? mus_fh : sp_fh;
+	dst = who == 3 ? (signed char *) sp_hold + sp_hf
+			: who == 4 ? (signed char *) st_hold + st_hf
+			: (who == 1 ? sring : vring) + ar_w;
+	fh = WHO_M (who) ? mus_fh : sp_fh;
 	if (r == 2 && aq_bounce_t (&c))
 		ar_cpu += c;	/* (the bounce buffer's copy) */
 	if (r == 2 && dd_chk)
@@ -2144,7 +2166,7 @@ ar_poll (int wait)
 		 * the rest of the run - its reads hold the interrupts (the
 		 * late band splits marked "d") */
 		int fails;
-		struct adisk_file *df = who == 1 ? st_df : sp_df;
+		struct adisk_file *df = WHO_M (who) ? st_df : sp_df;
 		ar_goods = 0;
 		fails = ++ar_fails;
 		ar_fails_all++;
@@ -2152,17 +2174,17 @@ ar_poll (int wait)
 		{
 			log_add (log_Warning, "disk: own ACSI read failed (%d close"
 					" together, %ld in all) - the %s"
-					" reads through GEMDOS from now on", fails, ar_fails_all, who == 1
+					" reads through GEMDOS from now on", fails, ar_fails_all, WHO_M (who)
 					? "music" : "speech");
 			if (df)
 				df->n = 0;
-			if (who == 1)
+			if (WHO_M (who))
 				st_df = NULL;
 		}
 		else
 			log_add (log_Warning, "disk: own ACSI read failed (%d close"
 					" together, %ld in all) - this"
-					" %s chunk through GEMDOS", fails, ar_fails_all, who == 1 ? "music"
+					" %s chunk through GEMDOS", fails, ar_fails_all, WHO_M (who) ? "music"
 					: "speech");
 		ar_redo++;
 		if (Fseek (ar_at, (short) fh, 0) != ar_at || rd_fread (fh, n, dst)
@@ -2178,6 +2200,10 @@ ar_poll (int wait)
 	}
 	if (who == 1)
 		st_commit (ar_w, n);
+	else if (who == 3)
+		sp_hf += n;
+	else if (who == 4)
+		st_hf += n;
 	else
 		sp_commit (ar_w, n);
 	return 1;
@@ -2252,15 +2278,16 @@ ar_start (int who, struct adisk_file *f, long at, long n, signed char *ring,
 		unsigned short w, int wait)
 {
 	unsigned long t0 = rd_clock (), c;
-	long m = adisk_begin (f, (unsigned long) at, n, ring + w);
+	long m = adisk_begin (f, (unsigned long) at, n, ring + w);	/* (3, 4:
+			 * ring = the hold's next byte, w 0) */
 	if (m == -4)
 		return 0;
 	if (m < 0)
 	{
 		log_add (log_Warning, "disk: own ACSI read refused - the %s reads"
-				" through GEMDOS from now on", who == 1 ? "music" : "speech");
+				" through GEMDOS from now on", WHO_M (who) ? "music" : "speech");
 		f->n = 0;
-		if (who == 1)
+		if (WHO_M (who))
 			st_df = NULL;
 		return -1;
 	}
@@ -2268,7 +2295,7 @@ ar_start (int who, struct adisk_file *f, long at, long n, signed char *ring,
 	ar_w = w;
 	ar_n = m;
 	ar_at = at;
-	ar_gen = who == 1 ? st_gen : sp_gen;
+	ar_gen = WHO_M (who) ? st_gen : sp_gen;
 	ar_t0 = t0;
 	ar_l0 = hw_cb_late;
 	c = rd_clock () - t0;	/* the command's bytes, the CPU's part */
@@ -2401,6 +2428,19 @@ st_read_g (int gated)
 			n = st_end - st_pos;
 		if (n > SRING - w)
 			n = SRING - w;
+		if (ar_who == 4)
+			ar_poll (0);
+		if (st_pos + n > st_hf && st_hf < st_end)
+		{	/* (stage 86) not there yet: what is; none: the next piece
+			 * at once, if it cannot wait */
+			while (st_pos >= st_hf && st_hf < st_end && (!gated
+					|| (!ar_who && used < SRING / 8)))
+				hold_piece (4, 8192);
+			if (n > st_hf - st_pos)
+				n = st_hf - st_pos;
+			if (n <= 0)
+				return 0;
+		}
 		n &= ~3L;
 		if (n > 0)
 		{
@@ -2535,6 +2575,9 @@ asnd_spk_stop (void)
 	sp_on = 0;
 	sp_seg = NULL;
 	sp_gen++;	/* (stage 62) a read in flight: its bytes dropped */
+	if (ar_who == 3)
+		ar_settle ();	/* (stage 86: before its memory goes) */
+	sp_hf = sp_hn = 0;
 	free (sp_hold);	/* (stage 74) */
 	free (sp_hoff);
 	sp_hold = NULL;
@@ -2683,8 +2726,9 @@ sp_read_g (int gated)
 	int dd;
 	if (!sp_on || sp_eof || !sp_seg)
 		return 0;
-	if (ar_who && !ar_poll (!gated))
-		return 0;	/* (stage 62: an own read in flight - the next poll) */
+	if (ar_who && !ar_poll (!gated && !sp_hold) && !sp_hold)
+		return 0;	/* (stage 62: an own read in flight - the next poll;
+					 * stage 86: from the hold it needs no DMA) */
 	if (!sp_on || sp_eof || !sp_seg)
 		return 0;
 	while (sp_iseg < sp_nseg && sp_segpos >= sp_seg[sp_iseg].len)
@@ -2716,7 +2760,22 @@ sp_read_g (int gated)
 	if (s->off < 0)
 		memset (vring + w, 0, n);
 	else if (sp_hoff && sp_hoff[sp_iseg] >= 0)	/* (stage 74) held */
-		memcpy (vring + w, sp_hold + sp_hoff[sp_iseg] + sp_segpos, n);
+	{
+		long p = sp_hoff[sp_iseg] + sp_segpos;
+		if (p + n > sp_hf && sp_hf < sp_hn)
+		{	/* (stage 86) as st_read_g's */
+			while (p >= sp_hf && sp_hf < sp_hn && (!gated
+					|| (!ar_who && used < VRING / 8)))
+				hold_piece (3, 8192);
+			if (n > sp_hf - p)
+				n = (sp_hf - p) & ~3L;
+			if (n <= 0)
+				return 0;
+		}
+		memcpy (vring + w, sp_hold + p, n);
+	}
+	else if (ar_who)
+		return 0;	/* (stage 86: past the held clips, a read in flight) */
 	else if (dd)
 	{	/* (stage 62) without the driver, in the background: ending on a
 		 * 512-byte sector of the pack (then straight into the ring) */
@@ -2774,13 +2833,14 @@ asnd_spk_play (const struct spk_seg *s, int n, int first, unsigned long skip)
 	int k;
 	sp_on = 0;
 	sp_gen++;
-	if (ar_who == 2)
+	if (ar_who == 2 || ar_who == 3)
 		ar_settle ();	/* (stage 62: the last clip's read, dropped) */
 	if (!vring || sp_fh < 0 || !asnd_on)
 	{
 		sp_seg = NULL;
 		return;
 	}
+	sp_hf = sp_hn = 0;
 	free (sp_hold);		/* (stage 74) the last track's */
 	free (sp_hoff);
 	sp_hold = NULL;
@@ -2806,28 +2866,12 @@ asnd_spk_play (const struct spk_seg *s, int n, int first, unsigned long skip)
 			sp_hold = at ? hold_alloc (at) : NULL;
 			if (sp_hold)
 			{
-				long j0 = -1, run = 0;
-				for (i = first; i <= n; i++)
-				{	/* runs of clips next to each other in the pack:
-					 * one read each */
-					int in = i < n && sp_hoff[i] >= 0;
-					if (in && j0 >= 0 && s[i].off == s[j0].off + run
-							&& sp_hoff[i] == sp_hoff[j0] + run)
-					{
-						run += s[i].len;
-						continue;
-					}
-					if (j0 >= 0 && !hold_read (sp_df, sp_fh, s[j0].off, run,
-							sp_hold + sp_hoff[j0]))
-					{
-						hold_fail++;
-						free (sp_hold);
-						sp_hold = NULL;
-						break;
-					}
-					j0 = in ? i : -1;
-					run = in ? s[i].len : 0;
-				}
+				sp_hf = 0;
+				sp_hn = at;
+				sp_hi = first;
+				sp_seg = s;	/* (hold_next's) */
+				sp_nseg = n;
+				hold_start (3);
 				sp_fpos = -1;
 			}
 			if (sp_hold)
@@ -2865,6 +2909,9 @@ asnd_spk_play (const struct spk_seg *s, int n, int first, unsigned long skip)
 	{
 		long used = (unsigned short) (sp_w - sp_r) & (VRING - 1);
 		int dd = sp_df && sp_df->n;
+		if (sp_hold && sp_hf < sp_hn && used >= VRING / 4)
+			break;	/* (stage 86: the hold's next reads are quicker than
+					 * it plays) */
 		if ((dd || (!rd_nogate && rd_need (CHUNK))) && used >= VRING / 2)
 			break;	/* (stage 62: own reads - the rest in the background) */
 		if (!dd)
@@ -2874,6 +2921,7 @@ asnd_spk_play (const struct spk_seg *s, int n, int first, unsigned long skip)
 	}
 	if (sp_df && sp_df->n)
 		sp_read_g (1);	/* (stage 62) the next one running */
+	hold_bg ();	/* (stage 86) */
 }
 
 void asnd_spk_pause (int on) { sp_pause = on; }
@@ -2920,11 +2968,18 @@ asnd_spk_volume (int v)
 void
 asnd_poll (void)
 {
+	/* (stage 86) a module: a second poll in the same 5 ms has nothing to do
+	 * - no time has passed for the mixer, no stream or hold wants a read */
+	if (st_mod && st_primed && TICKS_200 == poll_last && !sv_log && !cap
+			&& st_on && ((unsigned short) (st_w - st_r) & (SRING - 1)) >= mod_low
+			&& !(sp_on && !sp_eof && (sp_hf < sp_hn || VRING - 4
+			- ((unsigned short) (sp_w - sp_r) & (VRING - 1)) >= 4096)))
+		return;
 	/* (stage 77) a module playing, no speech: most polls (a dozen or more
 	 * a frame) find the ring too full for st_mix's least - out at once,
 	 * before the full poll's register saves (asnd_poll_full: the whole
 	 * poll was ~830 cycles, ~2.5 % of a conversation) */
-	if (st_mod && !sp_on && !ar_who && !sv_log && !cap && st_on && !st_eof)
+	if (st_mod && !am_pend && !sp_on && !ar_who && !sv_log && !cap && st_on && !st_eof)
 	{
 		long n = SRING - 4 - ((unsigned short) (st_w - st_r) & (SRING - 1));
 		if (n < MOD_MINMIX && (st_looping || st_end - st_pos > n))
@@ -2992,18 +3047,32 @@ asnd_poll_full (void *from)
 			 * of it for 0.4 s after asnd_mix_wait (comm.c: a new page) */
 			long used = (unsigned short) (st_w - st_r) & (SRING - 1);
 			long m = 4096;
-			if (used >= SRING / 4 && !mod_eager)
+			/* (stage 86) from 0.3 s ahead on, not 0.65: at a tune's
+			 * start the ring grows at twice the clock's pace - it was
+			 * filled to 0.65 s in one go, 0.2 s of a talk's first frame */
+			long low = mod_low;	/* (mod_start: once a tune) */
+			if (used >= low && !mod_eager)
 			{
 				unsigned long e = t - mix_t;
 				if (used >= SRING / 2 && (long) (mix_until - t) > 0)
 					m = 0;
 				else
 				{
-					if (e > 80)
-						e = 80;
-					m = (long) e * (snd_rate * (snd_st ? 2 : 1) / 160);
-					if (m > 2048)
-						m = 2048;
+					/* (stage 86) below 0.65 s: twice the clock's pace, but
+					 * for 2 s after the start; polls far apart (a load):
+					 * all of 0.33 s, more may not come soon */
+					int grow = used < SRING / 4;
+					if (grow && e >= 25 && !hold_tunes)	/* (not in a talk) */
+						m = 4096;
+					else
+					{
+						if (e > 80)
+							e = 80;
+						m = (long) ((unsigned short) e * (unsigned long) (grow
+								&& (long) (t - pre_t) >= 0 ? mod_pq : mod_ps));
+						if (m > 2048)
+							m = 2048;
+					}
 				}
 			}
 			else if (used >= SRING / 2)
@@ -3013,6 +3082,13 @@ asnd_poll_full (void *from)
 				st_mix (m);
 				mix_t = t;
 			}
+			/* (stage 86) the samples' scaled copies, 1 KB each 20 ms */
+			if (am_pend && (long) (t - pre_t) >= 4 && used >= low
+					&& (long) (mix_until - t) <= 0)
+			{
+				amod_prestep (1024);
+				pre_t = t;
+			}
 		}
 		else
 			st_read_g (1);
@@ -3021,6 +3097,7 @@ asnd_poll_full (void *from)
 		poll_last = 0;
 	if (sp_on && !sp_eof && !spfirst)
 		sp_read_g (1);	/* (after a music read: only if still safe) */
+	hold_bg ();	/* (stage 86) */
 	if (cap && !cap_roll && cap_n > cap_max - RING)
 		cap_write ();	/* (SNDCAP.TST: the buffer is full) */
 }
@@ -3035,6 +3112,8 @@ asnd_hold_tunes (int on)
 	hold_tunes = on;
 	if (!on && st_hold)
 	{
+		if (ar_who == 4)
+			ar_settle ();	/* (stage 86) */
 		free (st_hold);
 		st_hold = NULL;
 		st_fpos = -1;
@@ -3118,6 +3197,106 @@ hold_read (struct adisk_file *df, long fh, long off, long n, void *dst)
 	if (Fseek (off, fh, 0) != off)
 		return 0;
 	return rd_fread (fh, n, dst) == n;
+}
+
+/* (stage 86) a hold's next bytes: where in the pack, n of them (clips
+ * next to each other in the pack as one), at most max and ending on a
+ * sector of it (the next then goes straight into place); 0 = it is full */
+static long
+hold_next (int who, long max, long *at)
+{
+	long n, e;
+	if (who == 4)
+	{
+		n = st_end - st_hf;
+		*at = (long) st_base + st_hf;
+	}
+	else
+	{
+		int i;
+		if (sp_hf >= sp_hn)
+			return 0;
+		while (sp_hoff[sp_hi] < 0 || sp_hf >= sp_hoff[sp_hi] + sp_seg[sp_hi].len)
+			sp_hi++;
+		n = sp_hoff[sp_hi] + sp_seg[sp_hi].len - sp_hf;
+		*at = sp_seg[sp_hi].off + sp_hf - sp_hoff[sp_hi];
+		for (i = sp_hi + 1; n < max && i < sp_nseg && sp_hoff[i] == sp_hf + n
+				&& sp_seg[i].off == *at + n; i++)
+			n += sp_seg[i].len;
+	}
+	if (n > max)
+		n = max;
+	e = (*at + n) & -512L;
+	if (e > *at)
+		n = e - *at;
+	return n;
+}
+
+/* the next piece at once (one in flight lands first: that one then) */
+static int
+hold_piece (int who, long max)
+{
+	long at, n;
+	unsigned char *d;
+	if (ar_who)
+	{
+		int w = ar_who;
+		ar_settle ();
+		if (w == who)
+			return 1;
+	}
+	n = hold_next (who, max, &at);
+	if (n <= 0)
+		return 0;
+	d = who == 4 ? st_hold + st_hf : sp_hold + sp_hf;
+	if (!hold_read (who == 4 ? st_df : sp_df, who == 4 ? mus_fh : sp_fh, at,
+			n, d))
+	{
+		hold_fail++;
+		memset (d, 0, n);
+	}
+	if (who == 4)
+		st_hf += n, st_fpos = -1;
+	else
+		sp_hf += n, sp_fpos = -1;
+	return 1;
+}
+
+/* a hold's start: whole at once without own reads, else nothing yet */
+static void
+hold_start (int who)
+{
+	struct adisk_file *f = who == 4 ? st_df : sp_df;
+	if (hold_sync || ar_nobg || !f || !f->n)
+		while (hold_piece (who, 0x7ffffe00L))
+			;
+	else
+		hold_piece (who, 8192);	/* (0.65 s of it: before it plays) */
+	hold_t0 = TICKS_200;
+}
+
+/* a poll's end: the next 16 KB of a hold in the background */
+static void
+hold_bg (void)
+{
+	int who = sp_on && sp_hold && sp_hf < sp_hn ? 3
+			: st_on && st_hold && st_hf < st_end ? 4 : 0;
+	struct adisk_file *f = who == 4 ? st_df : sp_df;
+	long at, n;
+	if (!who || ar_who || !f || !f->n)
+		return;
+	/* (0.4 s after its start: a talk's first frame draws a page and the
+	 * whole alien, and the DMA would take a third of the CPU meanwhile;
+	 * the ring has 0.65 s) */
+	if (who == 3 && TICKS_200 - hold_t0 < 80 && ((unsigned short) (sp_w - sp_r)
+			& (VRING - 1)) > VRING / 12)
+		return;
+	if (ar_chain_busy (1))
+		return;
+	n = hold_next (who, 16384, &at);
+	if (n > 0)
+		ar_start (who, f, at, n, (signed char *) (who == 4 ? st_hold + st_hf
+				: sp_hold + sp_hf), 0, 0);
 }
 
 /* (stage 73) the module's memory back */
@@ -3270,7 +3449,20 @@ mod_start (long i, int loop)
 	cap_go = 1;
 	st_primed = 0;
 	st_on = 1;
+	while (mod_eager && am_pend)
+		amod_prestep (1L << 20);
+	{	/* (stage 86) asnd_poll_full's figures */
+		unsigned long b = snd_rate * (snd_st ? 2 : 1);
+		mod_low = b * 3 / 10;
+		if (mod_low > SRING / 4)
+			mod_low = SRING / 4;
+		mod_pq = b / 100;
+		mod_ps = b / 160;
+	}
 	st_mix ((long) (snd_rate / 2) * (snd_st ? 2 : 1));	/* ~0.5 s */
+	mix_t = TICKS_200;
+	pre_t = mix_t + 400;	/* (the scaled copies: 2 s from now on - what
+							 * starts with the tune, a talk, first) */
 	st_primed = 1;
 	return 1;
 }
@@ -3285,7 +3477,7 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 	(void) m;
 	st_on = 0;
 	st_gen++;
-	if (ar_who == 1)
+	if (WHO_M (ar_who))
 		ar_settle ();	/* (stage 62: the last tune's read, dropped) */
 	if (h & TUNE_SELFLOOP)
 		loop = 1;	/* (as MikMod: the MOD's own jump back) */
@@ -3330,12 +3522,9 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 		 * if all of it fits - a part was room enough to take all of it,
 		 * past the cap and the HOLD_KEEP left) */
 		st_hold = hold_alloc (st_end);
-		if (st_hold && !hold_read (st_df, mus_fh, st_base, st_end, st_hold))
-		{
-			free (st_hold);
-			st_hold = NULL;
-			hold_fail++;
-		}
+		st_hf = 0;
+		if (st_hold)
+			hold_start (4);
 		if (st_hold)
 			hold_st_n++, hold_st_kb += st_end >> 10;
 		st_fpos = -1;	/* (a GEMDOS read moved the file) */
@@ -3376,12 +3565,25 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 		}
 		if (st_df)
 			st_read_g (1);	/* (stage 62) the next one running */
+		hold_bg ();	/* (stage 86) */
 	}
 	st_primed = 1;
 	mend = 0;
 }
 
-void asnd_music_stop (void) { st_on = 0; mplay = 0; st_gen++; if (st_mod) mod_free (); free (st_hold); st_hold = NULL; }
+void
+asnd_music_stop (void)
+{
+	st_on = 0;
+	mplay = 0;
+	st_gen++;
+	if (ar_who == 4)
+		ar_settle ();	/* (stage 86) */
+	if (st_mod)
+		mod_free ();
+	free (st_hold);
+	st_hold = NULL;
+}
 
 int
 asnd_music_playing (void)

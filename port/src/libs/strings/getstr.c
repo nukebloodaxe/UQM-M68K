@@ -309,10 +309,14 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 		goto err;
 	ts_data = NULL;
 
+#ifndef __ATARI__	/* (stage 86) made when a name is first looked up
+			 * (strings.c GetStringByName - no caller in the game): a
+			 * malloc and a hash a phrase, 40 ms of a talk's start */
 	nameHashTable = StringHashTable_newHashTable(
 			NULL, NULL, NULL, NULL, NULL, 0, 0.85, 0.9);
 	if (nameHashTable == NULL)
 		goto err;
+#endif
 	
 	path_len = clip_path ? strlen (clip_path) : 0;
 
@@ -391,16 +395,6 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 						POOL_SIZE) || !ensureBufSize (&clipdata, &tot_clip_size,
 						tc, POOL_SIZE))
 					goto err;
-				if (cnt > 4)
-				{
-					StringHashTable_HashTable *t = StringHashTable_newHashTable (
-							NULL, NULL, NULL, NULL, NULL, cnt, 0.85, 0.9);
-					if (t)
-					{
-						StringHashTable_deleteHashTable (nameHashTable);
-						nameHashTable = t;
-					}
-				}
 			}
 			q = cb + 6;
 			for (k = 0; k < cnt && q + 6 <= e; k++)
@@ -438,13 +432,19 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 					if (TimeStampLine[0] == '#')
 					{
 						tslen[stringI] = 0;
-						tsptr = strstr (TimeStampLine, name);
+						/* (stage 86) "#(NAME) 3304,..." nearly always: no
+						 * search; its blanks looked at one by one */
+						if (nl > 1 && !memcmp (TimeStampLine + 2, name, nl - 1))
+							tsptr = TimeStampLine + 2;
+						else
+							tsptr = strstr (TimeStampLine, name);
 						if (tsptr)
 						{
 							int l;
-							tsptr += strlen(name) + 1;
+							tsptr += nl;	/* (its length and 1) */
 							ts_ok = TRUE;
-							while (! strcspn(tsptr," \t\r\n") && *tsptr)
+							while (*tsptr == ' ' || *tsptr == '\t'
+									|| *tsptr == '\r' || *tsptr == '\n')
 								tsptr++;
 							if (*tsptr)
 							{
@@ -452,7 +452,7 @@ _GetConversationData (const char *path, RESOURCE_DATA *resdata)
 								if (!ensureBufSize (&ts_data, &tot_ts_size, TSOffs + l,
 										POOL_SIZE))
 									goto err;
-								strcpy (&ts_data[TSOffs], tsptr);
+								memcpy (&ts_data[TSOffs], tsptr, l);
 								TSOffs += l;
 								tslen[stringI] = l;
 							}
@@ -768,12 +768,16 @@ ste_pooled:
 #endif
 			// Store the STRING in the hash table indexed by the dialog
 			// name.
+#ifndef __ATARI__
 			str = &lpST->strings[stringCount];
 			for (stringI = 0; stringI < stringCount; stringI++)
 			{
 				StringHashTable_add (nameHashTable, str[stringI].data,
 						&str[stringI]);
 			}
+#else
+			(void) str;
+#endif
 
 			lpST->nameIndex = nameHashTable;
 		}

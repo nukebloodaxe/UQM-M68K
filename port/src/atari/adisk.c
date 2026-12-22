@@ -453,6 +453,23 @@ runs (struct part *p, unsigned long c, unsigned long size, struct adisk_file *f)
 		long nx;
 		if (c < 2)
 			return 0;
+		if (p->fat16)
+		{	/* (stage 86) a run in one go a FAT sector: a speech pack's 10-20
+			 * MB in one piece took ~50 ms, a call an entry, at every talk's
+			 * start. An entry is taken only if it is the next cluster (and
+			 * one there is); anything else is the loop's below */
+			unsigned long km = (need - got + p->clus - 1) / p->clus;
+			unsigned long top = p->nclus + 1;
+			while (k < km && c < top && fat_next (p, c) == (long) c + 1)
+			{
+				const unsigned char *e = fat_c + ((c * 2) & 511);
+				const unsigned char *z = fat_c + 512;
+				unsigned short w = (unsigned short) (c + 1);
+				while (k < km && c < top && e < z
+						&& e[0] == (unsigned char) w && e[1] == w >> 8)
+					e += 2, w++, c++, k++;
+			}
+		}
 		while (got + k * p->clus < need && (nx = fat_next (p, c)) == (long) c + 1)
 			c++, k++;
 		if (f->n >= ADISK_RUNS)

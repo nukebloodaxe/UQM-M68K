@@ -369,6 +369,19 @@ GetStringAddress (STRING String)
 STRING
 GetStringByName (STRING_TABLE StringTable, const char *index)
 {
+#ifdef __ATARI__
+	if (!StringTable->nameIndex && (StringTable->flags & HAS_NAMEINDEX))
+	{	/* (stage 86) the names' table, at the first look */
+		STRING str = &StringTable->strings[StringTable->size];
+		int i;
+		StringTable->nameIndex = StringHashTable_newHashTable (NULL, NULL,
+				NULL, NULL, NULL, StringTable->size, 0.85, 0.9);
+		if (!StringTable->nameIndex)
+			return NULL;
+		for (i = 0; i < StringTable->size; i++)
+			StringHashTable_add (StringTable->nameIndex, str[i].data, &str[i]);
+	}
+#endif
 	return (STRING) StringHashTable_find (StringTable->nameIndex, index);
 }
 

@@ -114,11 +114,15 @@ RECT CommWndRect = {
 	{0, 0}
 };
 
+static unsigned char ste_ct_fr;
+extern void atari_ct (const char *);	/* (stage 86) */
+#define CT(x) atari_ct (x)
 static void ClearSubtitles (void);
 static void CheckSubtitles (void);
 static void RedrawSubtitles (void);
 
 
+static COORD add_text (int status, TEXT *pTextIn);
 #ifndef __ATARI__
 #define RESP_BOTTOM SIS_SCREEN_HEIGHT
 #endif
@@ -264,6 +268,200 @@ _count_lines (TEXT *pText)
 	return numLines;
 }
 
+#ifdef __ATARI__
+/* (stage 86) Subtitle pages, two of them: the one showing, and the next,
+ * drawn a line every other frame into a spare cache frame while the one
+ * before it is read (a page at once held the alien for 0.2-0.35 s). A
+ * page's lines are add_text's own (status 1), in the same order; the
+ * next one is used if its text and place are what add_text wants, else
+ * the page is drawn at once as before. NOSUBPRE.TST: always. */
+typedef struct
+{
+	FRAME f;	/* the cache frame (0: TextCacheFrame / a spare not made yet) */
+	CONTEXT cx;
+	const UNICODE *str;	/* its text */
+	POINT base;	/* where that was to go */
+	TEXT t;
+	const char *p;	/* the next line */
+	COORD y0, y1;
+	SIZE leading;
+	char st;	/* 0 nothing, 1 lines left, 2 its mask left, 3 ready */
+} STE_PAGE;
+static STE_PAGE ste_pg[2];
+static int ste_pg_cur;
+static unsigned char ste_pg_wait, ste_pg_fail;
+static signed char ste_pg_off = -1;
+long ste_pg_hit, ste_pg_part, ste_pg_miss;
+extern void atari_pkey_swap (FRAME), atari_pkey_make (FRAME);
+
+static CONTEXT
+ste_cache_context (FRAME *f, const char *name)
+{
+	CONTEXT cx = CreateContext (name);
+	Color back = BUILD_COLOR (MAKE_RGB15 (0x00, 0x00, 0x10), 0x00);
+	*f = CaptureDrawable (CreateDrawable (WANT_PIXMAP, SIS_SCREEN_WIDTH
+			+ STE_TC_XO, SIS_SCREEN_HEIGHT - SLIDER_Y - SLIDER_HEIGHT + 2, 1));
+	if (!cx || !*f)
+		return cx;
+	SetContext (cx);
+	SetContextFGFrame (*f);
+	SetContextOrigin (MAKE_POINT (STE_TC_XO, 0));
+	SetContextBackGroundColor (back);	/* (the key) */
+	ClearDrawable ();
+	SetFrameTransparentColor (*f, back);
+	return cx;
+}
+
+/* a page begun: its frame cleared, its first line's place */
+static void
+ste_page_begin (STE_PAGE *g, const TEXT *t)
+{
+	CONTEXT old = SetContext (g->cx);
+	int top;
+	atari_pkey_swap (g->f);
+	ClearDrawable ();
+	g->str = t->pStr;
+	g->base = t->baseline;
+	g->t = *t;
+	SetContextFont (CommData.AlienFont);
+	GetContextFontLeading (&g->leading);
+	if (CommData.AlienTextValign & (VALIGN_MIDDLE | VALIGN_BOTTOM))
+	{
+		int num_lines = _count_lines (&g->t);
+		if (CommData.AlienTextValign == VALIGN_BOTTOM)
+			g->t.baseline.y -= (g->leading * num_lines);
+		else if (CommData.AlienTextValign == VALIGN_MIDDLE)
+			g->t.baseline.y -= ((g->leading * num_lines) / 2);
+		if (g->t.baseline.y < 0)
+			g->t.baseline.y = 0;
+	}
+	/* (stage 60) 200 lines (60 Hz 224 too): the buffer's rows above
+	 * the view are not shown - the subtitles of an alien whose text
+	 * starts at the window's top (most) lost their first line's top */
+	top = ste_view_top ();
+	if (g->t.baseline.y < top)
+		g->t.baseline.y = top;
+	g->y0 = g->t.baseline.y - 2;
+	if (g->y0 < 0)
+		g->y0 = 0;
+	g->p = g->str;
+	g->st = 1;
+	atari_pkey_swap (ste_pg[ste_pg_cur].f);
+	SetContext (old);
+}
+
+/* its next line */
+static void
+ste_page_line (STE_PAGE *g)
+{
+	CONTEXT old = SetContext (g->cx);
+	BOOLEAN eol;
+	atari_pkey_swap (g->f);
+	g->t.pStr = g->p;
+	g->t.baseline.y += g->leading;
+	eol = getLineWithinWidth (&g->t, &g->p, CommData.AlienTextWidth,
+			(COUNT)~0);
+	font_DrawTracedText (&g->t, CommData.AlienTextFColor,
+			CommData.AlienTextBColor);
+	if (eol)
+	{
+		g->y1 = g->t.baseline.y + 6;
+		g->st = 2;
+	}
+	atari_pkey_swap (ste_pg[ste_pg_cur].f);
+	SetContext (old);
+}
+
+/* DoTalkSegue's frame: a little more of the next page */
+static void
+ste_page_ahead (void)
+{
+	extern const UNICODE *atari_next_subtitle (const UNICODE *);
+	STE_PAGE *g = &ste_pg[ste_pg_cur ^ 1];
+	const UNICODE *s;
+	if (ste_pg_off < 0)
+	{
+		extern int atari_flag_present (const char *);
+		ste_pg_off = atari_flag_present ("NOSUBPRE.TST") != 0;
+	}
+	if (ste_pg_off || ste_pg_fail || !optSubtitles || !last_subtitle
+			|| last_subtitle != SubtitleText.pStr)
+		return;	/* (the last: a new page is due, not shown yet - the spare
+				 * holds it) */
+	if (ste_pg_wait)
+	{
+		ste_pg_wait--;
+		return;
+	}
+	s = atari_next_subtitle (last_subtitle);
+	if (!s || s == last_subtitle || (g->st == 3 && g->str == s))
+		return;
+	ste_pg_wait = 1;
+	if (!g->f)
+	{
+		CONTEXT old = SetContext (AnimContext);
+		g->cx = ste_cache_context (&g->f, "TextCacheContext2");
+		SetContext (old);
+		if (!g->cx || !g->f)
+			ste_pg_fail = 1;
+		return;
+	}
+	if (g->st == 0 || g->str != s)
+	{
+		TEXT t = SubtitleText;
+		t.pStr = s;
+		t.CharCount = (COUNT)~0;
+		ste_page_begin (g, &t);
+	}
+	else if (g->st == 1)
+		ste_page_line (g);
+	else
+	{
+		atari_pkey_swap (g->f);
+		atari_pkey_make (g->f);
+		atari_pkey_swap (ste_pg[ste_pg_cur].f);
+		g->st = 3;
+	}
+}
+
+/* add_text's status 1, a new text: the page made ahead, or drawn now */
+static void
+ste_page_show (const TEXT *t)
+{
+	extern long atari_ovl_gen;
+	extern void asnd_mix_wait (void);
+	STE_PAGE *g = &ste_pg[ste_pg_cur ^ 1];
+	if (g->st && g->str == t->pStr && g->base.x == t->baseline.x
+			&& g->base.y == t->baseline.y && g->t.align == t->align)
+	{
+		if (g->st == 1)
+			ste_pg_part++;
+		else
+			ste_pg_hit++;
+		ste_pg_cur ^= 1;
+		atari_pkey_swap (g->f);
+		TextCacheFrame = g->f;
+		TextCacheContext = g->cx;
+		ste_pg[ste_pg_cur ^ 1].st = 0;
+	}
+	else
+	{
+		ste_pg_miss++;
+		g = &ste_pg[ste_pg_cur];
+		ste_page_begin (g, t);
+	}
+	if (g->st == 1)
+		asnd_mix_wait ();	/* (stage 85) a module's mixing waits meanwhile */
+	while (g->st == 1)
+		ste_page_line (g);
+	atari_ovl_gen++;	/* (stage 76) a new text in the cache (ovl_tmask) */
+	ste_sub_y0 = g->y0;
+	ste_sub_y1 = g->y1;
+	last_subtitle = t->pStr;
+	ste_pg_wait = 6;	/* (its first frames first) */
+}
+#endif
+
 // status == -1: draw highlighted player dialog option
 // status == -2: draw non-highlighted player dialog option
 // status == -4: use current context, and baseline from pTextIn
@@ -308,21 +506,16 @@ add_text (int status, TEXT *pTextIn)
 			// draw to subtitle cache; prepare first
 #ifdef __ATARI__
 			ste_nar = FALSE;	/* new text: all of its rows */
-			{	/* (stage 85) a module's mixing waits meanwhile */
-				extern void asnd_mix_wait (void);
-				asnd_mix_wait ();
-			}
-#endif
+			ste_page_show (pTextIn);	/* (stage 86) */
+			ste_sub_stamp ();
+			last_baseline = ste_pg[ste_pg_cur].t.baseline.y;
+			UnbatchGraphics ();
+			return last_baseline;
+#else
 			OldContext = SetContext (TextCacheContext);
 			ClearDrawable ();
-#ifdef __ATARI__
-			{	/* (stage 76) a new text in the cache (agfx.c ovl_tmask) */
-				extern long atari_ovl_gen;
-				atari_ovl_gen++;
-			}
-#endif
-
 			last_subtitle = pTextIn->pStr;
+#endif
 		}
 
 		text_width = CommData.AlienTextWidth;
@@ -394,12 +587,6 @@ add_text (int status, TEXT *pTextIn)
 		if (pText->baseline.y < top)
 			pText->baseline.y = top;
 	}
-	if (status == 1)
-	{	/* the subtitle's rows: the first line's top ... */
-		ste_sub_y0 = pText->baseline.y - 2;
-		if (ste_sub_y0 < 0)
-			ste_sub_y0 = 0;
-	}
 #endif
 	do
 	{
@@ -444,12 +631,7 @@ add_text (int status, TEXT *pTextIn)
 		SetContext (OldContext);
 		s.origin.x = s.origin.y = 0;
 		s.frame = TextCacheFrame;
-#ifdef __ATARI__
-		ste_sub_y1 = pText->baseline.y + 6;	/* ... to under the last */
-		ste_sub_stamp ();
-#else
 		DrawStamp (&s);
-#endif
 		
 		last_baseline = pText->baseline.y;
 	}
@@ -918,18 +1100,26 @@ DoTalkSegue (TALKING_STATE *pTS)
 		// after seeking back to the beginning.
 		// Broken cases were: Syreen "several hours later" and Starbase
 		// VUX Beast analysis by the scientist.
+		if (ste_ct_fr < 3) CT ("(frame)");
 		CheckSubtitles ();
+		if (ste_ct_fr < 3) CT ("CheckSubtitles");
 	}
 
 	// XXX: When seeking, all animations (talking and ambient) stop
 	// progressing. This is an original 3DO behavior, and I see no
 	// reason why the animations cannot continue while seeking.
 	UpdateAnimations (pTS->seeking);
+	if (ste_ct_fr < 3) CT ("UpdateAnimations");
 	UpdateSpeechGraphics ();
+	if (ste_ct_fr < 3) { CT ("UpdateSpeechGraphics"); ste_ct_fr++; }
 
 	curTrack = PlayingTrack ();
 	pTS->ended = !pTS->seeking && !curTrack;
 
+#ifdef __ATARI__
+	if (!pTS->seeking)
+		ste_page_ahead ();	/* (stage 86) */
+#endif
 	SleepThreadUntil (pTS->NextTime);
 	// Need a high enough framerate for 3DO smooth seeking
 	pTS->NextTime = GetTimeCounter () + ONE_SECOND / 60;
@@ -971,7 +1161,9 @@ TalkSegue (COUNT wait_track)
 	}
 	else if (!PlayingTrack ())
 	{	// initial start of player
+		CT ("intro anim");
 		PlayTrack ();
+		CT ("PlayTrack");
 		assert (PlayingTrack ());
 	}
 
@@ -1048,19 +1240,25 @@ AlienTalkSegue (COUNT wait_track)
 
 	if (!pCurInputState->Initialized)
 	{
+		CT ("AlienTalkSegue");
 		InitSpeechGraphics ();
 		SetColorMap (GetColorMapAddress (CommData.AlienColorMap));
 		SetContext (AnimContext);
+		CT ("speech gfx, colormap");
 		DrawAlienFrame (NULL, 0, TRUE);
+		CT ("DrawAlienFrame");
 		UpdateSpeechGraphics ();
 		CommIntroTransition ();
+		CT ("transition");
 		
 		pCurInputState->Initialized = TRUE;
 
 		PlayMusic (CommData.AlienSong, TRUE, 1);
 		SetMusicVolume (BACKGROUND_VOL);
 
+		CT ("PlayMusic");
 		InitCommAnimations ();
+		CT ("InitCommAnimations");
 
 		LastActivity &= ~CHECK_LOAD;
 	}
@@ -1529,11 +1727,15 @@ HailAlien (void)
 	PlayerFont = LoadFont (PLAYER_FONT);
 #endif
 
+	CT ("Hail begins"); ste_ct_fr = 0;
 	CommData.AlienFrame = CaptureDrawable (
 			LoadGraphic (CommData.AlienFrameRes));
+	CT ("frames");
 	CommData.AlienFont = LoadFont (CommData.AlienFontRes);
+	CT ("font");
 	CommData.AlienColorMap = CaptureColorMap (
 			LoadColorMap (CommData.AlienColorMapRes));
+	CT ("colormap");
 	if ((CommData.AlienSongFlags & LDASF_USE_ALTERNATE)
 			&& CommData.AlienAltSongRes)
 		SongRef = LoadMusic (CommData.AlienAltSongRes);
@@ -1542,9 +1744,11 @@ HailAlien (void)
 	else
 		CommData.AlienSong = LoadMusic (CommData.AlienSongRes);
 
+	CT ("song");
 	CommData.ConversationPhrases = CaptureStringTable (
 			LoadStringTable (CommData.ConversationPhrasesRes));
 
+	CT ("phrases");
 	SubtitleText.baseline = CommData.AlienTextBaseline;
 	SubtitleText.align = CommData.AlienTextAlign;
 
@@ -1574,9 +1778,16 @@ HailAlien (void)
 	{	/* (stage 47) agfx.c pkr_c: its masked version by rows */
 		extern void atari_pkey_rows (FRAME);
 		atari_pkey_rows (TextCacheFrame);
+		memset (ste_pg, 0, sizeof ste_pg);
+		ste_pg_cur = 0;
+		ste_pg_fail = 0;
+		ste_pg_hit = ste_pg_part = ste_pg_miss = 0;
+		ste_pg[0].f = TextCacheFrame;
+		ste_pg[0].cx = TextCacheContext;
 	}
 #endif
 
+	CT ("text cache");
 	ES.phrase_buf[0] = '\0';
 
 	SetContext (SpaceContext);
@@ -1624,7 +1835,8 @@ HailAlien (void)
 			}
 		}
 
-		DrawSISComWindow ();
+		CT ("SIS frame");
+	DrawSISComWindow ();
 	}
 #ifdef __ATARI__
 	{	/* stage 12: the alien window in raster bands (agfx.c) */
@@ -1645,12 +1857,16 @@ HailAlien (void)
 #endif
 
 
+	CT ("comm_begin");
 	LastActivity |= CHECK_LOAD; /* prevent spurious input */
 	(*CommData.init_encounter_func) ();
+	CT ("init_encounter");
 	DoInput (&ES, FALSE);
+	CT ("talk over");
 	if (!(GLOBAL (CurrentActivity) & (CHECK_ABORT | CHECK_LOAD)))
 		(*CommData.post_encounter_func) ();
 	(*CommData.uninit_encounter_func) ();
+	CT ("post / uninit");
 
 #ifdef __ATARI__
 	/* (stage 39) the bands' window black with "Communications
@@ -1660,6 +1876,7 @@ HailAlien (void)
 				== WON_LAST_BATTLE ? NULL	/* (the ending: black only) */
 				: "Communications terminated", PlayerFont);
 #endif
+	CT ("black");
 	SetContext (SpaceContext);
 	SetContextFont (OldFont);
 #ifdef __ATARI__
@@ -1673,6 +1890,7 @@ HailAlien (void)
 	}
 #endif
 
+	CT ("comm_end");
 	DestroyStringTable (ReleaseStringTable (CommData.ConversationPhrases));
 	DestroyMusic (CommData.AlienSong);
 	DestroyColorMap (ReleaseColorMap (CommData.AlienColorMap));
@@ -1680,6 +1898,18 @@ HailAlien (void)
 	DestroyDrawable (ReleaseDrawable (CommData.AlienFrame));
 
 	DestroyContext (TextCacheContext);
+#ifdef __ATARI__
+	{	/* (stage 86) the spare page's */
+		STE_PAGE *g = &ste_pg[ste_pg_cur ^ 1];
+		if (g->cx)
+			DestroyContext (g->cx);
+		if (g->f)
+			DestroyDrawable (ReleaseDrawable (g->f));
+		log_add (log_Info, "comm: subtitle pages ready ahead %ld, partly %ld,"
+				" drawn at once %ld", ste_pg_hit, ste_pg_part, ste_pg_miss);
+		memset (ste_pg, 0, sizeof ste_pg);
+	}
+#endif
 #ifdef __ATARI__
 	{
 		extern void atari_pkey_rows (FRAME);
@@ -1693,6 +1923,7 @@ HailAlien (void)
 #endif
 	DestroyFont (PlayerFont);
 
+	CT ("destroyed");
 	// Some support code tests either of these to see if the
 	// game is currently in comm or encounter
 	CommData.ConversationPhrasesRes = 0;
@@ -1729,7 +1960,7 @@ InitCommunication (CONVERSATION which_comm)
 	if (disableInteractivity)
 		return 0;
 #endif
-	
+	CT ("0");
 
 	if (LastActivity & CHECK_LOAD)
 	{
@@ -1791,6 +2022,7 @@ InitCommunication (CONVERSATION which_comm)
 			BuildBattle (NPC_PLAYER_NUM);
 	}
 
+	CT ("battle built");
 	LocDataPtr = init_race (
 			status != YEHAT_REBEL_SHIP ? which_comm :
 			YEHAT_REBEL_CONVERSATION);
@@ -1799,6 +2031,7 @@ InitCommunication (CONVERSATION which_comm)
 		CommData = *LocDataPtr;
 	}
 
+	CT ("init_race");
 	if (GET_GAME_STATE (BATTLE_SEGUE) == 0)
 	{
 		// Not offered the chance to attack.
@@ -1845,6 +2078,12 @@ InitCommunication (CONVERSATION which_comm)
 		if (status)
 		{
 			// Start combat
+#ifdef __ATARI__
+			{	/* (stage 86) kept through the talk (solarsys.c) */
+				extern int ste_ip_release (void);
+				ste_ip_release ();
+			}
+#endif
 			BuildBattle (RPG_PLAYER_NUM);
 			EncounterBattle ();
 		}
@@ -1854,8 +2093,9 @@ InitCommunication (CONVERSATION which_comm)
 		}
 	}
 
+	CT ("InitComm status");
 	UninitEncounter ();
-
+	CT ("UninitEncounter"); CT (0);
 	return (status);
 }
 
@@ -2124,6 +2364,9 @@ ClearSubtitles (void)
 {
 	clear_subtitles = TRUE;
 	last_subtitle = NULL;
+#ifdef __ATARI__
+	ste_pg[0].st = ste_pg[1].st = 0;	/* (the texts may be freed) */
+#endif
 	SubtitleText.pStr = NULL;
 	SubtitleText.CharCount = 0;
 }

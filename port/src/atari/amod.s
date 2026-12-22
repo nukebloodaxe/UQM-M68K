@@ -35,7 +35,10 @@ SMP_LS		equ	8	; l
 SMP_LL		equ	12	; l  0 = not looped
 SMP_VOL		equ	16	; w
 SMP_PRE		equ	20	; l  (stage 77) the copy scaled for SMP_VOL, 0 = none
-SMP_SIZE	equ	24
+SMP_PP		equ	24	; l  (stage 86) the scaled copy not finished yet, 0 = none
+SMP_PD		equ	28	; l  its bytes done,
+SMP_PN		equ	32	; l  of so many (its pad then)
+SMP_SIZE	equ	36
 
 CH_SMP		equ	0	; l  -> sample entry, 0 = none
 CH_POS		equ	4	; l
@@ -65,6 +68,7 @@ MOD_PAD		equ	2600	; > longest run of sample bytes one mixing chunk can read
 mod_init:
 	movem.l	d3-d7/a3-a5,-(sp)
 	clr.w	mod_on
+	clr.w	am_pend
 	clr.l	mod_zpad
 	move.l	a0,a5			; file
 	move.l	1080(a5),d0		; signature
@@ -142,6 +146,7 @@ mod_init:
 	move.l	d5,d4
 	add.l	d6,d4
 .nl:	clr.l	SMP_PRE(a3)
+	clr.l	SMP_PP(a3)
 	tst.l	d4
 	bne.s	.ne
 	; (stage 77) an empty sample: the one zero pad they all share (it
@@ -175,20 +180,15 @@ mod_init:
 	bne.s	.next
 	move.l	d4,d0
 	add.l	#MOD_PAD,d0
-	move.l	a0,-(sp)
 	bsr	mod_alloc
-	move.l	(sp)+,a1		; (the raw copy; movea keeps the flags)
 	bcs.s	.next			; (no room: this one the raw way)
-	move.l	a0,SMP_PRE(a3)
-	move.w	SMP_VOL(a3),d0
-	bsr	am_vneed		; (its volume's row, if not made yet)
-	lea	amod_vtab,a2
-	lsl.w	#8,d0
-	add.w	d0,a2
-	move.l	d4,d1			; the data scaled, its pad as the raw
-	bsr	mod_scale		; one's (a zero is 0 in every row)
-	move.l	a0,a2
-	bsr	mod_pad
+	; (stage 86) its place only: amod_prestep makes it a part at a time
+	; while the tune plays already - until then its voices go through
+	; the volume table (all of them here were ~0.25 s of a start)
+	move.l	a0,SMP_PP(a3)
+	clr.l	SMP_PD(a3)
+	move.l	d4,SMP_PN(a3)
+	addq.w	#1,am_pend
 .next:	add.l	d3,mod_src		; next sample in the file
 	lea	SMP_SIZE(a3),a3
 	lea	30(a4),a4
@@ -722,6 +722,7 @@ amod_init:
 .x:	movem.l	(sp)+,d2-d7/a2-a6
 	rts
 amod_stop:
+	clr.w	am_pend
 	clr.w	mod_on
 	rts
 amod_rate:
@@ -824,6 +825,65 @@ mod_scale:
 	move.b	0(a2,d0.w),(a0)+
 .e:	dbf	d1,.l
 	rts
+
+; (stage 86) void amod_prestep (long n): n bytes more of the scaled copies
+; mod_init left to make (am_pend samples): a sample playing now first. A
+; copy is used (SMP_PRE) once whole; the mix is the same bytes either way.
+	xdef	amod_prestep,am_pend
+amod_prestep:
+	tst.w	am_pend
+	beq	.no
+	move.l	4(sp),d0
+	movem.l	d2-d6/a2-a4,-(sp)
+	move.l	d0,d5
+	lea	mod_chans,a3
+	move.w	mod_ch,d1
+	bra.s	.ce
+.c:	tst.b	CH_ON(a3)
+	beq.s	.cn
+	move.l	CH_SMP(a3),d0
+	beq.s	.cn
+	move.l	d0,a4
+	tst.l	SMP_PP(a4)
+	bne.s	.got
+.cn:	lea	CH_SIZE(a3),a3
+.ce:	dbf	d1,.c
+	lea	mod_smp,a4
+	moveq	#31-1,d1
+.s:	tst.l	SMP_PP(a4)
+	bne.s	.got
+	lea	SMP_SIZE(a4),a4
+	dbf	d1,.s
+	clr.w	am_pend
+	bra.s	.x
+.got:	move.l	SMP_PN(a4),d1
+	move.l	SMP_PD(a4),d3
+	sub.l	d3,d1			; left
+	cmp.l	d5,d1
+	bls.s	.n
+	move.l	d5,d1
+.n:	add.l	d1,SMP_PD(a4)
+	move.w	SMP_VOL(a4),d0
+	bsr	am_vneed		; (its volume's row, if not made yet)
+	lea	amod_vtab,a2
+	lsl.w	#8,d0
+	add.w	d0,a2
+	move.l	SMP_ADDR(a4),a1
+	add.l	d3,a1
+	move.l	SMP_PP(a4),a0
+	add.l	d3,a0
+	bsr	mod_scale
+	move.l	SMP_PD(a4),d0
+	cmp.l	SMP_PN(a4),d0
+	blo.s	.x
+	move.l	a0,a2			; the data scaled, its pad as the raw
+	move.l	SMP_LL(a4),d6		; one's (a zero is 0 in every row)
+	bsr	mod_pad
+	move.l	SMP_PP(a4),SMP_PRE(a4)
+	clr.l	SMP_PP(a4)
+	subq.w	#1,am_pend
+.x:	movem.l	(sp)+,d2-d6/a2-a4
+.no:	rts
 
 ; (stage 77) long amod_size (const void *mod, long pre): the region
 ; mod_init needs for this file - each sample's mixing copy (data up to its
@@ -1498,6 +1558,7 @@ am_nopre:	ds.b	1		; (stage 77) NOMODPRE.TST, or no room
 am_pk:		ds.b	1		; (stage 77) am_pair's kind
 	even
 mod_zpad:	ds.l	1		; (stage 77) the empty samples' pad
+am_pend:	ds.w	1		; (stage 86) scaled copies not finished
 am_vnp:		ds.w	1		; (stage 77) scaled voices still listed
 am_c1:		ds.l	1
 am_c2:		ds.l	1

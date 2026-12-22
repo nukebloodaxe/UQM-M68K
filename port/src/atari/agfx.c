@@ -3378,9 +3378,16 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 	{	/* (the file is ours: walk it, checking only its length) */
 		int M = rd16 (q), nrep;
 		cb.band[b] = q;
-		for (i = 0; i < M && cb.ncm == 1; i++)
-			if (q[2 + i * 2] & 1)
-				cb.ncm = 2;	/* (colormap 11 members: Ur-Quan) */
+		if (cb.ncm == 1)
+		{	/* (colormap 11 members: Ur-Quan) */
+			const unsigned char *u = q + 2;
+			for (i = M; --i >= 0; u += 2)
+				if (*u & 1)
+				{
+					cb.ncm = 2;
+					break;
+				}
+		}
 		q += 2 + M * 3 + (M & 1);
 		nrep = rd16 (q);
 		q += 2;
@@ -11328,13 +11335,53 @@ atari_mflash_check (FRAME dest)
 }
 
 /* (stage 47) see pkr_c: f = NULL forgets it */
+static struct { const struct Canvas *c; int v[5]; } pkr2;	/* (stage 86) the other of two */
 void
 atari_pkey_rows (FRAME f)
 {
+	pkr2.c = NULL;
 	pkr_c = frame_canvas (f);
 	pkr_known = 0;
 	pkr_oy0 = 0;
 	pkr_oy1 = pkr_c ? pkr_c->h : 0;
+}
+
+/* (stage 86) comm.c draws the next subtitle page into a second cache frame
+ * ahead of its time: pkr_c's rows are kept for two canvases. f becomes the
+ * one followed (known for it from before, or new: nothing known). */
+void
+atari_pkey_swap (FRAME f)
+{
+	const struct Canvas *c = frame_canvas (f);
+	int v[5];
+	if (c == pkr_c)
+		return;
+	v[0] = pkr_known, v[1] = pkr_ky0, v[2] = pkr_ky1, v[3] = pkr_oy0;
+	v[4] = pkr_oy1;
+	if (pkr2.c == c)
+	{
+		const struct Canvas *o = pkr_c;
+		pkr_c = c;
+		pkr_known = pkr2.v[0], pkr_ky0 = pkr2.v[1], pkr_ky1 = pkr2.v[2];
+		pkr_oy0 = pkr2.v[3], pkr_oy1 = pkr2.v[4];
+		pkr2.c = o;
+	}
+	else
+	{
+		const struct Canvas *o = pkr_c;
+		atari_pkey_rows (f);
+		pkr2.c = o;
+	}
+	memcpy (pkr2.v, v, sizeof v);
+}
+
+/* (stage 86) f's masked version made now, not at its first stamp */
+void
+atari_pkey_make (FRAME f)
+{
+	Canvas *c = (Canvas *) frame_canvas (f);
+	if (c && c->pkey)
+		pkey_canvas (c);
 }
 
 /* turn frame f into an IDX canvas of its size with palette pal[n]; trans =

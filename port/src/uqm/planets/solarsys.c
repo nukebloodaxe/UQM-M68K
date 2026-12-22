@@ -490,6 +490,33 @@ ste_ip_release (void)
 	SysGenRNG = keep;
 	return 1;
 }
+
+/* (stage 86) before an encounter or a starbase visit: the graphics stay
+ * through a talk (the system comes back ~0.6 s sooner after it) if the
+ * heap has plenty beside them; the finished starbase's screens and a
+ * battle (comm.c: before it) want the room, and so does a module: beside
+ * them it got no scaled copies (the mixer 32 % of the CPU, not 29).
+ * NOIPTALK.TST: never. */
+#define IP_TALK_BIG (340L * 1024)
+void
+ste_ip_talk (void)
+{
+	extern long atari_heap_free (long *largest);
+	extern int atari_flag_present (const char *);
+	extern int atari_musmode;	/* (asnd_dma.c: 0 the pack) */
+	static int off = -1;
+	long big, all;
+	if (!ste_ip_kept || !SpaceJunkFrame)
+		return;
+	if (off < 0)
+		off = atari_flag_present ("NOIPTALK.TST");
+	all = atari_heap_free (&big);
+	log_add (log_Info, "ip: %ld KB free, largest %ld KB before a talk",
+			all >> 10, big >> 10);
+	if (off || atari_musmode || big < IP_TALK_BIG || GET_GAME_STATE (STARBASE_AVAILABLE)
+			|| GET_GAME_STATE (CHMMR_BOMB_STATE) == 2)
+		ste_ip_release ();
+}
 #endif
 
 void
