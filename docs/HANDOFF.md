@@ -30,7 +30,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 85)
+## Where things stand (after stage 86)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -535,8 +535,23 @@ Goal now: something **playable** first (Super Melee), then grow.
   given up after 0.6 s. In a model of his STE (tools/autoplay/
   dharkstar.sh) a Modules talk frame 113.8 -> 67 ms, long frames 42.5 ->
   10.3 s (STAGE-85). Not run on his machine yet. **UQM.PRG only.**
+- **Stage 86** (22 Dec): conversations. The next subtitle page drawn a
+  line at a time into a second cache frame (comm.c STE_PAGE); speech and
+  tunes held in RAM filled while they play; a module's scaled copies made
+  while it plays (amod_prestep); with Music = Pack the IP graphics stay
+  through a talk. In the model of DharkStar's STE, Pack: pauses in two
+  talks 10.8 -> 2.5 s, after a talk 2.0 -> 1.05 s; Modules 11.0 -> 8.1 s
+  (STAGE-86). COMMTIME.TST times a talk's start and end. **UQM.PRG only.**
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
+
+## Next (after stage 86)
+Stage 86 (22 Dec): copy **UQM.PRG** (UQM.PAK as stage 83). David /
+DharkStar: subtitles changing while the alien moves, speech's first
+seconds, rewinding, leaving a talk into flight and into a battle. Wrong:
+NOSUBPRE, HOLDSYNC, MODEAGER, NOIPTALK.TST. Open (STAGE-86 "Next"): a
+talk's start with Modules (~3.6 s for the probe), the alien's frames
+(370-430 ms); stage 85's list.
 
 ## Next (after stage 85)
 Stage 85 (22 Dec): copy **UQM.PRG** (UQM.PAK as stage 83). DharkStar:
@@ -821,6 +836,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 86 | 22 Dec | conversations: the next subtitle page drawn ahead (comm.c STE_PAGE, atari_pkey_swap, atari_next_subtitle), holds filled in the background (hold_bg, ar_who 3 / 4), a module's scaled copies while it plays (amod_prestep, am_pend), its pace figures once a tune, phrases without a name table, FAT runs in one loop, the IP graphics kept through a talk (ste_ip_talk, Music = Pack); COMMTIME, NOSUBPRE, HOLDSYNC, NOIPTALK.TST, rt_seek.txt, modtest PRESTEP=; UQM.PRG only |
 | 85 | 22 Dec | DharkStar's stage 83 logs (Modules unplayable): lean splits (Timer B as a clock: cb_lean, cb_lnf / _lnre / _lnwr, cb_lnt50 / 60, `hw_ln_*`), the chain only while the DMA runs (hw_dma_live) and 3 frames (was 25), low-byte waits end at or past the target; the module mixer paced (asnd_mix_wait), MODULES.PAK by own reads, background reads after the border switch, a stream's lost read given up after 0.6 s (adisk_tmo), UQM.PAK three strikes; hatari-slow acsi-model.patch, autoplay/dharkstar.sh; NOLEANB, MODEAGER.TST; UQM.PRG only |
 | 84 | 22 Dec | the bottom border lost for 25 frames after a slow split where bands follow below it (CB_CHAIN left `cb_pre` set; `hw_tb_none` counts such frames now); the timed switch arms the split below itself; the intro: subtitles as masks faded by pens (atari_slt_*, aslt_rows, atari_trans_hook), text rows redrawn only, the tune fades with the last slide, splash flash; INTROTIME / NOSLT.TST; steemtwice.sh; UQM.PRG only |
 | 83 | 21 Dec | the main menu: the flash's 9 frames a item offline in UQM.PAK (mkmflash.py, `_mflash/all`, amf_put; MFCHK) and in groups at run time (aidx_gm, aadd_grp, adisp_near; ADDGCHK), kept between moves (fl_stash), matched against their own lines' bands (atari_add_yoff): menu work 41 036 -> 3 979 ticks; Setup's string bank hashed, its strings / pictures / SplitString answers kept at the menu, backgrounds planar in the pack: opening Setup 7.0 + 1.1 s -> 1.3 + 0.5 s (later < 0.2 + 0.44); SaveResourceIndex by prefix (hashtable `changes`); scrpal's band-start streaks gone; NOADDG, ADDGCHK, NOADN, NOFLKEEP, NOMFLASH, MFCHK, MFPUTCHK, NOSETKEEP, NOSPLITMEMO, NOSAVEKEYS; UQM.PRG and UQM.PAK |
@@ -980,7 +996,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b, stage 78: 912c233, stage 79: ba24348, stage 80: e691cfd, stage 81: 08fac9b, stage 82: 73b3df6, stage 83: a617e9b, stage 84: aa2cdbe, stage 85: c340cd7), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b, stage 78: 912c233, stage 79: ba24348, stage 80: e691cfd, stage 81: 08fac9b, stage 82: 73b3df6, stage 83: a617e9b, stage 84: aa2cdbe, stage 85: c340cd7, stage 86: 7852384), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL

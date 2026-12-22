@@ -118,7 +118,12 @@ start:	clr.l	-(sp)
 	cmp.l	#outbuf+OUTMAX,a3
 	bhs.s	.c3
 	add.l	d0,a3
-.c3:	tst.l	d7
+.c3:	ifd	PRESTEP			; (stage 86) the scaled copies made while
+	move.l	#PRESTEP,-(sp)		; it plays, PRESTEP bytes a mix call
+	jsr	amod_prestep
+	addq.l	#4,sp
+	endc
+	tst.l	d7
 	bne.s	.mix
 	move.l	$4ba.w,d0
 	sub.l	t0,d0

@@ -23,7 +23,7 @@ echo "profile on" > $O/pon.ini
 printf "profile cycles 9000\n${CALLERS:+profile callers 80\n}" > $O/poff.ini
 cat > $O/pstart.ini <<E2
 symbols /tmp/uqm.sym $TB $TB $TB
-b pc = ${BPON:-${BP:-DoTalkSegue}} :$K :once :trace :file $O/pon.ini
+b pc = ${BPON:-${BP:-DoTalkSegue}} $([ "$K" -gt 1 ] && echo ":$K") :once :trace :file $O/pon.ini
 E2
 [ -z "$BPOFF" ] && echo "b pc = ${BP:-DoTalkSegue} :$((K+N)) :once :trace :file $O/poff.ini" >> $O/pstart.ini
 PRG=$P HPARSE=$O/pstart.ini bash $D/autoplay/strun.sh ${SCRIPT:-$D/autoplay/st_cmd.txt} $O/run ${T:-1800} | tail -2

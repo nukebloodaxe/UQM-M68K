@@ -56,6 +56,9 @@ tools/
                  only while bytes move, every nth read never ends
   autoplay/dharkstar.sh  (stage 85) PRG OUT SCRIPT [FLAGS]: strun.sh on that
                  model of DharkStar's STE (env IMG = an ACSI image, GAME)
+  autoplay/rt_seek.txt  (stage 86) the probe's talk rewound and wound on
+                 (COMMTIME.TST: "ct:" lines, a talk's start and end by step;
+                 modtest/run.sh PRESTEP=n: the scaled copies made as it plays)
   elf2prg.py     ELF -> PRG; relocations found by diffing two links
   mkpack.py      content zips -> UQM.PAK (PNG -> AIMG, WAV -> ASFX at the
                  DMA rate, dir listings; .mod left out). env RATE=12517|6258
