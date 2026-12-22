@@ -1232,12 +1232,15 @@ asnd_exit (void)
 				if (hw_cb_early)	/* (stage 70: every split that can) */
 			log_add (log_Info, "bands: %lu splits fired a line early, Timer B"
 					" armed for the next at once", hw_cb_early);
+		extern volatile unsigned long hw_cb_nmbl;	/* (stage 84) */
+		extern volatile unsigned short hw_cb_nmln;
 		if (hw_cb_mgmin != 0x7fff || hw_cb_nomg)	/* (not at 50Hz 200) */
 			log_add (log_Info, "bands: margin at the split's first look: the"
 					" least %u bytes before its line's end (~%u cycles); %lu"
-					" first looks at or past it", hw_cb_mgmin == 0x7fff ? 0
+					" first looks at or past it (%lu below the border; the"
+					" last at line %u)", hw_cb_mgmin == 0x7fff ? 0
 					: hw_cb_mgmin, hw_cb_mgmin == 0x7fff ? 0
-					: hw_cb_mgmin * 4u, hw_cb_nomg);
+					: hw_cb_mgmin * 4u, hw_cb_nomg, hw_cb_nmbl, hw_cb_nmln);
 		if (hold_st_n + hold_st_no + hold_sp_n + hold_sp_no)
 			log_add (log_Info, "sound: held whole in RAM (no disk while they"
 					" play): tunes %lu (%lu KB), streamed %lu; speech tracks"

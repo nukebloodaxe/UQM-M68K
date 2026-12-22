@@ -65,6 +65,8 @@
 	xdef	hw_fp_prev,hw_fp_on,hw_an_ta,hw_an_line,hw_an_vbl	; (stage 58)
 	xdef	hw_bt_force,hw_bt_off,hw_bt_fr,hw_bt_n,hw_bt_end,hw_bt_lt	; (stage 82)
 	xdef	hw_bt_lmax,hw_bt_arm,old_tdd,old_tdc
+	xdef	hw_cb_nmln,hw_cb_nmbl
+	xdef	hw_tb_none,hw_tb_nwhen		; (stage 84)
 
 PAL	equ	$ffff8240
 VBASEH	equ	$ffff8201
@@ -507,7 +509,28 @@ vbl:
 	st	hw_fp_on
 	; (stage 57) the border check armed by timer_b_border never fired: no
 	; display lines below line 199 - the bottom border did not open
-	tst.b	bchk_on
+	; (stage 84) All of this here, nothing in timer_b_border: with bands
+	; below the border it has no cycle to spare (110 more made every
+	; frame's second split below it late in Steem).
+	move.l	hw_tb_ok,d1		; switches made, late, wrong so far:
+	add.l	hw_tb_late,d1		; did the border's interrupt come this
+	add.l	hw_tb_wrong,d1		; frame?
+	cmp.l	tb_seen,d1
+	beq.s	.bs1
+	move.l	d1,tb_seen
+	; bands below the border were not checked: their splits count display
+	; lines, so with the border shut the first never fires and cb_left
+	; stands (all done: 0)
+	tst.w	cb_left
+	bne.s	.bcm
+	bra.s	.bs2
+.bs1:	tst.b	tb_want			; a frame that should have opened the
+	beq.s	.bs2			; border and whose interrupt never came:
+	addq.l	#1,hw_tb_none		; none of the counters below saw those
+	move.l	hw_vbl_count,hw_tb_nwhen ; (the chain's lost arm, stage 71-83:
+					; 25 black-bottomed frames in a row,
+					; "NOT opened 0" in the log)
+.bs2:	tst.b	bchk_on
 	beq.s	.bc9
 	sf	bchk_on
 	; ...unless the lines came and only the interrupt was held off (a
@@ -527,7 +550,8 @@ vbl:
 	tst.l	hw_bc_mfirst
 	bne.s	.bc9
 	move.l	hw_vbl_count,hw_bc_mfirst
-.bc9:	tst.b	hw_bt_fr		; (stage 82) frames left timed
+.bc9:	move.b	border_on,tb_want
+	tst.b	hw_bt_fr		; (stage 82) frames left timed
 	beq.s	.bc10
 	subq.b	#1,hw_bt_fr
 .bc10:
@@ -905,7 +929,7 @@ timer_b_border:
 	bne	.bt
 	tst.b	hw_bt_fr
 	bne	.bt
-.ex:	sf	bt_now
+.ex:
 	tst.b	hw_hz60
 	bne	.b60
 .w1:	movep.w	0(a0),d0		; wait for the sync point...
@@ -939,9 +963,8 @@ timer_b_border:
 	add.w	#24,d1
 	cmp.w	d1,d0
 	bls.s	.pm3
-	addq.l	#1,hw_tb_pslow
-	tst.b	bt_now			; (stage 82) a counted switch slowed:
-	bne.s	.pm3			; the bus was taken - timed for a while
+	addq.l	#1,hw_tb_pslow		; (stage 82) a counted switch slowed: the
+					; bus was taken - timed for a while
 	move.b	#BT_ARM,hw_bt_fr
 	addq.l	#1,hw_bt_arm
 .pm3:	addq.l	#1,hw_tb_ok
@@ -951,7 +974,7 @@ timer_b_border:
 	; check that never fired. Not where bands follow below the border.
 	tst.w	cb_left
 	bne.s	.bcs
-	tst.b	hw_bc_off
+.bcn:	tst.b	hw_bc_off
 	bne	.late
 	moveq	#39,d0
 	move.l	#40*160,d1
@@ -966,7 +989,7 @@ timer_b_border:
 	move.b	#8,TBCR.w
 	st	bchk_on
 	bra	.nob
-.bcs:	addq.l	#1,hw_bc_skip
+.bcs:	addq.l	#1,hw_bc_skip		; (stage 84: only the lines' length now)
 	bra	.late
 	; (stage 38) more than 8 lines early but in this screen, above line
 	; 199: a Timer B request left pending by an interrupt held off (a hard
@@ -1012,7 +1035,7 @@ timer_b_border:
 	moveq	#1,d0
 .arb:	move.b	d0,TBDR.w
 	move.b	#8,TBCR.w
-	move.l	cb_nx_vec,$120.w	; (stage 63) cb_split again
+.arv:	move.l	cb_nx_vec,$120.w	; (stage 63) cb_split again
 .nob:	move.l	a1,d0
 	beq.s	.nob2
 	bset	#7,(a1)			; the halted blit goes on
@@ -1046,7 +1069,6 @@ timer_b_border:
 	; display (a late
 	; entry): the first write at once, the second BT_KEND ticks on.
 .bt:	movem.l	d4-d7/a2-a3,-(sp)
-	st	bt_now
 	addq.l	#1,hw_bt_n
 	moveq	#BT_K1,d1		; 50 Hz: ticks to the 60 Hz write, the
 	moveq	#BT_K2,d5		; return; the two values
@@ -1095,7 +1117,21 @@ timer_b_border:
 	cmp.b	d5,d0
 	bcs.s	.bt8
 	move.b	d3,SYNC.w		; back before line 200's display start
-	sub.b	d1,d7			; ticks past k1 at the first write
+	; (stage 84) bands below the border: their first split armed here.
+	; After this path's counts (.late, ~430 cycles on) line 200's display
+	; had ended: the split fired a line late, its first look came at its
+	; target - "a slowed CPU" - and turned the chain and this switch on
+	; again, for good (t_intro: 8371 of its frames)
+	tst.w	cb_left
+	beq.s	.bta
+	move.l	cb_ptr,a3
+	move.w	CB_LINE(a3),d0
+	sub.w	#202,d0
+	bgt.s	.btb
+	moveq	#1,d0
+.btb:	move.b	d0,TBDR.w
+	move.b	#8,TBCR.w
+.bta:	sub.b	d1,d7			; ticks past k1 at the first write
 	cmp.b	#3,d7
 	blo.s	.bt11
 	addq.l	#1,hw_bt_lt		; (3+ ticks: ~40 cycles late)
@@ -1104,7 +1140,14 @@ timer_b_border:
 	move.b	d7,hw_bt_lmax
 .bt10:
 	movem.l	(sp)+,d4-d7/a2-a3
-	bra	.bsw
+	; (stage 84) not by .bsw: the counted switch's figures there cost ~130
+	; cycles, and the split below the border came late at 60 Hz
+	addq.l	#1,hw_tb_ok
+	moveq	#1,d3
+	tst.w	cb_left
+	beq	.bcn
+	addq.l	#1,hw_bc_skip
+	bra	.arv			; (armed already)
 .btt:	; round (2 x bytes / 13.04), bytes 0..BT_PMAX (line 199's display end)
 	dc.b	0,0,0,0,1,1,1,1,1,1,2,2,2,2,2,2,2,3,3,3,3,3,3,4
 	dc.b	4,4,4,4,4,4,5,5,5,5,5,5,6,6,6,6,6,6,6,7,7,7,7,7
@@ -1261,6 +1304,15 @@ CB_CHAIN	macro
 	cmp.w	hw_vis_lines,d0
 	bgt	.nch
 	clr.b	TBCR.w			; (armed at the start for this one)
+	sf	cb_pre			; (stage 84) ...and so no longer: left
+					; set, .nch below took the chain's end
+					; for "armed at the start" and armed
+					; nothing - where bands follow below
+					; the border (the title, the menu, the
+					; intro's slides) neither the border's
+					; interrupt nor theirs came: the bottom
+					; 40 lines black for all CB_CHAIN_FR
+					; frames after one slow split
 	move.b	#$fe,$fffffa0b.w	; (none left pending)
 	bra.s	.cn1
 	; the chain's own loop (.cn): after a chained write the checks that
@@ -1414,6 +1466,13 @@ cb_split:
 	bmi.s	.w1
 	sf	cb_pre			; (at or past the target: maybe armed
 	addq.l	#1,hw_cb_nomg		; after L-1's DE end - the old way)
+	move.l	cb_ptr,a3		; (stage 84) which: the frame's top, the
+	move.w	CB_LINE(a3),d6		; middle, or below the border
+	move.w	d6,hw_cb_nmln
+	cmp.w	#200,d6
+	blo.s	.nmb
+	addq.l	#1,hw_cb_nmbl
+.nmb:
 	bsr	cb_starved		; (stage 71) chain the rest of the frame
 	clr.b	TBCR.w			; stopped again: a TBDR write to a
 					; running MFP timer only sets its
@@ -2366,6 +2425,8 @@ hw_rearm_off:	ds.b	1
 hw_hz60:	ds.b	1		; (stage 40) 60 Hz frames
 	even
 hw_vofs:	ds.l	1		; (stage 40) display line 0's byte in a buffer
+hw_tb_none:	ds.l	1		; (stage 84) frames with no border interrupt
+hw_tb_nwhen:	ds.l	1
 hw_tb_pslow:	ds.l	1		; switches 24+ bytes later than the least
 hw_tb_bhalt:	ds.l	1		; borders with a blit halted around them
 hw_bh_off:	ds.w	1		; NOBHALT.TST
@@ -2402,6 +2463,10 @@ hw_cb_lsr:	ds.w	32		; ... and the SRs
 hw_cb_lpi:	ds.w	1
 hw_cb_early:	ds.l	1
 hw_cb_nomg:	ds.l	1		; (stage 70) first looks at/past the target
+tb_seen:	ds.l	1		; (stage 84) borders handled up to the last VBL
+hw_cb_nmbl:	ds.l	1		; (stage 84) first looks past, below the border
+hw_cb_nmln:	ds.w	1		; ... the last one's line
+tb_want:	ds.b	1		; ... and should have
 cb_pre:		ds.b	1		; armed at the handler's start
 cb_chain:	ds.b	1		; (stage 71) chain splits this frame
 cb_chainf:	ds.b	1		; (stage 71) frames left to chain
@@ -2468,7 +2533,6 @@ hw_bt_force:	ds.b	1		; (stage 82) BTIMED.TST: always timed
 hw_bt_off:	ds.b	1		; NOBTIMED.TST: never
 hw_bt_fr:	ds.b	1		; frames left timed (a lost border...)
 hw_bt_lmax:	ds.b	1
-bt_now:		ds.b	1		; (stage 82) this frame's switch timed		; ticks past k1 at the 60 Hz write, most
 old_tdd:	ds.b	1		; Timer D's reload and prescaler as TOS had
 old_tdc:	ds.b	1
 	even

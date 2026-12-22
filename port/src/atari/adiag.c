@@ -282,6 +282,12 @@ atari_video_total (void)
 			hw_bc_ok + hw_bc_late, hw_bc_late, hw_bc_dmax, hw_bc_miss,
 			hw_bc_mfirst, hw_bc_mlast, hw_bc_odd, hw_bc_oddv, hw_bc_oddw,
 			hw_bc_skip);
+	{	/* (stage 84) the frames whose border interrupt never came */
+		extern volatile long hw_tb_none, hw_tb_nwhen;
+		log_add (log_Info, "video total: %ld frames without the border's"
+				" interrupt (last at VBL %ld; 1-2 at a change of screen"
+				" are normal)", hw_tb_none, hw_tb_nwhen);
+	}
 	log_add (log_Info, "video total: border Timer B with 2+ lines to spare"
 			" %ld, 1-2 lines %ld, under 1 line %ld, too late %ld (%ld in a"
 			" disk read, %ld not), other screen %ld, early %ld; the switch"

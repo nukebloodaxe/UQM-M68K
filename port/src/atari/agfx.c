@@ -1022,6 +1022,23 @@ pic_palette (const Canvas *c, int y)
 		if (spal_on && !memcmp (spal_col, c->pal, sizeof spal_col)
 				&& spal_bands == c->bands && (!c->bands || spal_y == y))
 			return;
+		{	/* (stage 84) the fade as it is now, on the hardware, before a
+			 * picture with other colours is drawn onto the screen on
+			 * display: after "SleepThreadUntil (FadeScreen (to black))"
+			 * its last step could still wait for the next pump - the
+			 * splash showed for 2-3 frames in the plain palette, 40 % lit */
+			int f = GetFadeAmount ();
+			if (f != fade_last)
+			{
+				extern volatile long hw_vbl_count;
+				long v;
+				fade_last = f;
+				push_palette (f);
+				v = hw_vbl_count;
+				while (hw_vbl_count == v)
+					;
+			}
+		}
 		spal_y = y;
 		memcpy (spal_col, c->pal, sizeof spal_col);
 		spal_on = 1;
@@ -1131,6 +1148,7 @@ typedef struct Blob
 } Blob;
 #define BLOB_DATA(b) ((void *) ((b) + 1))
 static Blob *blob_tab[64];
+static Color *last_pal;	/* the last loaded picture's (see its loader) */
 static const Color zero_pal[256];
 
 static void *
@@ -7310,6 +7328,16 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
 	}
 }
 
+/* (stage 84) the loader's memo of the last picture's palette let go: after
+ * the intro this one 92-byte block (the last slide's) stood in the middle
+ * of the heap - 553 KB the largest free block of 1129, not 1073 */
+void
+atari_last_pal_drop (void)
+{
+	blob_release (last_pal);
+	last_pal = NULL;
+}
+
 /* ---- text runs straight to the main screen (font.c, _text_blt): the
  * per-string work (backing, pen, clip) is done once in atari_text_begin,
  * each glyph then only needs its mask and atext. Glyphs clipped on the
@@ -7317,6 +7345,11 @@ TFB_DrawCanvas_FontChar (TFB_Char *fc, TFB_Image *backing, int x, int y,
  * route through TFB_DrawCanvas_FontChar. */
 static struct { int pen, x0, y0, x1, y1, bw, bh; Canvas *t;
 		short rowmode; signed char rp[64]; } txt;
+#define SLT_ROWS 200
+/* (stage 84) a slide's subtitle as masks: atari_slt_* below */
+static struct { unsigned short *f, *o; int cap, ok, y0, rows, g0, g1, r0, r1;
+		signed char pf[SLT_ROWS], po[SLT_ROWS]; Color a[2], b[2];
+		int lvl; } slt;
 int atari_norowtxt;	/* NOROWTXT.TST: gradient strings glyph by glyph
 			 * through TFB_DrawCanvas_FontChar (stage 35's way) */
 int atari_notext;	/* test hook NOTEXT.TST */
@@ -7386,7 +7419,9 @@ atari_text_begin_on (TFB_Canvas target, TFB_Image *backing, DrawMode mode,
 	}
 	txt.pen = bk->solid;
 	txt.t = t;
-	if (spal_on && t == mainc)
+	if (slt.cap && t == mainc)
+		;			/* (stage 84: masks only, no pen to find) */
+	else if (spal_on && t == mainc)
 	{	/* over a picture with its own colours: the nearest of those (the
 		 * slides' subtitles fade from blue to white) */
 		Color c = get_any (backing->NormalImg, 0, 0);
@@ -7599,12 +7634,238 @@ tl_add (const unsigned short *m, int gx, int gy, int h, int wpl)
 	return 1;
 }
 
+/* (stage 84) A slide's subtitle as two masks, faded by its pens.
+ * The slide shows (intro, ending) draw a text in the fade colour, then
+ * cross-fade it to white with a black outline over half a second; the way
+ * out the other way round. Until now: no cross-fade (stage 1), each line
+ * painted twice, letter by letter, onto the screen on display - 0.17 to
+ * 0.75 s of visible typing a text on the 8 MHz STE. Now atari_slt_begin /
+ * _end around the traced strings catch each string's mask (stage 48's) in
+ * two 1-plane masks of the text's rows - the letters and what the outline
+ * adds - and draw nothing; atari_slt_colors names the colours the fade
+ * runs between and atari_slt_step (0-255) sets the masks' pixels to the
+ * pens nearest that moment's colours, each palette band of the picture
+ * with its own (one pen for all of a line's bands before). The way out
+ * has its masks already. NOSLT.TST: the old way. */
+static signed char slt_off = -1;
+extern int atari_notrace;	/* font.c */
+extern void aslt_rows (unsigned short *dst, const unsigned short *f,
+		const unsigned short *o, long rows, long groups,
+		const unsigned long *sel);
+
+void
+atari_slt_free (void)
+{
+	free (slt.f);
+	slt.f = slt.o = NULL;
+	slt.cap = slt.ok = 0;
+}
+
+/* strings drawn from now on go into the masks: screen rows y0 .. y0 +
+ * rows - 1; 0 = not possible (draw as before) */
+int
+atari_slt_begin (int y0, int rows)
+{
+	atari_slt_free ();
+	if (slt_off < 0)
+		slt_off = atari_flag_present ("NOSLT.TST");
+	if (y0 < 0)
+		rows += y0, y0 = 0;
+	if (y0 + rows > 240)
+		rows = 240 - y0;
+	if (slt_off || atari_notext || atari_notline || atari_notrace
+			|| rows <= 0 || rows > SLT_ROWS || !mainc || mainc->wpl != 20)
+		return 0;
+	slt.f = calloc (rows, 80);
+	if (!slt.f)
+		return 0;
+	slt.o = slt.f + MUL16 (rows, 20);
+	slt.y0 = y0;
+	slt.rows = rows;
+	slt.g0 = 20;
+	slt.g1 = 0;
+	slt.r0 = rows;
+	slt.r1 = 0;
+	slt.cap = slt.ok = 1;
+	return 1;
+}
+
+/* a string's mask (tl: its letters) into the two (atari_text_line_end) */
+static void
+slt_line (void)
+{
+	unsigned short tb[(TL_RW + 2) * TL_WS];
+	int a = tl.r0 - 1, b = tl.r1 + 1, r, g;
+	int k0 = tl.k0 - 1, k1 = tl.k1 + 1;	/* (the words it reaches) */
+	if (atari_tl_pass != 1 || !atari_text_trace || !tl.all || txt.t != mainc)
+	{
+		slt.ok = 0;
+		return;
+	}
+	if (k0 < 0)
+		k0 = 0;
+	if (k1 > tl.ws - 2)
+		k1 = tl.ws - 2;
+	atrline (tl.L + MUL16 (a, tl.ws) + 1, tb, b - a, tl.ws - 2, tl.ws);
+	if (tl.g0 + k0 < slt.g0)
+		slt.g0 = tl.g0 + k0;
+	if (tl.g0 + k1 > slt.g1)
+		slt.g1 = tl.g0 + k1;
+	for (r = a; r < b; r++)
+	{	/* (buffer row r + 1; word 0 of a row is the zero word left of g0) */
+		const unsigned short *l = tl.L + MUL16 (r + 1, tl.ws) + 1;
+		const unsigned short *t = tb + MUL16 (r - a, tl.ws) + 1;
+		int y = tl.base + r - slt.y0;
+		unsigned short *f, *o;
+		int in = r >= tl.r0 && r < tl.r1;
+		if (tl.base + r < txt.y0 || tl.base + r >= txt.y1)
+			continue;
+		if (y < 0 || y >= slt.rows)
+		{
+			slt.ok = 0;
+			return;
+		}
+		f = slt.f + MUL16 (y, 20) + tl.g0;
+		o = slt.o + MUL16 (y, 20) + tl.g0;
+		if (y < slt.r0)
+			slt.r0 = y;
+		if (y >= slt.r1)
+			slt.r1 = y + 1;
+		for (g = k0; g < k1; g++)
+		{
+			unsigned short w = in ? l[g] : 0, q = t[g];
+			if (!(w | q))
+				continue;
+			/* a later line over an earlier one, as they are drawn */
+			o[g] = (o[g] | q) & ~w;
+			f[g] = (f[g] & ~q) | w;
+		}
+	}
+}
+
+/* the strings are in: 1 = the masks hold them all, 0 = draw as before */
+int
+atari_slt_end (void)
+{
+	slt.cap = 0;
+	if (!slt.ok || slt.r1 <= slt.r0)
+	{
+		atari_slt_free ();
+		return 0;
+	}
+	return 1;
+}
+
+int
+atari_slt_have (void)
+{
+	return slt.f != NULL && !slt.cap;
+}
+
+/* from: letters f0 and outline o0 (0) to f1 and o1 (255) */
+void
+atari_slt_colors (Color f0, Color o0, Color f1, Color o1)
+{
+	slt.a[0] = f0;
+	slt.a[1] = o0;
+	slt.b[0] = f1;
+	slt.b[1] = o1;
+	slt.lvl = -1;
+	memset (slt.pf, -1, sizeof slt.pf);
+	memset (slt.po, -1, sizeof slt.po);
+}
+
+/* the pen of 16 nearest c, in the STE's 16 levels a gun */
+static int
+slt_near (const Color *pal, Color c)
+{
+	static unsigned short sq[31];	/* d * d, d + 15 */
+	int i, best = 0;
+	unsigned short bd = 0xffff;
+	const unsigned short *qr, *qg, *qb;
+	if (!sq[0])
+		for (i = 0; i < 31; i++)
+			sq[i] = MUL16 (i - 15, i - 15);
+	qr = sq + 15 - (c.r >> 4);
+	qg = sq + 15 - (c.g >> 4);
+	qb = sq + 15 - (c.b >> 4);
+	for (i = 0; i < 16; i++, pal++)
+	{
+		unsigned short a = qr[pal->r >> 4], g = qg[pal->g >> 4];
+		unsigned short b = qb[pal->b >> 4], d = a + a + a + (g << 2) + b + b;
+		if (d < bd)
+			bd = d, best = i;
+	}
+	return best;
+}
+
+static Color
+slt_mix (Color a, Color b, int k)
+{
+	a.r += atari_divs16 (MUL16 (b.r - a.r, k), 255);
+	a.g += atari_divs16 (MUL16 (b.g - a.g, k), 255);
+	a.b += atari_divs16 (MUL16 (b.b - a.b, k), 255);
+	return a;
+}
+
+#define SLT_STEPS 10	/* pen changes a fade (it lasts 26 VBLs) */
+void
+atari_slt_step (int amount)
+{
+	int lv = amount >= 255 ? SLT_STEPS
+			: atari_divs16 (MUL16 (amount, SLT_STEPS), 255);
+	int y, y1, k = atari_divs16 (MUL16 (lv, 255), SLT_STEPS);
+	Color cf, co;
+	if (!slt.f || lv == slt.lvl)
+		return;
+	slt.lvl = lv;
+	cf = slt_mix (slt.a[0], slt.b[0], k);
+	co = slt_mix (slt.a[1], slt.b[1], k);
+	mainc->solid = -1;
+	for (y = slt.r0; y < slt.r1; y = y1)
+	{
+		const Color *pal = spal_on ? spal_row (slt.y0 + y) : atari_pal;
+		int pf = slt_near (pal, cf), po = slt_near (pal, co), i;
+		unsigned long sel[4];
+		y1 = slt.r1;		/* the band's end */
+		if (spal_on)
+			for (i = 1; i < spal_nb; i++)
+				if (spal_line[i] > slt.y0 + y)
+				{
+					if (spal_line[i] - slt.y0 < y1)
+						y1 = spal_line[i] - slt.y0;
+					break;
+				}
+		if (slt.pf[y] == pf && slt.po[y] == po)
+			continue;	/* (this band's pens stay) */
+		slt.pf[y] = pf;
+		slt.po[y] = po;
+		for (i = 0; i < 2; i++)
+		{
+			int p = i ? po : pf;
+			sel[i * 2] = (p & 1 ? 0xffff0000UL : 0) | (p & 2 ? 0xffff : 0);
+			sel[i * 2 + 1] = (p & 4 ? 0xffff0000UL : 0)
+					| (p & 8 ? 0xffff : 0);
+		}
+		if (slt.g1 > slt.g0)
+			aslt_rows (mainc->pl + (MUL16 (slt.y0 + y, 20) + slt.g0) * 4,
+					slt.f + MUL16 (y, 20) + slt.g0,
+					slt.o + MUL16 (y, 20) + slt.g0, y1 - y,
+					slt.g1 - slt.g0, sel);
+	}
+}
+
 /* the text pass of a traced string: 1 = drawn from the trace pass's mask */
 int
 atari_text_line_memo (int y)
 {
 	Canvas *t = txt.t;
 	int ya, yb;
+	if (slt.cap && atari_tl_pass == 2)
+	{	/* (stage 84) the trace pass has put both into the masks */
+		tl.on = 0;
+		return 1;
+	}
 	if (!tl.memo || atari_tl_pass != 2 || !tl.on)
 		return tl.memo = 0;
 	tl.memo = 0;
@@ -7640,6 +7901,11 @@ atari_text_line_end (void)
 	tl.on = 0;
 	if (tl.r1 <= tl.r0)
 		return;
+	if (slt.cap)
+	{
+		slt_line ();
+		return;
+	}
 	if (atari_text_trace && atari_tl_pass == 1 && tl.all && atari_tl_keep
 			&& tl.L == atari_tl_keep && (t != mainc || !mark_rows))
 	{	/* kept for the text pass */
@@ -10078,7 +10344,7 @@ atari_canvas_from_aimg (const unsigned char *f, long size, const char *fileName)
 		int par = (int) (((long) f + 12) & 1);
 		unsigned char *last_raw = last_raw_b + par;
 		static int last_n = -1;
-		static Color *last_pal;
+		/* (last_pal: file scope, atari_last_pal_drop) */
 		static Color tmp[256];
 		static int last_ok;	/* last_* hold the previous call's palette */
 		int m = n ? (n < 256 ? n : 256) : 1, ok = 0;

@@ -126,8 +126,20 @@ SplashScreen (void (* DoProcessing)(DWORD TimeOut))
 void
 Introduction (void)
 {
+#ifdef __ATARI__
+	extern int autoplay_vtime;
+	extern void atari_heap_log (const char *);
+	ShowPresentation (INTROPRES_STRTAB);
+	if (!autoplay_vtime)
+		/* (the slides leave the screen black: no half second more) */
+		FadeScreen (FadeAllToBlack, 0);
+	else
+		SleepThreadUntil (FadeScreen (FadeAllToBlack, ONE_SECOND / 2));
+	atari_heap_log ("the intro's end");
+#else
 	ShowPresentation (INTROPRES_STRTAB);
 	SleepThreadUntil (FadeScreen (FadeAllToBlack, ONE_SECOND / 2));
+#endif
 }
 
 void

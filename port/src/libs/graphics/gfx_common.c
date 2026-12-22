@@ -158,11 +158,24 @@ SetTransitionSource (const RECT *pRect)
 	TFB_DrawScreen_Copy (pRect, TFB_SCREEN_MAIN, TFB_SCREEN_TRANSITION);
 }
 
+#ifdef __ATARI__
+/* (stage 84) what a transition shows while it runs (0-255): a slide's
+ * subtitle, faded by its pens (intro.c). With it the transition takes the
+ * PC's time; without, none (nothing to see) */
+void (*atari_trans_hook) (int);
+#endif
+
 // ScreenTransition() is synchronous (does not return until transition done)
 void
 ScreenTransition (int TransType, const RECT *pRect)
 {
+#ifdef __ATARI__
+	/* (stage 84: the hook's first and last step lie outside the loop) */
+	const TimePeriod DURATION = ONE_SECOND * 31 / 60
+			- (atari_trans_hook && !autoplay_vtime ? 48 : 0);
+#else
 	const TimePeriod DURATION = ONE_SECOND * 31 / 60;
+#endif
 	TimeCount startTime;
 	(void) TransType;  /* dodge compiler warning */
 
@@ -185,7 +198,7 @@ ScreenTransition (int TransType, const RECT *pRect)
 #ifdef __ATARI__
 	/* no cross-fade on the STE (the new screen is already drawn): the
 	 * half second this loop takes would be dead time */
-	if (!autoplay_vtime)
+	if (!autoplay_vtime && !atari_trans_hook)
 	{
 		TransitionAmount = 255;
 		return;
@@ -207,5 +220,9 @@ ScreenTransition (int TransType, const RECT *pRect)
 			newAmount = 255;
 
 		TransitionAmount = newAmount;
+#ifdef __ATARI__
+		if (atari_trans_hook)
+			atari_trans_hook (newAmount);
+#endif
 	}
 }

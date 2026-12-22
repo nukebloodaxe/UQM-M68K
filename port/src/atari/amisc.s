@@ -1945,3 +1945,74 @@ mf_diff:
 mf_out:
 	movem.l	(sp)+,d2-d6/a2-a4
 	rts
+
+; (stage 84) void aslt_rows (unsigned short *dst, const unsigned short *f,
+;	const unsigned short *o, long rows, long groups, const long *sel)
+; A slide's subtitle recoloured (agfx.c atari_slt_*): f and o are its
+; letters and their outline as 1-plane masks, 20 words a row, disjoint;
+; sel = the letters' pen as two longs (planes 0-1, 2-3: 0 or ffff a
+; plane), then the outline's. Only the masks' pixels change. dst: a
+; planar screen, 160 bytes a row. A group without text ~36 cycles, with
+; ~230.
+	xdef	aslt_rows
+aslt_rows:
+	movem.l	d2-d7/a2-a6,-(sp)
+	movem.l	48(sp),a0-a2
+	move.l	64(sp),d3		; groups a row
+	move.l	68(sp),a3
+	movem.l	(a3),d4-d7
+	add.w	d3,d3
+	move.w	#40,a5			; masks: to the next row
+	sub.w	d3,a5
+	move.w	#160,a6			; screen
+	lsl.w	#2,d3
+	sub.w	d3,a6
+	lsr.w	#2,d3
+	move.w	d3,64(sp)		; bytes of mask a row
+slt_row:
+	move.l	a1,a4
+	add.w	64(sp),a4
+slt_g:	move.w	(a1)+,d0
+	move.w	(a2)+,d1
+	move.w	d0,d2
+	or.w	d1,d2
+	beq.s	slt_n
+	move.w	d2,d3
+	swap	d2
+	move.w	d3,d2
+	not.l	d2			; the picture's pixels stay
+	move.w	d0,d3
+	swap	d0
+	move.w	d3,d0
+	move.w	d1,d3
+	swap	d1
+	move.w	d3,d1
+	move.l	d0,a3
+	and.l	d4,d0
+	move.l	(a0),d3
+	and.l	d2,d3
+	or.l	d0,d3
+	move.l	d1,d0
+	and.l	d6,d0
+	or.l	d0,d3
+	move.l	d3,(a0)+
+	and.l	(a0),d2
+	move.l	a3,d0
+	and.l	d5,d0
+	or.l	d0,d2
+	and.l	d7,d1
+	or.l	d1,d2
+	move.l	d2,(a0)+
+	cmp.l	a4,a1
+	bne.s	slt_g
+	bra.s	slt_e
+slt_n:	addq.l	#8,a0
+	cmp.l	a4,a1
+	bne.s	slt_g
+slt_e:	add.w	a5,a1
+	add.w	a5,a2
+	add.w	a6,a0
+	subq.l	#1,60(sp)
+	bne.s	slt_row
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts

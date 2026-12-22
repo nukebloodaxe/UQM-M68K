@@ -1,3 +1,4 @@
+/* Atari STE port (UQM-M68K): changed 2026 by Nuke Bloodaxe; see the git history. */
 //Copyright Paul Reiche, Fred Ford. 1992-2002
 
 /*

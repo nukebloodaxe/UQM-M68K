@@ -292,15 +292,213 @@ ShowPresentationFile (const char *name)
 static RECT ste_last_sis;	/* the ship as last drawn (screen) */
 static int ste_bg_pending;	/* a RESTBG waits for the ship's draw */
 static int ste_pres_skip;	/* 1: skip the next frame, -1: skipping */
+static int ste_slide;	/* (stage 84) 1 + the slide on display whole: only
+			 * the last TFI / TFO text is over it, 0 = something else */
+static DWORD ste_mus_end;	/* the tune's fade-out runs: its end, or 0 */
+static int ste_slide_text;	/* a TFI since that DRAW */
+static int ste_slide_off = -1;	/* NOSLT.TST */
 int ste_norz;			/* NORZ.TST: RotateFrame + scaled draw */
 extern int autoplay_vtime;
 #endif
 
+#ifdef __ATARI__
+/* (stage 84) INTROTIME.TST: every operation of a slide script timed (the
+ * time it held the CPU, 1/840 s), logged at the presentation's end */
+#define IT_MAX 420
+static struct { char op[6]; short idx; unsigned long t; unsigned short d; } *it_rec;
+static int it_n, it_open_;
+static void
+it_close (void)
+{
+	if (it_open_)
+	{
+		it_rec[it_n].d = (unsigned short) (GetTimeCounter ()
+				- it_rec[it_n].t);
+		it_n++;
+		it_open_ = 0;
+	}
+}
+static void
+it_open (const char *op, int idx)
+{
+	if (!it_rec)
+		return;
+	it_close ();
+	if (it_n < IT_MAX)
+	{
+		strncpy (it_rec[it_n].op, op, 5);
+		it_rec[it_n].op[5] = 0;
+		it_rec[it_n].idx = idx;
+		it_rec[it_n].t = GetTimeCounter ();
+		it_open_ = 1;
+	}
+}
+static void
+it_begin (void)
+{
+	extern int atari_flag_present (const char *);
+	it_n = 0;
+	if (atari_flag_present ("INTROTIME.TST"))
+		it_rec = HMalloc (IT_MAX * sizeof *it_rec);
+}
+static void
+it_end (void)
+{
+	int i;
+	if (!it_rec)
+		return;
+	for (i = 0; i < it_n; i++)
+		log_add (log_Info, "intro op %3d %-5s at %6lu: %4u ticks",
+				it_rec[i].idx, it_rec[i].op, it_rec[i].t - it_rec[0].t,
+				it_rec[i].d);
+	HFree (it_rec);
+	it_rec = NULL;
+}
+#endif
+
+/* a TFI's text: its lines, where they go, the rectangle that fades */
+static void
+Present_LayoutText (PRESENTATION_INPUT_STATE *pPIS, const char *pStr)
+{
+	SIZE leading;
+	COUNT i;
+	COORD y;
+	
+	utf8StringCopy (pPIS->Buffer, sizeof (pPIS->Buffer), pStr);
+	pPIS->LinesCount = ParseTextLines (pPIS->TextLines,
+			MAX_TEXT_LINES, pPIS->Buffer);
+	
+	GetContextFontLeading (&leading);
+
+	switch (pPIS->TextVPos)
+	{
+	case 'T': /* top */
+		y = leading;
+		break;
+	case 'M': /* middle */
+		y = (pPIS->clip_r.extent.height
+				- pPIS->LinesCount * leading) / 2;
+		break;
+	default: /* bottom */
+		y = pPIS->clip_r.extent.height - pPIS->LinesCount * leading;
+	}
+	pPIS->tfade_r = pPIS->clip_r;
+	pPIS->tfade_r.corner.y += y - leading;
+	pPIS->tfade_r.extent.height = (pPIS->LinesCount + 1) * leading;
+	for (i = 0; i < pPIS->LinesCount; ++i, y += leading)
+	{
+		pPIS->TextLines[i].align = ALIGN_CENTER;
+		pPIS->TextLines[i].baseline.x = SCREEN_WIDTH / 2;
+		pPIS->TextLines[i].baseline.y = y;
+	}
+}
+
+#ifdef __ATARI__
+/* (stage 84) agfx.c: a subtitle as masks, faded by its pens */
+extern int atari_slt_begin (int y0, int rows), atari_slt_end (void);
+extern int atari_slt_have (void);
+extern void atari_slt_free (void), atari_slt_step (int);
+extern void atari_slt_colors (Color f0, Color o0, Color f1, Color o1);
+extern void (*atari_trans_hook) (int);
+
+/* nothing but comments (entries without text) after this operation? */
+static int
+ste_last_op (PRESENTATION_INPUT_STATE *pPIS)
+{
+	COUNT i, n = GetStringTableCount (pPIS->SlideShow) - pPIS->OperIndex;
+	for (i = 0; i < n; i++)
+	{	/* (SlideShow: the next one already) */
+		const char *p = GetStringAddress (SetRelStringTableIndex (
+				pPIS->SlideShow, i));
+		while (p && (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t'))
+			p++;
+		if (p && *p)
+			return 0;
+	}
+	return 1;
+}
+
+static int ste_prep_op;		/* the TFI (OperIndex) whose masks are ready */
+
+static int
+ste_text_masks (PRESENTATION_INPUT_STATE *pPIS)
+{
+	COUNT i;
+	if (!atari_slt_begin (pPIS->tfade_r.corner.y - 2,
+			pPIS->tfade_r.extent.height + 4))
+		return 0;
+	for (i = 0; i < pPIS->LinesCount; ++i)
+		font_DrawTracedText (pPIS->TextLines + i, pPIS->TextColor,
+				pPIS->TextBackColor);
+	return atari_slt_end ();
+}
+
+/* a WAIT or SYNC begins: is a TFI next? Then its masks are made now, in
+ * the time nothing happens (0.1-0.3 s), and its fade starts at once */
+static void
+ste_text_prep (PRESENTATION_INPUT_STATE *pPIS)
+{
+	const char *p;
+	ste_prep_op = 0;
+	if (pPIS->TextEffect != 'T' || atari_slt_have ()
+			|| pPIS->OperIndex >= GetStringTableCount (pPIS->SlideShow))
+		return;
+	p = GetStringAddress (pPIS->SlideShow);	/* (the next one already) */
+	if (!p || strncmp (p, "TFI ", 4) != 0)
+		return;
+	Present_LayoutText (pPIS, p + 4);
+	if (ste_text_masks (pPIS))
+		ste_prep_op = pPIS->OperIndex + 1;
+}
+
+/* the text of a TFI (in) or a TFO: 0 = draw it the PC's way */
+static int
+ste_text_fade (PRESENTATION_INPUT_STATE *pPIS, int in)
+{
+	if (pPIS->TextEffect != 'T')
+		return 0;
+	if (in)
+	{
+		if (!(ste_prep_op == pPIS->OperIndex && atari_slt_have ())
+				&& !ste_text_masks (pPIS))
+			return 0;
+		atari_slt_colors (pPIS->TextFadeColor, pPIS->TextFadeColor,
+				pPIS->TextColor, pPIS->TextBackColor);
+	}
+	else
+	{
+		if (!atari_slt_have ())
+			return 0;
+		atari_slt_colors (pPIS->TextColor, pPIS->TextBackColor,
+				pPIS->TextFadeColor, pPIS->TextFadeColor);
+	}
+	FlushGraphics ();
+	atari_slt_step (0);
+	atari_trans_hook = atari_slt_step;
+	ScreenTransition (3, &pPIS->tfade_r);
+	atari_trans_hook = NULL;
+	atari_slt_step (255);
+	if (!in)
+		atari_slt_free ();
+	return 1;
+}
+#endif
+
+static BOOLEAN DoPresentation_ (PRESENTATION_INPUT_STATE *pPIS);
+
 static BOOLEAN
 DoPresentation (void *pIS)
 {
-	PRESENTATION_INPUT_STATE* pPIS = (PRESENTATION_INPUT_STATE*) pIS;
+	BOOLEAN r = DoPresentation_ ((PRESENTATION_INPUT_STATE*) pIS);
+#ifdef __ATARI__
+	it_close ();
+#endif
+	return r;
+}
 
+static BOOLEAN
+DoPresentation_ (PRESENTATION_INPUT_STATE *pPIS)
+{
 	if (PulsedInputState.menu[KEY_MENU_CANCEL]
 			|| (GLOBAL (CurrentActivity) & CHECK_ABORT))
 		return FALSE; /* abort requested - we are done */
@@ -356,6 +554,37 @@ DoPresentation (void *pIS)
 		if (*pStr != '\0')
 			++pStr;
 		strupr (Opcode);
+#ifdef __ATARI__
+		it_open (Opcode, pPIS->OperIndex);
+		{	/* what leaves the slide on display as DRAW put it, or with the
+			 * last text alone over it (ste_slide) */
+			static const char keep[] = " DRAW FTC FTB FTW WAIT SYNC DSYNC"
+					" RESYNC TFO TC TBC TFC TVA TE FONT MUSIC BATCH UNBATCH"
+					" NOOP ";
+			char k[20];
+			if (ste_slide_off < 0)
+			{
+				extern int atari_flag_present (const char *);
+				ste_slide_off = atari_flag_present ("NOSLT.TST");
+			}
+			if (ste_slide_off)
+				ste_slide = 0;
+			else if (ste_slide && strcmp (Opcode, "TFI") == 0)
+			{	/* one text a DRAW */
+				if (ste_slide_text)
+					ste_slide = 0;
+				ste_slide_text = 1;
+			}
+			else if (ste_slide)
+			{
+				sprintf (k, " %s ", Opcode);
+				if (!strstr (keep, k))
+					ste_slide = 0;
+			}
+			if (strcmp (Opcode, "DRAW") == 0)
+				ste_slide_text = 0;
+		}
+#endif
 
 		if (strcmp (Opcode, "DIMS") == 0)
 		{	/* set dimensions */
@@ -430,6 +659,9 @@ DoPresentation (void *pIS)
 				pPIS->TimeOut = GetTimeCounter ()
 						+ msecs * ONE_SECOND / 1000;
 				pPIS->TimeOutOnSkip = TRUE;
+#ifdef __ATARI__
+				ste_text_prep (pPIS);
+#endif
 				return TRUE;
 			}
 		}
@@ -443,6 +675,9 @@ DoPresentation (void *pIS)
 						+ msecs * ONE_SECOND / 1000;
 				pPIS->TimeOut = pPIS->LastSyncTime;
 				pPIS->TimeOutOnSkip = FALSE;
+#ifdef __ATARI__
+				ste_text_prep (pPIS);
+#endif
 				return TRUE;
 			}
 		}
@@ -510,40 +745,14 @@ DoPresentation (void *pIS)
 		}
 		else if (strcmp (Opcode, "TFI") == 0)
 		{	/* text fade-in */
-			SIZE leading;
 			COUNT i;
-			COORD y;
-			
-			utf8StringCopy (pPIS->Buffer, sizeof (pPIS->Buffer), pStr);
-			pPIS->LinesCount = ParseTextLines (pPIS->TextLines,
-					MAX_TEXT_LINES, pPIS->Buffer);
-			
+
 			Present_UnbatchGraphics (pPIS, TRUE);
-
-			GetContextFontLeading (&leading);
-
-			switch (pPIS->TextVPos)
-			{
-			case 'T': /* top */
-				y = leading;
-				break;
-			case 'M': /* middle */
-				y = (pPIS->clip_r.extent.height
-						- pPIS->LinesCount * leading) / 2;
-				break;
-			default: /* bottom */
-				y = pPIS->clip_r.extent.height - pPIS->LinesCount * leading;
-			}
-			pPIS->tfade_r = pPIS->clip_r;
-			pPIS->tfade_r.corner.y += y - leading;
-			pPIS->tfade_r.extent.height = (pPIS->LinesCount + 1) * leading;
-			for (i = 0; i < pPIS->LinesCount; ++i, y += leading)
-			{
-				pPIS->TextLines[i].align = ALIGN_CENTER;
-				pPIS->TextLines[i].baseline.x = SCREEN_WIDTH / 2;
-				pPIS->TextLines[i].baseline.y = y;
-			}
-
+			Present_LayoutText (pPIS, pStr);
+#ifdef __ATARI__
+			if (ste_text_fade (pPIS, 1))
+				continue;
+#endif
 			for (i = 0; i < pPIS->LinesCount; ++i)
 				DrawTextEffect (pPIS->TextLines + i, pPIS->TextFadeColor,
 						pPIS->TextFadeColor, pPIS->TextEffect);
@@ -563,6 +772,10 @@ DoPresentation (void *pIS)
 			COUNT i;
 			
 			Present_UnbatchGraphics (pPIS, TRUE);
+#ifdef __ATARI__
+			if (ste_text_fade (pPIS, 0))
+				continue;
+#endif
 
 			/* do transition */
 			SetTransitionSource (&pPIS->tfade_r);
@@ -698,6 +911,26 @@ DoPresentation (void *pIS)
 				}
 				s.frame = pPIS->RotatedFrame;
 			}
+#ifdef __ATARI__
+			if (draw_what == PRES_DRAW_INDEX && angle == 0
+					&& scale == GSCALE_IDENTITY && x == 0 && y == 0)
+			{	/* (stage 84) the slide on display again, to take a text
+				 * away: only the text's rows (320 x 200 was 40 ms) */
+				if (ste_slide == index + 1)
+				{
+					RECT cr = pPIS->tfade_r;
+					s.origin.x = pPIS->clip_r.corner.x - cr.corner.x;
+					s.origin.y = pPIS->clip_r.corner.y - cr.corner.y;
+					SetContextClipRect (&cr);
+					DrawStamp (&s);
+					SetContextClipRect (&pPIS->clip_r);
+					continue;
+				}
+				ste_slide = index + 1;
+			}
+			else
+				ste_slide = 0;
+#endif
 			s.origin.x = x;
 			s.origin.y = y;
 			old_mode = SetGraphicScaleMode (scale_mode);
@@ -722,6 +955,12 @@ DoPresentation (void *pIS)
 		else if (strcmp (Opcode, "FTB") == 0)
 		{	/* fade to black */
 			Present_UnbatchGraphics (pPIS, TRUE);
+#ifdef __ATARI__
+			/* (stage 84) the script's last operation: its tune fades
+			 * with the slide, not for a second after it */
+			if (!autoplay_vtime && pPIS->MusicRef && ste_last_op (pPIS))
+				ste_mus_end = FadeMusic (0, ONE_SECOND);
+#endif
 			return DoFadeScreen (pPIS, pStr, FadeAllToBlack);
 		}
 		else if (strcmp (Opcode, "FTW") == 0)
@@ -821,8 +1060,16 @@ ShowSlidePresentation (STRING PresStr)
 	pis.MovieFrame = -1;
 	pis.StartTime = GetTimeCounter ();
 	pis.LastSyncTime = pis.StartTime;
+#ifdef __ATARI__
+	if (!it_rec)
+		it_begin ();
+	ste_slide = 0;
+	ste_prep_op = 0;
+#endif
 	DoInput (&pis, TRUE);
 #ifdef __ATARI__
+	it_end ();
+	atari_slt_free ();
 	{	/* slides with their own colours: the default ones back (the game
 		 * that follows the intro draws no full-screen picture) */
 		extern void atari_pic_palette_leave (void);
@@ -830,7 +1077,17 @@ ShowSlidePresentation (STRING PresStr)
 	}
 #endif
 
+#ifdef __ATARI__
+	/* (stage 84) begun with the last slide's fade; skipped with a key:
+	 * half the PC's second */
+	if (!ste_mus_end)
+		ste_mus_end = FadeMusic (0, autoplay_vtime || !pis.MusicRef
+				? ONE_SECOND : ONE_SECOND / 2);
+	SleepThreadUntil (ste_mus_end);
+	ste_mus_end = 0;
+#else
 	SleepThreadUntil (FadeMusic (0, ONE_SECOND));
+#endif
 	StopMusic ();
 	FadeMusic (NORMAL_VOLUME, 0);
 
@@ -845,6 +1102,12 @@ ShowSlidePresentation (STRING PresStr)
 	}
 #endif
 	DestroyDrawable (ReleaseDrawable (pis.Frame));
+#ifdef __ATARI__
+	{
+		extern void atari_last_pal_drop (void);
+		atari_last_pal_drop ();
+	}
+#endif
 	for (i = 0; i < MAX_FONTS; ++i)
 		DestroyFont (pis.Fonts[i]);
 
