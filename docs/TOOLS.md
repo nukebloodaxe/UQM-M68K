@@ -50,6 +50,12 @@ tools/
                  HATARI_CPU_DIV=2 (a 4 MHz 68000 on the STE's 8 MHz bus,
                  video and MFP; DMA's and the BLiTTER's own cycles not
                  scaled). autoplay/strun.sh: env HATARI = the binary
+                 (stage 82) HATARI_CPU_BURST=83,40: half speed for 40 of
+                 every 83 cycles. (stage 85) acsi-model.patch: HATARI_ACSI=
+                 us,ns a byte[,n]: an ACSI read takes real time, the burst
+                 only while bytes move, every nth read never ends
+  autoplay/dharkstar.sh  (stage 85) PRG OUT SCRIPT [FLAGS]: strun.sh on that
+                 model of DharkStar's STE (env IMG = an ACSI image, GAME)
   elf2prg.py     ELF -> PRG; relocations found by diffing two links
   mkpack.py      content zips -> UQM.PAK (PNG -> AIMG, WAV -> ASFX at the
                  DMA rate, dir listings; .mod left out). env RATE=12517|6258

@@ -1,0 +1,91 @@
+diff -ru p84/hdc.c hatari-2.4.1+dfsg/src/hdc.c
+--- a/src/hdc.c	2026-12-22 14:34:47.964994477 +1300
++++ b/src/hdc.c	2026-12-22 14:34:48.285750742 +1300
+@@ -12,6 +12,8 @@
+ #include <SDL_endian.h>
+ 
+ #include "main.h"
++#include "m68000.h"
++#include "cycles.h"
+ #include "configuration.h"
+ #include "debugui.h"
+ #include "file.h"
+@@ -1116,6 +1118,14 @@
+ 		AcsiBus.status = HD_STATUS_ERROR;
+ 	}
+ 
++	if (nAcsiModel)
++	{	/* UQM-STE stage 85: the read takes its time (GPIP 5 held off, mfp.c) */
++		static int nth;
++		nAcsiT0 = CyclesGlobalClockCounter + (Uint64)nAcsiLat * 8;
++		nAcsiT1 = nAcsiT0 + (Uint64)AcsiBus.data_len * nAcsiNsB / 125;
++		if (nAcsiLose && AcsiBus.data_len >= 4096 && ++nth % nAcsiLose == 0)
++			nAcsiT1 = nAcsiT0 + (Uint64)8000000 * 60 , nAcsiT0 = nAcsiT1;	/* never ends */
++	}
+ 	FDC_WriteDMAAddress(nDmaAddr + AcsiBus.data_len);
+ 	AcsiBus.data_len = 0;
+ 
+@@ -1125,6 +1135,7 @@
+ 
+ static void Acsi_WriteCommandByte(int addr, Uint8 byte)
+ {
++	nAcsiT0 = nAcsiT1 = 0;
+ 	/* Clear IRQ initially (will be set again if byte has been accepted) */
+ 	FDC_ClearHdcIRQ();
+ 
+diff -ru p84/includes/m68000.h hatari-2.4.1+dfsg/src/includes/m68000.h
+--- a/src/includes/m68000.h	2026-12-22 14:34:47.985407498 +1300
++++ b/src/includes/m68000.h	2026-12-22 14:34:48.285362824 +1300
+@@ -215,7 +215,10 @@
+ extern bool bBusErrorReadWrite;
+ extern int nCpuFreqShift;
+ extern int nCpuSlowMul;
+-extern Uint64 nCpuBurstPer, nCpuBurstLen;	/* UQM-STE stage 82: env HATARI_CPU_BURST=per,len - x2 for len of every per cycles (a DMA's bus bursts) */	/* UQM-STE stage 71: >1 = a slower CPU (2 = 4 MHz), env HATARI_CPU_DIV */
++extern Uint64 nCpuBurstPer, nCpuBurstLen;
++extern Uint64 nAcsiT0, nAcsiT1;
++extern int nAcsiModel, nAcsiLat, nAcsiNsB, nAcsiLose;
++	/* UQM-STE stage 82: env HATARI_CPU_BURST=per,len - x2 for len of every per cycles (a DMA's bus bursts) */	/* UQM-STE stage 71: >1 = a slower CPU (2 = 4 MHz), env HATARI_CPU_DIV */
+ extern int WaitStateCycles;
+ extern int BusMode;
+ extern bool	CPU_IACK;
+@@ -358,6 +361,8 @@
+  */
+ static inline int M68000_SlowMul(void)
+ {
++	if (nAcsiModel && (CyclesGlobalClockCounter < nAcsiT0 || CyclesGlobalClockCounter >= nAcsiT1))
++		return nCpuSlowMul;
+ 	if (nCpuBurstPer)
+ 		return (CyclesGlobalClockCounter % nCpuBurstPer) < nCpuBurstLen ? 2 : 1;
+ 	return nCpuSlowMul;
+diff -ru p84/m68000.c hatari-2.4.1+dfsg/src/m68000.c
+--- a/src/m68000.c	2026-12-22 14:34:48.255177924 +1300
++++ b/src/m68000.c	2026-12-22 14:34:48.284999158 +1300
+@@ -105,6 +105,8 @@
+ bool bBusErrorReadWrite;	/* 0 for write error, 1 for read error */
+ int nCpuSlowMul = 1;
+ Uint64 nCpuBurstPer, nCpuBurstLen;
++Uint64 nAcsiT0, nAcsiT1;	/* UQM-STE stage 85: an ACSI read's bytes on the bus from T0 to T1 */
++int nAcsiModel, nAcsiLat, nAcsiNsB, nAcsiLose;	/* env HATARI_ACSI=latency us,ns a byte[,lose every nth read] */
+ int nCpuFreqShift;		/* Used to emulate higher CPU frequencies: 0=8MHz, 1=16MHz, 2=32Mhz */
+ int WaitStateCycles = 0;	/* Used to emulate the wait state cycles of certain IO registers */
+ int BusMode = BUS_MODE_CPU;	/* Used to tell which part is owning the bus (cpu, blitter, ...) */
+@@ -231,6 +233,7 @@
+ {
+ 	{ const char *e = getenv("HATARI_CPU_DIV"); if (e && atoi(e) > 1) { nCpuSlowMul = atoi(e); fprintf(stderr, "CPU slowed: every CPU cycle counts x%d (8 MHz / %d)\n", nCpuSlowMul, nCpuSlowMul); } }
+ 	{ const char *e = getenv("HATARI_CPU_BURST"); if (e) { unsigned long p = 0, l = 0; if (sscanf(e, "%lu,%lu", &p, &l) == 2 && p > l) { nCpuBurstPer = p; nCpuBurstLen = l; fprintf(stderr, "CPU slowed x2 for %lu of every %lu cycles\n", l, p); } } }
++	{ const char *e = getenv("HATARI_ACSI"); if (e && sscanf(e, "%d,%d,%d", &nAcsiLat, &nAcsiNsB, &nAcsiLose) >= 2) { nAcsiModel = 1; fprintf(stderr, "ACSI reads: %d us + %d ns a byte, the CPU's burst slowdown only then\n", nAcsiLat, nAcsiNsB); } }
+ 	/* Init UAE CPU core */
+ 	Init680x0();
+ 
+diff -ru p84/mfp.c hatari-2.4.1+dfsg/src/mfp.c
+--- a/src/mfp.c	2026-12-22 14:34:48.253143781 +1300
++++ b/src/mfp.c	2026-12-22 14:34:59.801752608 +1300
+@@ -1919,6 +1919,8 @@
+ 	pMFP->GPIP = ( pMFP->GPIP & pMFP->DDR ) | gpip_new; 	/* Keep output bits unchanged and update input bits */
+ 
+ 	IoMem[IoAccessCurrentAddress] = pMFP->GPIP;
++	if (nAcsiModel && CyclesGlobalClockCounter < nAcsiT1)	/* UQM-STE stage 85: the ACSI read still runs */
++		IoMem[IoAccessCurrentAddress] |= 0x20;
+ 
+ 	if ( LOG_TRACE_LEVEL( TRACE_MFP_READ ) )
+ 	{
