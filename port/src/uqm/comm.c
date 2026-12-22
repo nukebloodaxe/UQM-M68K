@@ -1241,6 +1241,9 @@ AlienTalkSegue (COUNT wait_track)
 	if (!pCurInputState->Initialized)
 	{
 		CT ("AlienTalkSegue");
+#ifdef __ATARI__
+		{ extern void asnd_poll (void); asnd_poll (); }
+#endif
 		InitSpeechGraphics ();
 		SetColorMap (GetColorMapAddress (CommData.AlienColorMap));
 		SetContext (AnimContext);
@@ -1805,6 +1808,12 @@ HailAlien (void)
 		
 		SetTransitionSource (NULL);
 		BatchGraphics ();
+#ifdef __ATARI__
+		{	/* (stage 87) its module read while the panel is drawn */
+			extern void atari_music_ahead (MUSIC_REF);
+			atari_music_ahead (CommData.AlienSong);
+		}
+#endif
 		if (LOBYTE (GLOBAL (CurrentActivity)) == WON_LAST_BATTLE)
 		{
 			r.corner = CommWndRect.corner;
@@ -1858,6 +1867,9 @@ HailAlien (void)
 
 
 	CT ("comm_begin");
+#ifdef __ATARI__
+	{ extern void asnd_poll (void); asnd_poll (); }	/* (stage 87: its next) */
+#endif
 	LastActivity |= CHECK_LOAD; /* prevent spurious input */
 	(*CommData.init_encounter_func) ();
 	CT ("init_encounter");

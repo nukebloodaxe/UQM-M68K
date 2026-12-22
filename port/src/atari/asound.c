@@ -618,6 +618,14 @@ PLRPlaySong (MUSIC_REF m, BOOLEAN cont, BYTE prio)
 	asnd_music_play (NULL, (unsigned long) (*m)->tune, cont);
 	autoplay_music_play (m, cont);
 }
+/* (stage 87) m will be played soon: its module read meanwhile */
+void
+atari_music_ahead (MUSIC_REF m)
+{
+	extern void asnd_music_ahead (unsigned long);
+	if (m && *m)
+		asnd_music_ahead ((unsigned long) (*m)->tune);
+}
 /* (MUSIC_REF)~0 means "whatever is playing" in UQM */
 #define ANY_MUSIC(m) (!(m) || (m) == (MUSIC_REF) ~0)
 void PLRStop (MUSIC_REF m) { if (ANY_MUSIC (m) || (*m == cur_music)) { asnd_music_stop (); cur_music = NULL; autoplay_music_stop (); } }

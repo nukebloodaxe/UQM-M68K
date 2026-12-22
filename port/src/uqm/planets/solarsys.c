@@ -1621,6 +1621,16 @@ DrawOuterSystem (void)
 	DrawHyperCoords (CurStarDescPtr->star_pt);
 }
 
+#ifdef __ATARI__
+/* (stage 87) a system's module (0.3 s to mix its start, 0.2 s to read)
+ * begins once its picture is up, not before it is drawn: 1 = wanted late,
+ * 2 = to be played (InitSolarSys). NOMODLATE.TST: before, as the PC. */
+static unsigned char ste_mus_late;
+extern void atari_ct (const char *);	/* COMMTIME.TST */
+extern void asnd_poll (void);
+#define CT(x) atari_ct (x)
+#endif
+
 static void
 ResetSolarSys (void)
 {
@@ -1651,6 +1661,11 @@ ResetSolarSys (void)
 	if (!PLRPlaying ((MUSIC_REF)~0) &&
 			(LastActivity != CHECK_LOAD || NextActivity))
 	{
+#ifdef __ATARI__
+		if (ste_mus_late)
+			ste_mus_late = 2;
+		else
+#endif
 		PlayMusic (SpaceMusic, TRUE, 1);
 	}
 }
@@ -1745,7 +1760,14 @@ InitSolarSys (void)
 	if (!ste_nolazy ())
 		FreeHyperData ();
 	ste_ip_kept = 0;	/* (stage 50: kept ones are in use again) */
+	CT ("0");
 	LoadIPData ();
+	CT ("IP graphics");
+	if (!PLRPlaying ((MUSIC_REF)~0))
+	{	/* (stage 87) read while the system is made */
+		extern void atari_music_ahead (MUSIC_REF);
+		atari_music_ahead (SpaceMusic);
+	}
 	if (ste_nolazy ())
 		LoadLanderData ();
 #else
@@ -1791,6 +1813,9 @@ InitSolarSys (void)
 	SetContextBackGroundColor (BLACK_COLOR);
 	
 
+#ifdef __ATARI__
+	CT ("stars");
+#endif
 	orbital = LoadSolarSys ();
 	InnerSystem = CheckZoomLevel ();
 	ValidateOrbits ();
@@ -1822,10 +1847,30 @@ InitSolarSys (void)
 		SetTransitionSource (NULL);
 		BatchGraphics ();
 
+#ifdef __ATARI__
+		CT ("system");
+		{	/* (stage 87) */
+			extern int atari_musmode;
+			extern int atari_flag_present (const char *);
+			static signed char off = -1;
+			if (off < 0)
+				off = atari_flag_present ("NOMODLATE.TST") != 0;
+			ste_mus_late = !off && atari_musmode
+					&& LastActivity != (CHECK_LOAD | CHECK_RESTART);
+		}
+		DrawSISFrame ();
+		DrawSISMessage (NULL);
+		CT ("SIS frame");
+		asnd_poll ();	/* (its file's next piece) */
+		ResetSolarSys ();
+		CT ("ResetSolarSys");
+		asnd_poll ();
+#else
 		DrawSISFrame ();
 		DrawSISMessage (NULL);
 
 		ResetSolarSys ();
+#endif
 
 		if (LastActivity == (CHECK_LOAD | CHECK_RESTART))
 		{	// Starting a new game, NOT from load!
@@ -1854,6 +1899,19 @@ InitSolarSys (void)
 
 			LastActivity &= ~CHECK_LOAD;
 		}
+#ifdef __ATARI__
+		CT ("drawn");
+		if (ste_mus_late == 2)
+		{
+			extern void TFB_FlushGraphics (void);
+			TFB_FlushGraphics ();	/* (the picture up first) */
+			CT ("shown");
+			PlayMusic (SpaceMusic, TRUE, 1);
+		}
+		ste_mus_late = 0;
+		CT ("music");
+		CT (0);
+#endif
 	}
 }
 

@@ -307,6 +307,9 @@ static unsigned char hold_sync;
 static unsigned long hold_t0;
 static void hold_bg (void);
 static int hold_piece (int who, long max);
+static unsigned char *mp_buf;	/* (stage 87) asnd_music_ahead */
+static long mp_i, mp_n, mp_got;
+extern unsigned long mp_hits, mp_part;
 static void hold_start (int who);
 extern short am_pend;	/* (stage 86) amod.s */
 extern void amod_prestep (long n);
@@ -1307,7 +1310,9 @@ asnd_exit (void)
 			 * time its sound lasts */
 			unsigned long secs10 = asnd_mod_bytes * 10
 					/ (snd_rate * (snd_st ? 2 : 1));
-			log_add (log_Info, "sound: modules played %lu (failed %lu), %lu.%lu"
+			log_add (log_Info, "sound: module files read ahead %lu, in part %lu",
+				mp_hits, mp_part);
+		log_add (log_Info, "sound: modules played %lu (failed %lu), %lu.%lu"
 					" s of sound mixed in %lu ms: %lu %% of the CPU while one"
 					" plays%s", asnd_mod_n, asnd_mod_fail, secs10 / 10,
 					secs10 % 10, asnd_mod_ticks * 5, secs10 ? asnd_mod_ticks
@@ -2130,12 +2135,13 @@ ar_poll (int wait)
 	rd_late += hw_cb_late - ar_l0;
 	rd_bytes += n;
 	rd_note (c, n, hw_cb_late - ar_l0);
-	if (WHO_M (who) ? ar_gen != st_gen : ar_gen != sp_gen)
+	if (who != 5 && (WHO_M (who) ? ar_gen != st_gen : ar_gen != sp_gen))
 		return 1;	/* (the tune / clip changed: dropped) */
-	dst = who == 3 ? (signed char *) sp_hold + sp_hf
+	dst = who == 5 ? (signed char *) mp_buf + mp_got
+			: who == 3 ? (signed char *) sp_hold + sp_hf
 			: who == 4 ? (signed char *) st_hold + st_hf
 			: (who == 1 ? sring : vring) + ar_w;
-	fh = WHO_M (who) ? mus_fh : sp_fh;
+	fh = who == 5 ? mpk.fh : WHO_M (who) ? mus_fh : sp_fh;
 	if (r == 2 && aq_bounce_t (&c))
 		ar_cpu += c;	/* (the bounce buffer's copy) */
 	if (r == 2 && dd_chk)
@@ -2166,7 +2172,8 @@ ar_poll (int wait)
 		 * the rest of the run - its reads hold the interrupts (the
 		 * late band splits marked "d") */
 		int fails;
-		struct adisk_file *df = WHO_M (who) ? st_df : sp_df;
+		struct adisk_file *df = who == 5 ? mpk.df : WHO_M (who) ? st_df
+				: sp_df;
 		ar_goods = 0;
 		fails = ++ar_fails;
 		ar_fails_all++;
@@ -2174,8 +2181,8 @@ ar_poll (int wait)
 		{
 			log_add (log_Warning, "disk: own ACSI read failed (%d close"
 					" together, %ld in all) - the %s"
-					" reads through GEMDOS from now on", fails, ar_fails_all, WHO_M (who)
-					? "music" : "speech");
+					" reads through GEMDOS from now on", fails, ar_fails_all, who == 5 ? "module"
+					: WHO_M (who) ? "music" : "speech");
 			if (df)
 				df->n = 0;
 			if (WHO_M (who))
@@ -2184,8 +2191,8 @@ ar_poll (int wait)
 		else
 			log_add (log_Warning, "disk: own ACSI read failed (%d close"
 					" together, %ld in all) - this"
-					" %s chunk through GEMDOS", fails, ar_fails_all, WHO_M (who) ? "music"
-					: "speech");
+					" %s chunk through GEMDOS", fails, ar_fails_all, who == 5 ? "module"
+					: WHO_M (who) ? "music" : "speech");
 		ar_redo++;
 		if (Fseek (ar_at, (short) fh, 0) != ar_at || rd_fread (fh, n, dst)
 				!= n)
@@ -2204,6 +2211,8 @@ ar_poll (int wait)
 		sp_hf += n;
 	else if (who == 4)
 		st_hf += n;
+	else if (who == 5)
+		mp_got += n;
 	else
 		sp_commit (ar_w, n);
 	return 1;
@@ -2278,7 +2287,8 @@ ar_start (int who, struct adisk_file *f, long at, long n, signed char *ring,
 		unsigned short w, int wait)
 {
 	unsigned long t0 = rd_clock (), c;
-	long m = adisk_begin (f, (unsigned long) at, n, ring + w);	/* (3, 4:
+	long m = who == 5 ? adisk_begin_n (f, (unsigned long) at, n, ring + w, 128)
+			: adisk_begin (f, (unsigned long) at, n, ring + w);	/* (3, 4:
 			 * ring = the hold's next byte, w 0) */
 	if (m == -4)
 		return 0;
@@ -3262,6 +3272,57 @@ hold_piece (int who, long max)
 	return 1;
 }
 
+/* (stage 87) a module's file read in the background before it is played:
+ * at LoadMusic's time a talk's window, bands and text (or a system's
+ * planets) are still to be made - mod_start then finds it here, or reads
+ * the rest. At the top of the largest block, as a hold. NOMODAHEAD.TST:
+ * read at its start, as before. */
+unsigned long mp_hits, mp_part;	/* there whole, or not */
+int
+asnd_ahead_drop (void)
+{
+	if (!mp_buf)
+		return 0;
+	if (ar_who == 5)
+		ar_settle ();
+	free (mp_buf);
+	mp_buf = NULL;
+	return 1;
+}
+void
+asnd_music_ahead (unsigned long h)
+{
+	extern long atari_heap_free (long *largest);
+	extern int atari_flag_present (const char *);
+	static signed char off = -1;
+	long i = (long) (h & 0xffff) - 1, big;
+	if (off < 0)
+		off = atari_flag_present ("NOMODAHEAD.TST") != 0;
+	asnd_ahead_drop ();
+	if (off || ar_nobg || !(h & TUNE_MOD) || !sring || !asnd_on || !mpk.df
+			|| !mpk.df->n || i < 0 || i >= mpk.n)
+		return;
+	mp_i = i;
+	mp_n = (long) mpk.t[i].total;
+	mp_got = 0;
+	atari_heap_free (&big);
+	if (big < mp_n + 160 * 1024L)
+		return;
+	mp_buf = hold_alloc (mp_n);
+	/* to the pack's next sector at once: from there on 64 KB a read,
+	 * straight into place (a longer one than the streams': nothing polls
+	 * for 0.1 s at a time while a screen is made) */
+	big = -(long) mpk.t[i].off & 511;
+	if (mp_buf && big && big < mp_n && atari_pk_dread (mpk.df, mpk.t[i].off,
+			mp_buf, big) == big)
+		mp_got = big;
+	{	/* (hold_bg waits for this frame's border: < 20 ms, once) */
+		unsigned long t = TICKS_200;
+		while (mp_buf && ar_who != 5 && mp_got < mp_n && TICKS_200 - t < 5)
+			hold_bg ();
+	}
+}
+
 /* a hold's start: whole at once without own reads, else nothing yet */
 static void
 hold_start (int who)
@@ -3280,8 +3341,9 @@ static void
 hold_bg (void)
 {
 	int who = sp_on && sp_hold && sp_hf < sp_hn ? 3
-			: st_on && st_hold && st_hf < st_end ? 4 : 0;
-	struct adisk_file *f = who == 4 ? st_df : sp_df;
+			: st_on && st_hold && st_hf < st_end ? 4
+			: mp_buf && mp_got < mp_n ? 5 : 0;
+	struct adisk_file *f = who == 5 ? mpk.df : who == 4 ? st_df : sp_df;
 	long at, n;
 	if (!who || ar_who || !f || !f->n)
 		return;
@@ -3293,6 +3355,17 @@ hold_bg (void)
 		return;
 	if (ar_chain_busy (1))
 		return;
+	if (who == 5)
+	{	/* (stage 87) to a sector's end of the pack, as hold_next */
+		long e;
+		at = (long) mpk.t[mp_i].off + mp_got;
+		n = mp_n - mp_got > 65536L ? 65536L : mp_n - mp_got;
+		e = (at + n) & -512L;
+		if (e > at)
+			n = e - at;
+		ar_start (5, f, at, n, (signed char *) mp_buf + mp_got, 0, 0);
+		return;
+	}
 	n = hold_next (who, 16384, &at);
 	if (n > 0)
 		ar_start (who, f, at, n, (signed char *) (who == 4 ? st_hold + st_hf
@@ -3366,8 +3439,25 @@ mod_start (long i, int loop)
 	struct tune *t = mpk.t + i;
 	long reg;
 	long once = (long) t->loop;
+	long got = 0;
 	mod_free ();
-	mod_file = malloc (t->total);
+	if (mp_buf && mp_i == i)
+	{	/* (stage 87) read ahead: what is there of it */
+		if (ar_who)
+			ar_settle ();
+		mod_file = mp_buf;
+		mp_buf = NULL;
+		got = mp_got;
+		if (got >= (long) t->total)
+			mp_hits++;
+		else
+			mp_part++;
+	}
+	else
+	{
+		asnd_ahead_drop ();
+		mod_file = malloc (t->total);
+	}
 	/* (stage 77) the region as the file needs it (amod_size: its samples'
 	 * mixing copies, no pad for an empty one - stage 73 gave each of the
 	 * 31 a pad and the region the whole file's size besides) and, while
@@ -3375,8 +3465,9 @@ mod_start (long i, int loop)
 	 * each sample's own volume (am_chunk mixes those without the volume
 	 * table: ~27 % of the mixer) - read first, the sizes are in its
 	 * header. NOMODPRE.TST: never the scaled copies. */
-	if (mod_file && ((mpk.df && mpk.df->n && atari_pk_dread (mpk.df, t->off,
-			mod_file, t->total) == (long) t->total)
+	if (mod_file && (got >= (long) t->total
+			|| (mpk.df && mpk.df->n && atari_pk_dread (mpk.df, t->off + got,
+			mod_file + got, t->total - got) == (long) t->total - got)
 			|| (Fseek (t->off, mpk.fh, 0) == (long) t->off
 			&& Fread (mpk.fh, t->total, mod_file) == (long) t->total)))
 	{
@@ -3459,7 +3550,10 @@ mod_start (long i, int loop)
 		mod_pq = b / 100;
 		mod_ps = b / 160;
 	}
-	st_mix ((long) (snd_rate / 2) * (snd_st ? 2 : 1));	/* ~0.5 s */
+	/* ~0.5 s; (stage 87) not in a talk 0.8 s: what loads next (a system's
+	 * first frames) polls late, and the ring ran dry */
+	st_mix ((long) (hold_tunes ? snd_rate / 2 : snd_rate * 4 / 5)
+			* (snd_st ? 2 : 1));
 	mix_t = TICKS_200;
 	pre_t = mix_t + 400;	/* (the scaled copies: 2 s from now on - what
 							 * starts with the tune, a talk, first) */
@@ -3492,6 +3586,7 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 			mend = 0;
 		return;
 	}
+	asnd_ahead_drop ();	/* (stage 87) */
 	if (st_mod || mod_file)
 		mod_free ();
 	free (st_hold);		/* (stage 74) */
