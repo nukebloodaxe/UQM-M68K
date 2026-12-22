@@ -308,6 +308,10 @@ add_text (int status, TEXT *pTextIn)
 			// draw to subtitle cache; prepare first
 #ifdef __ATARI__
 			ste_nar = FALSE;	/* new text: all of its rows */
+			{	/* (stage 85) a module's mixing waits meanwhile */
+				extern void asnd_mix_wait (void);
+				asnd_mix_wait ();
+			}
 #endif
 			OldContext = SetContext (TextCacheContext);
 			ClearDrawable ();

@@ -192,6 +192,7 @@ adisk_start:
 	swap	d0
 	move.w	#$000a,d0
 	move.l	HZ200.w,ad_t0
+	move.l	#400,adisk_tmo		; (adisk_begin: 120)
 	move.b	#1,adisk_state
 	move.l	d0,(a5)
 	moveq	#0,d0
@@ -247,7 +248,9 @@ adisk_poll:
 	beq.s	.fin			; the target's INT: the status phase
 	move.l	HZ200.w,d1
 	sub.l	ad_t0,d1
-	cmp.l	#400,d1			; 2 s (stage 66: back from stage 65's
+	cmp.l	adisk_tmo,d1		; 2 s; a stream's read 0.6 s (stage 85:
+					; whatever wanted the disk next stood still
+					; for the 2 s) - (stage 66) was stage 65's
 	bhs.s	.tmo			; 8 s - no read that missed 2 s ended
 	moveq	#1,d0			; by 8 s on DharkStar's STE, and the
 	rts				; music starved meanwhile)
@@ -436,6 +439,7 @@ ad_critic:
 
 	section	.bss,bss
 	xdef	adisk_gwaits,adisk_end,adisk_got,adisk_dbit,adisk_dst,adisk_tshort
+	xdef	adisk_tmo		; (stage 85) this read's limit, 200 Hz ticks
 	xdef	adisk_gpoff		; (stage 66)
 	xdef	adisk_lst,adisk_lmv,adisk_tst,adisk_tmv	; (stage 67)
 adisk_state:	ds.b	1	; 0 idle, 1 running, 2 ended (adisk_res)
@@ -443,6 +447,7 @@ ad_on:		ds.b	1
 	even
 adisk_res:	ds.l	1
 ad_t0:		ds.l	1
+adisk_tmo:	ds.l	1
 adisk_end:	ds.l	1	; (stage 64) where the DMA counter must stop
 adisk_got:	ds.l	1	; where it stopped
 adisk_dbit:	ds.l	1	; complete reads with the DMA status's bit 0 low

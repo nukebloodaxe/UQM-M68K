@@ -344,6 +344,8 @@ atari_video_flags (void)
 		hw_bt_force = atari_flag_present ("BTIMED.TST");
 		hw_bt_off = atari_flag_present ("NOBTIMED.TST");
 	}
+	{ extern volatile unsigned char hw_ln_dis;	/* (stage 85) */
+	  hw_ln_dis = atari_flag_present ("NOLEANB.TST"); }
 	if (atari_flag_present ("CHAIN.TST"))	/* (stage 72) chain always */
 		cb_chain_mg = 0x7fff;
 }

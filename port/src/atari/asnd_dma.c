@@ -255,7 +255,8 @@ static long mus_fh = -1;	/* the streaming tune's pack */
  * addon's) still stream. An entry: hash, offset, size, the first pass in
  * samples at 12517 Hz (play-once tunes; 0 none found), the gain 8.8. */
 int atari_musmode;
-static struct { long fh; struct tune *t; long n; } mpk = { -1, 0, 0 };
+static struct { long fh; struct tune *t; long n; struct adisk_file *df; } mpk
+		= { -1, 0, 0, 0 };	/* (df: stage 85, own reads) */
 static unsigned char st_mod, mod_half;	/* the tune is a module; 6 kHz */
 static unsigned char *mod_file, *mod_reg;
 static signed char mod_tmp[1024];	/* (a stereo ring: mono first) */
@@ -270,6 +271,15 @@ extern void amod_gain (long g);
 #define MOD_PAD 2600	/* amod.s: a sample's padding */
 static void st_mix (long max);
 static void asnd_poll_full (void *from);
+static unsigned long mix_t, mix_until;	/* (stage 85) the last mix; none before */
+static unsigned char mod_eager;	/* MODEAGER.TST: as before stage 85 */
+/* (stage 85) the player waits for something drawn now: the module's mixing
+ * stands back for 0.4 s, if the ring has 1.3 s and more */
+void
+asnd_mix_wait (void)
+{
+	mix_until = *(volatile unsigned long *) 0x4baL + 80;
+}
 /* (stage 74) Held whole: a tune that fits is read into RAM at its start
  * (st_hold) and a speech track's clips at theirs (sp_hold, per segment
  * sp_hoff) - large reads once, then no disk while they play (the reads'
@@ -890,6 +900,21 @@ asnd_init (void)
 				}
 				if (t)
 				{
+					{	/* (stage 85) its own reads as the other packs: a
+						 * module through a slow driver held the game (and
+						 * the interrupts) ~0.3 s */
+						long size = Fseek (0, (short) fh, 2);
+						struct adisk_file *f = size > 0 ? malloc (sizeof *f)
+								: NULL;
+						Fseek (0, (short) fh, 0);
+						if (f && !adisk_map (mdir[0] ? mpath : "MODULES.PAK",
+								fh, (unsigned long) size, f))
+						{
+							free (f);
+							f = NULL;
+						}
+						mpk.df = f;
+					}
 					mpk.fh = fh;
 					mpk.t = t;
 					mpk.n = (long) n;
@@ -1232,8 +1257,15 @@ asnd_exit (void)
 				if (hw_cb_early)	/* (stage 70: every split that can) */
 			log_add (log_Info, "bands: %lu splits fired a line early, Timer B"
 					" armed for the next at once", hw_cb_early);
+		extern volatile unsigned long hw_ln_fr, hw_ln_n, hw_ln_late;
+		extern volatile short cb_lnmin;	/* (stage 85) */
 		extern volatile unsigned long hw_cb_nmbl;	/* (stage 84) */
 		extern volatile unsigned short hw_cb_nmln;
+		if (hw_ln_fr)
+			log_add (log_Info, "bands: %lu frames with lean splits (timed by"
+					" Timer B's clock): %lu, %lu late; the least margin at the"
+					" first look %d bytes", hw_ln_fr, hw_ln_n, hw_ln_late,
+					-cb_lnmin);
 		if (hw_cb_mgmin != 0x7fff || hw_cb_nomg)	/* (not at 50Hz 200) */
 			log_add (log_Info, "bands: margin at the split's first look: the"
 					" least %u bytes before its line's end (~%u cycles); %lu"
@@ -2172,12 +2204,20 @@ ar_settle (void)
  * moving the split already counting a line earlier at a read's start -
  * Hatari made splits late with it.) */
 static unsigned long ar_dfr_t;
+/* (stage 85) bg: a stream's background read also waits for this frame's
+ * border switch: started at the chain's end, a few lines above it, its DMA
+ * took the bus from a handler the VBL had not armed two lines early (the
+ * VBL sees only a read already running) - most of the borders still lost
+ * in a conversation. The bytes are for seconds from now. */
 static int
-ar_chain_busy (void)
+ar_chain_busy (int bg)
 {
 	extern volatile unsigned short cb_left;
+	extern volatile long hw_tb_ok, hw_tb_late, hw_tb_wrong, tb_seen;
+	extern volatile unsigned char hw_border_on;
 	unsigned long now;
-	if (!cb_left)
+	if (!cb_left && !(bg && hw_border_on
+			&& hw_tb_ok + hw_tb_late + hw_tb_wrong == tb_seen))
 	{
 		ar_dfr_t = 0;
 		return 0;
@@ -2185,7 +2225,7 @@ ar_chain_busy (void)
 	now = *(volatile unsigned long *) 0x4baL;
 	if (!ar_dfr_t)
 		ar_dfr_t = now | 1;
-	if (now - ar_dfr_t < 8)
+	if (now - ar_dfr_t < (bg ? 24 : 8))	/* (stage 85: 120 ms) */
 	{
 		ar_dfr_n++;
 		return 1;
@@ -2198,7 +2238,7 @@ ar_chain_busy (void)
 static void
 ar_chain_wait (void)	/* (stage 68) a load's command: the same, waited */
 {
-	while (ar_chain_busy ())
+	while (ar_chain_busy (0))
 		;
 }
 
@@ -2329,7 +2369,7 @@ st_aread (int gated)
 		st_commit ((unsigned short) w, 0);
 		return 1;
 	}
-	if (gated && ar_chain_busy ())
+	if (gated && ar_chain_busy (1))
 		return 0;	/* (stage 68: after the frame's band chain) */
 	r = ar_start (1, st_df, at, n, sring, (unsigned short) w, !gated);
 	if (r > 0)
@@ -2684,7 +2724,7 @@ sp_read_g (int gated)
 		int r;
 		if (e > at)
 			n = e - at;
-		if (gated && ar_chain_busy ())
+		if (gated && ar_chain_busy (1))
 			return 0;	/* (stage 68: after the frame's band chain) */
 		r = ar_start (2, sp_df, at, n, vring, (unsigned short) w, !gated);
 		if (r > 0)
@@ -2943,8 +2983,36 @@ asnd_poll_full (void *from)
 		poll_prev = from;
 		if (st_mod)	/* (stage 73) a module: mixed, a little a poll */
 		{
+			/* (stage 85) not more than it needs, not while the player
+			 * waits. The ring holds 2.6 s; it was filled up at every poll
+			 * - in the middle of a subtitle page's drawing too, which the
+			 * mixer (a third of the CPU) made a third longer. Now from 0.65
+			 * s ahead on the mixing keeps to the clock: the time since
+			 * the last, and a quarter more until the ring is full; none
+			 * of it for 0.4 s after asnd_mix_wait (comm.c: a new page) */
 			long used = (unsigned short) (st_w - st_r) & (SRING - 1);
-			st_mix (used < SRING / 2 ? 4096 : 1024);
+			long m = 4096;
+			if (used >= SRING / 4 && !mod_eager)
+			{
+				unsigned long e = t - mix_t;
+				if (used >= SRING / 2 && (long) (mix_until - t) > 0)
+					m = 0;
+				else
+				{
+					if (e > 80)
+						e = 80;
+					m = (long) e * (snd_rate * (snd_st ? 2 : 1) / 160);
+					if (m > 2048)
+						m = 2048;
+				}
+			}
+			else if (used >= SRING / 2)
+				m = 1024;
+			if (m >= MOD_MINMIX)
+			{
+				st_mix (m);
+				mix_t = t;
+			}
 		}
 		else
 			st_read_g (1);
@@ -3128,8 +3196,10 @@ mod_start (long i, int loop)
 	 * each sample's own volume (am_chunk mixes those without the volume
 	 * table: ~27 % of the mixer) - read first, the sizes are in its
 	 * header. NOMODPRE.TST: never the scaled copies. */
-	if (mod_file && Fseek (t->off, mpk.fh, 0) == (long) t->off
-			&& Fread (mpk.fh, t->total, mod_file) == (long) t->total)
+	if (mod_file && ((mpk.df && mpk.df->n && atari_pk_dread (mpk.df, t->off,
+			mod_file, t->total) == (long) t->total)
+			|| (Fseek (t->off, mpk.fh, 0) == (long) t->off
+			&& Fread (mpk.fh, t->total, mod_file) == (long) t->total)))
 	{
 		extern char am_nopre;
 		extern long amod_size (const void *mod, long pre);
@@ -3176,6 +3246,7 @@ mod_start (long i, int loop)
 			np = atari_flag_present ("NOMODPR.TST") ? 1 : 0;
 		am_nopair = np;
 	}
+	mod_eager = atari_flag_present ("MODEAGER.TST");
 	mod_half = atari_musmode == 2 && snd_rate > 9000;
 	amod_rate (mod_half ? 6258 : snd_rate);
 	if (amod_init (mod_file) < 0)

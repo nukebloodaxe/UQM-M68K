@@ -66,6 +66,8 @@
 	xdef	hw_bt_force,hw_bt_off,hw_bt_fr,hw_bt_n,hw_bt_end,hw_bt_lt	; (stage 82)
 	xdef	hw_bt_lmax,hw_bt_arm,old_tdd,old_tdc
 	xdef	hw_cb_nmln,hw_cb_nmbl
+	xdef	tb_seen
+	xdef	hw_ln_fr,hw_ln_n,hw_ln_late,hw_ln_dis,cb_lnmin	; (stage 85)
 	xdef	hw_tb_none,hw_tb_nwhen		; (stage 84)
 
 PAL	equ	$ffff8240
@@ -698,13 +700,27 @@ vbl:
 	moveq	#0,d0
 .cbs:	move.l	d0,hw_cb_active
 .cbk:	clr.b	cb_tob
-	sf	cb_chain		; (stage 71) chained splits this frame:
+	; (stage 85) an own ACSI read whose DMA really runs now: adisk_state
+	; says "running" until main code looks, ~25 ms on average after the
+	; target's INT (GPIP bit 5 low)
+	sf	hw_dma_live
+	cmp.b	#1,adisk_state
+	bne.s	.dl1
+	btst	#5,$fffffa01.w
+	sne	hw_dma_live
+.dl1:	sf	cb_chain		; (stage 71) chained splits this frame:
 	tst.b	cb_chainf		; while a slowed CPU was seen in the
 	beq.s	.cbk1			; last CB_CHAIN_FR frames
 	subq.b	#1,cb_chainf
 	st	cb_chain
 	addq.l	#1,hw_cb_chfr
-.cbk1:	move.l	hw_cb_active,d0
+.cbk1:	tst.b	hw_dma_live		; (stage 85) known slowed: chained from
+	beq.s	.cbk2			; the first split on, not after a late one
+	tst.b	cb_chain
+	bne.s	.cbk2
+	st	cb_chain
+	addq.l	#1,hw_cb_chfr
+.cbk2:	move.l	hw_cb_active,d0
 	beq	.nocb
 	move.l	d0,a0
 	move.w	(a0)+,cb_left		; splits this frame
@@ -734,7 +750,39 @@ vbl:
 .tpv:	move.w	hw_vis_lines,d0		; (stage 77) cb_split's anchor check:
 	sub.w	#40,d0			; the display's last 40 lines
 	move.w	d0,cb_alim
-	move.l	a0,a1			; (stage 63) the first split made ready,
+	; (stage 85) lean splits (cb_lnf, cb_lean) for a table that ends above
+	; the border (a conversation's window), while nothing slows the CPU
+	tst.b	cb_lnoff		; (frames left without, after a late one)
+	beq.s	.ln1
+	subq.b	#1,cb_lnoff
+	bra.s	.nln
+.ln1:	tst.b	hw_ln_dis		; NOLEANB.TST
+	bne.s	.nln
+	tst.b	cb_chain
+	bne.s	.nln
+	tst.b	hw_rd_busy
+	bne.s	.nln
+	move.w	cb_left,d0
+	cmp.w	#4,d0
+	blo.s	.nln
+	subq.w	#1,d0
+	mulu	#CB_SIZE,d0
+	cmp.w	#190,CB_LINE(a0,d0.l)
+	bhs.s	.nln
+	move.w	cb_left,cb_lnn
+	addq.l	#1,hw_ln_fr
+	move.l	#cb_lnf,$120.w
+	lea	cb_lnt50(pc),a1
+	tst.b	hw_hz60
+	beq.s	.ln2
+	lea	cb_lnt60(pc),a1
+.ln2:	move.l	a1,cb_lntab
+	move.w	CB_LINE(a0),d0		; fire at the end of line L-3
+	subq.w	#2,d0
+	bgt.s	.te3
+	moveq	#1,d0
+	bra.s	.te3
+.nln:	move.l	a0,a1			; (stage 63) the first split made ready,
 	bsr	cb_nxt			; Timer B's vector set
 	move.w	CB_LINE(a0),d0		; first split's line L: fire at the
 	subq.w	#1,d0			; end of line L-2 (L-1 DE ends)
@@ -1368,7 +1416,7 @@ CB_CHAIN	macro
 	movep.w	0(a2),d7		; the chain's slack: bytes short of the
 	sub.w	d2,d7			; target on arrival (the least kept)
 	beq.s	.cg			; (at it: standing in the blank - on time)
-	bpl.s	.cl
+	bpl	.cl
 	neg.w	d7
 	cmp.w	hw_cb_chmin,d7
 	bhs.s	.ca
@@ -1386,13 +1434,15 @@ CB_CHAIN	macro
 .cw:	movep.w	0(a2),d7
 	sub.w	d2,d7
 	beq.s	.cg
-	bpl.s	.cl			; past it already: late
+	bpl	.cl			; past it already: late
 	cmp.w	#-CB_CHAIN_WIN,d7
 	dbge	d6,.cw
 	blt	.tmo
-.cf:	cmp.b	(a3),d2			; the end of line L-1: the counter
-	dbeq	d6,.cf			; stands still there in the blank
-	bne	.tmo
+	move.w	d2,d7
+	subq.b	#1,d7
+.cf:	cmp.b	(a3),d7			; the end of line L-1: the counter
+	dbmi	d6,.cf			; stands still there in the blank
+	bpl	.tmo			; (stage 85: or past it, as .fin)
 .cg:	moveq	#0,d7
 	movem.l	d0/d1/d3-d5/a0/a1/a4,PAL.w
 	addq.l	#1,hw_cb_splits
@@ -1524,9 +1574,11 @@ cb_split:
 	; the last 24 bytes are waited out on the counter's low byte alone:
 	; a look every 18 cycles, 12 to the write.
 .fin:	lea	$ffff8209.w,a3
-	moveq	#0,d7
-.f:	cmp.b	(a3),d2
-	dbeq	d6,.f
+	move.w	d2,d7			; (stage 85) at the target or up to 127
+	subq.b	#1,d7			; bytes past it: waiting for the very byte,
+.f:	cmp.b	(a3),d7			; a CPU held off longer than the blank ran
+	dbmi	d6,.f			; on to the next same low byte, 256 bytes
+	moveq	#0,d7			; (1.6 lines) and more too late
 .wr:	movem.l	d0/d1/d3-d5/a0/a1/a4,PAL.w
 	movep.w	0(a2),d6		; (stage 69) where the write ended
 	addq.l	#1,hw_cb_splits
@@ -1820,9 +1872,11 @@ cb_split2:
 	; the last 24 bytes are waited out on the counter's low byte alone:
 	; a look every 18 cycles, 12 to the write.
 .fin:	lea	$ffff8209.w,a3
-	moveq	#0,d7
-.f:	cmp.b	(a3),d2
-	dbeq	d6,.f
+	move.w	d2,d7			; (stage 85) at the target or up to 127
+	subq.b	#1,d7			; bytes past it: waiting for the very byte,
+.f:	cmp.b	(a3),d7			; a CPU held off longer than the blank ran
+	dbmi	d6,.f			; on to the next same low byte, 256 bytes
+	moveq	#0,d7			; (1.6 lines) and more too late
 .wr:	movem.l	d0/d1/d3-d5/a0/a1/a4,PAL.w
 	movep.w	0(a2),d6		; (stage 69) where the write ended
 	addq.l	#1,hw_cb_splits
@@ -2064,6 +2118,207 @@ cb_wpos:
 .b:	addq.l	#1,(a0)
 	rts
 
+; (stage 85) Lean splits. cb_split costs ~1840 cycles a split - of the
+; 2048 a 4-line band has: Timer B counts whole lines, so to be sure of the
+; colours it fires at the end of line L-3 (stage 70) and polls the beam to
+; the end of L-1. 31 % of the CPU in a conversation; with the module mixer's
+; 34 % a quarter was left for the game (DharkStar: "frozen frames"). Here
+; Timer B runs in delay mode (2.4576 MHz / 4: 13.04 cycles a tick) from one
+; split to the next and fires CB_LN_LEAD cycles before the line's end: only
+; the entry and the jitter of what it interrupts are waited out. The first
+; split (cb_lnf) still comes by the line count and starts the timer from
+; the beam. A gap of 4 lines is 156.87 ticks (60 Hz: 155.6): the reload
+; is the whole ticks, + 1 while the first look is earlier than it
+; needs to be (CB_LN_MG) - so the phase holds itself. MFP: a data
+; register write while the timer runs only sets its next reload, so a
+; split sets the gap after the next one's. Gaps of 4-6 lines; others are
+; counted in lines again. Only while no DMA runs and nothing was late
+; (cb_lnoff): else cb_split and its chain, with their margin of lines.
+CB_LN_LEAD	equ	CB_LN_TK*13
+	ifnd	CB_LN_TK
+CB_LN_TK	equ	47		; ticks before the end of line L-1
+	endif
+	ifnd	CB_LN_E
+CB_LN_E	equ	18			; ticks from line L-1's end to cb_lnf's start
+	endif				; of the timer
+CB_LN_MG	equ	125		; bytes short at the first look, wanted
+CB_LN_OFF	equ	3		; frames of cb_split after a late one
+cb_lnt50:	dc.b	0,0,0,156,196,235	; by CB_NEXT (gap - 1)
+cb_lnt60:	dc.b	0,0,0,155,194,233
+	even
+cb_lnf:	; the frame's first split, or one after a gap counted in lines
+	movem.l	d0-d7/a0-a2,-(sp)
+	clr.b	TBCR.w
+	lea	$ffff8209.w,a2
+.ag:	move.l	cb_ptr,a0
+	move.l	(a0),d7
+	add.w	cb_base+2,d7		; the counter at the end of line L-1
+	move.w	#CB_TMO*3,d1
+.cw:	movep.w	-2(a2),d0		; coarse: to within 64 bytes
+	sub.w	d7,d0
+	bpl.s	.cw1
+	cmp.w	#-64,d0
+	dbge	d1,.cw
+	blt	.tmo
+.cw1:	bsr	cb_lnwr
+	subq.w	#1,cb_left
+	beq	cb_lnlast
+	move.w	CB_NEXT(a0),d0
+	lea	CB_SIZE(a0),a0
+	move.l	a0,cb_ptr
+	moveq	#5,d1
+	cmp.w	d1,d0
+	bhi.s	.ev
+	cmp.w	#3,d0
+	blo.s	.ev
+	move.l	cb_lntab,a1
+	move.b	0(a1,d0.w),d1
+	sub.b	#CB_LN_TK+CB_LN_E,d1
+	tst.w	d7			; (late: written a line on)
+	beq.s	.nl
+	sub.b	#39,d1
+.nl:	move.b	d1,TBDR.w
+	move.b	#1,TBCR.w		; delay mode, / 4
+	move.l	#cb_lean,$120.w
+	moveq	#0,d1
+	bsr	cb_lnre
+	bra.s	.x
+.ev:	cmp.w	#2,d0			; a gap in lines: fire at the end of the
+	blo.s	.ag			; next one's L-3 (under 3: wait here)
+	subq.w	#1,d0
+	move.b	#$fe,$fffffa0b.w
+	move.b	d0,TBDR.w
+	move.b	#8,TBCR.w
+.x:	movem.l	(sp)+,d0-d7/a0-a2
+	bclr	#0,ISRA.w
+	rte
+.tmo:	addq.l	#1,hw_cb_tmo
+	clr.w	cb_left
+	bra.s	.x
+
+; the next reload (a0 = the split the timer now runs to; d1 = 1: a tick more)
+cb_lnre:
+	move.w	CB_NEXT(a0),d0
+	cmp.w	#5,d0
+	bhi.s	.d
+	move.l	cb_lntab,a1
+	add.b	0(a1,d0.w),d1
+	cmp.b	#2,d1
+	blo.s	.d
+	move.b	d1,TBDR.w
+.d:	rts
+
+; d0 = the counter less the target (first look), d7 = the target, a0 = the
+; entry: waits, writes; d7 = 0 on time, else late
+cb_lnwr:
+	tst.w	d0
+	bgt.s	.late
+	subq.b	#1,d7			; the low byte: >= the target, within 127
+	move.l	(a0),d0			; bytes of it on either side
+	bmi.s	.sh
+	movem.l	CB_COL(a0),d0-d6/a1
+.f:	cmp.b	(a2),d7
+	bpl.s	.f
+	movem.l	d0-d6/a1,PAL.w
+	moveq	#0,d7
+	rts
+.sh:	movem.l	hw_pal_shadow,d0-d6/a1
+	bra.s	.f
+.late:	; line L shows already: its end, as cb_split
+	move.w	#CB_TMO,d1
+.l1:	cmp.w	#160,d0
+	bge.s	.l2
+	movep.w	-2(a2),d0
+	sub.w	d7,d0
+	dbra	d1,.l1
+.l2:	move.l	(a0),d0
+	bmi.s	.lsh
+	movem.l	CB_COL(a0),d0-d6/a1
+	bra.s	.lw
+.lsh:	movem.l	hw_pal_shadow,d0-d6/a1
+.lw:	movem.l	d0-d6/a1,PAL.w
+	addq.l	#1,hw_cb_late
+	addq.l	#1,hw_ln_late
+	move.b	#CB_LN_OFF,cb_lnoff
+	moveq	#1,d7
+	rts
+
+cb_lean:	; a split by the delay timer
+	movem.l	d0-d7/a0-a2,-(sp)
+	lea	$ffff8209.w,a2
+	move.l	cb_ptr,a0
+	move.l	(a0),d7
+	add.w	cb_base+2,d7
+	movep.w	-2(a2),d0		; the first look: bytes short of it
+	sub.w	d7,d0
+	move.w	d0,cb_lnmg
+	bpl.s	.sl			; (at it or past)
+	subq.b	#1,d7
+	move.l	(a0),d0
+	bmi.s	.sh
+	movem.l	CB_COL(a0),d0-d6/a1
+.f:	cmp.b	(a2),d7
+	bpl.s	.f
+	movem.l	d0-d6/a1,PAL.w
+	moveq	#0,d7
+.wr:	subq.w	#1,cb_left
+	beq	cb_lnlast
+	move.w	CB_NEXT(a0),d0		; the gap the timer runs now
+	lea	CB_SIZE(a0),a0
+	move.l	a0,cb_ptr
+	cmp.w	#5,d0
+	bhi.s	.ev
+	cmp.w	#3,d0
+	blo.s	.ev
+	moveq	#0,d1
+	move.w	cb_lnmg,d0		; (negative: bytes short)
+	cmp.w	cb_lnmin,d0
+	blt.s	.m1
+	move.w	d0,cb_lnmin		; the least margin
+.m1:	cmp.w	#-CB_LN_MG,d0
+	bgt.s	.m2
+	moveq	#1,d1			; early enough: a tick later
+.m2:	bsr	cb_lnre
+.x:	movem.l	(sp)+,d0-d7/a0-a2
+	bclr	#0,ISRA.w
+	rte
+.sh:	movem.l	hw_pal_shadow,d0-d6/a1
+	bra.s	.f
+.sl:	bsr	cb_lnwr
+	bra.s	.wr
+.ev:	clr.b	TBCR.w			; a gap counted in lines (cb_lnf's .ev)
+	move.l	#cb_lnf,$120.w
+	cmp.w	#2,d0
+	bhs.s	.ev1
+	moveq	#2,d0			; (under 3 lines: its first look is late)
+.ev1:	subq.w	#1,d0
+	move.b	#$fe,$fffffa0b.w
+	move.b	d0,TBDR.w
+	move.b	#8,TBCR.w
+	bra.s	.x
+
+cb_lnlast:	; the last split written: on to the bottom border, as cb_split
+	clr.b	TBCR.w
+	move.l	#timer_b,$120.w
+	moveq	#0,d0
+	move.w	cb_lnn,d0
+	add.l	d0,hw_cb_splits
+	add.l	d0,hw_ln_n
+	tst.b	border_on
+	beq.s	.nb
+	move.w	hw_bl_eff,d0
+	sub.w	CB_LINE(a0),d0
+	sub.w	d7,d0			; (late: a line on)
+	ble.s	.nb
+	move.b	#$fe,$fffffa0b.w
+	move.b	d0,TBDR.w
+	move.b	#8,TBCR.w
+.nb:	move.w	CB_LINE(a0),d0
+	bsr	cb_anchor
+	movem.l	(sp)+,d0-d7/a0-a2
+	bclr	#0,ISRA.w
+	rte
+
 ; (stage 63) a split whose line L-1 is not displayed: the chain stops
 cb_stop:
 	clr.b	TBCR.w
@@ -2126,7 +2381,8 @@ CB_CHAIN_MG	equ	32		; (stage 71: 64; stage 72: 32) a first look under this many
 CB_CHAIN_GAP	equ	8		; chained only to a split this many lines on
 CB_CHAIN_TMO	equ	400		; a chained split's polls
 CB_CHAIN_WIN	equ	64		; then the low byte's wait within this
-CB_CHAIN_FR	equ	25		; frames chained after a slowed CPU is seen
+CB_CHAIN_FR	equ	3		; frames chained after a slowed CPU is seen
+					; (stage 85: 25 - a read's DMA is known now)
 				; (stage 71: 50)
 CB_ACIA_SLACK	equ	256		; (stage 72) the chain reads the ACIA with this
 				; many bytes to spare (a drain: ~80 bytes at 8 MHz, ~160 at 4)
@@ -2384,6 +2640,7 @@ cr_all:
 .h:	bra.s	.h
 
 	section	.data,data
+cb_lnmin:	dc.w	-$7fff		; (stage 85) lean: the least margin, negative
 hw_cb_mgmin:	dc.w	$7fff		; (stage 70) the least margin at a first
 hw_cb_chmin:	dc.w	$7fff		; (stage 71) the chain's least slack
 cb_fmin:	dc.w	$7fff		; (stage 72) this frame's least first-look margin
@@ -2463,6 +2720,16 @@ hw_cb_lsr:	ds.w	32		; ... and the SRs
 hw_cb_lpi:	ds.w	1
 hw_cb_early:	ds.l	1
 hw_cb_nomg:	ds.l	1		; (stage 70) first looks at/past the target
+hw_ln_fr:	ds.l	1		; (stage 85) lean frames, splits, late ones
+hw_ln_n:	ds.l	1
+hw_ln_late:	ds.l	1
+cb_lntab:	ds.l	1
+cb_lnn:		ds.w	1
+cb_lnmg:	ds.w	1
+cb_lnoff:	ds.b	1
+hw_ln_dis:	ds.b	1
+hw_dma_live:	ds.b	1
+	even
 tb_seen:	ds.l	1		; (stage 84) borders handled up to the last VBL
 hw_cb_nmbl:	ds.l	1		; (stage 84) first looks past, below the border
 hw_cb_nmln:	ds.w	1		; ... the last one's line

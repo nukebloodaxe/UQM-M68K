@@ -511,9 +511,21 @@ pack_read_raw (unsigned long off, void *buf, long n)
 			}
 			return m;
 		}
-		log_add (log_Warning, "disk: own ACSI read of UQM.PAK failed -"
-				" through GEMDOS from now on");
-		pk_df->n = 0;
+		{	/* (stage 85) this read through GEMDOS; the pack for good only
+			 * after the third (the streams' rule: one read in ~1500 never
+			 * ends on DharkStar's STE, and its driver takes ~6 times as
+			 * long for everything after it) */
+			static int fails;
+			if (++fails < 3)
+				log_add (log_Warning, "disk: own ACSI read of UQM.PAK"
+						" failed (%d) - this one through GEMDOS", fails);
+			else
+			{
+				log_add (log_Warning, "disk: own ACSI read of UQM.PAK"
+						" failed - through GEMDOS from now on");
+				pk_df->n = 0;
+			}
+		}
 	}
 	if (pack_pos != (long) off)
 	{

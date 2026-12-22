@@ -55,7 +55,7 @@ extern long adisk_poll (void), adisk_wait (void);
 extern void adisk_guard (void);
 extern void adisk_critic_on (void), adisk_critic_off (void);	/* (stage 62b) */
 extern volatile unsigned char adisk_state;
-extern volatile long adisk_res;
+extern volatile long adisk_res, adisk_tmo;
 
 #define PUN_PTR (*(unsigned char **) 0x516L)
 
@@ -593,7 +593,14 @@ adisk_begin_n (const struct adisk_file *f, unsigned long off, long n,
 long
 adisk_begin (const struct adisk_file *f, unsigned long off, long n, void *dst)
 {
-	return adisk_begin_n (f, off, n, dst, 32);
+	/* (stage 85) a stream's 16 KB at most: 0.6 s to its end, not 2 s -
+	 * good ones take ~25 ms on DharkStar's STE, and one whose end never
+	 * comes held up whatever wanted the disk next. (A pack's read keeps
+	 * the 2 s: one failure sends the pack through GEMDOS for good.) */
+	long r = adisk_begin_n (f, off, n, dst, 32);
+	if (r > 0)
+		adisk_tmo = 120;
+	return r;
 }
 
 /* the read started by adisk_begin: 0 = none, 1 = still running (wait 0),
