@@ -237,9 +237,141 @@ adisk_start:
 .ack:	moveq	#0,d0
 	rts
 
+; (stage 88) A read as a request: DharkStar's stage 87 logs - while the
+; DMA moves bytes his CPU runs at 57 %, and the band splits of those frames
+; went in up to a line late (4571 of 123,894 with Music = Pack), the lean
+; ones too (34) when a read began after the VBL had looked. So a read runs
+; only where the beam has no colour and no border to change: from the
+; bottom border's switch (or a picture's last split below it) to the next
+; frame's first split. The interrupt that ends the frame's work starts it
+; (adisk_hook, hw.s), with as many sectors as fit (win, asnd_dma.c
+; beam_win); a longer read goes on so, a piece a frame, without a poll.
+; adisk_state 3: a piece waits for its place. ad_lock: main code or the
+; hook is at the chip.
+; long adisk_req (int target, long lba, long count, void *buf, long win,
+; long now): now = sectors that may start at once, 0 = wait for the hook.
+; 0, or -4 the chip is held; all else shows in adisk_poll / _wait.
+	xdef	adisk_req,adisk_hook,adisk_cancel,adisk_qtmo,adisk_qpc,adisk_qlate
+adisk_req:
+	tst.b	adisk_state
+	bne.s	.busy
+	tst.w	FLOCK.w
+	bne.s	.busy
+	move.l	4(sp),ad_q_t
+	move.l	8(sp),ad_q_l
+	move.l	12(sp),ad_q_n
+	move.l	16(sp),ad_q_b
+	move.l	20(sp),ad_q_w
+	move.l	HZ200.w,ad_q_at
+	clr.l	adisk_res
+	move.l	24(sp),d0
+	beq.s	.w
+	st	ad_lock
+	move.b	#3,adisk_state
+	bsr.s	adisk_fire
+	sf	ad_lock
+	moveq	#0,d0
+	rts
+.w:	move.b	#3,adisk_state
+	moveq	#0,d0
+	rts
+.busy:	moveq	#-4,d0
+	rts
+
+; the next piece, at most d0 sectors (ad_lock held). Uses d0-d1/a0-a1
+adisk_fire:
+	cmp.l	ad_q_n,d0
+	bls.s	.m
+	move.l	ad_q_n,d0
+.m:	move.l	d0,ad_q_c
+	sf	adisk_state
+	move.l	ad_q_b,-(sp)
+	move.l	d0,-(sp)
+	move.l	ad_q_l,-(sp)
+	move.l	ad_q_t,-(sp)
+	bsr	adisk_start
+	lea	16(sp),sp
+	tst.l	d0
+	beq.s	.ok
+	addq.l	#4,d0
+	bne.s	.bad
+	move.b	#3,adisk_state		; (the chip held: the next frame)
+	rts
+.bad:	subq.l	#4,d0
+	move.l	d0,adisk_res
+	clr.l	ad_q_n
+	move.b	#2,adisk_state
+	rts
+.ok:	move.l	adisk_qtmo,adisk_tmo
+	addq.l	#1,adisk_qpc
+	move.l	ad_q_c,d0
+	sub.l	d0,ad_q_n
+	add.l	d0,ad_q_l
+	lsl.l	#8,d0
+	add.l	d0,d0
+	add.l	d0,ad_q_b
+	rts
+
+; long adisk_cancel (void): no more pieces after the one running: the
+; sectors not read; one waiting ends the request here (state 2)
+adisk_cancel:
+	move.w	sr,-(sp)
+	or.w	#$0700,sr
+	move.l	ad_q_n,d0
+	clr.l	ad_q_n
+	cmp.b	#3,adisk_state
+	bne.s	.n
+	clr.l	adisk_res
+	move.b	#2,adisk_state
+.n:	move.w	(sp)+,sr
+	rts
+
+; a Timer B handler's end instead of its rte (registers back, in-service
+; bit clear), where the frame's work is done: IPL 3 for the ~0.8 ms the
+; command's bytes take. Not over an interrupt handler (IPL 4+).
+adisk_hook:
+	btst	#0,adisk_state		; (1 running, 3 waiting)
+	beq.s	.r
+	btst	#2,(sp)
+	bne.s	.r
+	tst.b	ad_lock
+	bne.s	.r
+	st	ad_lock
+	move.w	#$2300,sr
+	movem.l	d0-d1/a0-a1,-(sp)
+	cmp.b	#1,adisk_state
+	bne.s	.q
+	bsr	ad_poll0		; (the last piece ended?)
+.q:	cmp.b	#3,adisk_state
+	bne.s	.x
+	move.l	ad_q_w,d0
+	bsr	adisk_fire
+.x:	movem.l	(sp)+,d0-d1/a0-a1
+	sf	ad_lock
+.r:	rte
+
+; a look from main code; a piece no hook took for 50 ms (no display
+; interrupts now) starts here. d0 = adisk_state; uses d0-d1/a0-a1
+adisk_poll:
+	st	ad_lock
+	bsr.s	ad_poll0
+	cmp.b	#3,d0
+	bne.s	.r
+	move.l	HZ200.w,d1
+	sub.l	ad_q_at,d1
+	cmp.l	#10,d1
+	blo.s	.r
+	addq.l	#1,adisk_qlate
+	move.l	ad_q_w,d0
+	bsr	adisk_fire
+	moveq	#0,d0
+	move.b	adisk_state,d0
+.r:	sf	ad_lock
+	rts
+
 ; (stage 62) one look at a running read: d0 = adisk_state. Uses d0, d1, a0
 ; only (the trap guards keep those).
-adisk_poll:
+ad_poll0:
 	moveq	#0,d0
 	move.b	adisk_state,d0
 	subq.b	#1,d0
@@ -254,7 +386,14 @@ adisk_poll:
 	bhs.s	.tmo			; 8 s - no read that missed 2 s ended
 	moveq	#1,d0			; by 8 s on DharkStar's STE, and the
 	rts				; music starved meanwhile)
-.tmo:	lea	DMAMODE.w,a0		; (stage 65) the DMA stopped: a toggle
+.tmo:	moveq	#0,d0			; (stage 88) how far the DMA came: for
+	move.b	$ffff8609.w,d0		; UQM.LOG (DharkStar's: the same sector in
+	swap	d0			; four runs)
+	move.b	$ffff860b.w,d0
+	lsl.w	#8,d0
+	move.b	$ffff860d.w,d0
+	move.l	d0,adisk_got
+	lea	DMAMODE.w,a0		; (stage 65) the DMA stopped: a toggle
 	move.w	#$190,(a0)		; of the direction clears its count, so
 	move.w	#$090,(a0)		; a late transfer lands nowhere
 	moveq	#-2,d0
@@ -305,8 +444,17 @@ adisk_poll:
 	bset	#7,$fffffa09.w
 	sf	ad_ierb
 .gr2:	move.l	d0,adisk_res
-	move.b	#2,adisk_state
 	sf	FLOCK.w
+	tst.l	d0			; (stage 88) more of it to come?
+	bne.s	.done
+	tst.l	ad_q_n
+	beq.s	.done
+	move.l	HZ200.w,ad_q_at
+	move.b	#3,adisk_state
+	moveq	#3,d0
+	rts
+.done:	clr.l	ad_q_n
+	move.b	#2,adisk_state
 	moveq	#2,d0
 	rts
 .st:	move.b	adisk_state,d0
@@ -326,8 +474,8 @@ adisk_wait:
 	swap	d4
 	move.w	HZ200+2.w,d4		; (low word: the tick before)
 .w:	bsr	adisk_poll
-	subq.l	#1,d0
-	bne.s	.x
+	btst	#0,d0			; (1, or 3: a piece waits, stage 88)
+	beq.s	.x
 	move.w	HZ200+2.w,d0
 	move.w	d0,d1
 	sub.w	d4,d1			; ticks since the last loop
@@ -345,8 +493,7 @@ adisk_wait:
 	addq.l	#1,d2
 	add.w	d1,d5
 	bra.s	.w
-.x:	addq.l	#1,d0
-	add.l	d2,adisk_lst
+.x:	add.l	d2,adisk_lst
 	add.l	d3,adisk_lmv
 	add.l	d5,adisk_tst
 	add.l	d6,adisk_tmv
@@ -357,29 +504,29 @@ adisk_wait:
 ; for its end first (the driver, the floppy, TOS's own DMA uses)
 	dc.l	'XBRA','UQMD'
 g1old:	dc.l	0
-g1:	cmp.b	#1,adisk_state
-	bne.s	.go
+g1:	btst	#0,adisk_state
+	beq.s	.go
 	bsr	gwait
 .go:	move.l	g1old(pc),-(sp)
 	rts
 	dc.l	'XBRA','UQMD'
 g13old:	dc.l	0
-g13:	cmp.b	#1,adisk_state
-	bne.s	.go
+g13:	btst	#0,adisk_state
+	beq.s	.go
 	bsr	gwait
 .go:	move.l	g13old(pc),-(sp)
 	rts
 	dc.l	'XBRA','UQMD'
 g14old:	dc.l	0
-g14:	cmp.b	#1,adisk_state
-	bne.s	.go
+g14:	btst	#0,adisk_state
+	beq.s	.go
 	bsr	gwait
 .go:	move.l	g14old(pc),-(sp)
 	rts
-gwait:	movem.l	d0-d1/a0,-(sp)
+gwait:	movem.l	d0-d1/a0-a1,-(sp)
 	addq.l	#1,adisk_gwaits
 	bsr	adisk_wait
-	movem.l	(sp)+,d0-d1/a0
+	movem.l	(sp)+,d0-d1/a0-a1
 	rts
 
 adisk_guard:
@@ -398,7 +545,7 @@ adisk_guard:
 .r:	rts
 
 adisk_off:
-	movem.l	d0-d1/a0,-(sp)
+	movem.l	d0-d1/a0-a1,-(sp)
 	bsr	adisk_wait
 	clr.b	adisk_state
 	tst.b	ad_on
@@ -416,7 +563,7 @@ adisk_off:
 	move.l	g14old,$b8.w
 .c:	sf	ad_on
 	move.w	(sp)+,sr
-.r:	movem.l	(sp)+,d0-d1/a0
+.r:	movem.l	(sp)+,d0-d1/a0-a1
 	rts
 
 ; (stage 62b) TOS's critical error handler while adisk.c asks the BIOS about
@@ -464,3 +611,17 @@ adisk_tshort:	ds.b	1	; SHORTDMA.TST
 	even
 adisk_gwaits:	ds.l	1	; guards that waited
 ad_oldcrit:	ds.l	1
+	xdef	adisk_gap
+ad_lock:	ds.b	1	; (stage 88)
+adisk_gap:	ds.b	1	; reads keep to the frame's free lines
+	even
+ad_q_t:		ds.l	1	; the request: target,
+ad_q_l:		ds.l	1	; next sector,
+ad_q_n:		ds.l	1	; sectors left,
+ad_q_b:		ds.l	1	; where to,
+ad_q_w:		ds.l	1	; sectors a piece from the hook,
+ad_q_c:		ds.l	1	; this piece's
+ad_q_at:	ds.l	1	; waiting since
+adisk_qtmo:	ds.l	1	; a piece's limit, 200 Hz ticks (C)
+adisk_qpc:	ds.l	1	; pieces begun
+adisk_qlate:	ds.l	1	; ... by a poll after 50 ms

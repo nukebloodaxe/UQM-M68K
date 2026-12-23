@@ -55,6 +55,14 @@ extern long adisk_poll (void), adisk_wait (void);
 extern void adisk_guard (void);
 extern void adisk_critic_on (void), adisk_critic_off (void);	/* (stage 62b) */
 extern volatile unsigned char adisk_state;
+/* (stage 88) reads in the frame's free lines (adisk.s adisk_req) */
+extern long adisk_req (int target, long lba, long count, void *buf, long win,
+		long now);
+extern long adisk_cancel (void);
+extern volatile long adisk_qtmo;
+extern volatile unsigned char adisk_gap;
+int adisk_free;	/* this one at once and whole (a long load under bands) */
+extern long atari_beam_win (long *now, long want);	/* asnd_dma.c */
 extern volatile long adisk_res, adisk_tmo;
 
 #define PUN_PTR (*(unsigned char **) 0x516L)
@@ -81,9 +89,11 @@ aerr (long r, long n)
 		snprintf (b, sizeof b, "DMA short: %ld of %ld bytes (DMA status $%02x)",
 				(long) ((adisk_got - adisk_end + n * 512) & 0xffffff),
 				n * 512, adisk_dst & 0xff);
+	else if (r == -2)
+		snprintf (b, sizeof b, "no end -2, %ld bytes short",
+				(long) ((adisk_end - adisk_got) & 0xffffff));	/* (stage 88) */
 	else
-		snprintf (b, sizeof b, "%s %ld", r == -1 ? "no answer" : r == -2
-				? "no end" : "busy", r);
+		snprintf (b, sizeof b, "%s %ld", r == -1 ? "no answer" : "busy", r);
 	return b;
 }
 unsigned long adisk_direct;	/* (stage 62) reads straight into place */
@@ -586,8 +596,16 @@ adisk_begin_n (const struct adisk_file *f, unsigned long off, long n,
 	adisk_guard ();
 	aq.target = f->target;
 	aq.lba = f->r[i].psec + (s - f->r[i].fsec);
-	r = adisk_start (f->target, (long) aq.lba, cnt, aq.bounce ? bb
-			: (unsigned char *) dst);
+	{
+		long now = 255, win = 255;
+		adisk_qtmo = 400;
+		if (adisk_gap && !adisk_free)
+			win = atari_beam_win (&now, cnt);
+		if (maxsec == 32)
+			adisk_qtmo = 120;	/* (adisk_begin's: a stream) */
+		r = adisk_req (f->target, (long) aq.lba, cnt, aq.bounce ? bb
+				: (unsigned char *) dst, win, now);
+	}
 	if (r)
 	{
 		if (r != -4 && ++adisk_errs <= 8)
@@ -614,10 +632,32 @@ adisk_begin (const struct adisk_file *f, unsigned long off, long n, void *dst)
 	 * good ones take ~25 ms on DharkStar's STE, and one whose end never
 	 * comes held up whatever wanted the disk next. (A pack's read keeps
 	 * the 2 s: one failure sends the pack through GEMDOS for good.) */
-	long r = adisk_begin_n (f, off, n, dst, 32);
-	if (r > 0)
-		adisk_tmo = 120;
-	return r;
+	return adisk_begin_n (f, off, n, dst, 32);	/* (32: adisk_qtmo) */
+}
+
+/* (stage 88) the read begun ends with the piece running now: the bytes it
+ * will have brought (0: none of it ran, it is over) */
+long
+adisk_cut (void)
+{
+	long left, got;
+	if (!aq.on)
+		return 0;
+	left = adisk_cancel ();
+	if (left)
+	{
+		aq.cnt -= left;
+		got = aq.cnt * 512 - (long) aq.skip;
+		if (got <= 0)
+		{
+			aq.on = 0;
+			adisk_state = 0;
+			return 0;
+		}
+		if (aq.n > got)
+			aq.n = got;
+	}
+	return aq.n;
 }
 
 /* the read started by adisk_begin: 0 = none, 1 = still running (wait 0),
@@ -629,7 +669,7 @@ adisk_check (int wait)
 	if (!aq.on)
 		return 0;
 	r = wait ? adisk_wait () : adisk_poll ();
-	if (r == 1)
+	if (r == 1 || r == 3)	/* (3: stage 88, a piece waits for its lines) */
 		return 1;
 	aq.on = 0;
 	r = adisk_res;

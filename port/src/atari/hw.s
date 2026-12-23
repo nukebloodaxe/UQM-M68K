@@ -36,6 +36,7 @@
 
 	xref	asnd_on,asnd_vbl
 	xref	adisk_off,adisk_state	; (stage 65: adisk_state)
+	xref	adisk_hook,adisk_gap	; (stage 88)
 	xdef	hw_init,hw_exit,hw_set_screen,hw_border,hw_ticks,hw_flip,hw_flip_addr,hw_shown
 	xdef	hw_flip_count,hw_vbl_count,hw_pal_shadow,hw_pal_dirty,hw_input_seq
 	xdef	kbd_state,kbd_fifo,kbd_head,kbd_tail,joy_state,kbd_latch,joy_latch
@@ -716,6 +717,8 @@ vbl:
 	addq.l	#1,hw_cb_chfr
 .cbk1:	tst.b	hw_dma_live		; (stage 85) known slowed: chained from
 	beq.s	.cbk2			; the first split on, not after a late one
+	tst.b	adisk_gap		; (stage 88) not a piece that ends before
+	bne.s	.cbk2			; the first split
 	tst.b	cb_chain
 	bne.s	.cbk2
 	st	cb_chain
@@ -1095,6 +1098,11 @@ timer_b_border:
 	move.l	hw_vbl_count,hw_an_vbl	; armed with little to spare)
 .nob3:	movem.l	(sp)+,d0-d3/a0-a1
 	bclr	#0,ISRA.w
+	btst	#0,adisk_state		; (stage 88) a disk read waits for the
+	bne.s	.dsk			; frame's end
+	rte
+.dsk:	tst.w	cb_left			; (bands below the border: after them)
+	beq	dsk_hook
 	rte
 
 	; (stage 82) The switch timed by MFP Timer D (free-running from
@@ -1764,9 +1772,9 @@ cb_split:
 	move.w	hw_vis_lines,d1		; display; late splits too - during
 	sub.w	#40,d1			; a run of reads every split may be)
 	cmp.w	d1,d0
-	blt.s	.out
+	blt	.out
 	bsr	cb_anchor
-	bra.s	.out
+	bra	.out
 .last:	move.l	#timer_b,$120.w		; (stage 63) the border's next
 	tst.b	border_on		; on to the bottom border
 	beq.s	.la
@@ -1790,7 +1798,13 @@ cb_split:
 	move.w	CB_LINE(a3),d0
 	add.w	d7,d0
 	bsr	cb_anchor
-	bra.s	.out
+	tst.b	border_on		; (stage 88) the frame's last work: a
+	beq.s	.dsk			; disk read's place
+	cmp.w	#200,d0
+	blo.s	.out
+.dsk:	movem.l	(sp)+,d0-d7/a0-a4
+	bclr	#0,ISRA.w
+	bra	dsk_hook
 .tmo:	addq.l	#1,hw_cb_tmo		; (stage 57) the line never came
 	clr.b	TBCR.w			; (stage 70: armed at the start)
 	move.b	#$fe,$fffffa0b.w
@@ -2007,7 +2021,7 @@ cb_split2:
 	move.l	a3,a1			; (stage 63) the next one made ready
 	bsr	cb_nxt
 	tst.w	d7			; (stage 58) on time, armed, in the
-	bne.s	.out			; display's last 40 lines: note where
+	bne	.out			; display's last 40 lines: note where
 .anl:	move.w	CB_LINE-CB_SIZE(a3),d0	; the beam was, for disk reads (only
 	add.w	d7,d0			; there: a read starts after the
 	move.w	hw_vis_lines,d1		; display; late splits too - during
@@ -2039,7 +2053,13 @@ cb_split2:
 	move.w	CB_LINE(a3),d0
 	add.w	d7,d0
 	bsr	cb_anchor
-	bra.s	.out
+	tst.b	border_on		; (stage 88) the frame's last work: a
+	beq.s	.dsk			; disk read's place
+	cmp.w	#200,d0
+	blo.s	.out
+.dsk:	movem.l	(sp)+,d0-d7/a0-a4
+	bclr	#0,ISRA.w
+	bra	dsk_hook
 .tmo:	addq.l	#1,hw_cb_tmo		; (stage 57) the line never came
 .stop:	clr.w	cb_left			; no more splits this frame
 .out:	movem.l	(sp)+,d0-d7/a0-a4
@@ -2317,7 +2337,12 @@ cb_lnlast:	; the last split written: on to the bottom border, as cb_split
 	bsr	cb_anchor
 	movem.l	(sp)+,d0-d7/a0-a2
 	bclr	#0,ISRA.w
+	tst.b	border_on		; (stage 88: no border follows)
+	beq	dsk_hook
 	rte
+
+dsk_hook:
+	jmp	adisk_hook		; (stage 88: another file, 32-bit)
 
 ; (stage 63) a split whose line L-1 is not displayed: the chain stops
 cb_stop:

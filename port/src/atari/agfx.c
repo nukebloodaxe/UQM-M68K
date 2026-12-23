@@ -3415,6 +3415,9 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 	cb.loaded = cb.draw = 1;
 	cb.late0 = hw_cb_late;
 	cb.splits0 = hw_cb_splits;
+		{ extern unsigned long hw_cb_wp[4]; extern unsigned long cb_wp0;
+		  cb_wp0 = hw_cb_wp[0] + hw_cb_wp[1] + hw_cb_wp[2] + hw_cb_wp[3];
+		  log_add (log_Info, "bands: %lu so far", cb_wp0); }
 	log_add (log_Info, "comm bands: %s, %d bands of %d lines (t %ld)", name,
 			cb.nb, cb.H, *(volatile long *) 0x4baL);
 	if (cb_convlog)
@@ -4158,6 +4161,13 @@ atari_comm_end (void)
 			if (hw_cb_lhist[i])
 				n += sprintf (b + n, " %d:%d", i, hw_cb_lhist[i]);
 		b[n] = 0;
+		{	/* (stage 88) by the talk's first text, and in all of it */
+			extern unsigned long hw_cb_wp[4];
+			extern unsigned long cb_wp0;
+			log_add (log_Info, "comm bands: %lu splits' colours in after"
+					" their line's pixels began", hw_cb_wp[0] + hw_cb_wp[1]
+					+ hw_cb_wp[2] + hw_cb_wp[3] - cb_wp0);
+		}
 		log_add (log_Info, "comm bands: end, splits %ld, late %ld (left:count%s; last %d)",
 				hw_cb_splits - cb.splits0, hw_cb_late - cb.late0, b, hw_cb_ld);
 		{	/* (stage 63) and what they interrupted */
@@ -10994,6 +11004,7 @@ atari_set_display (int mode)
 	atari_lines200 = (mode >> 1) & 1;
 	hw_set_hz (atari_hz60);
 	hw_set_lines (atari_lines200);
+	{ extern void atari_gap_set (int); atari_gap_set (atari_hz60); }	/* 88 */
 	atari_set_view60 (v60_cur);
 	mode = atari_hz60 | atari_lines200 << 1;
 	if (logged != mode)
