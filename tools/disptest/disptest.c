@@ -47,6 +47,9 @@ char asnd_on;
 void asnd_vbl (void) { }
 void adisk_off (void) { }	/* (stage 62) hw_exit calls it: no own disk reads here */
 unsigned char adisk_state;	/* (stage 65) hw.s reads it */
+unsigned char adisk_gap;	/* (stage 88) as well */
+/* (stage 88) jumped to at the end of a Timer B handler: never with the state 0 */
+__asm__ (".globl adisk_hook\nadisk_hook: rte\n");
 void *atari_planet_pool;
 long atari_planet_pool_size;
 void atari_crash (void) { Pterm (3); }
