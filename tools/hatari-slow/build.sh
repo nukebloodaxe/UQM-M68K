@@ -17,6 +17,11 @@
 # (stage 85) HATARI_ACSI=1500,1900[,130]: an ACSI read takes 1500 us + 1900 ns
 # a byte before its INT (GPIP bit 5), the burst slowdown only while its bytes
 # move, every 130th read never ends. tools/autoplay/dharkstar.sh sets it all.
+# (stage 89) HATARI_ACSI=6800,650,0,2500: us, ns a byte, lose every nth (0:
+# none), + 0..us at random; the read's INT also as an MFP interrupt, at its
+# end. BURST=83,79 is a CPU at ~52 %: 83,40 was 76 % (x2 for the length, not
+# stopped for it) - with the drive's answer at 1.5 ms and 15 lines a sector
+# it hid what stage 88 did on DharkStar's STE.
 # Use: HATARI=hatari-slow HATARI_CPU_DIV=2 tools/autoplay/strun.sh ...
 # Needs deb-src (HANDOFF "Build from scratch") and apt-get build-dep hatari.
 set -e
@@ -27,6 +32,7 @@ cd hatari-2.4.1+dfsg
 patch -p1 < $D/cpu-div.patch
 patch -p1 < $D/cpu-burst.patch	# (stage 82) env HATARI_CPU_BURST=per,len: x2 for len of every per cycles
 patch -p1 < $D/acsi-model.patch	# (stage 85) env HATARI_ACSI=us,ns a byte[,n]: reads take time, the burst only while bytes move
+patch -p1 < $D/acsi-model-2.patch	# (stage 89) the drive's answer spread, its INT on time
 mkdir -p b; cd b
 cmake .. -DCMAKE_BUILD_TYPE=Release > cmake.log
 make -j$(nproc) hatari > make.log

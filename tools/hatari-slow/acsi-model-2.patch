@@ -1,0 +1,99 @@
+diff -ru -x b -x '*.orig' -x '*.rej' -x patches p88/src/fdc.c p89/src/fdc.c
+--- p88/src/fdc.c	2026-12-24 17:10:51.739651232 +1300
++++ p89/src/fdc.c	2026-12-24 16:49:28.370720656 +1300
+@@ -1890,6 +1890,14 @@
+  */
+ void FDC_SetIRQ ( Uint8 IRQ_Source )
+ {
++	if ( nAcsiModel && IRQ_Source == FDC_IRQ_SOURCE_HDC && CyclesGlobalClockCounter < nAcsiT1 )
++	{	/* UQM-STE stage 89: the read's INT at its end (video.c looks every line) */
++		nAcsiIrq = 1;
++		return;
++	}
++	if ( nAcsiModel && IRQ_Source == FDC_IRQ_SOURCE_HDC )	/* (whatever the FDC left there) */
++		MFP_GPIP_Set_Line_Input ( pMFP_Main , MFP_GPIP_LINE_FDC_HDC , MFP_GPIP_STATE_LOW );
++
+ 	if ( FDC.IRQ_Signal != 0 )					/* Don't set MFP's IRQ again if already set */
+ 	{
+ 	  LOG_TRACE(TRACE_FDC, "fdc set irq, irq 0x%x already set VBL=%d HBL=%d\n" , FDC.IRQ_Signal , nVBLs , nHBL );
+@@ -1948,7 +1956,7 @@
+ void FDC_ClearHdcIRQ(void)
+ {
+ 	FDC.IRQ_Signal &= ~FDC_IRQ_SOURCE_HDC;
+-	if (FDC.IRQ_Signal == 0)
++	if (FDC.IRQ_Signal == 0 || nAcsiModel)
+ 	{
+ 		MFP_GPIP_Set_Line_Input ( pMFP_Main , MFP_GPIP_LINE_FDC_HDC , MFP_GPIP_STATE_HIGH );
+ 	}
+diff -ru -x b -x '*.orig' -x '*.rej' -x patches p88/src/hdc.c p89/src/hdc.c
+--- p88/src/hdc.c	2026-12-24 17:10:51.758578713 +1300
++++ p89/src/hdc.c	2026-12-24 16:51:25.806367729 +1300
+@@ -1121,7 +1121,11 @@
+ 	if (nAcsiModel)
+ 	{	/* UQM-STE stage 85: the read takes its time (GPIP 5 held off, mfp.c) */
+ 		static int nth;
+-		nAcsiT0 = CyclesGlobalClockCounter + (Uint64)nAcsiLat * 8;
++		static Uint32 seed = 1;	/* stage 89: + 0..jitter us, the same in every run */
++		seed = seed * 1103515245u + 12345u;
++		FDC_ClearHdcIRQ();	/* (stage 89: low again at the end) */
++		nAcsiT0 = CyclesGlobalClockCounter + (Uint64)nAcsiLat * 8
++			+ (nAcsiJit ? (Uint64)((seed >> 16) % (Uint32)nAcsiJit) * 8 : 0);
+ 		nAcsiT1 = nAcsiT0 + (Uint64)AcsiBus.data_len * nAcsiNsB / 125;
+ 		if (nAcsiLose && AcsiBus.data_len >= 4096 && ++nth % nAcsiLose == 0)
+ 			nAcsiT1 = nAcsiT0 + (Uint64)8000000 * 60 , nAcsiT0 = nAcsiT1;	/* never ends */
+@@ -1136,6 +1140,7 @@
+ static void Acsi_WriteCommandByte(int addr, Uint8 byte)
+ {
+ 	nAcsiT0 = nAcsiT1 = 0;
++	nAcsiIrq = 0;
+ 	/* Clear IRQ initially (will be set again if byte has been accepted) */
+ 	FDC_ClearHdcIRQ();
+ 
+diff -ru -x b -x '*.orig' -x '*.rej' -x patches p88/src/includes/m68000.h p89/src/includes/m68000.h
+--- p88/src/includes/m68000.h	2026-12-24 17:10:51.758839762 +1300
++++ p89/src/includes/m68000.h	2026-12-24 16:44:03.389492243 +1300
+@@ -217,7 +217,7 @@
+ extern int nCpuSlowMul;
+ extern Uint64 nCpuBurstPer, nCpuBurstLen;
+ extern Uint64 nAcsiT0, nAcsiT1;
+-extern int nAcsiModel, nAcsiLat, nAcsiNsB, nAcsiLose;
++extern int nAcsiModel, nAcsiLat, nAcsiNsB, nAcsiLose, nAcsiJit, nAcsiIrq;
+ 	/* UQM-STE stage 82: env HATARI_CPU_BURST=per,len - x2 for len of every per cycles (a DMA's bus bursts) */	/* UQM-STE stage 71: >1 = a slower CPU (2 = 4 MHz), env HATARI_CPU_DIV */
+ extern int WaitStateCycles;
+ extern int BusMode;
+diff -ru -x b -x '*.orig' -x '*.rej' -x patches p88/src/m68000.c p89/src/m68000.c
+--- p88/src/m68000.c	2026-12-24 17:10:51.759205087 +1300
++++ p89/src/m68000.c	2026-12-24 16:44:03.389823644 +1300
+@@ -106,7 +106,7 @@
+ int nCpuSlowMul = 1;
+ Uint64 nCpuBurstPer, nCpuBurstLen;
+ Uint64 nAcsiT0, nAcsiT1;	/* UQM-STE stage 85: an ACSI read's bytes on the bus from T0 to T1 */
+-int nAcsiModel, nAcsiLat, nAcsiNsB, nAcsiLose;	/* env HATARI_ACSI=latency us,ns a byte[,lose every nth read] */
++int nAcsiModel, nAcsiLat, nAcsiNsB, nAcsiLose, nAcsiJit, nAcsiIrq;	/* env HATARI_ACSI=latency us,ns a byte[,lose every nth read] */
+ int nCpuFreqShift;		/* Used to emulate higher CPU frequencies: 0=8MHz, 1=16MHz, 2=32Mhz */
+ int WaitStateCycles = 0;	/* Used to emulate the wait state cycles of certain IO registers */
+ int BusMode = BUS_MODE_CPU;	/* Used to tell which part is owning the bus (cpu, blitter, ...) */
+@@ -233,7 +233,7 @@
+ {
+ 	{ const char *e = getenv("HATARI_CPU_DIV"); if (e && atoi(e) > 1) { nCpuSlowMul = atoi(e); fprintf(stderr, "CPU slowed: every CPU cycle counts x%d (8 MHz / %d)\n", nCpuSlowMul, nCpuSlowMul); } }
+ 	{ const char *e = getenv("HATARI_CPU_BURST"); if (e) { unsigned long p = 0, l = 0; if (sscanf(e, "%lu,%lu", &p, &l) == 2 && p > l) { nCpuBurstPer = p; nCpuBurstLen = l; fprintf(stderr, "CPU slowed x2 for %lu of every %lu cycles\n", l, p); } } }
+-	{ const char *e = getenv("HATARI_ACSI"); if (e && sscanf(e, "%d,%d,%d", &nAcsiLat, &nAcsiNsB, &nAcsiLose) >= 2) { nAcsiModel = 1; fprintf(stderr, "ACSI reads: %d us + %d ns a byte, the CPU's burst slowdown only then\n", nAcsiLat, nAcsiNsB); } }
++	{ const char *e = getenv("HATARI_ACSI"); if (e && sscanf(e, "%d,%d,%d,%d", &nAcsiLat, &nAcsiNsB, &nAcsiLose, &nAcsiJit) >= 2) { nAcsiModel = 1; fprintf(stderr, "ACSI reads: %d us (+0..%d) + %d ns a byte, the CPU's burst slowdown only then\n", nAcsiLat, nAcsiJit, nAcsiNsB); } }
+ 	/* Init UAE CPU core */
+ 	Init680x0();
+ 
+diff -ru -x b -x '*.orig' -x '*.rej' -x patches p88/src/video.c p89/src/video.c
+--- p88/src/video.c	2022-08-04 08:15:47.000000000 +1200
++++ p89/src/video.c	2026-12-24 16:50:53.098955110 +1300
+@@ -3100,6 +3100,11 @@
+  */
+ static void Video_EndHBL(void)
+ {
++	if ( nAcsiIrq && CyclesGlobalClockCounter >= nAcsiT1 )
++	{	/* UQM-STE stage 89 */
++		nAcsiIrq = 0;
++		FDC_SetIRQ ( FDC_IRQ_SOURCE_HDC );
++	}
+ 	//
+ 	// Handle top/bottom borders removal when switching freq
+ 	// Detection is made in Video_Update_Glue_State() so we just print some logs

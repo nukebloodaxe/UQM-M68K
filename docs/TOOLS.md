@@ -54,6 +54,10 @@ tools/
                  every 83 cycles. (stage 85) acsi-model.patch: HATARI_ACSI=
                  us,ns a byte[,n]: an ACSI read takes real time, the burst
                  only while bytes move, every nth read never ends
+                 (stage 89) acsi-model-2.patch: HATARI_ACSI=6800,650,0,2500
+                 (answer us, ns a byte, lose every nth, + 0..us at random),
+                 the read's INT at its end; HATARI_CPU_BURST=83,79 = ~52 %.
+                 Stage 85-88's figures were wrong (STAGE-89)
   autoplay/dharkstar.sh  (stage 85) PRG OUT SCRIPT [FLAGS]: strun.sh on that
                  model of DharkStar's STE (env IMG = an ACSI image, GAME)
   autoplay/rt_seek.txt  (stage 86) the probe's talk rewound and wound on
