@@ -75,12 +75,15 @@ extern int atari_test_flag (const char *name);
 /* (stage 38) disk reads and the raster timing: see "disk reads" below */
 extern volatile unsigned long hw_shown, hw_cb_active;
 /* (stage 88) atari_beam_win's */
-static unsigned bw_sec = 12 * 16;	/* lines a sector, x 16 */
 unsigned long bw_waits, bw_starts, cb_wp0;
 static unsigned long bw_ln[4], bw_lw[4];
 extern volatile unsigned long hw_cb_wpo;
+/* (stage 89) bw_note's, bw_aim's */
+static short bw_lo[2] = {70 * 8, 100 * 8}, bw_hi[2] = {130 * 8, 145 * 8};	/* x 8 */
+static unsigned long bw_hist[2][10], bw_szn[4], bw_szl[4], bw_tight;
+static unsigned short bw_seen[2];
 static unsigned char bw_urgent;	/* this stream's ring is low */
-static unsigned char bw_waited;	/* the last request waits for the hook */
+static long bw_max = 32, bw_min = 4;	/* (stage 89) bw_load */
 extern volatile unsigned char adisk_gap;
 static unsigned char gap_off;	/* NOGAPRD.TST */
 /* (stage 88) reads keep to the frame's free lines, at 50 Hz: a 60 Hz frame
@@ -89,7 +92,8 @@ static unsigned char gap_off;	/* NOGAPRD.TST */
 void
 atari_gap_set (int hz60)
 {
-	adisk_gap = !gap_off && !hz60;
+	(void) hz60;
+	adisk_gap = !gap_off;
 }
 extern volatile long adisk_qpc, adisk_qlate;
 extern volatile unsigned char hw_border_on;
@@ -1386,9 +1390,28 @@ asnd_exit (void)
 						" %lu polls, started anyway after 40 ms %lu times", ar_dfr_n,
 						ar_dfr_late);
 			log_add (log_Info, "disk: reads kept to the frame's free lines: %ld"
-					" pieces, %ld begun by a poll after 50 ms; %lu requests"
-					" at once, %lu waited; %u/16 lines a sector", adisk_qpc,
-					adisk_qlate, bw_starts, bw_waits, bw_sec);	/* (stage 88) */
+					" commands, %ld begun by a poll after 80 ms; %lu requests"
+					" at once, %lu waited; %lu had no room for all of theirs",
+					adisk_qpc, adisk_qlate, bw_starts, bw_waits, bw_tight);
+			{	/* (stage 89) the drive, as measured */
+				int c;
+				for (c = 0; c < 2; c++)
+					log_add (log_Info, "disk: the drive: %s answered after (lines"
+							" <40 <60 <80 <100 <120 <140 <160 <200 <300 more) %lu"
+							" %lu %lu %lu %lu %lu %lu %lu %lu %lu; taken as %d-%d",
+							c ? "streams" : "loads", bw_hist[c][0], bw_hist[c][1],
+							bw_hist[c][2], bw_hist[c][3], bw_hist[c][4],
+							bw_hist[c][5], bw_hist[c][6], bw_hist[c][7],
+							bw_hist[c][8], bw_hist[c][9], bw_lo[c] >> 3,
+							bw_hi[c] >> 3);
+				log_add (log_Info, "disk: the drive: lines from command to end:"
+						" up to 4 KB %lu (%lu reads), 8 KB %lu (%lu), 32 KB %lu"
+						" (%lu), more %lu (%lu)",
+						bw_szl[0] / (bw_szn[0] + !bw_szn[0]), bw_szn[0],
+						bw_szl[1] / (bw_szn[1] + !bw_szn[1]), bw_szn[1],
+						bw_szl[2] / (bw_szn[2] + !bw_szn[2]), bw_szn[2],
+						bw_szl[3] / (bw_szn[3] + !bw_szn[3]), bw_szn[3]);
+			}
 			log_add (log_Info, "disk: UQM.PAK reads with bands on display (and"
 					" their colours in late): talks %lu (%lu), else up to 2 KB"
 					" %lu (%lu), 8 KB %lu (%lu), more %lu (%lu)", bw_ln[0],
@@ -1854,128 +1877,218 @@ rd_anchor (int top)
 	return d >= FRAME_LINES ? d - FRAME_LINES : d;
 }
 
-/* (stage 88) Where a disk read may run: from the frame's last timed work
- * (the bottom border's switch at display line 199, a picture's last band
- * split below it) to the next frame's first (a conversation: 114 lines).
- * The sectors that fit there (adisk.s's hook starts them), and in *now
- * those that fit from here to the next work, 0 = wait for the hook. A
- * read's lines: BW_FIX for the command and the drive's answer, then
- * bw_sec / 16 a sector, measured on the loads (bw_note). */
-#define BW_FIX 38
-static long
-bw_fit (int lines)
-{
-	lines -= BW_FIX;
-	return lines <= 0 ? 0 : (long) ((unsigned) lines * 16u / bw_sec);
-}
+/* (stage 89) Where a read's bytes land. DharkStar's logs: a drive answers
+ * a command after ~6-9 ms (100-140 display lines), then brings a sector in
+ * ~5 lines, and only these cost the CPU (it runs at ~53 % meanwhile, a
+ * band split then goes in up to two lines late, a lean one a whole line).
+ * Stage 88 took it for an answer at once and slow bytes: it began its
+ * pieces where the frame's work ends, and they came in over the next
+ * frame's bands. Now the command goes out so much earlier that the bytes
+ * land between the frame's last timed work and the next frame's first.
+ * The answer's time is measured at each read's end (adisk.s ad_end): its
+ * low and high twentieths, apart for loads (0: often the next sectors) and
+ * the streams (1). */
+#define BW_RATE 5	/* display lines a sector */
 
 static void
-bw_note (long cnt, unsigned long t26)
+bw_note (long cnt, int cls)
 {
-	int l;
-	if (cnt < 16 || t26 > 10000)
+	extern volatile unsigned char adisk_ta0, adisk_ta1, adisk_tok;
+	extern volatile long adisk_hz0, adisk_hz1;
+	static const short lim[9] = {40, 60, 80, 100, 120, 140, 160, 200, 300};
+	long t, hz;
+	int l, i, s;
+	if (!adisk_tok || !hw_fp_on || adisk_hz1 - adisk_hz0 > 100)
 		return;
-	l = (int) (t26 * 13 / 32) - BW_FIX;	/* 26 us units -> 64 us lines */
-	if (l <= 0)
-		return;
-	l = (int) ((unsigned) l * 16u / (unsigned) cnt);
-	l = l < 6 * 16 ? 6 * 16 : l > 40 * 16 ? 40 * 16 : l;
-	bw_sec += (l - (int) bw_sec) / 4;
+	adisk_tok = 0;
+	t = (unsigned char) (adisk_ta0 - adisk_ta1);
+	hz = (adisk_hz1 - adisk_hz0) * 61;
+	while (t + 128 < hz)
+		t += 256;
+	l = (int) (t * 163 >> 7);
+	i = cnt <= 8 ? 0 : cnt <= 16 ? 1 : cnt <= 64 ? 2 : 3;
+	bw_szn[i]++;
+	bw_szl[i] += l;
+	l -= (int) cnt * BW_RATE;
+	if (l < 0)
+		l = 0;
+	for (i = 0; i < 9 && l >= lim[i]; i++)
+		;
+	bw_hist[cls][i]++;
+	l *= 8;
+	s = bw_seen[cls] < 16 ? 4 : 1;	/* (quicker at first) */
+	if (bw_seen[cls] < 16)
+		bw_seen[cls]++;
+	bw_hi[cls] += l > bw_hi[cls] ? 38 * s : -2 * s;
+	bw_lo[cls] += l < bw_lo[cls] ? -38 * s : 2 * s;
+	if (bw_hi[cls] > 240 * 8)
+		bw_hi[cls] = 240 * 8;
+	if (bw_lo[cls] < 0)
+		bw_lo[cls] = 0;
+	if (bw_lo[cls] > bw_hi[cls])
+		bw_lo[cls] = bw_hi[cls];
 }
 
-long
-atari_beam_win (long *now, long want)
+/* where to begin a read of cnt sectors: the lines *from .. *to (from < to,
+ * to may be past the frame's end), 0 = anywhere (nothing timed on the
+ * screen). *room = lines free in all */
+static int
+bw_aim (long cnt, int cls, int *from, int *to, int *room)
 {
-	extern volatile unsigned char hw_border_on;
 	const short *tab = (const short *) hw_cb_active;
-	int a = 999, b = 0, al, p, e;
-	long win, fit = 0;
-	*now = 255;
-	bw_waited = 0;
-	if (!hw_fp_on || (!hw_border_on && !tab))
-		return 255;
-	if (hw_border_on)
-		a = 192, b = 200;
+	int n = 0, a = 0, b = 0, w0, w1, f, t, lo = bw_lo[cls] >> 3,
+			hi = bw_hi[cls] >> 3, d = (int) cnt * BW_RATE;
+	if (!hw_fp_on)
+		return 0;
 	if (tab)
 	{	/* entries of 40 bytes: address, line (hw.s CB_LINE) */
-		int n = *tab++;
+		n = *tab++;
 		while (n > 0 && tab[2] <= 0)
 			tab += 20, n--;
 		if (n > 0)
-		{
-			if (tab[2] - 5 < a)
-				a = tab[2] - 5;
-			tab += (n - 1) * 20;
-			if (tab[2] + 1 > b)
-				b = tab[2] + 1;
+			a = tab[2] - 3, b = tab[(n - 1) * 20 + 2] + 1;
+	}
+	if (n <= 0)
+	{
+		if (!hw_border_on)
+			return 0;
+		w0 = 206, w1 = FRAME_LINES + 190;	/* the switch alone */
+	}
+	else
+	{
+		w1 = FRAME_LINES + a;
+		w0 = b;
+		if (hw_border_on && b < 202)
+		{	/* never over the switch (a border lost is 40 black lines):
+			 * the larger side of it */
+			if (190 - b > w1 - 206)
+				w1 = 190;
+			else
+				w0 = 206;
 		}
 	}
-	if (a == 999)
-		return 255;
-	win = bw_fit (FRAME_LINES + a - b);
-	if (win < 2)
-		win = 2;	/* (a full screen of bands: over a few of them) */
-	al = hw_an_line;
+	*room = w1 - w0;
+	f = w0 - lo;
+	t = w1 - hi - d;
+	if (t < f + 4)
+	{	/* no room for all of it: the middle */
+		f = (f + t) / 2 - 2;
+		t = f + 4;
+		bw_tight++;
+	}
+	while (f < 0)
+		f += FRAME_LINES, t += FRAME_LINES;
+	if (hw_border_on && f > 178 && f < 203)
+	{	/* (a quick drive) the command's own bytes, ~11 lines, not over
+		 * the switch */
+		f = 203;
+		if (t < f + 4)
+			t = f + 4;
+	}
+	*from = f;
+	*to = t;
+	return 1;
+}
+
+/* the sectors of one read that end inside the free lines, 0 = any number */
+static int
+bw_cap (int cls)
+{
+	int f, t, room, p;
+	if (!adisk_gap || !bw_aim (1, cls, &f, &t, &room))
+		return 0;
+	p = (room - ((bw_hi[cls] - bw_lo[cls]) >> 3) - 12) / BW_RATE;
+	return p < bw_min ? (int) bw_min : p;
+}
+
+/* (adisk_begin: a stream's read, at most max sectors) */
+int
+atari_beam_cap (int max)
+{
+	int p = bw_cap (1);
+	return p && p < max ? p : max;
+}
+
+/* a stream's read of want sectors: *now = want: begin here, 0 = at the
+ * split adisk_fln (hw.s dsk_spl) */
+long
+atari_beam_win (long *now, long want)
+{
+	extern volatile short adisk_fln;
+	const short *tab = (const short *) hw_cb_active;
+	int f, t, room, p, n, x, k;
+	*now = want;
+	if (!bw_aim (want, 1, &f, &t, &room) || bw_urgent)
+	{
+		bw_starts++;
+		return want;
+	}
 	p = rd_anchor (1);
 	if (p >= 0)
 	{
-		if (p < al)
+		if (p < f)
 			p += FRAME_LINES;
-		e = al >= b - 2 ? FRAME_LINES + a : hw_border_on ? 192 : 0;
-		if (p < e)
-			fit = bw_fit (e - p);
+		if (p >= f && p <= t)
+		{
+			bw_starts++;
+			return want;
+		}
 	}
-	/* at once if all of it fits, or as much as the hook's piece */
-	*now = fit >= want || fit >= win ? fit : 0;
-	if (!*now && bw_urgent && tab && hw_border_on && p >= 0)
-	{	/* a ring runs low in a talk: from below its bands on, over the
-		 * border's switch (Timer D times it then), as bw_talk */
-		int q = p >= FRAME_LINES ? p - FRAME_LINES : p;
-		if (tab[2] + 1 < 190 && q > tab[2] + 1
-				&& (fit = bw_fit (FRAME_LINES + a - q)) >= 4)
-			*now = fit;
-	}
-	bw_waited = !*now;
-	if (*now)
-		bw_starts++;
-	else
-		bw_waits++;
-	return win;
-}
-
-/* (stage 88) a load's command in a conversation: its window's bands end at
- * line ~113, so ~200 lines are free from there to the next frame's first
- * (the border's switch among them runs by Timer D's clock while a read is
- * in flight). Waits for the bands' end, < 20 ms; the sectors that fit, 0 =
- * no such bands: any number, at once */
-static long
-bw_talk (long want)
-{
-	extern volatile unsigned char hw_border_on;
-	const short *tab = (const short *) hw_cb_active;
-	unsigned long t0 = TICKS_200;
-	int n, a, b, p;
-	long s;
-	if (!adisk_gap || !tab || !hw_border_on || !hw_fp_on)
-		return 0;
+	bw_waits++;
+	*now = 0;
+	x = (f + t) / 2;
+	while (x >= FRAME_LINES)
+		x -= FRAME_LINES;
+	adisk_fln = -1;
+	if (!tab)
+		return want;
 	n = *tab++;
 	while (n > 0 && tab[2] <= 0)
 		tab += 20, n--;
-	if (n < 4)
+	if (hw_border_on && x >= 200 && (n <= 0
+			|| x - 200 <= FRAME_LINES + tab[2] - x))
+		return want;	/* (nearer the switch than the first split) */
+	if (x >= 200)
+		x = 0;
+	for (k = 0; k < n && tab[2] <= x; k++)
+		tab += 20;
+	if (!k)
+		k = 1;
+	if (n > 0)
+		adisk_fln = n - k;
+	return want;
+}
+
+/* a load over bands (the CPU waits for it anyway): at most this many
+ * sectors now, and the beam is where they begin. 0 = no bands, or a long
+ * load over a screen full of them: whole and at once, as before */
+static long
+bw_load (long want, long all)
+{
+	int f, t, room, p;
+	unsigned long t0;
+	const short *tab = (const short *) hw_cb_active;
+	if (!adisk_gap || !tab || *tab < 4 || !bw_aim (want, 0, &f, &t, &room))
 		return 0;
-	a = FRAME_LINES - 5 + tab[2];
-	b = tab[(n - 1) * 20 + 2] + 1;
-	if (b >= 190)
+	if (room < 130 && all > bw_max)
 		return 0;
-	if (want > 8)
-		want = 8;
-	do
+	p = bw_cap (0);
+	if (p < 8)
+		p = 8;
+	if (want > p)
+		want = p;
+	bw_aim (want, 0, &f, &t, &room);
+	t0 = TICKS_200;
+	for (;;)
 	{
 		p = rd_anchor (1);
-		if (p >= b && (s = bw_fit (a - p)) >= want)
-			return s;
-	} while (TICKS_200 - t0 < 9);
-	return 8;
+		if (p >= 0 && ((p >= f && p <= t) || (p + FRAME_LINES >= f
+				&& p + FRAME_LINES <= t)))
+			break;
+		if (TICKS_200 - t0 >= 6)
+			break;
+	}
+	return want;
 }
 
 static int
@@ -2246,7 +2359,6 @@ static long ar_fails_all;
  * error: that stream reads through GEMDOS from now on, this chunk too.
  * 1 = none in flight now */
 extern long adisk_cut (void);
-static unsigned char ar_cutd;
 /* (stage 88) the ring that stream who fills has under 0.6 s left */
 static int
 ar_low (int who)
@@ -2272,21 +2384,9 @@ ar_poll (int wait)
 		ar_simr = 0;
 	}
 	else if ((r = adisk_check (wait)) == 1)
-	{	/* (stage 88) in pieces, a frame each: the ring low, those that
-		 * came are taken as soon as the one running ends */
-		if (!ar_cutd && ar_low (ar_who))
-		{
-			n = adisk_cut ();
-			if (!n)
-			{
-				ar_who = 0;
-				return 1;
-			}
-			ar_n = n;
-			ar_cutd = 1;
-		}
 		return 0;
-	}
+	if (r == 2)
+		bw_note ((ar_n + 511) >> 9, 1);	/* (stage 89) */
 	if (ar_sim)
 	{	/* (SLOWACSI.TST) the bytes are not "there" before a real drive's
 		 * time for them: Iron Seed's HWCHECK STE, 3.5 ms + 0.72 us a byte
@@ -2488,7 +2588,6 @@ ar_start (int who, struct adisk_file *f, long at, long n, signed char *ring,
 	unsigned long t0 = rd_clock (), c;
 	long m;
 	bw_urgent = ar_low (who);
-	ar_cutd = 0;
 	m = who == 5 ? adisk_begin_n (f, (unsigned long) at, n, ring + w, 128)
 			: adisk_begin (f, (unsigned long) at, n, ring + w);	/* (3, 4:
 			 * ring = the hold's next byte, w 0) */
@@ -2539,29 +2638,23 @@ atari_pk_dread (struct adisk_file *f, unsigned long off, void *buf, long n)
 	unsigned long t0 = rd_clock ();
 	long l0 = hw_cb_late;
 	extern int adisk_free;
-	int gap, talk = 0, bands = hw_cb_active != 0;
+	int talk = 0, bands = hw_cb_active != 0;
 	unsigned long wp0 = hw_cb_wpo;
-	/* (stage 88) a load is waited for: at once and whole, as before (kept
-	 * to the free lines it took 6 times as long) */
 	adisk_free = 1;
-	gap = adisk_gap && !adisk_free;
-	hw_rd_busy = !gap;	/* (late Timer Bs counted apart: there should be none) */
+	hw_rd_busy = 1;	/* (late Timer Bs counted apart: there should be none) */
 	while (done < n)
 	{
-		long m, pc;
+		long m;
 		unsigned long tc;
 		ar_settle ();
 		if (!done || !since)
 			ar_chain_wait ();	/* (stage 68) */
 		tc = rd_clock ();
-		pc = adisk_qpc;
 		{
-			long k = bw_talk ((n - done + 511) >> 9);
+			long k = (n - done + 511) >> 9;
+			k = bw_load (k > 128 ? 128 : k, k);
 			if (k)
-			{
-				hw_rd_busy = 0, talk = 1;
-				tc = rd_clock ();	/* (without the wait) */
-			}
+				hw_rd_busy = 0, talk = 1;	/* (stage 89) */
 			m = adisk_begin_n (f, off + done, n - done, (char *) buf + done,
 					k && k < 128 ? (int) k : 128);
 		}
@@ -2571,8 +2664,7 @@ atari_pk_dread (struct adisk_file *f, unsigned long off, void *buf, long n)
 			adisk_free = 0;
 			return -1;
 		}
-		if (adisk_qpc == pc + 1 && !bw_waited)
-			bw_note (m >> 9, rd_clock () - tc);	/* (in one piece, at once) */
+		bw_note ((m + 511) >> 9, 0);
 		pk_own_cmd++;
 		if (ar_sim)	/* (SLOWACSI.TST: a real drive's time) */
 			while (rd_clock () - tc < rd_model_us (m) / 26)
@@ -2586,7 +2678,7 @@ atari_pk_dread (struct adisk_file *f, unsigned long off, void *buf, long n)
 			adisk_free = 0;
 			asnd_poll ();
 			adisk_free = fr;
-			hw_rd_busy = !gap;
+			hw_rd_busy = !talk;
 			since = 0;
 		}
 	}
@@ -2623,7 +2715,7 @@ st_aread (int gated)
 	n = (SRING - 4 - used) & ~511L;
 	if (n > 8192)
 		n = 8192;
-	if (n < 4096)
+	if (n < 8192)	/* (stage 89: was 4096 - twice the commands) */
 		return 0;
 	at = (long) (st_base + st_pos);
 	e = (at + n) & -512L;
@@ -2986,7 +3078,7 @@ sp_read_g (int gated)
 	if (dd)
 	{	/* (stage 62) in the background: 4-8 KB */
 		ch = 8192;
-		lo = 4096;
+		lo = 8192;	/* (stage 89: was 4096) */
 	}
 	w = sp_w;
 	used = (unsigned short) (w - sp_r) & (VRING - 1);

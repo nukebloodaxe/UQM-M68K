@@ -56,6 +56,7 @@
 
 
 	section	.text,code
+	xref	cb_chain,cb_left,cb_full
 	xdef	adisk_cmd,adisk_start,adisk_poll,adisk_wait,adisk_guard,adisk_off
 	xdef	adisk_state,adisk_res,adisk_critic_on,adisk_critic_off
 
@@ -80,6 +81,24 @@ adisk_cmd:
 	clr.b	adisk_state
 .r:	rts
 
+; (stage 89) MFP channel 7, once: a read's end
+ad_end:	move.b	$fffffa1f.w,adisk_ta1
+	move.l	HZ200.w,adisk_hz1
+	; not in a frame whose splits were chained: the chain keeps every
+	; interrupt off to its end, this one came late then
+	tst.b	cb_chain
+	beq.s	.ok
+	move.l	d0,-(sp)		; (fine before its first split)
+	move.w	cb_left,d0
+	cmp.w	cb_full,d0
+	movem.l	(sp)+,d0		; (the flags kept)
+	bne.s	.no
+.ok:	st	adisk_tok
+.no:
+	bclr	#7,$fffffa09.w
+	bclr	#7,$fffffa11.w		; ISRB
+	rte
+
 adisk_start:
 	movem.l	d2-d7/a2-a5,-(sp)
 	move.l	44(sp),d4		; target 0..7
@@ -94,6 +113,9 @@ adisk_start:
 	tst.w	FLOCK.w
 	bne	.busy
 	st	FLOCK.w
+	move.b	$fffffa1f.w,adisk_ta0	; (stage 89) when: the frame timer and
+	move.l	HZ200.w,adisk_hz0	; the 200 Hz clock
+	sf	adisk_tok
 	; (stage 66) The MFP's FDC/HDC interrupt (IERB bit 7, vector $11C)
 	; off while our command runs, back on at its end: a driver that
 	; takes the target's INT by interrupt (DharkStar's PP ACSI driver?)
@@ -194,7 +216,22 @@ adisk_start:
 	move.l	HZ200.w,ad_t0
 	move.l	#400,adisk_tmo		; (adisk_begin: 120)
 	move.b	#1,adisk_state
+	; (stage 89) the target's INT at the read's end notes the time
+	; (ad_end), for how long the drive takes to answer: not where a
+	; driver has that interrupt on (ad_ierb)
+	tst.b	ad_ierb
+	bne.s	.noi
+	move.l	$11c.w,ad_ovec
+	move.l	#ad_end,$11c.w
+	st	ad_ion
+	bset	#7,$fffffa15.w		; IMRB
 	move.l	d0,(a5)
+	move.b	#$7f,$fffffa0d.w	; IPRB: none left from the command's bytes
+	bset	#7,$fffffa09.w		; IERB
+	moveq	#0,d0
+	movem.l	(sp)+,d2-d7/a2-a5
+	rts
+.noi:	move.l	d0,(a5)
 	moveq	#0,d0
 	movem.l	(sp)+,d2-d7/a2-a5
 	rts
@@ -359,7 +396,7 @@ adisk_poll:
 	bne.s	.r
 	move.l	HZ200.w,d1
 	sub.l	ad_q_at,d1
-	cmp.l	#10,d1
+	cmp.l	#16,d1			; (stage 89: 80 ms, was 50)
 	blo.s	.r
 	addq.l	#1,adisk_qlate
 	move.l	ad_q_w,d0
@@ -439,6 +476,12 @@ ad_poll0:
 	bne.s	.off
 	addq.l	#1,adisk_dbit		; complete, bit 0 low: counted only
 .off:	move.w	#$080,DMAMODE.w		; as the floppy driver expects it
+	tst.b	ad_ion			; (stage 89)
+	beq.s	.nio
+	bclr	#7,$fffffa09.w
+	move.l	ad_ovec,$11c.w
+	sf	ad_ion
+.nio:
 	tst.b	ad_ierb			; (stage 66) the HDC interrupt back on
 	beq.s	.gr2
 	bset	#7,$fffffa09.w
@@ -611,7 +654,15 @@ adisk_tshort:	ds.b	1	; SHORTDMA.TST
 	even
 adisk_gwaits:	ds.l	1	; guards that waited
 ad_oldcrit:	ds.l	1
-	xdef	adisk_gap
+	xdef	adisk_gap,adisk_fln,adisk_ta0,adisk_ta1,adisk_hz0,adisk_hz1,adisk_tok
+adisk_ta0:	ds.b	1	; (stage 89) this read's start and end
+adisk_ta1:	ds.b	1
+adisk_tok:	ds.b	1	; the end is noted
+ad_ion:		ds.b	1
+adisk_hz0:	ds.l	1
+adisk_hz1:	ds.l	1
+ad_ovec:	ds.l	1
+adisk_fln:	ds.w	1	; where a waiting read begins (hw.s dsk_spl)
 ad_lock:	ds.b	1	; (stage 88)
 adisk_gap:	ds.b	1	; reads keep to the frame's free lines
 	even

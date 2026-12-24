@@ -61,6 +61,7 @@ extern long adisk_req (int target, long lba, long count, void *buf, long win,
 extern long adisk_cancel (void);
 extern volatile long adisk_qtmo;
 extern volatile unsigned char adisk_gap;
+static char aq_stream;
 int adisk_free;	/* this one at once and whole (a long load under bands) */
 extern long atari_beam_win (long *now, long want);	/* asnd_dma.c */
 extern volatile long adisk_res, adisk_tmo;
@@ -601,7 +602,7 @@ adisk_begin_n (const struct adisk_file *f, unsigned long off, long n,
 		adisk_qtmo = 400;
 		if (adisk_gap && !adisk_free)
 			win = atari_beam_win (&now, cnt);
-		if (maxsec == 32)
+		if (aq_stream)
 			adisk_qtmo = 120;	/* (adisk_begin's: a stream) */
 		r = adisk_req (f->target, (long) aq.lba, cnt, aq.bounce ? bb
 				: (unsigned char *) dst, win, now);
@@ -632,7 +633,12 @@ adisk_begin (const struct adisk_file *f, unsigned long off, long n, void *dst)
 	 * good ones take ~25 ms on DharkStar's STE, and one whose end never
 	 * comes held up whatever wanted the disk next. (A pack's read keeps
 	 * the 2 s: one failure sends the pack through GEMDOS for good.) */
-	return adisk_begin_n (f, off, n, dst, 32);	/* (32: adisk_qtmo) */
+	extern int atari_beam_cap (int max);	/* (stage 89) */
+	long r;
+	aq_stream = 1;
+	r = adisk_begin_n (f, off, n, dst, atari_beam_cap (32));
+	aq_stream = 0;
+	return r;
 }
 
 /* (stage 88) the read begun ends with the piece running now: the bytes it
