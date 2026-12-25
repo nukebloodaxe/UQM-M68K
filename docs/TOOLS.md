@@ -58,6 +58,13 @@ tools/
                  (answer us, ns a byte, lose every nth, + 0..us at random),
                  the read's INT at its end; HATARI_CPU_BURST=83,79 = ~52 %.
                  Stage 85-88's figures were wrong (STAGE-89)
+                 (stage 90) acsi-model-3.patch: HATARI_ACSI_SEQ=1200,2600 (a
+                 read that goes on from the last), HATARI_ACSI_SWALLOW=1
+  autoplay/paths.sh  (stage 90) PRG [SCRIPT]: that model with Pack, Modules
+                 and 6 kHz, each one's costs. Old and new PRG before every
+                 release
+  logseg.py      (stage 90) UQM.LOG...: borders lost and late splits by
+                 parts of the game
   autoplay/dharkstar.sh  (stage 85) PRG OUT SCRIPT [FLAGS]: strun.sh on that
                  model of DharkStar's STE (env IMG = an ACSI image, GAME)
   autoplay/rt_seek.txt  (stage 86) the probe's talk rewound and wound on

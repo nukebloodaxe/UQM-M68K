@@ -1,0 +1,117 @@
+diff -ru -x b -x '*.orig' -x '*.rej' -x patches p89/src/fdc.c p90/src/fdc.c
+--- p89/src/fdc.c	2026-12-26 11:39:17.657199648 +1300
++++ p90/src/fdc.c	2026-12-26 11:15:41.919419343 +1300
+@@ -4423,6 +4423,18 @@
+ {
+ 	int FrameCycles, HblCounterVideo, LineCycles;
+ 
++	if ( nAcsiModel && nAcsiLen )
++	{	/* UQM-STE stage 90: the counter moves with the bytes */
++		Uint64 now = CyclesGlobalClockCounter;
++		Uint32 a = FDC_DMA.Address;
++		if ( a == nAcsiA0 + nAcsiLen && now < nAcsiTD )
++			a = now <= nAcsiTA ? nAcsiA0 : nAcsiA0 + ( (Uint32)( ( now - nAcsiTA )
++				* nAcsiLen / ( nAcsiTD - nAcsiTA ) ) & ~15u );
++		IoMem[ 0xff8609 ] = a >> 16;
++		IoMem[ 0xff860b ] = a >> 8;
++		IoMem[ 0xff860d ] = a;
++	}
++
+ 	Video_GetPosition ( &FrameCycles , &HblCounterVideo , &LineCycles );
+ 
+ 	LOG_TRACE(TRACE_FDC, "fdc read dma address %x val=0x%02x address=0x%x VBL=%d video_cyc=%d %d@%d pc=%x\n" ,
+diff -ru -x b -x '*.orig' -x '*.rej' -x patches p89/src/hdc.c p90/src/hdc.c
+--- p89/src/hdc.c	2026-12-26 11:39:17.658272272 +1300
++++ p90/src/hdc.c	2026-12-26 11:15:41.920251022 +1300
+@@ -58,6 +58,7 @@
+ /* HDC globals */
+ static SCSI_CTRLR AcsiBus;
+ int nAcsiPartitions;
++static int nAcsiSwallow;	/* UQM-STE stage 90 */
+ bool bAcsiEmuOn;
+ 
+ /* Our dummy INQUIRY response data */
+@@ -1126,9 +1127,33 @@
+ 		FDC_ClearHdcIRQ();	/* (stage 89: low again at the end) */
+ 		nAcsiT0 = CyclesGlobalClockCounter + (Uint64)nAcsiLat * 8
+ 			+ (nAcsiJit ? (Uint64)((seed >> 16) % (Uint32)nAcsiJit) * 8 : 0);
++		{	/* stage 90: a read that goes straight on from the last one is
++			 * answered sooner (HATARI_ACSI_SEQ=us,+0..us[,within us]) */
++			static int on = -1, lat, jit, gap = 50000;
++			static Uint32 next, tnext;
++			static Uint64 end;
++			Uint32 lba = AcsiBus.devs[AcsiBus.target].nLastBlockAddr;
++			const char *e;
++			if (on < 0)
++				on = (e = getenv("HATARI_ACSI_SEQ")) && sscanf(e, "%d,%d,%d", &lat, &jit, &gap) >= 2;
++			if (on && lba == next && tnext == AcsiBus.target
++			    && CyclesGlobalClockCounter - end < (Uint64)gap * 8)
++				nAcsiT0 = CyclesGlobalClockCounter + (Uint64)lat * 8
++					+ (jit ? (Uint64)((seed >> 16) % (Uint32)jit) * 8 : 0);
++			next = lba + AcsiBus.data_len / 512;
++			tnext = AcsiBus.target;
++			end = nAcsiT0 + (Uint64)AcsiBus.data_len * nAcsiNsB / 125;
++		}
+ 		nAcsiT1 = nAcsiT0 + (Uint64)AcsiBus.data_len * nAcsiNsB / 125;
++		nAcsiTA = nAcsiT0;
++		nAcsiTD = nAcsiT1;
++		nAcsiA0 = nDmaAddr;
++		nAcsiLen = AcsiBus.data_len;
+ 		if (nAcsiLose && AcsiBus.data_len >= 4096 && ++nth % nAcsiLose == 0)
++		{
+ 			nAcsiT1 = nAcsiT0 + (Uint64)8000000 * 60 , nAcsiT0 = nAcsiT1;	/* never ends */
++			nAcsiSwallow = getenv("HATARI_ACSI_SWALLOW") ? 1 : 0;
++		}
+ 	}
+ 	FDC_WriteDMAAddress(nDmaAddr + AcsiBus.data_len);
+ 	AcsiBus.data_len = 0;
+@@ -1141,6 +1166,25 @@
+ {
+ 	nAcsiT0 = nAcsiT1 = 0;
+ 	nAcsiIrq = 0;
++	if (nAcsiSwallow)
++	{	/* stage 90: a target left without its status read takes the next
++		 * command's bytes and does nothing, "good" at its end */
++		static int left;
++		if ((addr & 2) == 0 && nAcsiSwallow == 1)
++		{
++			left = (byte & 0x1F) == 0x1F ? 11 : 6;
++			nAcsiSwallow = 2;
++			fprintf(stderr, "ACSI: a command swallowed (%02x)\n", byte);
++		}
++		if (--left == 0)
++			nAcsiSwallow = 0;
++		AcsiBus.status = HD_STATUS_OK;
++		AcsiBus.data_len = 0;
++		AcsiBus.byteCount = 0;
++		FDC_ClearHdcIRQ();
++		FDC_SetIRQ(FDC_IRQ_SOURCE_HDC);
++		return;
++	}
+ 	/* Clear IRQ initially (will be set again if byte has been accepted) */
+ 	FDC_ClearHdcIRQ();
+ 
+diff -ru -x b -x '*.orig' -x '*.rej' -x patches p89/src/includes/m68000.h p90/src/includes/m68000.h
+--- p89/src/includes/m68000.h	2026-12-26 11:39:17.659599347 +1300
++++ p90/src/includes/m68000.h	2026-12-26 11:15:41.919905179 +1300
+@@ -218,6 +218,8 @@
+ extern Uint64 nCpuBurstPer, nCpuBurstLen;
+ extern Uint64 nAcsiT0, nAcsiT1;
+ extern int nAcsiModel, nAcsiLat, nAcsiNsB, nAcsiLose, nAcsiJit, nAcsiIrq;
++extern Uint64 nAcsiTA, nAcsiTD;
++extern Uint32 nAcsiA0, nAcsiLen;
+ 	/* UQM-STE stage 82: env HATARI_CPU_BURST=per,len - x2 for len of every per cycles (a DMA's bus bursts) */	/* UQM-STE stage 71: >1 = a slower CPU (2 = 4 MHz), env HATARI_CPU_DIV */
+ extern int WaitStateCycles;
+ extern int BusMode;
+diff -ru -x b -x '*.orig' -x '*.rej' -x patches p89/src/m68000.c p90/src/m68000.c
+--- p89/src/m68000.c	2026-12-26 11:39:17.659883242 +1300
++++ p90/src/m68000.c	2026-12-26 11:15:41.920085827 +1300
+@@ -105,6 +105,8 @@
+ bool bBusErrorReadWrite;	/* 0 for write error, 1 for read error */
+ int nCpuSlowMul = 1;
+ Uint64 nCpuBurstPer, nCpuBurstLen;
++Uint64 nAcsiTA, nAcsiTD;
++Uint32 nAcsiA0, nAcsiLen;	/* (stage 90) */
+ Uint64 nAcsiT0, nAcsiT1;	/* UQM-STE stage 85: an ACSI read's bytes on the bus from T0 to T1 */
+ int nAcsiModel, nAcsiLat, nAcsiNsB, nAcsiLose, nAcsiJit, nAcsiIrq;	/* env HATARI_ACSI=latency us,ns a byte[,lose every nth read] */
+ int nCpuFreqShift;		/* Used to emulate higher CPU frequencies: 0=8MHz, 1=16MHz, 2=32Mhz */
