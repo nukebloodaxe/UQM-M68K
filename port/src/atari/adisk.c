@@ -554,6 +554,18 @@ static struct
 static unsigned long aq_copy_t;
 extern unsigned long atari_clock26 (void);	/* asnd_dma.c rd_clock */
 
+/* (stage 90) the disk's sector for the file's byte off, 0 = not mapped */
+unsigned long
+adisk_lba (const struct adisk_file *f, unsigned long off)
+{
+	unsigned long s = off >> 9;
+	int i;
+	for (i = 0; i < f->n && s >= f->r[i].fsec + f->r[i].n; i++)
+		;
+	return i >= f->n || s < f->r[i].fsec ? 0
+			: f->r[i].psec + (s - f->r[i].fsec);
+}
+
 /* start a read of at most n bytes at off into dst: the bytes it will
  * bring (n or fewer: one run of the file, 32 sectors straight into place,
  * ADISK_MAXSEC through the bounce buffer), -4 = the DMA chip is held
@@ -600,6 +612,8 @@ adisk_begin_n (const struct adisk_file *f, unsigned long off, long n,
 	{
 		long now = 255, win = 255;
 		adisk_qtmo = 400;
+		{ extern void atari_beam_lba (unsigned long, long);
+		  atari_beam_lba (aq.lba, cnt); }	/* (stage 90) */
 		if (adisk_gap && !adisk_free)
 			win = atari_beam_win (&now, cnt);
 		if (aq_stream)
@@ -680,6 +694,8 @@ adisk_check (int wait)
 	aq.on = 0;
 	r = adisk_res;
 	adisk_state = 0;
+	{ extern void atari_beam_end (unsigned long);
+	  atari_beam_end (r ? 0 : aq.lba + aq.cnt); }	/* (stage 90) */
 	if (r)
 	{
 		if (++adisk_errs <= 8)

@@ -105,6 +105,7 @@ adisk_start:
 	move.l	48(sp),d5		; LBA
 	move.l	52(sp),d6		; count
 	move.l	56(sp),d7		; buffer
+	move.b	d4,ad_tgt
 	lea	DISKCTL.w,a5
 	lea	DMAMODE.w,a4
 	lea	GPIP.w,a3
@@ -214,6 +215,7 @@ adisk_start:
 	swap	d0
 	move.w	#$000a,d0
 	move.l	HZ200.w,ad_t0
+	sf	ad_eset
 	move.l	#400,adisk_tmo		; (adisk_begin: 120)
 	move.b	#1,adisk_state
 	; (stage 89) the target's INT at the read's end notes the time
@@ -235,7 +237,10 @@ adisk_start:
 	moveq	#0,d0
 	movem.l	(sp)+,d2-d7/a2-a5
 	rts
-.end:	move.w	#$080,(a4)		; as the floppy driver expects it
+.end:	move.l	d0,-(sp)
+	bsr	ad_sync			; (stage 90) not left in mid-command
+	move.l	(sp)+,d0
+	move.w	#$080,(a4)		; as the floppy driver expects it
 	tst.b	ad_ierb			; (stage 66) the HDC interrupt back on
 	beq.s	.gr
 	bset	#7,$fffffa09.w
@@ -414,14 +419,39 @@ ad_poll0:
 	subq.b	#1,d0
 	bne	.st			; (idle or ended)
 	btst	#5,GPIP.w
-	beq.s	.fin			; the target's INT: the status phase
+	beq	.fin			; the target's INT: the status phase
+	; (stage 90) every byte there and no INT for 4 ticks: it will not
+	; come (DharkStar's drive, one read in ~400: "no end, 0 bytes
+	; short"). The data is whole; the target is asked again below.
+	moveq	#0,d0
+	move.b	$ffff8609.w,d0
+	swap	d0
+	move.b	$ffff860b.w,d0
+	lsl.w	#8,d0
+	move.b	$ffff860d.w,d0
 	move.l	HZ200.w,d1
+	cmp.l	adisk_end,d0
+	bne.s	.nall
+	tst.b	ad_eset
+	bne.s	.es
+	st	ad_eset
+	move.l	d1,ad_eat
+.es:	sub.l	ad_eat,d1
+	subq.l	#4,d1
+	blo.s	.run
+	move.l	d0,adisk_got
+	addq.l	#1,adisk_noint
+	bsr	ad_quiet
+	bsr	ad_sync
+	moveq	#0,d0
+	bra	.off
+.nall:	sf	ad_eset
 	sub.l	ad_t0,d1
 	cmp.l	adisk_tmo,d1		; 2 s; a stream's read 0.6 s (stage 85:
 					; whatever wanted the disk next stood still
 					; for the 2 s) - (stage 66) was stage 65's
 	bhs.s	.tmo			; 8 s - no read that missed 2 s ended
-	moveq	#1,d0			; by 8 s on DharkStar's STE, and the
+.run:	moveq	#1,d0			; by 8 s on DharkStar's STE, and the
 	rts				; music starved meanwhile)
 .tmo:	moveq	#0,d0			; (stage 88) how far the DMA came: for
 	move.b	$ffff8609.w,d0		; UQM.LOG (DharkStar's: the same sector in
@@ -430,9 +460,8 @@ ad_poll0:
 	lsl.w	#8,d0
 	move.b	$ffff860d.w,d0
 	move.l	d0,adisk_got
-	lea	DMAMODE.w,a0		; (stage 65) the DMA stopped: a toggle
-	move.w	#$190,(a0)		; of the direction clears its count, so
-	move.w	#$090,(a0)		; a late transfer lands nowhere
+	bsr	ad_quiet		; (stage 65) the DMA stopped
+	bsr	ad_sync
 	moveq	#-2,d0
 	bra	.off
 .fin:	; (stage 64) The end is told by the DMA's address counter: every
@@ -501,6 +530,61 @@ ad_poll0:
 	moveq	#2,d0
 	rts
 .st:	move.b	adisk_state,d0
+	rts
+
+; the DMA stopped: a toggle of the direction clears its count, so a late
+; transfer lands nowhere. Uses a0
+ad_quiet:
+	lea	DMAMODE.w,a0
+	move.w	#$190,(a0)
+	move.w	#$090,(a0)
+	rts
+
+; (stage 90) After a command that did not end as it should the target may
+; still stand in it, and takes the next command's bytes for something else:
+; DharkStar's stage 89 logs have holes of 0.8 and 2.6 KB with the disk's old
+; bytes, each where the line on such a read was written - the driver's
+; WRITE went to a target that did not listen, and came back as done. It
+; could be a saved game. So: TEST UNIT READY until it is answered properly
+; twice in a row, 10 at most, before anyone else has the disk (FLOCK is
+; ours). Uses d0-d1/a0
+ad_sync:
+	movem.l	d2-d4/a1,-(sp)
+	bclr	#7,$fffffa09.w		; (no ad_end for these)
+	addq.l	#1,adisk_syncs
+	lea	DMAMODE.w,a0
+	lea	DISKCTL.w,a1
+	moveq	#9,d2			; tries
+	moveq	#0,d3			; good ones in a row
+.t:	move.w	#$088,(a0)
+	moveq	#0,d0
+	move.b	ad_tgt,d0
+	lsl.w	#5,d0			; target << 5 | 0 (TEST UNIT READY)
+	moveq	#5,d4
+.b:	swap	d0
+	move.w	#$008a,d0
+	move.l	d0,(a1)
+	move.l	HZ200.w,d1
+	add.l	#21,d1			; (100 ms a byte; the last: the end)
+.a:	btst	#5,GPIP.w
+	beq.s	.k
+	cmp.l	HZ200.w,d1
+	bhi.s	.a
+	moveq	#0,d3
+	bra.s	.n
+.k:	moveq	#0,d0
+	dbra	d4,.b
+	move.w	#$08a,(a0)
+	move.w	(a1),d0			; the status byte
+	addq.w	#1,d3
+	tst.b	d0
+	beq.s	.g
+	moveq	#0,d3
+.g:	cmp.w	#2,d3
+	beq.s	.x
+.n:	dbra	d2,.t
+	addq.l	#1,adisk_nosync
+.x:	movem.l	(sp)+,d2-d4/a1
 	rts
 
 adisk_wait:
@@ -662,6 +746,13 @@ ad_ion:		ds.b	1
 adisk_hz0:	ds.l	1
 adisk_hz1:	ds.l	1
 ad_ovec:	ds.l	1
+	xdef	adisk_noint,adisk_syncs,adisk_nosync	; (stage 90)
+adisk_noint:	ds.l	1	; reads whole without the target's INT
+adisk_syncs:	ds.l	1	; ad_sync's calls
+adisk_nosync:	ds.l	1	; ... in vain
+ad_eat:		ds.l	1	; every byte there since
+ad_eset:	ds.b	1
+ad_tgt:		ds.b	1
 adisk_fln:	ds.w	1	; where a waiting read begins (hw.s dsk_spl)
 ad_lock:	ds.b	1	; (stage 88)
 adisk_gap:	ds.b	1	; reads keep to the frame's free lines

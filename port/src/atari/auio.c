@@ -464,10 +464,21 @@ auio_pack_log (void)
 				" GEMDOS's, %lu differ", pk_chk_n, pk_chk_bad);
 }
 
+/* (stage 90) a stretch of the pack held in RAM: reads inside it need no
+ * disk. auio_pack_keep (off, n): 1 = held (one at a time; n 0 lets it go) */
+static char *pk_kp;
+static unsigned long pk_ko;
+static long pk_kn;
+
 static long
 pack_read_raw (unsigned long off, void *buf, long n)
 {
 	long r;
+	if (pk_kn && off >= pk_ko && n > 0 && off + n <= pk_ko + pk_kn)
+	{
+		memcpy (buf, pk_kp + (off - pk_ko), n);
+		return n;
+	}
 	if (pk_df && pk_df->n && n > 0 && off < pk_size)
 	{	/* (stage 62) the game's own read: the interrupts left on */
 		long m = (unsigned long) n > pk_size - off ? (long) (pk_size - off) : n;
@@ -552,7 +563,8 @@ pack_read (unsigned long off, void *buf, long n)
 {
 	extern void asnd_poll (void);
 	asnd_poll ();	/* (music read-ahead during loads) */
-	if (n >= PC_SIZE / 2 || n <= 0)
+	if (n >= PC_SIZE / 2 || n <= 0 || (pk_kn && off >= pk_ko
+			&& off + n <= pk_ko + pk_kn))
 		return pack_read_raw (off, buf, n);
 	if (pc_len <= 0 || off < pc_off || off + n > pc_off + pc_len)
 	{
@@ -1599,6 +1611,39 @@ auio_pack_peek (unsigned long off, long n)
 		}
 	}
 	return pc_buf + (off - pc_off);
+}
+
+/* (stage 90) from outside the heap's largest block if it fits there; from
+ * that one only where room more is left in it */
+int
+auio_pack_keep (unsigned long off, long n, long room)
+{
+	extern long atari_heap_free (long *largest);
+	void *fill;
+	long big;
+	if (pk_kp)
+		free (pk_kp);
+	pk_kp = NULL;
+	pk_kn = 0;
+	if (n <= 0)
+		return 0;
+	atari_heap_free (&big);
+	fill = malloc (big - 64);
+	pk_kp = malloc (n);
+	free (fill);
+	if (!pk_kp && big >= n + room)
+		pk_kp = malloc (n);
+	if (!pk_kp)
+		return 0;
+	if (pack_read_raw (off, pk_kp, n) != n)
+	{
+		free (pk_kp);
+		pk_kp = NULL;
+		return 0;
+	}
+	pk_ko = off;
+	pk_kn = n;
+	return 1;
 }
 
 /* (stage 47) the pack's window holds all of off .. off + n */

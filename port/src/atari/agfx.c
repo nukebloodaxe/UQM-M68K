@@ -3331,6 +3331,8 @@ cb_hw_off (void)
 
 /* comm.c: the window is drawn (frame, panel, title in place); load the
  * race's fit. textf/textb: the subtitles' colours. */
+static void cbp_drop (void);
+static int cbp_sale;
 void
 atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 		int ww)
@@ -3420,6 +3422,27 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 		  log_add (log_Info, "bands: %lu so far", cb_wp0); }
 	log_add (log_Info, "comm bands: %s, %d bands of %d lines (t %ld)", name,
 			cb.nb, cb.H, *(volatile long *) 0x4baL);
+	{	/* (stage 90) the alien's converted frames (31-86 KB a race) read
+		 * whole here, before the window shows: each step of an animation
+		 * read them in 8 KB pieces under the bands (some of them twice) */
+		extern int auio_pack_keep (unsigned long, long, long);
+		extern int atari_musmode;	/* 0 the pack, else modules */
+		extern long auio_pack_locate (void *, const char *, unsigned long *);
+		extern long atari_heap_free (long *largest);
+		extern int atari_nocbpl, atari_flag_present (const char *);
+		unsigned long off;
+		long big, sz, fr = atari_heap_free (&big);
+		strcpy (name, cbp_sale ? "_cbps/" : "_cbpl/");
+		strcat (name, cb_name + 6);
+		sz = atari_nocbpl || atari_flag_present ("NOCBKEEP.TST") ? 0
+				: auio_pack_locate (contentDir, name, &off);
+		/* a module comes after this: its samples scaled beforehand (up
+		 * to ~210 KB, a third of the mixer's time) go before it */
+		if (sz > 0 && fr > sz + 250 * 1024L)
+			log_add (log_Info, "comm bands: %s, %ld KB, %s", name, sz >> 10,
+					auio_pack_keep (off, sz, atari_musmode
+					? 320 * 1024L : 65536L) ? "held in RAM" : "not held");
+	}
 	if (cb_convlog)
 	{
 		char t[CB_MAXB * 5 + 8];
@@ -3453,8 +3476,6 @@ bad:
  * the nearest pen it does keep (the elements' small icons).
  * NOCOMMRS.TST: neither (the panel in the alien's colours, as before). */
 #define CB_PANEL_FREE 8
-static void cbp_drop (void);
-static int cbp_sale;
 static struct cbfix
 {	/* (malloc'ed while a conversation keeps panel pens) */
 	unsigned short gm[20];		/* each group's pixels outside the window */
@@ -4134,6 +4155,8 @@ atari_comm_end (void)
 				" and converted %ld%s", cbp_hits, cbp_miss,
 				cbp_chk_bad ? " (CBPLCHK: some DIFFER)" : "");
 		cbp_hits = cbp_miss = 0;
+		{ extern int auio_pack_keep (unsigned long, long, long);
+		  auio_pack_keep (0, 0, 0); }	/* (stage 90) */
 		atari_cbp_drop ();
 	}
 	if (cb.loaded)
@@ -6123,7 +6146,8 @@ sparse_stamp (Canvas *c, TFB_ColorMap *cmap, int x, int y, int x0, int y0,
 					ni++;
 			}
 		if (cnt > SPARSE_MAX || cnt * 8 > np || !cnt
-				|| atari_heap_free (NULL) < 256 * 1024L)
+				|| atari_heap_free (NULL) < 96 * 1024L)	/* (stage 90: was
+				 * 256 - a talk's holds in RAM had switched it off) */
 			return 0;
 		o = c->sparse = malloc (2 + ni * 4L + cnt * 4);
 		if (!o)
