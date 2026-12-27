@@ -22,11 +22,18 @@
 #   HATARI_ACSI_SWALLOW=1 with a third figure of ACSI over 0: after a read
 #                that never ends the drive takes the next command for
 #                nothing ("ACSI: a command swallowed" in hatari.log)
+#   HATARI_ACSI_BUSY=8,1500000 (stage 91) after every 8th disk write the
+#                drive saves for 1.5 s (his: up to 3.4): a read then gets
+#                its bytes and no end signal, and a command before that end
+#                loses the write - "a write lost" in hatari.log, which must
+#                never show; HATARI_ACSI_WRLOG=1 lists the writes
+#   MIX=40,20    (stage 91) of the reads that go straight on 40 % so quick,
+#                20 % after 5.1-6.4 ms, the others as any
 # FLAGS "MODS.TST" = Music and Modules, "MODS6.TST" = Modules 6 kHz.
 # st_cmd in it, late splits in two talks: stage 87 14, stage 88 2532 (his
 # logs: 41, 551); borders lost 93, 78 (79, 90).
 [ -n "$3" ] || { echo "usage: IMG=disk.img GAME=folder dharkstar.sh PRG OUT SCRIPT [FLAGS]"; exit 1; }
 D=$(cd $(dirname $0); pwd)
-export SPEECH=1 HATARI=hatari-slow HATARI_CPU_BURST=83,79 HATARI_ACSI=${ACSI:-7700,620,0,900} HATARI_ACSI_SEQ=${SEQ-1200,2600}
+export SPEECH=1 HATARI=hatari-slow HATARI_CPU_BURST=83,79 HATARI_ACSI=${ACSI:-7700,620,0,900} HATARI_ACSI_SEQ=${SEQ-1200,2600} HATARI_ACSI_MIX=${MIX-40,20}
 export HARGS="--acsi 0=${IMG:?an ACSI image}"
 PRG=$1 FLAGS="ACSITEST.TST $4" bash $D/strun.sh $3 $2 ${T:-900}

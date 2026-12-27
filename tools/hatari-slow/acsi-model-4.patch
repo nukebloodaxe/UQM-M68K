@@ -1,0 +1,101 @@
+diff -ru -x b -x '*.orig' -x '*.rej' -x patches -x .pc p90/src/gemdos.c p91/src/gemdos.c
+--- p90/src/gemdos.c	2026-12-27 16:14:15.155919456 +1300
++++ p91/src/gemdos.c	2026-12-27 15:48:30.238341667 +1300
+@@ -2354,8 +2354,10 @@
+  * GEMDOS Write file
+  * Call 0x40
+  */
++extern void Acsi_Written(void);	/* UQM-STE stage 91 */
+ static bool GemDOS_Write(Uint32 Params)
+ {
++	Acsi_Written();
+ 	char *pBuffer;
+ 	long nBytesWritten;
+ 	Uint32 Addr;
+diff -ru -x b -x '*.orig' -x '*.rej' -x patches -x .pc p90/src/hdc.c p91/src/hdc.c
+--- p90/src/hdc.c	2026-12-27 16:14:15.201706926 +1300
++++ p91/src/hdc.c	2026-12-27 15:51:40.179382929 +1300
+@@ -59,6 +59,32 @@
+ static SCSI_CTRLR AcsiBus;
+ int nAcsiPartitions;
+ static int nAcsiSwallow;	/* UQM-STE stage 90 */
++static Uint64 nAcsiBusyTil;	/* stage 91 */
++static Uint64 nAcsiSaveTil;
++
++/* stage 91: HATARI_ACSI_BUSY=n,us: after every nth WRITE the drive is busy
++ * saving for us; a command to it before the end of a read's wait is told
++ * (it would lose what was not saved yet) */
++void Acsi_Written(void);
++void Acsi_Written(void)
++{
++	static int n = -1, us, c;
++	const char *e;
++	if (n < 0)
++	{
++		n = 0;
++		if ((e = getenv("HATARI_ACSI_BUSY")))
++			sscanf(e, "%d,%d", &n, &us);
++	}
++	if (n > 0)
++	{
++		c++;
++		if (getenv("HATARI_ACSI_WRLOG"))
++			fprintf(stderr, "ACSI: write %d at %d ms\n", c, (int)(CyclesGlobalClockCounter / 8000));
++		if (c % n == 0)
++			nAcsiSaveTil = CyclesGlobalClockCounter + (Uint64)us * 8;
++	}
++}
+ bool bAcsiEmuOn;
+ 
+ /* Our dummy INQUIRY response data */
+@@ -538,6 +564,7 @@
+ 		{
+ 			HDC_PrepRespBuf(ctr, ctr->data_len);
+ 			ctr->dmawrite_to_fh = dev->image_file;
++			Acsi_Written();
+ 			ctr->status = HD_STATUS_OK;
+ 			dev->nLastError = HD_REQSENS_OK;
+ 		}
+@@ -1138,8 +1165,19 @@
+ 				on = (e = getenv("HATARI_ACSI_SEQ")) && sscanf(e, "%d,%d,%d", &lat, &jit, &gap) >= 2;
+ 			if (on && lba == next && tnext == AcsiBus.target
+ 			    && CyclesGlobalClockCounter - end < (Uint64)gap * 8)
+-				nAcsiT0 = CyclesGlobalClockCounter + (Uint64)lat * 8
+-					+ (jit ? (Uint64)((seed >> 16) % (Uint32)jit) * 8 : 0);
++			{	/* stage 91: HATARI_ACSI_MIX=a,b: a % of them so, b % after
++				 * 5.1-6.4 ms, the rest as any other */
++				static int a = 100, b, got;
++				Uint32 k = (seed >> 8) % 100;
++				if (!got && (got = 1) && (e = getenv("HATARI_ACSI_MIX")))
++					sscanf(e, "%d,%d", &a, &b);
++				if (k < (Uint32)a)
++					nAcsiT0 = CyclesGlobalClockCounter + (Uint64)lat * 8
++						+ (jit ? (Uint64)((seed >> 16) % (Uint32)jit) * 8 : 0);
++				else if (k < (Uint32)(a + b))
++					nAcsiT0 = CyclesGlobalClockCounter
++						+ (Uint64)(5100 + (seed >> 16) % 1300) * 8;
++			}
+ 			next = lba + AcsiBus.data_len / 512;
+ 			tnext = AcsiBus.target;
+ 			end = nAcsiT0 + (Uint64)AcsiBus.data_len * nAcsiNsB / 125;
+@@ -1149,6 +1187,10 @@
+ 		nAcsiTD = nAcsiT1;
+ 		nAcsiA0 = nDmaAddr;
+ 		nAcsiLen = AcsiBus.data_len;
++		/* stage 91: a read while the drive saves what was written: its
++		 * bytes come, its end signal when that is done */
++		if (nAcsiT1 < nAcsiSaveTil)
++			nAcsiT1 = nAcsiBusyTil = nAcsiSaveTil;
+ 		if (nAcsiLose && AcsiBus.data_len >= 4096 && ++nth % nAcsiLose == 0)
+ 		{
+ 			nAcsiT1 = nAcsiT0 + (Uint64)8000000 * 60 , nAcsiT0 = nAcsiT1;	/* never ends */
+@@ -1166,6 +1208,9 @@
+ {
+ 	nAcsiT0 = nAcsiT1 = 0;
+ 	nAcsiIrq = 0;
++	if (nAcsiBusyTil && CyclesGlobalClockCounter < nAcsiBusyTil)
++		fprintf(stderr, "ACSI: a command (%02x) while busy: a write lost at %d ms, busy to %d, t200 %d\n", byte, (int)(CyclesGlobalClockCounter / 8000), (int)(nAcsiBusyTil / 8000), (int)STMemory_ReadLong(0x4ba) * 5), nAcsiSaveTil = 0;
++	nAcsiBusyTil = 0;
+ 	if (nAcsiSwallow)
+ 	{	/* stage 90: a target left without its status read takes the next
+ 		 * command's bytes and does nothing, "good" at its end */

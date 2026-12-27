@@ -60,6 +60,13 @@ tools/
                  Stage 85-88's figures were wrong (STAGE-89)
                  (stage 90) acsi-model-3.patch: HATARI_ACSI_SEQ=1200,2600 (a
                  read that goes on from the last), HATARI_ACSI_SWALLOW=1
+                 (stage 91) acsi-model-4.patch: HATARI_ACSI_MIX=40,20 (how
+                 many reads that go on are quick / middling),
+                 HATARI_ACSI_BUSY=n,us: after every nth write the drive is
+                 busy saving, a command then loses it ("a write lost");
+                 HATARI_ACSI_WRLOG=1
+  autoplay/st_dhark.txt  (stage 91) a session as DharkStar plays it: menus,
+                 the whole intro, two talks. paths.sh's script now
   autoplay/paths.sh  (stage 90) PRG [SCRIPT]: that model with Pack, Modules
                  and 6 kHz, each one's costs. Old and new PRG before every
                  release

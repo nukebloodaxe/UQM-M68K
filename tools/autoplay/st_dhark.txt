@@ -1,0 +1,33 @@
+# st_dhark (stage 91): a session as DharkStar plays it: a while in the menus,
+# the whole intro, then flight, the probe's and the Commander's talk (st_cmd)
+# and the main menu again. st_cmd cancels the intro and leaves the menu at
+# once, and stage 90's Pack trouble was in the intro.
+until DoRestart
+seed 12345
+wait 200
+press down
+wait 60
+press down
+wait 60
+press down
+wait 60
+press up
+wait 60
+press up
+wait 60
+press up
+wait 200
+press select
+until DoIpFlight 100000
+ipgo 2
+ipgo 0
+until DoTalkSegue
+until DoLastReplay
+until DoIpFlight
+ipgo 0
+until DoTalkSegue
+until DoCommunication
+talk
+until DoIpFlight
+wait 100
+quit

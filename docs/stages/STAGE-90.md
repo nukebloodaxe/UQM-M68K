@@ -1,5 +1,8 @@
 # Stage 90
 
+**Corrected in stage 91:** the reason given here for the lost disk write is
+wrong and its fix did not work. See STAGE-91.
+
 ## Status entry
 
 - **Stage 90 (26 Dec 2026): a disk write could be lost after a bad read;
