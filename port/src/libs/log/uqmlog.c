@@ -35,7 +35,7 @@
  * error, which the STE does not show (msgbox_stub.c; UQM.LOG has every
  * line): 44 KB of BSS that is heap now */
 #	define MAX_LOG_ENTRIES 8
-#	define LOG_MSGBUF 2048
+#	define LOG_MSGBUF 6144	/* (stage 91: 2048) */
 #endif
 #ifndef MAX_LOG_ENTRIES
 #	define MAX_LOG_ENTRIES 128
@@ -81,6 +81,16 @@ static void displayLog (bool isError);
  * its held lines (David's call). log_hold (1) / log_hold (0). */
 static int held_on, held_n;
 
+/* (stage 91) Outside a conversation too, from the main menu on: every
+ * write to an SD drive keeps it busy for up to seconds after (DharkStar's
+ * logs: the disk's slow and failed reads came right after lines written).
+ * The lines are held and written together: 2 s after the last one, at most
+ * every minute, or when the buffer is full, at an error or a crash, at
+ * Alt+Help and at the end. log_idle () is called at each input poll */
+static int burst_on;
+static unsigned long burst_last, burst_wr;
+#define LOG_HZ (*(volatile unsigned long *) 0x4baL)
+
 extern volatile unsigned char hw_rd_busy;	/* (stage 57) hw.s: a disk
 		 * write holds the interrupt mask too on a real hard disk */
 static void
@@ -92,8 +102,25 @@ held_flush (void)
 		fwrite (msgBuf, 1, held_n, streamOut);
 		fflush (streamOut);
 		hw_rd_busy = 0;
+		burst_wr = LOG_HZ;
 	}
 	held_n = 0;
+}
+
+void
+log_burst (void)
+{
+	extern int atari_flag_present (const char *);
+	if (!atari_flag_present ("NOLOGHLD.TST"))
+		burst_on = 1;
+}
+
+void
+log_idle (void)
+{
+	if (held_n && !held_on && LOG_HZ - burst_last >= 400
+			&& LOG_HZ - burst_wr >= 12000)
+		held_flush ();
 }
 
 /* (stage 57) the held lines now (Alt+Help's mark in a conversation) */
@@ -109,7 +136,7 @@ log_hold (int on)
 	extern int atari_flag_present (const char *);
 	if (on && atari_flag_present ("NOLOGHLD.TST"))
 		return;	/* (a write a line, as before) */
-	if (!on)
+	if (!on && !burst_on)
 		held_flush ();
 	held_on = on;
 }
@@ -257,13 +284,14 @@ log_addV (log_Level level, const char *fmt, va_list list)
 			 * an fwrite a character (~1200 cycles each) */
 			size_t n = strlen (full_msg);
 			full_msg[n] = '\n';
-			if (held_on && (int)level > maxLevel
+			if ((held_on || burst_on) && (int)level > maxLevel
 					&& n + 1 < sizeof (msgBuf))
 			{	/* (stage 51) held: copied, written at the hold's end */
 				if (held_n + n + 1 > sizeof (msgBuf))
 					held_flush ();
 				memcpy (msgBuf + held_n, full_msg, n + 1);
 				held_n += n + 1;
+				burst_last = LOG_HZ;
 				return;	/* (an error is never held: written at
 						 * once and queued, below) */
 			}

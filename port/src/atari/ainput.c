@@ -408,6 +408,10 @@ TFB_ProcessEvents (void)
 		}
 		mark_down = m;
 	}
+	{	/* (stage 91) UQM.LOG's lines together, in a quiet moment */
+		extern void log_idle (void);
+		log_idle ();
+	}
 	{	/* for atari_input_quiet */
 		int z = 1;
 		if (menu_vec)

@@ -501,6 +501,9 @@ TryStartGame (void)
 
 	memset (&MenuState, 0, sizeof (MenuState));
 	MenuState.InputFunc = DoRestart; AP_NAME (DoRestart);
+#ifdef __ATARI__
+	log_burst ();	/* (stage 91) UQM.LOG in few writes from here on */
+#endif
 
 	while (!RestartMenu (&MenuState))
 	{	// spin until a game is started or loaded

@@ -1414,6 +1414,14 @@ asnd_exit (void)
 								" vain); %ld reads whole without its end signal",
 								adisk_syncs, adisk_nosync, adisk_noint);
 				}
+				{
+					extern long adisk_late, adisk_latem;
+					if (adisk_late)
+						log_add (log_Info, "disk: the drive's end signal came"
+								" late %ld times (the drive saving what was"
+								" written), %ld ms at most", adisk_late,
+								adisk_latem * 5);
+				}
 				log_add (log_Info, "disk: the drive: lines from command to end:"
 						" up to 4 KB %lu (%lu reads), 8 KB %lu (%lu), 32 KB %lu"
 						" (%lu), more %lu (%lu)",

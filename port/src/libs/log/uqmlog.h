@@ -34,6 +34,8 @@ extern void log_showBox (bool show, bool err);
 extern void log_captureLines (int num);
 #ifdef __ATARI__
 extern void log_hold (int on);
+extern void log_burst (void);	/* (stage 91) */
+extern void log_idle (void);
 #endif
 #define LOG_CAPTURE_ALL 1000000  // unreasonably big number
 

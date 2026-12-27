@@ -413,6 +413,8 @@ adisk_poll:
 
 ; (stage 62) one look at a running read: d0 = adisk_state. Uses d0, d1, a0
 ; only (the trap guards keep those).
+AD_WRREC	equ	1200		; (stage 91) 6 s, 200 Hz ticks
+AD_WRMAX	equ	800		; 4 s (the longest seen: 3.37)
 ad_poll0:
 	moveq	#0,d0
 	move.b	adisk_state,d0
@@ -431,21 +433,41 @@ ad_poll0:
 	move.b	$ffff860d.w,d0
 	move.l	HZ200.w,d1
 	cmp.l	adisk_end,d0
-	bne.s	.nall
+	bne	.nall
 	tst.b	ad_eset
 	bne.s	.es
 	st	ad_eset
 	move.l	d1,ad_eat
-.es:	sub.l	ad_eat,d1
+.es:	; (stage 91) Not after a disk write: DharkStar's drive says "done"
+	; to a WRITE and saves it afterwards, for up to 3.4 s, and a read
+	; in that time brings its bytes but not its end signal. Whoever
+	; stops that read (after 2 s, from stage 85 0.6 s, stage 90 20 ms)
+	; and sends new commands loses what the drive had not yet saved:
+	; the holes in those logs - it could be a saved game. So for
+	; AD_WRREC a read may take AD_WRMAX
+	bsr	ad_wrec
+	blo.s	.wlim
+	move.l	HZ200.w,d1
+	sub.l	ad_eat,d1
 	subq.l	#4,d1
-	blo.s	.run
-	move.l	d0,adisk_got
+	blo	.run
+.whole:	move.l	d0,adisk_got
 	addq.l	#1,adisk_noint
 	bsr	ad_quiet
 	bsr	ad_sync
 	moveq	#0,d0
 	bra	.off
+.wlim:	move.l	HZ200.w,d1
+	sub.l	ad_t0,d1
+	cmp.l	#AD_WRMAX,d1
+	blo.s	.run
+	tst.b	ad_eset			; (its bytes are all there: good)
+	bne.s	.whole
+	bra.s	.tmo
 .nall:	sf	ad_eset
+	bsr	ad_wrec			; (stage 91)
+	blo.s	.wlim
+	move.l	HZ200.w,d1
 	sub.l	ad_t0,d1
 	cmp.l	adisk_tmo,d1		; 2 s; a stream's read 0.6 s (stage 85:
 					; whatever wanted the disk next stood still
@@ -482,6 +504,18 @@ ad_poll0:
 	move.b	$ffff860d.w,d0
 	cmp.l	adisk_end,d0
 	dbeq	d1,.cw
+	tst.b	ad_eset			; (stage 91) an end signal that came
+	beq.s	.nle			; late: counted, the longest
+	move.l	HZ200.w,d1
+	sub.l	ad_eat,d1
+	subq.l	#4,d1
+	blo.s	.nle
+	addq.l	#4,d1
+	addq.l	#1,adisk_late
+	cmp.l	adisk_latem,d1
+	bls.s	.nle
+	move.l	d1,adisk_latem
+.nle:
 	tst.b	adisk_tshort		; (stage 64, SHORTDMA.TST: a drive that
 	beq.s	.nts			; brings one sector of several, as
 	cmp.l	#1,ad_cnt		; DharkStar's may)
@@ -532,6 +566,17 @@ ad_poll0:
 .st:	move.b	adisk_state,d0
 	rts
 
+; (stage 91) C clear: no disk write in the last 6 s. Uses d1
+ad_wrec:
+	move.l	HZ200.w,d1
+	sub.l	ad_wr,d1
+	cmp.l	#AD_WRREC,d1
+	bcs.s	.y
+	tst.b	ad_on			; (no guard yet: writes not seen - as if
+	bne.s	.y			; there had been one)
+	or.b	#1,ccr
+.y:	rts
+
 ; the DMA stopped: a toggle of the direction clears its count, so a late
 ; transfer lands nowhere. Uses a0
 ad_quiet:
@@ -548,6 +593,11 @@ ad_quiet:
 ; could be a saved game. So: TEST UNIT READY until it is answered properly
 ; twice in a row, 10 at most, before anyone else has the disk (FLOCK is
 ; ours). Uses d0-d1/a0
+; (stage 91) The reason above was wrong: the holes came back in stage 90's
+; Pack log. What lost the write was giving up on a read while the drive was
+; still saving it - this very routine's commands, and stage 89's (ad_poll0,
+; ad_wrec). ad_sync is only for a read with no write before it now, or one
+; that did not end in AD_WRMAX.
 ad_sync:
 	movem.l	d2-d4/a1,-(sp)
 	bclr	#7,$fffffa09.w		; (no ad_end for these)
@@ -634,7 +684,28 @@ g1old:	dc.l	0
 g1:	btst	#0,adisk_state
 	beq.s	.go
 	bsr	gwait
-.go:	move.l	g1old(pc),-(sp)
+.go:	; (stage 91) when something was last written (ad_poll0)
+	move.l	a0,-(sp)
+	move.w	d0,-(sp)
+	move.l	usp,a0
+	btst	#5,6(sp)		; (the caller's SR)
+	beq.s	.us
+	lea	12(sp),a0
+.us:	move.w	(a0),d0
+	cmp.w	#$40,d0			; Fwrite
+	beq.s	.wr
+	cmp.w	#$3c,d0			; Fcreate
+	beq.s	.wr
+	cmp.w	#$3e,d0			; Fclose
+	beq.s	.wr
+	cmp.w	#$41,d0			; Fdelete
+	beq.s	.wr
+	cmp.w	#$56,d0			; Frename
+	bne.s	.nw
+.wr:	move.l	HZ200.w,ad_wr
+.nw:	move.w	(sp)+,d0
+	move.l	(sp)+,a0
+	move.l	g1old(pc),-(sp)
 	rts
 	dc.l	'XBRA','UQMD'
 g13old:	dc.l	0
@@ -667,6 +738,7 @@ adisk_guard:
 	move.l	#g1,$84.w
 	move.l	#g13,$b4.w
 	move.l	#g14,$b8.w
+	move.l	HZ200.w,ad_wr		; (stage 91: written before, perhaps)
 	st	ad_on
 	move.w	(sp)+,sr
 .r:	rts
@@ -751,6 +823,10 @@ adisk_noint:	ds.l	1	; reads whole without the target's INT
 adisk_syncs:	ds.l	1	; ad_sync's calls
 adisk_nosync:	ds.l	1	; ... in vain
 ad_eat:		ds.l	1	; every byte there since
+ad_wr:		ds.l	1	; (stage 91) HZ200 at the last GEMDOS write
+	xdef	adisk_late,adisk_latem
+adisk_late:	ds.l	1	; ends that came 20 ms+ after the bytes
+adisk_latem:	ds.l	1	; the longest, ticks
 ad_eset:	ds.b	1
 ad_tgt:		ds.b	1
 adisk_fln:	ds.w	1	; where a waiting read begins (hw.s dsk_spl)

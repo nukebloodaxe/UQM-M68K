@@ -1713,6 +1713,19 @@ cb_split:
 	blo.s	.nbd
 	subq.w	#1,d0
 	addq.l	#1,hw_cb_early
+	; (stage 91) From the chain (a gap wider than CB_CHAIN_GAP ends it)
+	; the arm comes ~500 cycles after the write: line L's DE end is just
+	; past, the count a line longer than meant, and the next first look
+	; stood at its target - "a slowed CPU", so three more frames chained,
+	; and so on for as long as the table stayed: the intro's slide with
+	; its text's band at line 176 (from 160) ran ~1900 frames so, at full
+	; speed (DharkStar's stage 90 log, Pack). One line earlier still, as
+	; the VBL does for a chained frame's first split.
+	tst.b	cb_chain
+	beq.s	.nbd
+	cmp.w	#4,d0
+	blo.s	.nbd
+	subq.w	#1,d0
 .nbd:	cmp.w	#160,d7			; late (line L's end passed): (stage
 	blo.s	.arm			; 58) a DE end less for each whole
 	bsr	cb_lines		; line now past L's start - before,
