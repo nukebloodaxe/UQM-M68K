@@ -1,0 +1,62 @@
+# t_talk_vux (stage 94b, from t_hw_vux): its talk looked at - subtitles, the
+# list of answers, the summary (Cancel), the statement given back. BANDS=1:
+# planet 0) from s03's save (SAVES), by cheat pos + hsgo: orbit entry ->
+# the encounter menu's Converse ->
+# their conversation (the last response each time: goodbye), dumped
+# when it ends (a fight that may follow is not played).
+until DoRestart
+seed 3803
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat fuel 30000
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 4326 1680
+wait 5
+hsgo 4333 1687
+ipgo 0
+ipgo -1
+until DoSelectAction 6000
+shot vux_e
+press select
+until DoTalkSegue 6000
+wait 60
+shot s1
+press right
+wait 60
+shot s2
+press right
+wait 60
+shot s3
+press cancel
+until DoCommunication
+wait 5
+shot list
+press cancel
+until DoConvSummary
+wait 3
+shot sum
+press select
+wait 5
+shot sum2
+press select 1
+press select
+press select
+press select
+until DoCommunication
+press down
+press down
+press down
+wait 3
+shot list2
+press select
+until DoTalkSegue
+wait 30
+shot said
+quit

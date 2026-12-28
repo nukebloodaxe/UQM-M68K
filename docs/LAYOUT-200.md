@@ -34,7 +34,7 @@ Pictures that are too tall lose rows as they are drawn (ste200.c).
 | Battle's panel | 20 grey rows under each captain | 100 a side; 2 rows between the ship and its captain (was 4) |
 | Last battle's panel | none: the Sa-Matra's picture is 120 | every sixth row left out |
 | Conversations | the answers' area, 105 rows | the alien's window as it was (so are its colour bands); the answers have 65 rows, a row closer: 6 lines at once, then they scroll as before |
-| Talk's summary | - | 7 lines a page (was 12) |
+| Talk's summary | - | as it was, 12 lines a page (it is over the alien's window; stage 94 had 7) |
 | Outfit | 9 and 12 round the hulls, struts | 28 rows of the picture left out: every other one of the struts', the gaps round the landers; the figures below in 32 rows |
 | Shipyard | 12 black, ~12 grey over the doors, the power lines' middle, 14 at the bottom | 28 rows left out + the bottom; the second row of doors at 144 |
 | Starbase | 20 each end of the picture, nearly | picture and buttons 4 higher: "Depart" ends at 196 |
@@ -52,3 +52,7 @@ Pictures that are too tall lose rows as they are drawn (ste200.c).
 - t_l200switch: Setup from 240 to 200 and back while the game runs.
 - L200.TST = 50Hz 200 for a run; CROP200.TST with it = stage 93's picture
   (200 of the 240 lines).
+- **tools/autoplay/talkchk.sh OUTDIR CRC (stage 94b): all 27 scripts' subtitles
+  and the talks' pixels, 240 against 200.** introcmp.py: the slides.
+- Over the alien's window: ALIEN_TEXT_H (comm.c), never SIS_SCREEN_HEIGHT.
+- Bands of colours may start on lines 196-199 here (no bottom border).

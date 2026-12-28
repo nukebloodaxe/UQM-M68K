@@ -93,6 +93,13 @@ tools/
   autoplay/t_l200melee, t_l200base, t_l200switch  (stage 94) pictures of the
                  menus, a battle, the starbase; Setup from 240 to 200 lines
                  and back while the game runs
+  autoplay/talkchk.sh  (stage 94b) OUTDIR [CRC]: every subtitle page of all 27
+                 scripts at 240 and 200 lines, the same pixels, none cut
+                 (talkcmp.py); CRC: the real talks' windows and lists of
+                 answers too. Its own test build. ~25 + 40 min
+  autoplay/introcmp.py  (stage 94b) DIR240 DIR200: t_introshots' / t_endshots'
+                 pictures (BANDS=1), row by row
+  autoplay/t_talk_ilwrath, _druuge, _yehat, _vux  (stage 94b) a talk looked at
   autoplay/tunes.sh  (stage 93) PRG: every tune played once to its real end
   autoplay/paths.sh  (stage 90) PRG [SCRIPT]: that model with Pack, Modules
                  and 6 kHz, each one's costs. Old and new PRG before every

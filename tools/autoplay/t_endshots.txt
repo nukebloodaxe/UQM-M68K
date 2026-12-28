@@ -1,0 +1,160 @@
+# t_endshots (stage 94b): s12_victory, the ending filmed (stage 23): from s03's save, by cheats: the bomb fitted, the
+# Talking Pet aboard, the Ur-Quan messed up; the flagship set next to the
+# Sa-Matra's star, into the system, to planet 5's moon: the Ur-Quan's last
+# words, their remnants beaten at once (cheat win), the last battle won at once too:
+# the victory slides, the credits with the outtakes, back to the main menu.
+until DoRestart
+seed 4711
+vtime
+trace
+press down
+press select
+until DoPickGame
+press select
+until DoIpFlight
+cheat equip
+cheat fuel 16000
+cheat crew 200
+cheat gs UTWIG_BOMB_ON_SHIP 1
+cheat gs CHMMR_BOMB_STATE 3
+cheat gs TALKING_PET_ON_SHIP 1
+cheat gs URQUAN_MESSED_UP 1
+dump loaded
+ipgo out
+ipgo out
+until DoBattle
+cheat pos 6190 5925
+wait 5
+hsgo 6200 5935
+dump samsys
+shot samsys
+ipgo 4
+ipgo out
+ipgo 4
+dump inner
+shot saminner
+ipgo 0
+until DoSelectAction
+shot guard
+press select
+until DoTalkSegue
+until DoCommunication
+shot urquan
+cheat win
+cheat nonpc
+talk 40 0
+dump talked
+until DoSelectAction
+wait 20
+shot samenc
+dump lastbat0
+press select
+until DoTalkSegue
+wait 100
+shot samcomm
+talk 40 0
+until DoPresentation
+dump victory
+wait 150
+shot v01
+wait 150
+shot v02
+wait 150
+shot v03
+wait 150
+shot v04
+wait 150
+shot v05
+wait 150
+shot v06
+wait 150
+shot v07
+wait 150
+shot v08
+wait 150
+shot v09
+wait 150
+shot v10
+wait 150
+shot v11
+wait 150
+shot v12
+wait 150
+shot v13
+wait 150
+shot v14
+wait 150
+shot v15
+wait 150
+shot v16
+wait 150
+shot v17
+wait 150
+shot v18
+wait 150
+shot v19
+wait 150
+shot v20
+wait 150
+shot v21
+wait 150
+shot v22
+wait 150
+shot v23
+wait 150
+shot v24
+wait 150
+shot v25
+wait 150
+shot v26
+wait 150
+shot v27
+wait 150
+shot v28
+wait 150
+shot v29
+wait 150
+shot v30
+wait 150
+shot v31
+wait 150
+shot v32
+wait 150
+shot v33
+wait 150
+shot v34
+wait 150
+shot v35
+wait 150
+shot v36
+wait 150
+shot v37
+wait 150
+shot v38
+wait 150
+shot v39
+wait 150
+shot v40
+until DoTalkSegue 100000
+wait 300
+shot out1
+wait 600
+shot out2
+until DoCreditsInput 100000
+wait 1500
+shot x1
+wait 1500
+shot x2
+wait 1500
+shot x3
+wait 1500
+shot x4
+wait 1500
+shot x5
+wait 1500
+shot x6
+wait 1500
+shot x7
+wait 1500
+shot x8
+quit

@@ -31,7 +31,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 94)
+## Where things stand (after stage 94b)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -605,8 +605,19 @@ Goal now: something **playable** first (Super Melee), then grow.
   Only the drawing changes: LOGIC_* in units.h is the game's geometry, the
   same in both, so saves and the sessions' dumps are too (tools/autoplay/
   l200.sh). 36.5 fps at 200 lines, 35.7 at 240 (STAGE-94). **UQM.PRG only.**
+- **Stage 94b** (28 Dec): David's Steem run of stage 94. At 200 lines the
+  subtitles were cut at row 67 of the alien's 107 (a height taken from the
+  screen), the summary had 7 lines of 12, the slides one line in the wrong
+  colours, a statement given back 3 lines at most. In every layout the
+  Zoq-Fot-Pik's subtitles were see-through, long Yehat pages lost their tails.
+  All 27 scripts' 10,587 pages checked (tools/autoplay/talkchk.sh)
+  (STAGE-94b). **UQM.PRG only.**
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
+
+## Next (after stage 94b)
+As after stage 94, below. **After touching comm.c, the bands or the layout:
+talkchk.sh OUTDIR CRC, and look at a talk of each race with BANDS=1.**
 
 ## Next (after stage 94)
 Copy **UQM.PRG** (UQM.PAK and MODULES.PAK: stage 92's). David: a look in Steem
@@ -968,6 +979,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
 | 94 | 28 Dec | the 320 x 200 layout behind 50Hz 200 / 60Hz 200 (ste200.c, units.h LOGIC_*, process.c ste_fit_prims, agame.s afit, agfx.c atari_layout200); docs/LAYOUT-200.md, l200.sh, t_l200*.txt; UQM.PRG only |
+| 94b | 28 Dec | subtitles and talks checked in both layouts (comm.c ALIEN_TEXT_H, ste_sub_fit, MoveResponse, FeedbackPlayerPhrase; zoqfotc.c text colours), agfx.c hwb_push lines 196-199 at 200 lines; talkchk.sh, talkcmp.py, introcmp.py, t_talk_*.txt, t_introshots, t_endshots; UQM.PRG only |
 | 93 | 28 Dec | a tune played once ends (st_mix, mlast in asnd_dma.c): a Vindicator victory with Modules hung the battle since stage 73; autoplay "tunes", tunes.sh, rt_battle.txt, fullsuite.sh; UQM.PRG only |
 | 92 | 28 Dec | modules compiled (mktiles.py, atile.s, `tile_*` in asnd_dma.c, NOTILES.TST; MODULES.PAK 21 MB); the start's 176 files side by side (mkhot.py, hot_title.txt, auio_pack_hot, NOHOT.TST; UQM.PAK +0.5 MB); a false end signal ignored, a failed read repeated by our own way (adisk.s, adisk.c); bw_note's quick outliers; asnd_copyhalf; model: acsi-model-6.patch (ODD, GLITCH); UQM.PRG + UQM.PAK + MODULES.PAK |
 | 91 | 27 Dec | DharkStar's stage 90 logs: the intro's slide 160 -> 176 kept the chain on by itself (cb_split .ea1); a read after a disk write waited for (ad_wr, ad_wrec: 4 s) - stage 90's reason for the lost writes wrong; UQM.LOG in few writes (log_burst, log_idle); model: acsi-model-4.patch (MIX, BUSY); autoplay/st_dhark.txt; UQM.PRG only |
@@ -1135,7 +1147,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b, stage 78: 912c233, stage 79: ba24348, stage 80: e691cfd, stage 81: 08fac9b, stage 82: 73b3df6, stage 83: a617e9b, stage 84: aa2cdbe, stage 85: c340cd7, stage 86: 7852384, stage 87: 9865cd4, stage 88: 264392b, stage 89: 2919a0f, stage 90: 522eb8f, stage 91: fed1d8a, stage 92: 5f038f1, stage 93: 363e7f5, stage 94: 91efe8d), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b, stage 78: 912c233, stage 79: ba24348, stage 80: e691cfd, stage 81: 08fac9b, stage 82: 73b3df6, stage 83: a617e9b, stage 84: aa2cdbe, stage 85: c340cd7, stage 86: 7852384, stage 87: 9865cd4, stage 88: 264392b, stage 89: 2919a0f, stage 90: 522eb8f, stage 91: fed1d8a, stage 92: 5f038f1, stage 93: 363e7f5, stage 94: 91efe8d, stage 94b: 3bc5d71), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
