@@ -8,6 +8,8 @@
 ;
 ;   agrav    gravity.c CalculateGravity's scan of the display queue
 ;            (NOAGRAV.TST: CalculateGravity_c)
+;   afit     (stage 94) process.c ste_fit_prims: a display list's lines
+;            squeezed into the 200-line layout, kept and put back (afit_back)
 ;
 ; ELEMENT offsets (_Static_assert'ed in gravity.c)
 E_SUCC	equ	4
@@ -531,4 +533,76 @@ atextrect_run:
 	move.w	d3,R_BOT(a5)
 	move.l	a3,R_PD(a5)
 	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+; void afit (PRIMITIVE *base, long first, COORD *save, long mul, long pivot,
+;            long centre): y = centre + ((y - pivot) * mul + 128 >> 8) for the
+; list from primitive first on, a line's both ends; the old ones to save
+	xdef	afit,afit_back
+P_Y	equ	12			; Object.Point.y / Line.first.y
+P_Y2	equ	16			; Line.second.y
+LINEPRIM equ	3
+	section	.text,code
+afit:
+	movem.l	d2-d5/a2,-(sp)
+	move.l	24(sp),a0		; base
+	move.l	28(sp),d0		; first
+	move.l	32(sp),a1		; save
+	move.l	36(sp),d2		; mul
+	move.l	40(sp),d3		; pivot
+	move.l	44(sp),d4		; centre
+	move.l	#128,d5
+	bra.s	.next
+.loop:
+	move.w	d0,d1
+	add.w	d1,d1
+	add.w	d0,d1
+	lsl.w	#3,d1			; * 24
+	lea	(a0,d1.w),a2
+	move.w	(a2),d0			; the next one's index
+	move.w	P_Y(a2),d1
+	move.w	d1,(a1)+
+	sub.w	d3,d1
+	muls	d2,d1
+	add.l	d5,d1
+	asr.l	#8,d1
+	add.w	d4,d1
+	move.w	d1,P_Y(a2)
+	cmp.b	#LINEPRIM,4(a2)
+	bne.s	.next
+	move.w	P_Y2(a2),d1
+	move.w	d1,(a1)+
+	sub.w	d3,d1
+	muls	d2,d1
+	add.l	d5,d1
+	asr.l	#8,d1
+	add.w	d4,d1
+	move.w	d1,P_Y2(a2)
+.next:
+	cmp.w	#-1,d0			; END_OF_LIST
+	bne.s	.loop
+	movem.l	(sp)+,d2-d5/a2
+	rts
+
+afit_back:
+	move.l	a2,-(sp)
+	move.l	8(sp),a0
+	move.l	12(sp),d0
+	move.l	16(sp),a1
+	bra.s	.next
+.loop:
+	move.w	d0,d1
+	add.w	d1,d1
+	add.w	d0,d1
+	lsl.w	#3,d1
+	lea	(a0,d1.w),a2
+	move.w	(a2),d0
+	move.w	(a1)+,P_Y(a2)
+	cmp.b	#LINEPRIM,4(a2)
+	bne.s	.next
+	move.w	(a1)+,P_Y2(a2)
+.next:
+	cmp.w	#-1,d0
+	bne.s	.loop
+	move.l	(sp)+,a2
 	rts

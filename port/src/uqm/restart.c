@@ -97,7 +97,8 @@ DrawRestartMenu (MENU_STATE *pMS, BYTE NewState, FRAME f)
 {
 	POINT origin;
 	origin.x = 0;
-	origin.y = 0;
+	origin.y = STE_L200 ? (SCREEN_HEIGHT - LOGIC_HEIGHT) / 2 : 0;
+			/* (stage 94: the picture is centred, 20 lines less each end) */
 	Flash_setOverlay(pMS->flashContext,
 			&origin, SetAbsFrameIndex (f, NewState + 1));
 }
@@ -135,6 +136,7 @@ DoRestart (MENU_STATE *pMS)
 {
 	static TimeCount LastInputTime;
 	static TimeCount InactTimeOut;
+	BOOLEAN l200_was;
 	TimeCount TimeIn = GetTimeCounter ();
 
 	/* Cancel any presses of the Pause key. */
@@ -223,6 +225,7 @@ DoRestart (MENU_STATE *pMS)
 				Flash_pause(pMS->flashContext);
 				Flash_setState(pMS->flashContext, FlashState_fadeIn,
 						(3 * ONE_SECOND) / 16);
+				l200_was = STE_L200;
 				SetupMenu ();
 #ifdef __ATARI__
 				TimeIn = GetTimeCounter ();	/* the return's cost */
@@ -233,6 +236,16 @@ DoRestart (MENU_STATE *pMS)
 				LastInputTime = GetTimeCounter ();
 				SetTransitionSource (NULL);
 				BatchGraphics ();
+				if (l200_was != STE_L200)
+				{	/* (stage 94) the Display choice moved the picture: the
+					 * selected item's flash to its new place first (it puts
+					 * back what was under it at the old one) */
+					DrawRestartMenu (pMS, pMS->CurState, pMS->CurFrame);
+					Flash_preUpdate (pMS->flashContext);
+					DrawRestartMenuGraphic (pMS);
+					Flash_postUpdate (pMS->flashContext);
+				}
+				else
 				DrawRestartMenuGraphic (pMS);
 				ScreenTransition (3, NULL);
 				DrawRestartMenu (pMS, pMS->CurState, pMS->CurFrame);

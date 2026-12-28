@@ -1,3 +1,4 @@
+/* Atari STE port (UQM-M68K): changed 2026 by Nuke Bloodaxe; see the git history. */
 //Copyright Paul Reiche, Fred Ford. 1992-2002
 
 /*
@@ -35,7 +36,8 @@ extern "C" {
 
 #define SHIP_INFO_HEIGHT 65
 #define CAPTAIN_XOFFS 4
-#define CAPTAIN_YOFFS (SHIP_INFO_HEIGHT + 4)
+#define CAPTAIN_YOFFS (SHIP_INFO_HEIGHT + (STE_L200 ? 2 : 4))
+		/* (stage 94: 100 lines a side - 65, 2, the picture 30, its frame, 2) */
 #define CAPTAIN_WIDTH 55
 #define CAPTAIN_HEIGHT 30
 #define SHIP_STATUS_HEIGHT (STATUS_HEIGHT >> 1)

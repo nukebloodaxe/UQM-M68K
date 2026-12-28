@@ -17,6 +17,7 @@
  *  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
  */
 
+#include "ste200.h"
 #include "options.h"
 #include "colors.h"
 #include "controls.h"
@@ -59,9 +60,9 @@ DrawModuleStrings (MENU_STATE *pMS, BYTE NewModule)
 	s.origin.x = RADAR_X - r.corner.x;
 	s.origin.y = RADAR_Y - r.corner.y;
 	r.corner.x = s.origin.x - 1;
-	r.corner.y = s.origin.y - 11;
+	r.corner.y = s.origin.y - RADAR_GAP;
 	r.extent.width = RADAR_WIDTH + 2;
-	r.extent.height = 11;
+	r.extent.height = RADAR_GAP;
 	BatchGraphics ();
 	SetContextForeGroundColor (
 			BUILD_COLOR (MAKE_RGB15 (0x0A, 0x0A, 0x0A), 0x08));
@@ -81,7 +82,7 @@ DrawModuleStrings (MENU_STATE *pMS, BYTE NewModule)
 		UNICODE buf[40];
 
 		s.frame = SetAbsFrameIndex (pMS->CurFrame, NewModule);
-		DrawStamp (&s);
+		ste_radar_stamp (&s);
 		t.baseline.x = s.origin.x + RADAR_WIDTH - 2;
 		t.baseline.y = s.origin.y + RADAR_HEIGHT - 2;
 		t.align = ALIGN_RIGHT;
@@ -90,6 +91,18 @@ DrawModuleStrings (MENU_STATE *pMS, BYTE NewModule)
 		sprintf (buf, "%u",
 				GLOBAL (ModuleCost[NewModule]) * MODULE_COST_SCALE);
 		SetContextFont (TinyFont);
+		if (STE_L200)
+		{	/* (stage 94) the picture sits 6 lines lower: under the price
+			 * too, so that on black */
+			RECT p;
+			TextRect (&t, &p, NULL);
+			p.corner.x--;
+			p.corner.y--;
+			p.extent.width += 2;
+			p.extent.height += 2;
+			SetContextForeGroundColor (BLACK_COLOR);
+			DrawFilledRectangle (&p);
+		}
 		SetContextForeGroundColor (
 				BUILD_COLOR (MAKE_RGB15 (0x00, 0x1F, 0x00), 0x02));
 		font_DrawText (&t);
@@ -138,7 +151,7 @@ RedistributeFuel (void)
 }
 
 #define LANDER_X 24
-#define LANDER_Y 67
+#define LANDER_Y OUTFIT_Y (67)
 #define LANDER_WIDTH 15
 
 static void
@@ -149,7 +162,8 @@ DisplayLanders (MENU_STATE *pMS)
 	s.frame = pMS->ModuleFrame;
 	if (GET_GAME_STATE (CHMMR_BOMB_STATE) == 3)
 	{
-		s.origin.x = s.origin.y = 0;
+		s.origin.x = 0;
+		s.origin.y = LANDER_Y - 67;	/* (stage 94) */
 		s.frame = DecFrameIndex (s.frame);
 		DrawStamp (&s);
 	}
@@ -503,7 +517,7 @@ InitFlash:
 					case FUSION_THRUSTER:
 					case EMPTY_SLOT + 0:
 						pMS->flash_rect0.corner.x = DRIVE_TOP_X - 1;
-						pMS->flash_rect0.corner.y = DRIVE_TOP_Y - 1;
+						pMS->flash_rect0.corner.y = OUTFIT_Y (DRIVE_TOP_Y) - 1;
 						pMS->flash_rect0.extent.width = 8;
 						pMS->flash_rect0.extent.height = 6;
 
@@ -511,14 +525,14 @@ InitFlash:
 					case TURNING_JETS:
 					case EMPTY_SLOT + 1:
 						pMS->flash_rect0.corner.x = JET_TOP_X - 1;
-						pMS->flash_rect0.corner.y = JET_TOP_Y - 1;
+						pMS->flash_rect0.corner.y = OUTFIT_Y (JET_TOP_Y) - 1;
 						pMS->flash_rect0.extent.width = 9;
 						pMS->flash_rect0.extent.height = 10;
 
 						break;
 					default:
 						pMS->flash_rect0.corner.x = MODULE_TOP_X - 1;
-						pMS->flash_rect0.corner.y = MODULE_TOP_Y - 1;
+						pMS->flash_rect0.corner.y = OUTFIT_Y (MODULE_TOP_Y) - 1;
 						pMS->flash_rect0.extent.width = SHIP_PIECE_OFFSET + 2;
 						pMS->flash_rect0.extent.height = 34;
 
@@ -654,7 +668,7 @@ DoOutfit (MENU_STATE *pMS)
 
 			SetContext (SpaceContext);
 
-			DrawStamp (&s);
+			ste_cut_stamp (&s, ste_cut_outfit);
 #ifdef __ATARI__
 			ste_sb_put (3, s.frame);
 #else

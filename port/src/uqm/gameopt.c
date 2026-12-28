@@ -43,7 +43,11 @@ extern FRAME PlayFrame;
 #define MAX_SAVED_GAMES 50
 #define SUMMARY_X_OFFS 14
 #define SUMMARY_SIDE_OFFS 7
-#define SAVES_PER_PAGE 5
+#define SAVES_PER_PAGE (STE_L200 ? 3 : 5)
+#define SAVE_ROW_Y(i)  (160 + (i) * (STE_L200 ? 9 : 13))
+#define SAVE_ROW_H     (STE_L200 ? 9 : 11)
+#define SAVE_BASE      (STE_L200 ? 7 : 8)
+		// (stage 94) the rows under the summary
 
 #define MAX_NAME_SIZE  SIS_NAME_SIZE
 
@@ -376,9 +380,9 @@ DrawSaveNameString (UNICODE *Str, COUNT CursorPos, COUNT state, COUNT gameIndex)
 	r.extent.width = 15;
 	if (MAX_SAVED_GAMES > 99)
 		r.extent.width += 5;
-	r.extent.height = 11;
+	r.extent.height = SAVE_ROW_H;
 	r.corner.x = 8;
-	r.corner.y = (160 + ((gameIndex % SAVES_PER_PAGE) * 13));
+	r.corner.y = SAVE_ROW_Y (gameIndex % SAVES_PER_PAGE);
 	DrawRectangle (&r);
 
 	r.extent.width = (204 - SAFE_X);
@@ -387,7 +391,7 @@ DrawSaveNameString (UNICODE *Str, COUNT CursorPos, COUNT state, COUNT gameIndex)
 
 	Font = TinyFont;
 	lf.baseline.x = r.corner.x + 3;
-	lf.baseline.y = r.corner.y + 8;
+	lf.baseline.y = r.corner.y + SAVE_BASE;
 
 	BackGround = BUILD_COLOR (MAKE_RGB15 (0x1B, 0x00, 0x1B), 0x33);
 	ForeGround = BUILD_COLOR (MAKE_RGB15 (0x00, 0x00, 0x14), 0x01);
@@ -406,7 +410,7 @@ DrawSaveNameString (UNICODE *Str, COUNT CursorPos, COUNT state, COUNT gameIndex)
 		DrawFilledRectangle (&r);
 
 		t.baseline.x = r.corner.x + 3;
-		t.baseline.y = r.corner.y + 8;
+		t.baseline.y = r.corner.y + SAVE_BASE;
 		t.align = ALIGN_LEFT;
 		t.pStr = Str;
 		t.CharCount = (COUNT)~0;
@@ -508,9 +512,9 @@ NameSaveGame (COUNT gameIndex, UNICODE *buf)
 	tes.ChangeCallback = OnSaveNameChange;
 	tes.FrameCallback = 0;
 	r.extent.width = (204 - SAFE_X);
-	r.extent.height = 11;
+	r.extent.height = SAVE_ROW_H;
 	r.corner.x = (30 + SAFE_X);
-	r.corner.y = (160 + ((gameIndex % SAVES_PER_PAGE) * 13));
+	r.corner.y = SAVE_ROW_Y (gameIndex % SAVES_PER_PAGE);
 	SetFlashRect (&r);
 
 	if (!DoTextEntry (&tes))
@@ -977,13 +981,13 @@ DrawGameSelection (PICK_GAME_STATE *pickState, COUNT selSlot)
 		r.extent.width = 15;
 		if (MAX_SAVED_GAMES > 99)
 			r.extent.width += 5;
-		r.extent.height = 11;
+		r.extent.height = SAVE_ROW_H;
 		r.corner.x = 8;
-		r.corner.y = 160 + (i * 13);
+		r.corner.y = SAVE_ROW_Y (i);
 		DrawRectangle (&r);
 
 		t.baseline.x = r.corner.x + 3;
-		t.baseline.y = r.corner.y + 8;
+		t.baseline.y = r.corner.y + SAVE_BASE;
 		snprintf (buf, sizeof buf, (MAX_SAVED_GAMES > 99) ? "%03u" : "%02u",
 				curSlot);
 		font_DrawText (&t);

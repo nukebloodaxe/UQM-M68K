@@ -1208,12 +1208,12 @@ init_widgets (void)
 			{ "60Hz 224", { "60 Hz, 224 of the 240 lines",
 					"(overscan); each screen keeps",
 					"its key lines. 60 Hz displays." } },
-			{ "50Hz 200", { "50 Hz, 200 lines, no overscan:",
-					"the safest picture if the others",
-					"flicker, jitter or go black." } },
-			{ "60Hz 200", { "60 Hz, 200 lines, no overscan:",
-					"the safest picture on a 60 Hz",
-					"display. Hold Alternate at start." } },
+			{ "50Hz 200", { "50 Hz, the 320 x 200 layout: every",
+					"screen made to fit, no overscan.",
+					"Try it if the others flicker." } },
+			{ "60Hz 200", { "60 Hz, the 320 x 200 layout: every",
+					"screen made to fit, no overscan.",
+					"(Hold Alternate at start.)" } },
 		};
 		WIDGET_CHOICE *c = &choices[ATARI_HZ_CHOICE];
 		*c = choices[ATARI_RT_CHOICE];

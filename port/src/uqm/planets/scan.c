@@ -176,7 +176,7 @@ PrintCoarseScanPC (void)
 
 #define LEFT_SIDE_BASELINE_X_PC 5
 #define RIGHT_SIDE_BASELINE_X_PC (SIS_SCREEN_WIDTH - 75)
-#define SCAN_BASELINE_Y_PC 40
+#define SCAN_BASELINE_Y_PC (STE_L200 ? 28 : 40)
 
 	t.baseline.y = SCAN_BASELINE_Y_PC;
 	t.align = ALIGN_LEFT;
@@ -315,7 +315,7 @@ PrintCoarseScanPC (void)
 static void
 PrintCoarseScan3DO (void)
 {
-#define SCAN_LEADING 19
+#define SCAN_LEADING (STE_L200 ? 16 : 19)
 	SDWORD val;
 	TEXT t;
 	STAMP s;

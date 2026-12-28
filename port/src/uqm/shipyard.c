@@ -17,6 +17,7 @@
  *  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
  */
 
+#include "ste200.h"
 #include "build.h"
 #include "colors.h"
 #include "controls.h"
@@ -55,8 +56,8 @@ static const COORD hangar_x_coords[HANGAR_SHIPS_ROW] =
 #else // use PC hangar
 // modified PC 6x2 hangar layout
 #	define HANGAR_SHIPS_ROW  6
-#	define HANGAR_Y          88
-#	define HANGAR_DY         84
+#	define HANGAR_Y          (STE_L200 ? 70 : 88)
+#	define HANGAR_DY         (STE_L200 ? 74 : 84)
 
 static const COORD hangar_x_coords[HANGAR_SHIPS_ROW] =
 {
@@ -89,6 +90,13 @@ static COUNT ShipCost[] =
 };
 
 
+/* (stage 94) the hangar at 200 lines: without the black over it, most of
+ * the grey over its doors and the middle of the power lines (28 rows),
+ * and the grey below its second row */
+static STE_CUT ste_cut_hangar = { 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+	75, 76, 78, 79, 80, 82, 83, 84,
+	140, 145, 146, 147, 148, 149, 150, 151, 152, 160, CUT_END };
+
 static void
 animatePowerLines (MENU_STATE *pMS)
 {
@@ -110,7 +118,7 @@ animatePowerLines (MENU_STATE *pMS)
 		NextTime = Now + (ONE_SECOND / HANGAR_ANIM_RATE);
 
 		SetColorMap (GetColorMapAddress (ColorMap));
-		DrawStamp (&s);
+		ste_cut_stamp (&s, ste_cut_hangar);
 		// Advance colomap cycle
 		ColorMap = SetRelColorMapIndex (ColorMap, 1);
 	}
@@ -205,9 +213,9 @@ DrawRaceStrings (MENU_STATE *pMS, BYTE NewRaceItem)
 	s.origin.x = RADAR_X - r.corner.x;
 	s.origin.y = RADAR_Y - r.corner.y;
 	r.corner.x = s.origin.x - 1;
-	r.corner.y = s.origin.y - 11;
+	r.corner.y = s.origin.y - RADAR_GAP;
 	r.extent.width = RADAR_WIDTH + 2;
-	r.extent.height = 11;
+	r.extent.height = RADAR_GAP;
 	BatchGraphics ();
 	ClearSISRect (CLEAR_SIS_RADAR);
 	SetContextForeGroundColor (
@@ -231,7 +239,7 @@ DrawRaceStrings (MENU_STATE *pMS, BYTE NewRaceItem)
 
 		// Draw the ship name, above the ship image.
 		s.frame = SetAbsFrameIndex (pMS->ModuleFrame, 3 + NewRaceItem);
-		DrawStamp (&s);
+		ste_radar_stamp (&s);
 
 		// Draw the ship image.
 		FleetPtr = LockFleetInfo (&GLOBAL (avail_race_q), hStarShip);
@@ -1456,7 +1464,7 @@ DoShipyard (MENU_STATE *pMS)
 			r.extent.width += 2;
 			r.extent.height += 1;
 			SetContextClipRect (&r);
-			DrawStamp (&s);
+			ste_cut_stamp (&s, ste_cut_hangar);
 			SetContextClipRect (&old_r);
 			animatePowerLines (pMS);
 #endif // USE_3DO_HANGAR

@@ -397,7 +397,7 @@ CheckGetAway:
 				if (dest_pt.x < 0
 						|| dest_pt.x >= SIS_SCREEN_WIDTH
 						|| dest_pt.y < 0
-						|| dest_pt.y >= SIS_SCREEN_HEIGHT)
+						|| dest_pt.y >= LOGIC_SIS_HEIGHT)
 					Transition = TRUE;
 			}
 
@@ -442,8 +442,8 @@ CheckGetAway:
 					// of the corners.
 					entryPt.x = (SIS_SCREEN_WIDTH >> 1) - COSINE (angle,
 							SIS_SCREEN_WIDTH * 9 / 16);
-					entryPt.y = (SIS_SCREEN_HEIGHT >> 1) - SINE (angle,
-							SIS_SCREEN_HEIGHT * 9 / 16);
+					entryPt.y = (LOGIC_SIS_HEIGHT >> 1) - SINE (angle,
+							LOGIC_SIS_HEIGHT * 9 / 16);
 					GroupPtr->loc = displayToLocation (entryPt,
 							MAX_ZOOM_RADIUS);
 					group_loc = target_loc;

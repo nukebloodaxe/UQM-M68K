@@ -49,10 +49,32 @@ extern int ScreenHeight;
 		/* Width of the usable part of the space "window" */
 #define SIS_SCREEN_HEIGHT (SPACE_HEIGHT - 13)
 		/* Height of the usable part of the space "window" */
+#ifdef __ATARI__
+/* (stage 94) The 200-line layout: ScreenHeight is 200 and every screen is
+ * laid out in it. The game's own geometry stays the 240-line one - the
+ * battle's and hyperspace's torus (LOG_SPACE_HEIGHT), interplanetary space
+ * (LOGIC_SIS_HEIGHT), the lander's view (planets/lander.c) - so that
+ * saves, speeds and every frame's state are the same in both layouts;
+ * only the drawing fits (process.c ste_fit_*, solarsys.c IPY). */
+#define LOGIC_HEIGHT 240
+#define STE_L200 (ScreenHeight < LOGIC_HEIGHT)
+#else
+#define LOGIC_HEIGHT SCREEN_HEIGHT
+#define STE_L200 0
+#endif
+#define LOGIC_SPACE_HEIGHT (LOGIC_HEIGHT - (SAFE_Y * 2))
+#define LOGIC_SIS_HEIGHT (LOGIC_SPACE_HEIGHT - 13)
+		/* interplanetary space, as the game reckons it */
+#define IPY(y) (STE_L200 ? ste_ip_y (y) : (y))
+		/* one of its lines on the screen's window */
 #define RADAR_X (4 + (SCREEN_WIDTH - STATUS_WIDTH - SAFE_X))
 #define RADAR_WIDTH (STATUS_WIDTH - 8)
 #define RADAR_HEIGHT 53
 #define RADAR_Y (SIS_ORG_Y + SIS_SCREEN_HEIGHT - RADAR_HEIGHT)
+
+#define RADAR_GAP (STE_L200 ? 5 : 11)
+		/* the status window's lines above the radar's place that the menus
+		 * may use (stage 94: 133 - 137 are the date's box at 200 lines) */
 
 #define SIS_TITLE_BOX_WIDTH    57
 #define SIS_TITLE_WIDTH        (SIS_TITLE_BOX_WIDTH - 2)
@@ -89,7 +111,7 @@ extern int ScreenHeight;
 #define LOG_SPACE_WIDTH \
 		(DISPLAY_TO_WORLD (SPACE_WIDTH) << MAX_REDUCTION)
 #define LOG_SPACE_HEIGHT \
-		(DISPLAY_TO_WORLD (SPACE_HEIGHT) << MAX_REDUCTION)
+		(DISPLAY_TO_WORLD (LOGIC_SPACE_HEIGHT) << MAX_REDUCTION)
 #define TRANSITION_WIDTH \
 		(DISPLAY_TO_WORLD (SPACE_WIDTH) << MAX_VIS_REDUCTION)
 #define TRANSITION_HEIGHT \
@@ -204,6 +226,16 @@ universeToLogy (COORD uy)
 #define FLT_ADJUST(x) (SIZE)((x)*SIN_SCALE)
 #define UNADJUST(x) (SIZE)((x)>>SIN_SHIFT)
 #define ROUND(x,y) ((x)+((x)>=0?((y)>>1):-((y)>>1)))
+
+#ifdef __ATARI__
+/* (stage 94) 0 .. 226 onto the 200-line layout's 0 .. 186: 187 / 227 =
+ * 211 / 256, the sun's line 113 on 93 */
+static inline COORD
+ste_ip_y (COORD y)
+{
+	return (COORD) (93 + (((long) (short) (y - 113) * (short) 211 + 128) >> 8));
+}
+#endif
 
 extern SIZE sinetab[];
 #define SINVAL(a) sinetab[NORMALIZE_ANGLE(a)]

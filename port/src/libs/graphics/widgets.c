@@ -221,6 +221,34 @@ Widget_DrawToolTips (int numlines, const char **tips)
 	SetContextForeGroundColor (oldtext);
 }
 
+/* (stage 94) the space between a page's widgets: 8, or what fits between the
+ * title and the tool tips' three lines on a 200-line screen */
+static int
+w_spacing (WIDGET_MENU_SCREEN *self)
+{
+	int i, h = 0, n = self->num_children;
+	if (ScreenHeight >= 240 || n < 2)
+		return 8;
+	for (i = 0; i < n; i++)
+		h += (*self->child[i]->height)(self->child[i]);
+	i = (ScreenHeight - 62 - h) / (n - 1);
+	return i > 8 ? 8 : i < 2 ? 2 : i;
+}
+
+/* ... and where they start: in the middle, but over the tips */
+static int
+w_top (int height)
+{
+	int y = (ScreenHeight - height) >> 1;
+	if (ScreenHeight < 240 && y + height > ScreenHeight - 36)
+	{
+		y = ScreenHeight - 36 - height;
+		if (y < 24)
+			y = 24;
+	}
+	return y;
+}
+
 void
 Widget_DrawMenuScreen (WIDGET *_self, int x, int y)
 {
@@ -231,6 +259,7 @@ Widget_DrawMenuScreen (WIDGET *_self, int x, int y)
 	FRAME oldFontEffect = SetContextFontEffect (NULL);
 	TEXT t;
 	int widget_index, height, widget_y;
+	int sp = w_spacing ((WIDGET_MENU_SCREEN *)_self);
 
 	WIDGET_MENU_SCREEN *self = (WIDGET_MENU_SCREEN *)_self;
 
@@ -262,9 +291,9 @@ Widget_DrawMenuScreen (WIDGET *_self, int x, int y)
 
 		height = 0;
 		for (i = 0; i < self->num_children; i++)
-			height += (*self->child[i]->height)(self->child[i]) + 8;
-		height -= 8;
-		wy = (ScreenHeight - height) >> 1;
+			height += (*self->child[i]->height)(self->child[i]) + sp;
+		height -= sp;
+		wy = w_top (height);
 		for (i = 0; i < self->num_children; i++)
 		{
 			WIDGET *c = self->child[i];
@@ -272,7 +301,7 @@ Widget_DrawMenuScreen (WIDGET *_self, int x, int y)
 			(*c->draw)(c, 0, wy);
 			cur.sig[i] = atari_probe_end (&cur.iv[i][0][0], &cur.niv[i]);
 			cur.y[i] = wy;
-			wy += (*c->height)(c) + 8;
+			wy += (*c->height)(c) + sp;
 		}
 		cur.menu = self;
 		cur.n = self->num_children;
@@ -388,17 +417,17 @@ Widget_DrawMenuScreen (WIDGET *_self, int x, int y)
 	{
 		WIDGET *child = self->child[widget_index];
 		height += (*child->height)(child);
-		height += 8;  /* spacing */
+		height += sp;  /* spacing */
 	}
 
-	height -= 8;
+	height -= sp;
 
-	widget_y = (ScreenHeight - height) >> 1;
+	widget_y = w_top (height);
 	for (widget_index = 0; widget_index < self->num_children; widget_index++)
 	{
 		WIDGET *c = self->child[widget_index];
 		(*c->draw)(c, 0, widget_y);
-		widget_y += (*c->height)(c) + 8;
+		widget_y += (*c->height)(c) + sp;
 	}
 #ifdef __ATARI__
 atari_drawn:

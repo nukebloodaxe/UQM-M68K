@@ -154,6 +154,8 @@ ste_resp_bottom (void)
 	return (COORD) (b < SIS_SCREEN_HEIGHT ? b : SIS_SCREEN_HEIGHT);
 }
 #define RESP_BOTTOM ste_resp_bottom ()
+#define RESP_TIGHT(l) (STE_L200 ? (l) - 1 : (l))
+		/* (stage 94) the player's lines, a row closer at 200 lines */
 /* (stage 19) The cache frame has a margin of STE_TC_XO pixels on its left
  * (the text is drawn that far in: the cache context's origin, which is
  * the frame's hot spot, so a stamp of it lands that far left again): its
@@ -524,7 +526,8 @@ add_text (int status, TEXT *pTextIn)
 
 		pText = pTextIn;
 	}
-	else if (GetContextFontLeading (&leading), status <= -4)
+	else if (GetContextFontLeading (&leading), leading = RESP_TIGHT (leading),
+			status <= -4)
 	{
 		text_width = (SIZE) (SIS_SCREEN_WIDTH - 8 - (TEXT_X_OFFS << 2));
 
@@ -831,6 +834,7 @@ RefreshResponses (ENCOUNTER_STATE *pES)
 
 	SetContext (SpaceContext);
 	GetContextFontLeading (&leading);
+	leading = RESP_TIGHT (leading);
 	BatchGraphics ();
 
 	DrawSISComWindow ();

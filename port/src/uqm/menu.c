@@ -1,3 +1,4 @@
+/* Atari STE port (UQM-M68K): changed 2026 by Nuke Bloodaxe; see the git history. */
 //Copyright Paul Reiche, Fred Ford. 1992-2002
 
 /*
@@ -16,6 +17,7 @@
  *  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
  */
 
+#include "ste200.h"
 #include "menustat.h"
 
 #include "colors.h"
@@ -503,7 +505,7 @@ DrawMenuStateStrings (BYTE beg_index, SWORD NewState)
 	s.origin.x = RADAR_X - r.corner.x;
 	s.origin.y = RADAR_Y - r.corner.y;
 	r.corner.x = s.origin.x - 1;
-	r.corner.y = s.origin.y - 11;
+	r.corner.y = s.origin.y - RADAR_GAP;
 	r.extent.width = RADAR_WIDTH + 2;
 	BatchGraphics ();
 	SetContextForeGroundColor (
@@ -548,7 +550,7 @@ DrawMenuStateStrings (BYTE beg_index, SWORD NewState)
 					break;
 			}
 		}
-		r.extent.height = RADAR_HEIGHT + 11;
+		r.extent.height = RADAR_HEIGHT + RADAR_GAP;
 		DrawPCMenu (beg_index, end_index, (BYTE)NewState, hilite, &r);
 		s.frame = 0;
 	}
@@ -558,15 +560,15 @@ DrawMenuStateStrings (BYTE beg_index, SWORD NewState)
 		{
 			r.corner.x -= 1;
 			r.extent.width += 1;
-			r.extent.height = RADAR_HEIGHT + 11;
+			r.extent.height = RADAR_HEIGHT + RADAR_GAP;
 		}
 		else
-			r.extent.height = 11;
+			r.extent.height = RADAR_GAP;
 		DrawFilledRectangle (&r);
 	}
 	if (s.frame)
 	{
-		DrawStamp (&s);
+		ste_radar_stamp (&s);
 		switch (beg_index + NewState)
 		{
 			TEXT t;

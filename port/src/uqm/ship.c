@@ -17,6 +17,7 @@
  *  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
  */
 
+#include "ste200.h"
 #include "ship.h"
 #include "libs/log.h"
 
@@ -194,7 +195,7 @@ ship_preprocess (ELEMENT *ElementPtr)
 			OldContext = SetContext (StatusContext);
 			s.origin.x = s.origin.y = 0;
 			s.frame = RDPtr->ship_data.captain_control.background;
-			DrawStamp (&s);
+			ste_cut_stamp (&s, ste_cut_samatra);	/* (stage 94) */
 			DestroyDrawable (ReleaseDrawable (s.frame));
 			RDPtr->ship_data.captain_control.background = 0;
 			SetContext (OldContext);

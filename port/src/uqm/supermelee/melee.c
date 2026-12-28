@@ -17,6 +17,7 @@
  *  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
  */
 
+#include "../ste200.h"
 #include "melee.h"
 #include <stdio.h>
 
@@ -106,6 +107,7 @@ enum
 #define MELEE_BOX_SPACE 1
 
 #define MENU_X_OFFS 29
+#define MELEE_BUT_X 250	/* (stage 94) where the buttons' column starts */
 
 #define INFO_ORIGIN_X 4
 #define INFO_WIDTH 58
@@ -217,6 +219,23 @@ DrawMeleeIcon (COUNT which_icon)
 	s.origin.x = 0;
 	s.origin.y = 0;
 	s.frame = SetAbsFrameIndex (MeleeFrame, which_icon);
+	if (STE_L200 && which_icon == 0)
+	{	/* (stage 94) the whole screen at 200 lines: the teams end at line
+		 * 199 as they are; the buttons' column 18 lines higher and Quit
+		 * right below it */
+		static const struct { RECT r; COORD dy; } part[] = {
+			{ {{0, 0}, {MELEE_BUT_X, 200}}, 0 },
+			{ {{MELEE_BUT_X, 0}, {320 - MELEE_BUT_X, 2}}, 0 },
+			{ {{MELEE_BUT_X, 2}, {320 - MELEE_BUT_X, 181}}, -18 },
+			{ {{MELEE_BUT_X, 183}, {320 - MELEE_BUT_X, 17}}, -29 },
+		};
+		int i;
+		for (i = 0; i < 4; i++)
+			ste_part_stamp (&s, &part[i].r, part[i].dy);
+		return;
+	}
+	if (STE_L200 && which_icon != 28)
+		s.origin.y = which_icon == 29 || which_icon == 30 ? -29 : -18;
 	DrawStamp (&s);
 }
 

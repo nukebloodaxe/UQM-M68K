@@ -3106,6 +3106,7 @@ static short hwb_bmin_keep;
  * lines 196-202 (the bottom border's Timer B). */
 int atari_vofs_lines;	/* (stage 40) buffer line shown on display line 0 */
 int atari_hz60;		/* (stage 40) 60 Hz frames (224 lines) */
+int atari_layout200;	/* (stage 94) the screens laid out in 320 x 200 */
 int atari_lines200;	/* (stage 57) no overscan: 200 lines, no border trick */
 int atari_view60 = -1;	/* (stage 40) 60 Hz: buffer lines left out above
 			 * (0-16; -1: by screen, atari_view60_push) */
@@ -8291,7 +8292,7 @@ arena_erase (int x, int y, int w, int h, long key)
 		prist_mem = NULL;
 		prist = NULL;
 	}
-	if (x == 0 && y == 0 && h == 240 && w == SPACE_W && key < 16)
+	if (x == 0 && y == 0 && h == ScreenHeight && w == SPACE_W && key < 16)
 	{	/* the battle's: fills */
 		long p01, p23;
 		int col = key;
@@ -10990,7 +10991,9 @@ atari_set_view60 (int lines)
 		lines = 0;
 	if (lines > 16)
 		lines = 16;
-	if (atari_lines200)
+	if (atari_layout200)
+		lines = 0;	/* (stage 94) nothing is left out */
+	else if (atari_lines200)
 	{	/* (stage 57) 200 lines: 40 of the 240 left out, by screen as
 		 * at 60 Hz - the SIS screens their title bar (the status panel's
 		 * menu still ends at line 223), conversations and pictures 20
@@ -11021,12 +11024,25 @@ atari_set_view60 (int lines)
 
 /* (stage 57) mode: bit 0 = 60 Hz, bit 1 = 200 lines (no overscan: the
  * bottom border is never opened, the rate never switched in a frame) */
+/* (stage 94) 200 lines: the screens are laid out in 320 x 200 (units.h) and
+ * drawn at the top of the buffers, whose 40 lines below are not used.
+ * CROP200.TST: 200 of the 240-line screens' lines, as stages 57-93. */
+void (*atari_layout_hook) (void);	/* setup.c: its contexts' rectangles */
+
 void
 atari_set_display (int mode)
 {
 	static int logged = -1;
+	static signed char crop = -1;
+	if (crop < 0)
+		crop = atari_flag_present ("CROP200.TST");
 	atari_hz60 = mode & 1;
 	atari_lines200 = (mode >> 1) & 1;
+	atari_layout200 = atari_lines200 && !crop;
+	ScreenHeight = atari_layout200 ? 200 : 240;
+	{ extern void atari_fsnap_drop (void); atari_fsnap_drop (); }
+	if (atari_layout_hook)
+		(*atari_layout_hook) ();
 	hw_set_hz (atari_hz60);
 	hw_set_lines (atari_lines200);
 	{ extern void atari_gap_set (int); atari_gap_set (atari_hz60); }	/* 88 */
@@ -11035,6 +11051,7 @@ atari_set_display (int mode)
 	if (logged != mode)
 		log_add (log_Info, "display: %d Hz, %d lines%s", atari_hz60 ? 60 : 50,
 				atari_lines200 ? 200 : atari_hz60 ? 224 : 240,
+				atari_layout200 ? " (the 320 x 200 layout, no overscan)" :
 				atari_lines200 ? " (no overscan: 40 of the 240 not shown)"
 				: atari_hz60 ? " (60 Hz: 16 of the 240 not shown)" : "");
 	logged = mode;
@@ -11267,6 +11284,8 @@ atari_mflash_frame (FRAME dest, int x, int y, int w, int h, int numer,
 	}
 	if (!mf_data)
 		return 0;
+	if (atari_layout200)
+		y += 20;	/* (stage 94) the picture sits that much higher */
 	p = mf_data + 6;
 	end = mf_data + mf_size;
 	n = rd16 (mf_data + 4);
@@ -12560,6 +12579,12 @@ atari_fsnap_take (void)
 	memcpy (fs_key, fs_pkey, sizeof fs_key);
 	fs_ok = 1;
 	atari_fs_takes++;
+}
+
+void
+atari_fsnap_drop (void)
+{	/* (stage 94: another layout) */
+	fs_ok = fs_pend = fs_chkpend = 0;
 }
 
 int

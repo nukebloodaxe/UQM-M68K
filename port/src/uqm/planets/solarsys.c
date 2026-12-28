@@ -141,7 +141,7 @@ locationToDisplay (POINT pt, SIZE scaleRadius)
 
 	out.x = (SIS_SCREEN_WIDTH >> 1)
 			+ (long)pt.x * DISPLAY_TO_LOC / scaleRadius;
-	out.y = (SIS_SCREEN_HEIGHT >> 1)
+	out.y = (LOGIC_SIS_HEIGHT >> 1)
 			+ (long)pt.y * DISPLAY_TO_LOC / scaleRadius;
 
 	return out;
@@ -154,7 +154,7 @@ displayToLocation (POINT pt, SIZE scaleRadius)
 
 	out.x = ((long)pt.x - (SIS_SCREEN_WIDTH >> 1))
 			* scaleRadius / DISPLAY_TO_LOC;
-	out.y = ((long)pt.y - (SIS_SCREEN_HEIGHT >> 1))
+	out.y = ((long)pt.y - (LOGIC_SIS_HEIGHT >> 1))
 			* scaleRadius / DISPLAY_TO_LOC;
 
 	return out;
@@ -257,7 +257,7 @@ ap_body_pos (PLANET_DESC *p)
 	if (p == pSolarSysState->pBaseDesc->pPrevDesc)
 	{
 		c.x = SIS_SCREEN_WIDTH >> 1;
-		c.y = SIS_SCREEN_HEIGHT >> 1;
+		c.y = LOGIC_SIS_HEIGHT >> 1;
 		return c;
 	}
 	return p->image.origin;
@@ -306,7 +306,7 @@ autoplay_ip_steer (int idx, unsigned *keys, int *view)
 	{	/* "ipgo out": away from the middle (the planet / the sun) until
 		 * the view changes - out to the outer system or to hyperspace */
 		long ox = GLOBAL (ShipStamp.origin.x) - (SIS_SCREEN_WIDTH >> 1);
-		long oy = GLOBAL (ShipStamp.origin.y) - (SIS_SCREEN_HEIGHT >> 1);
+		long oy = GLOBAL (ShipStamp.origin.y) - (LOGIC_SIS_HEIGHT >> 1);
 		long l = square_root (ox * ox + oy * oy);
 		if (!l)
 		{
@@ -833,7 +833,7 @@ CheckIntersect (void)
 	ShipIntersect.IntersectStamp.frame = GLOBAL (ShipStamp.frame);
 
 	PlanetIntersect.IntersectStamp.origin.x = SIS_SCREEN_WIDTH >> 1;
-	PlanetIntersect.IntersectStamp.origin.y = SIS_SCREEN_HEIGHT >> 1;
+	PlanetIntersect.IntersectStamp.origin.y = LOGIC_SIS_HEIGHT >> 1;
 	PlanetIntersect.EndPoint = PlanetIntersect.IntersectStamp.origin;
 
 	PlanetIntersect.IntersectStamp.frame = getCollisionFrame (pCurDesc,
@@ -927,7 +927,7 @@ GetOrbitRect (RECT *pRect, COORD dx, COORD dy, SIZE radius,
 		int xnumer, int ynumer, int denom)
 {
 	pRect->corner.x = (SIS_SCREEN_WIDTH >> 1) + (long)-dx * xnumer / denom;
-	pRect->corner.y = (SIS_SCREEN_HEIGHT >> 1) + (long)-dy * ynumer / denom;
+	pRect->corner.y = (LOGIC_SIS_HEIGHT >> 1) + (long)-dy * ynumer / denom;
 	pRect->extent.width = (long)radius * (xnumer << 1) / denom;
 	pRect->extent.height = pRect->extent.width >> 1;
 }
@@ -1024,6 +1024,12 @@ DrawOrbit (PLANET_DESC *planet, int sizeNumer, int dyNumer, int denom)
 	RECT r;
 
 	GetPlanetOrbitRect (&r, planet, sizeNumer, dyNumer, denom);
+	if (STE_L200)
+	{
+		COORD y0 = IPY (r.corner.y);
+		r.extent.height = IPY (r.corner.y + r.extent.height) - y0;
+		r.corner.y = y0;
+	}
 
 	SetContextForeGroundColor (planet->temp_color);
 	DrawOval (&r, 1);
@@ -1183,13 +1189,13 @@ enterInnerSystem (PLANET_DESC *planet)
 			+ HALF_CIRCLE;
 	GLOBAL (ShipStamp.origin.x) = (SIS_SCREEN_WIDTH >> 1)
 			+ COSINE (angle, INNER_ENTRY_DISTANCE);
-	GLOBAL (ShipStamp.origin.y) = (SIS_SCREEN_HEIGHT >> 1)
+	GLOBAL (ShipStamp.origin.y) = (LOGIC_SIS_HEIGHT >> 1)
 			+ SINE (angle, INNER_ENTRY_DISTANCE);
 	if (GLOBAL (ShipStamp.origin.y) < 0)
 		GLOBAL (ShipStamp.origin.y) = 1;
-	else if (GLOBAL (ShipStamp.origin.y) >= SIS_SCREEN_HEIGHT)
+	else if (GLOBAL (ShipStamp.origin.y) >= LOGIC_SIS_HEIGHT)
 		GLOBAL (ShipStamp.origin.y) =
-				(SIS_SCREEN_HEIGHT - 1) - 1;
+				(LOGIC_SIS_HEIGHT - 1) - 1;
 
 	GLOBAL (ip_location) = displayToLocation (
 			GLOBAL (ShipStamp.origin), MAX_ZOOM_RADIUS);
@@ -1246,7 +1252,7 @@ CheckShipLocation (SIZE *newRadius)
 	if (GLOBAL (ShipStamp.origin.x) < 0
 			|| GLOBAL (ShipStamp.origin.x) >= SIS_SCREEN_WIDTH
 			|| GLOBAL (ShipStamp.origin.y) < 0
-			|| GLOBAL (ShipStamp.origin.y) >= SIS_SCREEN_HEIGHT)
+			|| GLOBAL (ShipStamp.origin.y) >= LOGIC_SIS_HEIGHT)
 	{
 		// The ship leaves the screen.
 		if (!playerInInnerSystem ())
@@ -1688,7 +1694,7 @@ EnterPlanetOrbit (void)
 		else
 		{	// Planet -- its origin is for the outer view, so use mid-screen
 			GLOBAL (ShipStamp.origin.x) = SIS_SCREEN_WIDTH >> 1;
-			GLOBAL (ShipStamp.origin.y) = SIS_SCREEN_HEIGHT >> 1;
+			GLOBAL (ShipStamp.origin.y) = LOGIC_SIS_HEIGHT >> 1;
 		}
 	}
 
@@ -1782,7 +1788,7 @@ InitSolarSys (void)
 		GLOBAL (autopilot.y) = ~0;
 
 		GLOBAL (ShipStamp.origin.x) = SIS_SCREEN_WIDTH >> 1;
-		GLOBAL (ShipStamp.origin.y) = SIS_SCREEN_HEIGHT - 2;
+		GLOBAL (ShipStamp.origin.y) = LOGIC_SIS_HEIGHT - 2;
 		
 		GLOBAL (ip_location) = displayToLocation (GLOBAL (ShipStamp.origin),
 				MAX_ZOOM_RADIUS);
@@ -2037,8 +2043,16 @@ CalcSunSize (PLANET_DESC *pSunDesc, SIZE radius)
 	}
 
 	pSunDesc->image.origin.x = SIS_SCREEN_WIDTH >> 1;
-	pSunDesc->image.origin.y = SIS_SCREEN_HEIGHT >> 1;
+	pSunDesc->image.origin.y = LOGIC_SIS_HEIGHT >> 1;
 	pSunDesc->image.frame = SetRelFrameIndex (SunFrame, index);
+}
+
+/* (stage 94) a body where the window shows it */
+static void
+ste_ip_stamp (STAMP s)
+{
+	s.origin.y = IPY (s.origin.y);
+	DrawStamp (&s);
 }
 
 static void
@@ -2060,7 +2074,7 @@ DrawInnerPlanets (PLANET_DESC *planet)
 	// Draw the planet image
 	SetPlanetColorMap (planet);
 	s.origin.x = SIS_SCREEN_WIDTH >> 1;
-	s.origin.y = SIS_SCREEN_HEIGHT >> 1;
+	s.origin.y = LOGIC_SIS_HEIGHT >> 1;
 	s.frame = planet->image.frame;
 
 	i = planet->data_index & ~WORLD_TYPE_SPECIAL;
@@ -2069,7 +2083,7 @@ DrawInnerPlanets (PLANET_DESC *planet)
 	{	// Shielded world looks "shielded" in inner view
 		s.frame = SetAbsFrameIndex (SpaceJunkFrame, 17);
 	}
-	DrawStamp (&s);
+	ste_ip_stamp (s);
 
 	// Draw the moon images
 	for (i = planet->NumPlanets, moon = pSolarSysState->MoonDesc;
@@ -2077,7 +2091,7 @@ DrawInnerPlanets (PLANET_DESC *planet)
 	{
 		if (!(moon->data_index & WORLD_TYPE_SPECIAL))
 			SetPlanetColorMap (moon);
-		DrawStamp (&moon->image);
+		ste_ip_stamp (moon->image);
 	}
 }
 
@@ -2146,7 +2160,7 @@ DrawSystem (SIZE radius, BOOLEAN IsInnerSystem)
 			{	// It's a planet
 				SetPlanetColorMap (pCurDesc);
 			}
-			DrawStamp (&pCurDesc->image);
+			ste_ip_stamp (pCurDesc->image);
 
 			if (index == pSolarSysState->LastPlanetIndex)
 				break;
@@ -2209,7 +2223,7 @@ CreateStarBackGround (void)
 		{
 			rand_val = RandomContext_Random (SysGenRNG);
 			s.origin.x = LOWORD (rand_val) % SIS_SCREEN_WIDTH;
-			s.origin.y = HIWORD (rand_val) % SIS_SCREEN_HEIGHT;
+			s.origin.y = IPY (HIWORD (rand_val) % LOGIC_SIS_HEIGHT);
 
 #ifdef __ATARI__
 			{
@@ -2230,7 +2244,7 @@ CreateStarBackGround (void)
 		{
 			rand_val = RandomContext_Random (SysGenRNG);
 			s.origin.x = LOWORD (rand_val) % SIS_SCREEN_WIDTH;
-			s.origin.y = HIWORD (rand_val) % SIS_SCREEN_HEIGHT;
+			s.origin.y = IPY (HIWORD (rand_val) % LOGIC_SIS_HEIGHT);
 
 #ifdef __ATARI__
 			{

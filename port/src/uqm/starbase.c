@@ -17,6 +17,7 @@
  *  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
  */
 
+#include "ste200.h"
 #include "build.h"
 #include "colors.h"
 #include "controls.h"
@@ -108,6 +109,8 @@ ste_sb_release (void)
 }
 #endif
 
+#define SB_Y (SAFE_Y + (STE_L200 ? 0 : 4))	/* (stage 94: ends at 196) */
+
 static void
 DrawBaseStateStrings (STARBASE_STATE OldState, STARBASE_STATE NewState)
 {
@@ -123,7 +126,7 @@ DrawBaseStateStrings (STARBASE_STATE OldState, STARBASE_STATE NewState)
 
 	if (OldState == (STARBASE_STATE)~0)
 	{
-		t.baseline.y = 106 + 28 + (SAFE_Y + 4);
+		t.baseline.y = 106 + 28 + SB_Y;
 		for (OldState = TALK_COMMANDER; OldState < DEPART_BASE; ++OldState)
 		{
 			if (OldState != NewState)
@@ -136,14 +139,14 @@ DrawBaseStateStrings (STARBASE_STATE OldState, STARBASE_STATE NewState)
 		}
 	}
 
-	t.baseline.y = 106 + 28 + (SAFE_Y + 4) + ((23 - 4) * OldState);
+	t.baseline.y = 106 + 28 + SB_Y + ((23 - 4) * OldState);
 	t.pStr = GAME_STRING (STARBASE_STRING_BASE + 1 + OldState);
 	t.CharCount = (COUNT)~0;
 	font_DrawText (&t);
 
 	SetContextForeGroundColor (
 			BUILD_COLOR (MAKE_RGB15 (0x1F, 0x1F, 0x0A), 0x0E));
-	t.baseline.y = 106 + 28 + (SAFE_Y + 4) + ((23 - 4) * NewState);
+	t.baseline.y = 106 + 28 + SB_Y + ((23 - 4) * NewState);
 	t.pStr = GAME_STRING (STARBASE_STRING_BASE + 1 + NewState);
 	t.CharCount = (COUNT)~0;
 	font_DrawText (&t);
@@ -208,6 +211,12 @@ DrawShipPiece (FRAME ModuleFrame, COUNT which_piece, COUNT which_slot,
 			Top.origin.x = MODULE_TOP_X;
 			Top.origin.y = MODULE_TOP_Y;
 			break;
+	}
+
+	if (!DrawBluePrint)
+	{	/* (stage 94: the outfit's picture at 200 lines) */
+		Side.origin.y = OUTFIT_Y (Side.origin.y);
+		Top.origin.y = OUTFIT_Y (Top.origin.y);
 	}
 
 	Side.origin.x += which_slot * SHIP_PIECE_OFFSET;
@@ -340,7 +349,7 @@ rotateStarbase (MENU_STATE *pMS, FRAME AniFrame)
 	{	// Setup the animation
 		pMS->flash_frame0 = AniFrame;
 		pMS->flash_rect0.corner.x = SAFE_X;
-		pMS->flash_rect0.corner.y = SAFE_Y + 4;
+		pMS->flash_rect0.corner.y = SB_Y;
 	}
 	
 	if (Now >= NextTime || AniFrame)

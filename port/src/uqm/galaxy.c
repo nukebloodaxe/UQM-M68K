@@ -48,6 +48,9 @@ extern PRIM_LINKS DisplayLinks;
 
 POINT SpaceOrg;
 static POINT log_star_array[NUM_STARS];
+const COUNT ste_star_last = NUM_STARS - 1;
+		/* (stage 94) the stars are the display list's first primitives, this
+		 * one to 0 (process.c ste_fit_prims) */
 
 
 
@@ -474,7 +477,7 @@ InitGalaxy (void)
 			++factor;
 
 		ppt->x = (COORD)((UWORD)TFB_Random () % SPACE_WIDTH) << factor;
-		ppt->y = (COORD)((UWORD)TFB_Random () % SPACE_HEIGHT) << factor;
+		ppt->y = (COORD)((UWORD)TFB_Random () % LOGIC_SPACE_HEIGHT) << factor;
 
 		if (i < BIG_STAR_COUNT + MED_STAR_COUNT)
 		{
@@ -730,8 +733,8 @@ MoveGalaxy (VIEW_STATE view_state, SIZE dx, SIZE dy)
 					- (LOG_SPACE_WIDTH >> ((MAX_REDUCTION + 1)
 					- MAX_VIS_REDUCTION));
 			dy = (COORD)(LOG_SPACE_HEIGHT >> 1)
-					- (LOG_SPACE_HEIGHT >> ((MAX_REDUCTION + 1)
-					- MAX_VIS_REDUCTION));
+					- ((SPACE_HEIGHT >> 1) << (ONE_SHIFT
+					+ MAX_VIS_REDUCTION));
 			if (optMeleeScale == TFB_SCALE_STEP)
 				reduction = MAX_VIS_REDUCTION + ONE_SHIFT;
 			else

@@ -1,3 +1,4 @@
+/* Atari STE port (UQM-M68K): changed 2026 by Nuke Bloodaxe; see the git history. */
 //Copyright Paul Reiche, Fred Ford. 1992-2002
 
 /*
@@ -82,7 +83,9 @@ enum
 #define PLANET_ROTATION_TIME (ONE_SECOND * 12)
 #define PLANET_ROTATION_RATE (PLANET_ROTATION_TIME / MAP_WIDTH)
 // XXX: -9 to match the original, but why? I have no idea
-#define PLANET_ORG_Y ((SCAN_SCREEN_HEIGHT - 9) / 2)
+#define PLANET_ORG_Y (STE_L200 ? 56 : (SCAN_SCREEN_HEIGHT - 9) / 2)
+		// (stage 94: 49 would put the sphere under its name; the launch
+		// and return pictures are made for 69)
 
 #define NUM_RACE_RUINS  16
 

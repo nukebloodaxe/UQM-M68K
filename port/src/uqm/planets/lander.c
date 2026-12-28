@@ -170,7 +170,11 @@ extern PRIM_LINKS DisplayLinks;
 
 // TODO: redefine these in terms of CONTEXT width/height
 #define SURFACE_WIDTH SIS_SCREEN_WIDTH
-#define SURFACE_HEIGHT (SIS_SCREEN_HEIGHT - MAP_HEIGHT - MAP_BORDER_HEIGHT)
+#define SURFACE_HEIGHT (LOGIC_SIS_HEIGHT - MAP_HEIGHT - MAP_BORDER_HEIGHT)
+		/* (stage 94) the 240-line layout's window in both: where things
+		 * appear and the landing's length come from it */
+#define VIEW_SHIFT ((LOGIC_SIS_HEIGHT - SIS_SCREEN_HEIGHT) >> 1)
+		/* the lines the 200-line layout's window leaves out above */
 
 #ifdef __ATARI__
 #include "atari/agfx.h"
@@ -189,6 +193,7 @@ ste_draw_surface (POINT origin)
 {
 	RECT r;
 	GetContextClipRect (&r);
+	origin.y -= VIEW_SHIFT;
 	if (!ste_surf || origin.y > 0
 			|| origin.y + (MAP_HEIGHT << MAG_SHIFT) < r.extent.height)
 	{	/* black where the surface does not reach (no ClearDrawable: it
@@ -1251,6 +1256,11 @@ ScrollPlanetSide (SIZE dx, SIZE dy, int landingOffset)
 	}
 
 	BuildObjectList ();
+
+	/* (stage 94) the objects, the lander and the texts have the 240-line
+	 * window's places; the origin is the screen frame's, for every context:
+	 * only while they are drawn */
+	SetContextOrigin (MAKE_POINT (0, -VIEW_SHIFT));
 	
 #ifdef __ATARI__
 	if (!ste_lander_skip)
@@ -1307,9 +1317,11 @@ ScrollPlanetSide (SIZE dx, SIZE dy, int landingOffset)
 		}
 	}
 	
+	SetContextOrigin (MAKE_POINT (0, 0));
 	if (landingOffset == ON_THE_GROUND && crew_left
 			&& GetPredLink (DisplayLinks) != END_OF_LIST)
 		CheckObjectCollision (END_OF_LIST);
+	SetContextOrigin (MAKE_POINT (0, -VIEW_SHIFT));
 
 	{
 		PLANETSIDE_DESC *pPSD = planetSideDesc;
@@ -1334,6 +1346,7 @@ ScrollPlanetSide (SIZE dx, SIZE dy, int landingOffset)
 		}
 	}
 
+	SetContextOrigin (MAKE_POINT (0, 0));
 #ifdef __ATARI__
 	if (!ste_lander_skip)
 		atari_arena_end ();	/* (the map and panels: all buffers) */
@@ -1378,7 +1391,7 @@ AnimateLaunch (FRAME farray)
 	r.extent.width = 0;
 	r.extent.height = 0;
 	s.origin.x = 0;
-	s.origin.y = 0;
+	s.origin.y = PLANET_ORG_Y - 69;	/* (the frames have their places) */
 	s.frame = farray;
 
 #ifdef __ATARI__
@@ -1420,6 +1433,7 @@ AnimateLaunch (FRAME farray)
 				tw += ts - tf;
 				n++;
 				GetFrameRect (s.frame, &r);
+				r.corner.y += s.origin.y;
 				s.frame = IncFrameIndex (s.frame);
 				SleepThreadUntil (NextTime);
 			}
@@ -1461,6 +1475,7 @@ AnimateLaunch (FRAME farray)
 #endif
 
 		GetFrameRect (s.frame, &r);
+		r.corner.y += s.origin.y;
 		s.frame = IncFrameIndex (s.frame);
 
 		SleepThreadUntil (NextTime);

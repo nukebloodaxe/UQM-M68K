@@ -319,6 +319,8 @@ PostProcess (ELEMENT *ElementPtr)
 			| POST_PROCESS;
 }
 
+PRIM_LINKS DisplayLinks;
+
 static COUNT
 CalcReduction (SIZE dx, SIZE dy)
 {
@@ -396,6 +398,48 @@ CalcReduction (SIZE dx, SIZE dy)
 	return (next_reduction);
 }
 
+#ifdef __ATARI__
+/* (stage 94) The 200-line layout's view. Hyperspace and a battle at its two
+ * near zooms show 200 of the 240 lines, the battle zooming out as soon as
+ * a ship would leave them (TRANSITION_HEIGHT). At the far zoom two ships
+ * can be the 240 lines apart, and interplanetary space is what it is: both
+ * are drawn with their lines squeezed into the window's, just before the
+ * display list is drawn - the list keeps its own coordinates (a still
+ * view's are not made again), so they are put back after it. */
+static BOOLEAN
+ste_fit_on (SIZE zoom)
+{
+	BYTE act = LOBYTE (GLOBAL (CurrentActivity));
+	return STE_L200 && (act == IN_INTERPLANETARY
+			|| (act <= IN_ENCOUNTER && zoom == MAX_VIS_REDUCTION));
+}
+
+static COORD ste_fit_sv[MAX_DISPLAY_PRIMS * 2];
+extern void afit (PRIMITIVE *base, long first, COORD *save, long mul,
+		long pivot, long centre);	/* (agame.s) */
+extern void afit_back (PRIMITIVE *base, long first, const COORD *save);
+_Static_assert (offsetof (PRIMITIVE, Object.Point.y) == 12
+		&& offsetof (PRIMITIVE, Object.Line.second.y) == 16
+		&& LINE_PRIM == 3, "afit (agame.s)");
+
+static void
+ste_fit_prims (BOOLEAN back)
+{	/* not the stars - the list's first 240 or so (galaxy.c): they are
+	 * drawn from their layers, and a star needs no place of its own */
+	extern const COUNT ste_star_last;
+	COUNT i = GetPredLink (DisplayLinks);
+	if (i == ste_star_last
+			&& LOBYTE (GLOBAL (CurrentActivity)) != IN_INTERPLANETARY)
+		i = GetSuccLink (GetPrimLinks (&DisplayArray[0]));
+	if (back)
+		afit_back (DisplayArray, i, ste_fit_sv);
+	else if (LOBYTE (GLOBAL (CurrentActivity)) == IN_INTERPLANETARY)
+		afit (DisplayArray, i, ste_fit_sv, 211, 113, 93);	/* ste_ip_y */
+	else
+		afit (DisplayArray, i, ste_fit_sv, 213, 0, 0);	/* 240 -> 200 */
+}
+#endif
+
 static VIEW_STATE
 CalcView (POINT *pNewScrollPt, SIZE next_reduction,
 		SIZE *pdx, SIZE *pdy, COUNT ships_alive)
@@ -437,9 +481,17 @@ CalcView (POINT *pNewScrollPt, SIZE next_reduction,
 			SpaceOrg.x = (COORD)(LOG_SPACE_WIDTH >> 1)
 					- (LOG_SPACE_WIDTH >> ((MAX_REDUCTION + 1)
 					- next_reduction));
+#ifdef __ATARI__
+			/* (stage 94) half the view's lines; where the 200-line layout
+			 * draws the 240 lines' view squeezed (ste_fit_on), theirs */
+			SpaceOrg.y = (COORD)(LOG_SPACE_HEIGHT >> 1)
+					- (((ste_fit_on (next_reduction) ? LOGIC_SPACE_HEIGHT
+					: SPACE_HEIGHT) >> 1) << (ONE_SHIFT + next_reduction));
+#else
 			SpaceOrg.y = (COORD)(LOG_SPACE_HEIGHT >> 1)
 					- (LOG_SPACE_HEIGHT >> ((MAX_REDUCTION + 1)
 					- next_reduction));
+#endif
 		}
 		else
 		{
@@ -1073,8 +1125,6 @@ InsertPrim (PRIM_LINKS *pLinks, COUNT primIndex, COUNT iPI)
 	SetPrimLinks (&DisplayArray[primIndex], Link, iPI);
 }
 
-PRIM_LINKS DisplayLinks;
-
 static inline COORD
 CalcDisplayCoord (COORD c, COORD orgc, SIZE reduction)
 {
@@ -1105,8 +1155,12 @@ PostProcessQueue (VIEW_STATE view_state, SIZE scroll_x,
 		reduction = zoom_out << ONE_SHIFT;
 #ifdef __ATARI__
 	const BOOLEAN cull_on = atari_cull.valid;
-	const SIZE cull_x0 = atari_cull.x0, cull_y0 = atari_cull.y0,
-			cull_x1 = atari_cull.x1, cull_y1 = atari_cull.y1;
+	/* (stage 94: a squeezed view's stamps have the 240 lines' places) */
+	const BOOLEAN cull_fit = ste_fit_on (zoom_out);
+	const SIZE cull_x0 = atari_cull.x0,
+			cull_y0 = atari_cull.y0 - (cull_fit ? 32 : 0),
+			cull_x1 = atari_cull.x1,
+			cull_y1 = atari_cull.y1 + (cull_fit ? 72 : 0);
 #endif
 
 #ifdef __ATARI__
@@ -1414,7 +1468,18 @@ RedrawQueue (BOOLEAN clear)
 
 			if (autoplay_on)
 				autoplay_displist ();
+#ifdef __ATARI__
+			{
+			BOOLEAN fit = ste_fit_on (zoom_out);
+			if (fit)
+				ste_fit_prims (FALSE);
+			DrawBatch (DisplayArray, DisplayLinks, 0);
+			if (fit)
+				ste_fit_prims (TRUE);
+			}
+#else
 			DrawBatch (DisplayArray, DisplayLinks, 0);//BATCH_BUILD_PAGE);
+#endif
 			SetGraphicScale (0);
 #ifdef __ATARI__
 			if (!atari_arena_hold)

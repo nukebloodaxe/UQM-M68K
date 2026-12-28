@@ -767,6 +767,11 @@ DrawFlagshipStats (void)
 	r.corner.y = SIS_SCREEN_HEIGHT - (4 * leading);
 	r.extent.width = SIS_SCREEN_WIDTH;
 	r.extent.height = (4 * leading);
+	if (STE_L200)
+	{	/* (stage 94) the picture ends at row 151 */
+		r.corner.y += 9;
+		r.extent.height -= 9;
+	}
 
 	OldColor = SetContextForeGroundColor (BLACK_COLOR);
 	DrawFilledRectangle (&r);
@@ -777,7 +782,7 @@ DrawFlagshipStats (void)
 	*/
 	leading -= 3;
 	t.baseline.x = SIS_SCREEN_WIDTH / 6; //wild-assed guess, but it worked
-	t.baseline.y = r.corner.y + leading + 3;
+	t.baseline.y = r.corner.y + leading + (STE_L200 ? 0 : 3);
 	t.align = ALIGN_RIGHT;
 	t.CharCount = (COUNT)~0;
 
@@ -796,7 +801,7 @@ DrawFlagshipStats (void)
 	font_DrawText (&t);
 
 	t.baseline.x += 5;
-	t.baseline.y = r.corner.y + leading + 3;
+	t.baseline.y = r.corner.y + leading + (STE_L200 ? 0 : 3);
 	t.align = ALIGN_LEFT;
 	t.pStr = buf;
 
@@ -817,7 +822,7 @@ DrawFlagshipStats (void)
 	font_DrawText (&t);
 
 	t.baseline.x = r.extent.width - 25;
-	t.baseline.y = r.corner.y + leading + 3;
+	t.baseline.y = r.corner.y + leading + (STE_L200 ? 0 : 3);
 	t.align = ALIGN_RIGHT;
 
 	SetContextFontEffect (SetAbsFrameIndex (FontGradFrame, 5));
@@ -835,7 +840,7 @@ DrawFlagshipStats (void)
 	font_DrawText (&t);
 
 	t.baseline.x = r.extent.width - 2;
-	t.baseline.y = r.corner.y + leading + 3;
+	t.baseline.y = r.corner.y + leading + (STE_L200 ? 0 : 3);
 	t.pStr = buf;
 
 	snprintf (buf, sizeof buf, "%4u", max_thrust * 4);

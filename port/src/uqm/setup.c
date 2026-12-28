@@ -156,6 +156,24 @@ LoadKernel (int argc, char *argv[])
 	return TRUE;
 }
 
+#ifdef __ATARI__
+/* (stage 94) the Display option changed between 240 (224) and 200 lines
+ * in the setup menu: what was made from ScreenHeight before */
+static void
+ste_layout_changed (void)
+{
+	RECT r;
+	CONTEXT old = SetContext (StatusContext);
+	r.corner.x = SPACE_WIDTH + SAFE_X;
+	r.corner.y = SAFE_Y;
+	r.extent.width = STATUS_WIDTH;
+	r.extent.height = STATUS_HEIGHT;
+	SetContextClipRect (&r);
+	InitStatusOffsets ();
+	SetContext (old);
+}
+#endif
+
 BOOLEAN
 InitContexts (void)
 {
@@ -172,6 +190,12 @@ InitContexts (void)
 	r.extent.width = STATUS_WIDTH;
 	r.extent.height = STATUS_HEIGHT;
 	SetContextClipRect (&r);
+#ifdef __ATARI__
+	{
+		extern void (*atari_layout_hook) (void);
+		atari_layout_hook = ste_layout_changed;
+	}
+#endif
 	
 	SpaceContext = CreateContext ("SpaceContext");
 	if (SpaceContext == NULL)

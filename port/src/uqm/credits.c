@@ -549,7 +549,11 @@ processCreditsFrame (void)
 			if (CreditsRate < 0)
 				CreditsRate -= CreditsRate / 10 - 1;
 		}
-		else if (deficitHeight > CreditsExtent.height / 25)
+		else if (deficitHeight > CreditsExtent.height / 25
+				|| (STE_L200 && deficitHeight > -20 && firstFrame != lastFrame
+				&& textFrames[frameIndex (lastFrame - 1)].strIndex + 1
+				>= GetStringTableCount (CreditsTab)))
+				/* (stage 94: "THE END" stops inside the 200 lines) */
 		{	// frame deficit -- credits almost over, deceleration
 			if (CreditsRate > 0)
 				CreditsRate -= CreditsRate / 10 + 1;
