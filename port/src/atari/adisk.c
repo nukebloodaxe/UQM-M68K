@@ -84,8 +84,11 @@ static const char *
 aerr (long r, long n)
 {
 	static char b[96];
-	if (r > 0)
-		snprintf (b, sizeof b, "status %ld", r);
+	if (r > 0)	/* (stage 92: how far it came) */
+		snprintf (b, sizeof b, "status %ld, %ld of %ld bytes there (DMA"
+				" status $%02x)", r,
+				(long) ((adisk_got - adisk_end + n * 512) & 0xffffff),
+				n * 512, adisk_dst & 0xff);
 	else if (r == -3)
 		snprintf (b, sizeof b, "DMA short: %ld of %ld bytes (DMA status $%02x)",
 				(long) ((adisk_got - adisk_end + n * 512) & 0xffffff),
@@ -697,11 +700,23 @@ adisk_check (int wait)
 	{ extern void atari_beam_end (unsigned long);
 	  atari_beam_end (r ? 0 : aq.lba + aq.cnt); }	/* (stage 90) */
 	if (r)
-	{
+	{	/* (stage 92) once more by our own way first. It went to GEMDOS at
+		 * once, and TOS wrote its waiting sector (the log, a saved game)
+		 * before that read: the first thing the drive heard after failing.
+		 * The log's line only after the read is good again. Not where the
+		 * drive never ended (-2: seconds) or many sectors would not do */
+		char w[96];
+		long r2 = r;
+		strcpy (w, aerr (r, aq.cnt));
+		if (r != -2 && r != -4 && aq.cnt <= adisk_cap && adisk_errs < 32)
+			r2 = adisk_cmd (aq.target, (long) aq.lba, aq.cnt,
+					aq.bounce ? bb : aq.dst);
 		if (++adisk_errs <= 8)
-			log_add (log_Info, "disk: ACSI target %d, sector %lu x %ld: %s",
-					aq.target, aq.lba, aq.cnt, aerr (r, aq.cnt));	/* (stage 68: x n) */
-		return -1;
+			log_add (log_Info, "disk: ACSI target %d, sector %lu x %ld: %s%s",
+					aq.target, aq.lba, aq.cnt, w,	/* (stage 68: x n) */
+					r2 ? "" : " - read again: good");
+		if (r2)
+			return -1;
 	}
 	if (aq.bounce)
 	{

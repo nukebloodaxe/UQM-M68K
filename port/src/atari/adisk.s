@@ -504,6 +504,17 @@ ad_poll0:
 	move.b	$ffff860d.w,d0
 	cmp.l	adisk_end,d0
 	dbeq	d1,.cw
+	beq.s	.cwe
+	; (stage 92) Bytes missing and the signal gone again: that was no end.
+	; DharkStar's stage 91 logs, once a run: "status 255", a bus nobody
+	; drives - a target that has ended holds the line until its status is
+	; read. Stopping here left the drive in the middle of a read, and the
+	; next write to it (the log's, from TOS's buffer) was lost. It runs on
+	btst	#5,GPIP.w
+	beq.s	.cwe
+	addq.l	#1,adisk_glitch
+	bra	.run
+.cwe:
 	tst.b	ad_eset			; (stage 91) an end signal that came
 	beq.s	.nle			; late: counted, the longest
 	move.l	HZ200.w,d1
@@ -529,11 +540,17 @@ ad_poll0:
 	move.w	#$08a,(a0)		; the target's status byte
 	move.w	DISKCTL.w,d0
 	and.l	#$ff,d0
-	bne.s	.off
+	bne.s	.bad			; (stage 92)
 	move.l	adisk_got,d1
 	cmp.l	adisk_end,d1
 	beq.s	.all
 	moveq	#-3,d0			; short: bytes missing
+.bad:	; (stage 92) a read that failed: the target asked until it answers
+	; before anyone else sends it something (a WRITE above all)
+	move.l	d0,-(sp)
+	bsr	ad_quiet
+	bsr	ad_sync
+	move.l	(sp)+,d0
 	bra.s	.off
 .all:	btst	#0,adisk_dst+1
 	bne.s	.off
@@ -604,6 +621,11 @@ ad_sync:
 	addq.l	#1,adisk_syncs
 	lea	DMAMODE.w,a0
 	lea	DISKCTL.w,a1
+	bsr	ad_wrec			; (stage 92) after a write the drive may
+	moveq	#21,d1			; be saving: a byte is waited for 4 s then
+	bcc.s	.tw			; (else 100 ms), not given up in it
+	move.l	#AD_WRMAX,d1
+.tw:	move.l	d1,ad_stw
 	moveq	#9,d2			; tries
 	moveq	#0,d3			; good ones in a row
 .t:	move.w	#$088,(a0)
@@ -615,7 +637,7 @@ ad_sync:
 	move.w	#$008a,d0
 	move.l	d0,(a1)
 	move.l	HZ200.w,d1
-	add.l	#21,d1			; (100 ms a byte; the last: the end)
+	add.l	ad_stw,d1		; (100 ms a byte; the last: the end)
 .a:	btst	#5,GPIP.w
 	beq.s	.k
 	cmp.l	HZ200.w,d1
@@ -784,6 +806,7 @@ ad_critic:
 	rts
 
 	section	.bss,bss
+	xdef	adisk_glitch
 	xdef	adisk_gwaits,adisk_end,adisk_got,adisk_dbit,adisk_dst,adisk_tshort
 	xdef	adisk_tmo		; (stage 85) this read's limit, 200 Hz ticks
 	xdef	adisk_gpoff		; (stage 66)
@@ -820,6 +843,8 @@ adisk_hz1:	ds.l	1
 ad_ovec:	ds.l	1
 	xdef	adisk_noint,adisk_syncs,adisk_nosync	; (stage 90)
 adisk_noint:	ds.l	1	; reads whole without the target's INT
+adisk_glitch:	ds.l	1	; (stage 92) ends that were none
+ad_stw:	ds.l	1
 adisk_syncs:	ds.l	1	; ad_sync's calls
 adisk_nosync:	ds.l	1	; ... in vain
 ad_eat:		ds.l	1	; every byte there since

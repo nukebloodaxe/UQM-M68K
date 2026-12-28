@@ -3427,6 +3427,7 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 		 * read them in 8 KB pieces under the bands (some of them twice) */
 		extern int auio_pack_keep (unsigned long, long, long);
 		extern int atari_musmode;	/* 0 the pack, else modules */
+		extern int asnd_ahead_tiles (void);	/* (stage 92: no samples) */
 		extern long auio_pack_locate (void *, const char *, unsigned long *);
 		extern long atari_heap_free (long *largest);
 		extern int atari_nocbpl, atari_flag_present (const char *);
@@ -3441,7 +3442,7 @@ atari_comm_begin (const char *res, Color textf, Color textb, int wx, int wy,
 		if (sz > 0 && fr > sz + 250 * 1024L)
 			log_add (log_Info, "comm bands: %s, %ld KB, %s", name, sz >> 10,
 					auio_pack_keep (off, sz, atari_musmode
-					? 320 * 1024L : 65536L) ? "held in RAM" : "not held");
+					&& !asnd_ahead_tiles () ? 320 * 1024L : 65536L) ? "held in RAM" : "not held");
 	}
 	if (cb_convlog)
 	{
@@ -11214,6 +11215,7 @@ frame_canvas (FRAME f)
  * stamp is not needed. Else (another picture, a pack without it, the 60 Hz
  * view if it ever moved the picture) 0: made at run time as before.
  * NOMFLASH.TST: never; MFCHK.TST: made at run time and compared. */
+extern void auio_pack_hot (int on);
 static unsigned char *mf_data;
 static long mf_size;
 static char mf_tried;
@@ -11227,6 +11229,7 @@ extern long amf_put (unsigned short *t, const unsigned short *chk,
 void
 atari_mflash_free (void)
 {
+	auio_pack_hot (0);
 	free (mf_data);
 	mf_data = NULL;
 	mf_tried = 0;
@@ -11260,6 +11263,7 @@ atari_mflash_frame (FRAME dest, int x, int y, int w, int h, int numer,
 			free (mf_data);
 			mf_data = NULL;
 		}
+		auio_pack_hot (0);	/* (stage 92: the menu has all it needs) */
 	}
 	if (!mf_data)
 		return 0;

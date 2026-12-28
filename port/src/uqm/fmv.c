@@ -80,6 +80,13 @@ SplashScreen (void (* DoProcessing)(DWORD TimeOut))
 	DWORD TimeOut;
 
 	SleepThreadUntil (FadeScreen (FadeAllToBlack, ONE_SECOND / 120));
+#ifdef __ATARI__
+	if (DoProcessing)
+	{	/* (stage 92) */
+		extern void auio_pack_hot (int on);
+		auio_pack_hot (1);
+	}
+#endif
 	SetContext (ScreenContext);
 	s.origin.x = s.origin.y = 0;
 	s.frame = CaptureDrawable (LoadGraphic (TITLE_ANIM));

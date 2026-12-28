@@ -419,6 +419,11 @@ pack_find_rel (uio_DirHandle *dir, const char *rel, int *decided)
 static unsigned char pc_buf[PC_SIZE] __attribute__ ((aligned (4)));	/* (stage 62: own reads straight in) */
 static unsigned long pc_off;
 static long pc_len;
+/* (stage 92) under bands 6 KB: 8 KB are a sector or three more than end in
+ * a frame's free lines (asnd_dma.c bw_load), the rest was a second read,
+ * over the picture */
+extern volatile long hw_cb_active;
+#define PC_WIN (hw_cb_active ? 6144L : PC_SIZE)
 
 /* (stage 62) UQM.PAK read without the hard disk driver (adisk.c), mapped
  * at the sound's start (UQM.CFG read by then); NOPKDIRECT.TST: not */
@@ -569,7 +574,8 @@ pack_read (unsigned long off, void *buf, long n)
 	if (pc_len <= 0 || off < pc_off || off + n > pc_off + pc_len)
 	{
 		unsigned long a = off & ~511UL;	/* (sector aligned) */
-		pc_len = pack_read_raw (a, pc_buf, PC_SIZE);
+		pc_len = pack_read_raw (a, pc_buf, off + n > a + PC_WIN
+				? PC_SIZE : PC_WIN);
 		pc_off = a;
 		if (pc_len <= 0 || off >= pc_off + pc_len)
 		{
@@ -1602,7 +1608,8 @@ auio_pack_peek (unsigned long off, long n)
 	if (pc_len <= 0 || off < pc_off || off + n > pc_off + pc_len)
 	{
 		unsigned long a = off & ~511UL;
-		pc_len = pack_read_raw (a, pc_buf, PC_SIZE);
+		pc_len = pack_read_raw (a, pc_buf, off + n > a + PC_WIN
+				? PC_SIZE : PC_WIN);
 		pc_off = a;
 		if (pc_len <= 0 || off + n > pc_off + pc_len)
 		{
@@ -1615,6 +1622,18 @@ auio_pack_peek (unsigned long off, long n)
 
 /* (stage 90) from outside the heap's largest block if it fits there; from
  * that one only where room more is left in it */
+/* memory ran out (amain.c atari_squeeze) */
+int
+auio_keep_drop (void)
+{
+	if (!pk_kp)
+		return 0;
+	free (pk_kp);
+	pk_kp = NULL;
+	pk_kn = 0;
+	return 1;
+}
+
 int
 auio_pack_keep (unsigned long off, long n, long room)
 {
@@ -1628,8 +1647,26 @@ auio_pack_keep (unsigned long off, long n, long room)
 	if (n <= 0)
 		return 0;
 	atari_heap_free (&big);
-	fill = malloc (big - 64);
-	pk_kp = malloc (n);
+	/* (stage 92) room < 0: at the largest block's top, what is made while
+	 * it is held goes below and the block is whole again after it */
+	if (room < 0)
+	{
+		if (big < n + 400 * 1024L)
+			return 0;
+		fill = malloc (big - n - 512);
+	}
+	else
+		fill = malloc (big - 64);
+	{	/* (stage 92) this one may fail: nothing is to be given up for it
+		 * (with the heap in one piece it always failed, and the talk's
+		 * tune just read ahead was dropped) */
+		extern int (*volatile __malloc_squeeze) (void);	/* (volatile: gcc
+				 * takes malloc for one that reads no variable) */
+		int (*q) (void) = __malloc_squeeze;
+		__malloc_squeeze = NULL;
+		pk_kp = malloc (n);
+		__malloc_squeeze = q;
+	}
 	free (fill);
 	if (!pk_kp && big >= n + room)
 		pk_kp = malloc (n);
@@ -1644,6 +1681,48 @@ auio_pack_keep (unsigned long off, long n, long room)
 	pk_ko = off;
 	pk_kn = n;
 	return 1;
+}
+
+/* (stage 92) The files read while the title picture is up (tools/mkhot.py:
+ * 176, 6 bytes to 60 KB each, from all over the pack), side by side at its
+ * end: read whole before the picture comes, and held till the main menu has
+ * its own. One at a time they were ~150 reads with a seek each under its
+ * bands - ~10 s, and 2645 of the 2754 late colours of DharkStar's stage 91
+ * Pack log (Modules 2726 of 2809). on 0 lets it go. NOHOT.TST: as before */
+void
+auio_pack_hot (int on)
+{
+	extern int atari_flag_present (const char *);
+	static unsigned long off;
+	static char held;
+	unsigned long t[3];
+	long size;
+	if (!on)
+	{
+		if (held && pk_kn && pk_ko == off)
+			auio_keep_drop ();
+		held = 0;
+		return;
+	}
+	if (pack_fh < 0 || atari_flag_present ("NOHOT.TST"))
+		return;
+	size = Fseek (0, (short) pack_fh, 2);
+	pack_pos = -1;
+	if (size < 512 || pack_read_raw (size - 512, pc_buf, 512) != 512)
+		return;
+	pc_len = 0;
+	memcpy (t, pc_buf + 500, 12);
+	if (t[0] != 0x55514854UL || t[1] >= (unsigned long) size
+			|| t[2] > (unsigned long) size - t[1])
+	{
+		log_add (log_Info, "pack: no stretch of start files (an older"
+				" UQM.PAK): more flicker on the title picture");
+		return;
+	}
+	off = t[1];
+	held = auio_pack_keep (off, t[2], -1);
+	log_add (log_Info, "pack: the start's files, %lu KB: %s", t[2] >> 10,
+			held ? "held" : "no memory");
 }
 
 /* (stage 47) the pack's window holds all of off .. off + n */

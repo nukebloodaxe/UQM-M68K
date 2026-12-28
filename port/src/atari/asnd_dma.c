@@ -45,6 +45,7 @@
 
 extern unsigned long asnd_dmapos (void);
 extern void asnd_copy (signed char *d, const signed char *s, long n);
+extern void asnd_copyhalf (signed char *d, const signed char *s, long n);
 extern void asnd_copyvol (signed char *d, const signed char *s, long n,
 		const signed char *tab);
 extern void asnd_zero (signed char *d, long n);
@@ -296,6 +297,27 @@ extern void amod_mixh (signed char *d, long n);
 extern void amod_stop (void);
 extern void amod_gain (long g);
 #define MOD_PAD 2600	/* amod.s: a sample's padding */
+/* (stage 92) A module compiled by tools/mktiles.py: its rows as sums of
+ * finished pieces of sound (atile.s: 1-3 % of the CPU for what the mixer
+ * above takes 12-32), in MODULES.PAK as two entries more a module, for a
+ * 12517 Hz and a 6258 Hz ring; loaded in blocks of 32 KB (a talk has 600 KB
+ * free, 280 in one piece). tile_pick: the one the heap has room for, else
+ * the module itself. NOTILES.TST: always the module. */
+#define TILE_CH 32
+#define TILE_BLK 32768L
+#define TILE_HX12 0x5a7e1251UL
+#define TILE_HX6 0x5a7e0625UL
+extern long atile_init (unsigned char **chunk);
+extern void atile_mix (signed char *d, long n), atile_mixh (signed char *d,
+		long n);
+static unsigned char st_tile;	/* what plays is a tile set */
+static unsigned char *tl_ch[TILE_CH];
+static unsigned long tl_n, tl_lost_n, tl_lost_t;
+static unsigned char tl_lost, tl_deny;	/* asnd_tiles_drop */
+static long tl_i;	/* the module they stand for */
+static int tl_loop;
+extern int adisk_free;
+static unsigned char *mp_at (long off);
 static void st_mix (long max);
 static void asnd_poll_full (void *from);
 static unsigned long mix_t, mix_until;	/* (stage 85) the last mix; none before */
@@ -331,7 +353,11 @@ static unsigned long hold_t0;
 static void hold_bg (void);
 static int hold_piece (int who, long max);
 static unsigned char *mp_buf;	/* (stage 87) asnd_music_ahead */
+static void tile_back (void), mod_free (void);
 static long mp_i, mp_n, mp_got;
+static long mp_v;	/* (stage 92) the entry read for the module mp_i, */
+static unsigned char mp_tile;	/* a tile set: its blocks (mp_buf the first) */
+static unsigned char *mp_ch[TILE_CH];
 extern unsigned long mp_hits, mp_part;
 static void hold_start (int who);
 extern short am_pend;	/* (stage 86) amod.s */
@@ -410,7 +436,9 @@ fill (signed char *d, long n)
 				long run = SRING - r;
 				if (run > left)
 					run = left;
-				if (st_usevol)
+				if (st_usevol && st_gain == 128)	/* (stage 92: speech) */
+					asnd_copyhalf (dd, sring + r, run);
+				else if (st_usevol)
 					asnd_copyvol (dd, sring + r, run, st_vol);
 				else
 					asnd_copy (dd, sring + r, run);
@@ -699,7 +727,11 @@ selftest (void)
 		case 3: asnd_mixz2 (c + 4, f1, f2, n); break;
 		case 4: asnd_addsat (c + 4, f1, n); break;
 		case 5: asnd_copy (c + 4, f2, n); break;
-		case 6: asnd_copyvol (c + 4, f2, n, t); break;
+		case 6: if (k & 8)	/* (stage 92) */
+					asnd_copyhalf (c + 4, m, n);
+				else
+					asnd_copyvol (c + 4, f2, n, t);
+				break;
 		case 7: asnd_mix1 (c + 4, c + 4, f1, n); break;	/* in place */
 		}
 		for (i = 0; i < 64; i++)
@@ -715,7 +747,8 @@ selftest (void)
 				case 4: v = m[i] + f1[j] - 34;
 					want = v > 127 ? 127 : v < -128 ? -128 : v; break;
 				case 5: want = f2[j]; break;
-				case 6: want = t[(unsigned char) f2[j]]; break;
+				case 6: want = k & 8 ? m[j] >> 1
+						: t[(unsigned char) f2[j]]; break;
 				}
 			if (c[i] != (signed char) want)
 				bad++;
@@ -970,7 +1003,7 @@ asnd_init (void)
 					mpk.fh = fh;
 					mpk.t = t;
 					mpk.n = (long) n;
-					log_add (log_Info, "sound: MODULES.PAK, %ld modules;"
+					log_add (log_Info, "sound: MODULES.PAK, %ld entries;"
 							" music from %s", (long) n, atari_musmode == 0
 							? "MUSIC.PAK (setup: Music Pack)" : atari_musmode
 							== 1 ? "the modules (setup: Music Modules)"
@@ -1341,6 +1374,9 @@ asnd_exit (void)
 					/ (snd_rate * (snd_st ? 2 : 1));
 			log_add (log_Info, "sound: module files read ahead %lu, in part %lu",
 				mp_hits, mp_part);
+		if (tl_n || tl_lost_n)
+			log_add (log_Info, "sound: %lu of the modules as tiles, %lu tunes"
+					" stopped for memory", tl_n, tl_lost_n);
 		log_add (log_Info, "sound: modules played %lu (failed %lu), %lu.%lu"
 					" s of sound mixed in %lu ms: %lu %% of the CPU while one"
 					" plays%s", asnd_mod_n, asnd_mod_fail, secs10 / 10,
@@ -1406,6 +1442,13 @@ asnd_exit (void)
 							bw_hist[c][5], bw_hist[c][6], bw_hist[c][7],
 							bw_hist[c][8], bw_hist[c][9], bw_lo[c] >> 3,
 							bw_hi[c] >> 3);
+				{
+					extern long adisk_glitch;
+					if (adisk_glitch)	/* (stage 92) */
+						log_add (log_Info, "disk: %ld end signals in the middle"
+								" of a read that were none: not stopped there",
+								adisk_glitch);
+				}
 				{
 					extern long adisk_noint, adisk_syncs, adisk_nosync;
 					if (adisk_syncs)
@@ -1933,6 +1976,32 @@ bw_note (long cnt, int cls)
 	for (i = 0; i < 9 && l >= lim[i]; i++)
 		;
 	bw_hist[cls][i]++;
+	/* (stage 92) DharkStar's drive answers one load in ten in 40-60 lines,
+	 * the others in 120-140: one of those opened the range to "48-141" for
+	 * tens of reads, and nothing fitted a frame's free lines. A quick one
+	 * is left out where the range is a slow one's (its bytes come early,
+	 * over the picture's last bands: that one read) - unless four come in a
+	 * row, a drive that is quick from now on. Not for the reads that go on
+	 * (cls 2): both are usual there. */
+	{
+		static unsigned char quick[3];
+		if (cls != 2 && l < 90)
+		{
+			if (bw_hi[cls] > 110 * 8 && quick[cls] < 4)
+			{
+				quick[cls]++;
+				if (bw_lo[cls] < 90 * 8)
+					bw_lo[cls] = 100 * 8;
+				return;
+			}
+		}
+		else
+		{
+			quick[cls] = 0;
+			if (cls != 2 && bw_lo[cls] < 90 * 8)
+				bw_lo[cls] = (l - 8) * 8;
+		}
+	}
 	l *= 8;
 	s = bw_seen[cls] < 16 ? 4 : 1;	/* (quicker at first) */
 	if (bw_seen[cls] < 16)
@@ -2495,7 +2564,7 @@ ar_poll (int wait)
 	rd_note (c, n, hw_cb_late - ar_l0);
 	if (who != 5 && (WHO_M (who) ? ar_gen != st_gen : ar_gen != sp_gen))
 		return 1;	/* (the tune / clip changed: dropped) */
-	dst = who == 5 ? (signed char *) mp_buf + mp_got
+	dst = who == 5 ? (signed char *) mp_at (mp_got)
 			: who == 3 ? (signed char *) sp_hold + sp_hf
 			: who == 4 ? (signed char *) st_hold + st_hf
 			: (who == 1 ? sring : vring) + ar_w;
@@ -3422,6 +3491,8 @@ static void __attribute__ ((noinline))
 asnd_poll_full (void *from)
 {
 	int spfirst = 0;
+	if (tl_lost)	/* (stage 92) */
+		tile_back ();
 	if (sv_log && (asnd_starved != sv_last || asnd_spk_starved != sv_lastsp))
 	{	/* (stage 62, test) where the rings ran dry: the poll gap before */
 		extern volatile long hw_vbl_count;
@@ -3568,6 +3639,120 @@ hold_room (long want, long cap)
  * small blocks go below, and the hold's space joins the block again when
  * it is freed - taken from the bottom it split the block for good (557 ->
  * 422 KB after the conversations) */
+static void *hold_alloc (long n);
+static unsigned char *
+mp_at (long off)
+{
+	return mp_tile ? mp_ch[off >> 15] + (off & (TILE_BLK - 1)) : mp_buf + off;
+}
+static void
+tile_free (unsigned char **c)
+{
+	int k;
+	for (k = 0; k < TILE_CH; k++)
+	{
+		free (c[k]);
+		c[k] = NULL;
+	}
+}
+/* blocks for n bytes: 0 = no room */
+static int
+tile_alloc (unsigned char **c, long n)
+{
+	int k;
+	for (k = 0; n > 0; k++, n -= TILE_BLK)
+		if (k >= TILE_CH || (c[k] = hold_alloc (n > TILE_BLK ? TILE_BLK : n))
+				== NULL)
+		{
+			tile_free (c);
+			return 0;
+		}
+	return 1;
+}
+static long
+mpk_find (unsigned long hd)
+{
+	long lo = 0, hi = mpk.n - 1;
+	while (lo <= hi)
+	{
+		long mid = (lo + hi) >> 1;
+		if (mpk.t[mid].hash == hd)
+			return mid;
+		if (mpk.t[mid].hash < hd)
+			lo = mid + 1;
+		else
+			hi = mid - 1;
+	}
+	return -1;
+}
+/* the entry to play for module i: the full rate's tiles, the half rate's or
+ * the module itself. A set no larger than what the live mixer takes (the
+ * file and its samples again, padded: about twice the file) always, if it
+ * fits; a larger one only where so much stays free as mktiles.py wrote into
+ * its entry: a talk's tune 340 KB (230 at half rate; its pictures, bands and
+ * held speech take ~250), any other 430 (an orbit and a landing: s01_luna
+ * ran out of memory with 230) */
+static long
+tile_pick (long i)
+{
+	extern int atari_flag_present (const char *);
+	extern long atari_heap_free (long *largest);
+	static signed char off = -1;
+	long fr, v;
+	int k;
+	if (off < 0)
+		off = atari_flag_present ("NOTILES.TST") != 0;
+	if (off || tl_deny)
+		return i;
+	fr = atari_heap_free (NULL);
+	for (k = atari_musmode == 1 && snd_rate > 9000 ? 0 : 1; k < 2; k++)
+	{
+		long n;
+		v = mpk_find (mpk.t[i].hash ^ (k ? TILE_HX6 : TILE_HX12));
+		if (v < 0)
+			continue;
+		n = fr - (long) mpk.t[v].total;
+		if (n >= (long) mpk.t[v].once * 1024L || (n >= 128 * 1024L
+				&& mpk.t[v].total <= 2 * mpk.t[i].total))
+			return v;
+	}
+	return i;
+}
+
+/* memory ran out (amain.c atari_squeeze, the last thing it asks): the tiles
+ * or the module that play go, the module comes back by tile_back when there
+ * is room. The tune is silent till then - it was a bus error, or a landing
+ * on a black surface (stage 91, the Moon with Modules) */
+int
+asnd_tiles_drop (void)
+{
+	if (!st_mod || !st_on)
+		return 0;
+	st_on = 0;
+	mod_free ();
+	tl_lost = 1;
+	tl_lost_t = TICKS_200;
+	tl_lost_n++;
+	return 1;
+}
+static int mod_start (long i, int loop);
+static void
+tile_back (void)
+{
+	extern long atari_heap_free (long *largest);
+	long big;
+	if (TICKS_200 - tl_lost_t < 200 || hw_rd_busy || ar_who || adisk_free)
+		return;
+	tl_lost_t = TICKS_200;
+	atari_heap_free (&big);
+	if (big < 2 * (long) mpk.t[tl_i].total + 64 * 1024L)
+		return;
+	tl_lost = 0;
+	tl_deny = 1;
+	mod_start (tl_i, tl_loop);
+	tl_deny = 0;
+}
+
 static void *
 hold_alloc (long n)
 {
@@ -3693,6 +3878,7 @@ hold_piece (int who, long max)
  * the rest. At the top of the largest block, as a hold. NOMODAHEAD.TST:
  * read at its start, as before. */
 unsigned long mp_hits, mp_part;	/* there whole, or not */
+int asnd_ahead_tiles (void) { return mp_tile; }
 int
 asnd_ahead_drop (void)
 {
@@ -3700,8 +3886,12 @@ asnd_ahead_drop (void)
 		return 0;
 	if (ar_who == 5)
 		ar_settle ();
-	free (mp_buf);
+	if (mp_tile)
+		tile_free (mp_ch);
+	else
+		free (mp_buf);
 	mp_buf = NULL;
+	mp_tile = 0;
 	return 1;
 }
 void
@@ -3717,13 +3907,41 @@ asnd_music_ahead (unsigned long h)
 	if (off || ar_nobg || !(h & TUNE_MOD) || !sring || !asnd_on || !mpk.df
 			|| !mpk.df->n || i < 0 || i >= mpk.n)
 		return;
-	mp_i = i;
-	mp_n = (long) mpk.t[i].total;
-	mp_got = 0;
-	atari_heap_free (&big);
-	if (big < mp_n + 160 * 1024L)
+	{	/* (stage 86) the tune that plays gives its memory back before this
+		 * one starts: what is free now is the least */
+		long v = tile_pick (i);
+		mp_i = i;
+		mp_v = v;
+		mp_n = (long) mpk.t[v].total;
+		mp_got = 0;
+		if (v != i)
+		{
+			if (tile_alloc (mp_ch, mp_n))
+				mp_tile = 1, mp_buf = mp_ch[0];
+		}
+		else
+		{
+			atari_heap_free (&big);
+			if (big < mp_n + 160 * 1024L)
+				return;
+			mp_buf = hold_alloc (mp_n);
+		}
+		i = v;
+	}
+	if (mp_tile && !hw_cb_active)
+	{	/* (stage 92) no picture's bands to disturb now, and there will be
+		 * when the tune starts: all of it at once (~30 ms a block) */
+		while (mp_got < mp_n)
+		{
+			long m = mp_n - mp_got > TILE_BLK ? TILE_BLK : mp_n - mp_got;
+			if (atari_pk_dread (mpk.df, mpk.t[i].off + mp_got, mp_at (mp_got),
+					m) != m)
+				break;
+			mp_got += m;
+			asnd_poll ();
+		}
 		return;
-	mp_buf = hold_alloc (mp_n);
+	}
 	/* to the pack's next sector at once: from there on 64 KB a read,
 	 * straight into place (a longer one than the streams': nothing polls
 	 * for 0.1 s at a time while a screen is made) */
@@ -3773,12 +3991,14 @@ hold_bg (void)
 	if (who == 5)
 	{	/* (stage 87) to a sector's end of the pack, as hold_next */
 		long e;
-		at = (long) mpk.t[mp_i].off + mp_got;
+		at = (long) mpk.t[mp_v].off + mp_got;
 		n = mp_n - mp_got > 65536L ? 65536L : mp_n - mp_got;
+		if (mp_tile && n > TILE_BLK - (mp_got & (TILE_BLK - 1)))
+			n = TILE_BLK - (mp_got & (TILE_BLK - 1));	/* (a block) */
 		e = (at + n) & -512L;
 		if (e > at)
 			n = e - at;
-		ar_start (5, f, at, n, (signed char *) mp_buf + mp_got, 0, 0);
+		ar_start (5, f, at, n, (signed char *) mp_at (mp_got), 0, 0);
 		return;
 	}
 	n = hold_next (who, 16384, &at);
@@ -3796,6 +4016,9 @@ mod_free (void)
 	free (mod_file);
 	free (mod_reg);
 	mod_file = mod_reg = NULL;
+	if (st_tile)
+		tile_free (tl_ch);
+	st_tile = 0;
 }
 
 /* (stage 73) up to max bytes of the module into the music ring (its free
@@ -3812,17 +4035,32 @@ st_mix (long max)
 		return;	/* a few bytes a call cost the voices' set-up each */
 	if (!st_looping && n > st_end - st_pos)
 		n = st_end - st_pos;
-	n &= ~3L;
+	n &= st_tile ? ~15L : ~3L;	/* (whole longs of tiles, each sample 1,
+								 * 2 or 4 bytes of the ring) */
 	while (n > 0)
 	{
 		long k = n < SRING - w ? n : SRING - w;
-		if (snd_st)
+		if (st_tile && !snd_st)
+		{	/* (stage 92) */
+			if (mod_half)
+				atile_mixh ((signed char *) sring + w, k);
+			else
+				atile_mix ((signed char *) sring + w, k);
+		}
+		else if (snd_st)
 		{	/* stereo ring: mono, then each sample both sides */
 			long j, m = k / 2;
 			if (m > (long) sizeof mod_tmp)
 				m = sizeof mod_tmp;
 			k = m * 2;
-			if (mod_half)
+			if (st_tile)
+			{
+				if (mod_half)
+					atile_mixh (mod_tmp, m);
+				else
+					atile_mix (mod_tmp, m);
+			}
+			else if (mod_half)
 				amod_mixh (mod_tmp, m);
 			else
 				amod_mix (mod_tmp, m);
@@ -3846,6 +4084,62 @@ st_mix (long max)
 		st_eof = 1;
 }
 
+/* (stage 92) the tile set v (tile_pick), read ahead or now: 1 = ready */
+static int
+tile_start (long v, int ahead)
+{
+	struct tune *t = mpk.t + v;
+	long got = 0, n = (long) t->total;
+	int k;
+	if (ahead)
+	{
+		if (ar_who)
+			ar_settle ();
+		got = mp_got;
+		for (k = 0; k < TILE_CH; k++)
+			tl_ch[k] = mp_ch[k], mp_ch[k] = NULL;
+		mp_buf = NULL;
+		mp_tile = 0;
+		if (got >= n)
+			mp_hits++;
+		else
+			mp_part++;
+	}
+	else
+	{
+		asnd_ahead_drop ();
+		if (!tile_alloc (tl_ch, n))
+			return 0;
+	}
+	while (got < n)
+	{
+		long o = got & (TILE_BLK - 1), m = TILE_BLK - o;
+		unsigned char *d = tl_ch[got >> 15] + o;
+		if (m > n - got)
+			m = n - got;
+		if (!(mpk.df && mpk.df->n && atari_pk_dread (mpk.df, t->off + got, d,
+				m) == m) && !(Fseek (t->off + got, mpk.fh, 0)
+				== (long) (t->off + got) && Fread (mpk.fh, m, d) == m))
+			break;
+		got += m;
+	}
+	if (got < n || !atile_init (tl_ch))
+	{
+		tile_free (tl_ch);
+		if (asnd_mod_fail++ < 10)
+			log_add (log_Warning, "sound: tiles %ld not loaded", v);
+		return 0;
+	}
+	st_tile = 1;
+	mod_half = snd_rate > 9000 && !*(unsigned short *) (tl_ch[0] + 4);
+	mod_eager = 0;
+	if (tl_n++ < 3)
+		log_add (log_Info, "sound: tune %ld: %ld KB of tiles at %d Hz", v,
+				n >> 10, *(unsigned short *) (tl_ch[0] + 4) ? 12517 : 6258);
+	asnd_mod_n++;
+	return 1;
+}
+
 /* (stage 73) a module tune's start: the file read whole, its samples
  * padded into a region (amod.s), the ring primed for ~0.5 s; 0 failed */
 static int
@@ -3854,8 +4148,22 @@ mod_start (long i, int loop)
 	struct tune *t = mpk.t + i;
 	long reg;
 	long once = (long) t->loop;
-	long got = 0;
+	long got = 0, v;
 	mod_free ();
+	tl_i = i;
+	tl_loop = loop;
+	v = mp_buf && mp_i == i ? mp_v : tile_pick (i);
+	if (v != i)
+	{	/* (stage 92) compiled: its tiles, no replay */
+		if (tile_start (v, mp_buf && mp_i == i))
+		{
+			once = (long) mpk.t[v].loop << (mod_half + (snd_st != 0));
+			once &= ~15L;
+			goto play;
+		}
+	}
+	if (mp_buf && mp_tile)
+		asnd_ahead_drop ();
 	if (mp_buf && mp_i == i)
 	{	/* (stage 87) read ahead: what is there of it */
 		if (ar_who)
@@ -3942,6 +4250,8 @@ mod_start (long i, int loop)
 		return 0;
 	}
 	asnd_mod_n++;
+	once = (snd_rate > 9000 ? once : once / 2) * (snd_st ? 2 : 1);
+play:
 	st_mod = 1;
 	st_r = st_w = 0;
 	st_eof = 0;
@@ -3950,8 +4260,7 @@ mod_start (long i, int loop)
 	st_df = NULL;
 	st_looping = loop || !once;
 	st_loop = 0;
-	st_end = st_looping ? 0x7fffffffL
-			: (snd_rate > 9000 ? once : once / 2) * (snd_st ? 2 : 1);
+	st_end = st_looping ? 0x7fffffffL : once;
 	cap_go = 1;
 	st_primed = 0;
 	st_on = 1;
@@ -3985,6 +4294,7 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 	struct tune *t;
 	(void) m;
 	st_on = 0;
+	tl_lost = 0;
 	st_gen++;
 	if (WHO_M (ar_who))
 		ar_settle ();	/* (stage 62: the last tune's read, dropped) */
@@ -4085,6 +4395,7 @@ void
 asnd_music_stop (void)
 {
 	st_on = 0;
+	tl_lost = 0;
 	mplay = 0;
 	st_gen++;
 	if (ar_who == 4)

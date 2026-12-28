@@ -33,6 +33,7 @@
 ;   asnd_dma_on (start, end, mode) / asnd_dma_off ()
 
 	section	.text,code
+	xdef	asnd_copyhalf
 	xdef	asnd_dmapos,asnd_copy,asnd_copyvol,asnd_zero,asnd_addsat
 	xdef	asnd_mix1,asnd_mix2,asnd_mixz1,asnd_mixz2
 	xdef	asnd_dma_on,asnd_dma_off,asnd_spk_add,asnd_spk_fast
@@ -114,6 +115,37 @@ asnd_copyvol:
 	endr
 	dbf	d1,.l
 	move.l	(sp)+,a2
+	rts
+
+; (stage 92) asnd_copyhalf (dst, src, n): at half volume, the music under
+; speech - what asnd_copyvol does with that table, four samples at a time:
+; the long shifted, the bits from the next byte off, then bit 6 (the sign)
+; copied into bit 7: + $40 (no carry leaves a byte), and bit 6 turned back.
+; 16 cycles a sample instead of 28
+asnd_copyhalf:
+	movem.l	d2-d4,-(sp)
+	move.l	16(sp),a1
+	move.l	20(sp),a0
+	move.l	24(sp),d1
+	move.l	#$7f7f7f7f,d2
+	move.l	#$40404040,d3
+	lsr.l	#2,d1
+	moveq	#3,d4
+	and.w	d1,d4
+	lsr.w	#2,d1
+	mulu	#6*2,d4			; (a sample group: 6 words)
+	neg.w	d4
+	jmp	.e(pc,d4.w)
+.l:	rept	4
+	move.l	(a0)+,d0
+	lsr.l	#1,d0
+	and.l	d2,d0
+	add.l	d3,d0
+	eor.l	d3,d0
+	move.l	d0,(a1)+
+	endr
+.e:	dbf	d1,.l
+	movem.l	(sp)+,d2-d4
 	rts
 
 ; loop skeleton: d1 = byte count; the body handles one long. First the

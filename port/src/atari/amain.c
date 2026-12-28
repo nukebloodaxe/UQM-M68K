@@ -496,9 +496,12 @@ atari_squeeze (void)
 	extern int ste_sb_release (void);	/* (stage 46) starbase.c */
 	extern int ste_ip_release (void);	/* (stage 50) solarsys.c */
 	extern int asnd_ahead_drop (void);	/* (stage 87) asnd_dma.c */
-	return asnd_ahead_drop () || atari_park_squeeze () || ste_sb_release () || ste_ip_release ()
+	extern int auio_keep_drop (void);	/* (stage 92) auio.c */
+	extern int asnd_tiles_drop (void);	/* (stage 92) asnd_dma.c */
+	return asnd_ahead_drop () || auio_keep_drop () || atari_park_squeeze () || ste_sb_release () || ste_ip_release ()
 			|| ste_stars_squeeze ()
-			|| ste_surf_squeeze () || atari_pre_squeeze ();
+			|| ste_surf_squeeze () || atari_pre_squeeze ()
+			|| asnd_tiles_drop ();
 }
 
 long atari_free_at_start;
