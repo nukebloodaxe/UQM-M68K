@@ -47,6 +47,11 @@
 - The model of DharkStar's STE, st_dhark: late colours 44-124,
   borders lost 16-27, a talk's frame 37-38 ms; stage 92 on the same timings
   60-122, 19-22.
+- **David, Steem SSE, Modules (28 Dec, 16 minutes):** the battle ends: the
+  Ilwrath's tune over after 4.5 s (4.4, tiles), the Vindicator's after 3.2 s
+  (3.2, live). Then the starbase, shipyard, outfit and a sale. 887,717 splits,
+  0 late; no border lost; mixing 2 % of the CPU (19 % in his stage 92 log); 5
+  starved fills.
 - Not on a real STE.
 
 ## Mistakes to keep in mind
@@ -57,4 +62,10 @@
   took the tiles. NOTILES.TST is part of the suite now.
 
 ## Next
+- UQM.LOG's first line says "compiled Dec 22" in every build since then: only
+  uqm.c's date. The stage's number belongs there.
+- 5 starved fills in David's log (~0.2 s of silence), place unknown:
+  STARVLOG.TST says where.
+- The heap's largest block falls from 593 to 184 KB by the end of the first
+  talk and stays there (733-939 KB free in all).
 - As STAGE-92 "Next".
