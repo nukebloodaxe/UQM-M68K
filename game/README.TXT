@@ -33,6 +33,11 @@ Optional, next to UQM.PRG (download the one variant you want):
   MAINMENU.PAK  a main-menu tune (same variant as MUSIC.PAK). UQM
                 0.8.0 has no main-menu music; without it the menu is
                 silent, as on the PC.
+  MODULES.PAK   the original music as modules (21 MB), for Setup ->
+                Music: Modules or Modules 6 kHz. From stage 92 on it
+                also holds them compiled for the STE: the music then
+                takes 1-3 % of the CPU. Needs stage 92's UQM.PRG for
+                that; an older MODULES.PAK plays as before.
   SURF.PAK      every planet's surface precomputed (50 MB): orbit
                 entries several seconds quicker. It can live elsewhere:
                 put its full path (e.g. D:\UQMDATA\SURF.PAK) in a
@@ -48,7 +53,7 @@ With a stereo pack, effects play in both speakers alike, even with
 Setup -> Positional Sound Effects on (positional effects were silent
 in Steem SSE). UQM.LOG's "sound: effects" lines count the effects
 played, at each battle's start and at the end.
-Sizes: UQM.PAK is 32 MB, so UQM.PRG's partition needs about 34 MB
+Sizes: UQM.PAK is 32 MB, so UQM.PRG's partition needs about 35 MB
 free. The whole game's MUSIC.PAK is 60 MB at 12517 Hz mono, 120 MB in
 stereo, half that at 6258 Hz: a single file that size needs a partition
 larger than it (HDDRIVER and similar drivers make big partitions on TOS

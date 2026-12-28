@@ -18,6 +18,17 @@ tc/            toolchain glue: m68k-elf-gcc 13.3 (tc/build-gcc.sh builds it into
 tools/
   mkmods.py      (stage 73) MODULES.PAK from the content zip(s): the .mod files,
                  their first pass and gain (modref.py: Iron Seed's reference replay)
+  mktiles.py     (stage 92) OUT.PAK MODULES.PAK CONTENT.zip...: every module
+                 compiled to tile sets at 6258 and 12517 Hz, added to
+                 MODULES.PAK (mkmods.py's first); its docstring has the
+                 format. --only a,b, --wav DIR
+  tiletest/      (stage 92) run.sh MODULES.PAK [name...]: atile.s in Hatari
+                 against mktiles.py's play(), byte for byte, and its CPU
+  mkhot.py       (stage 92) IN.PAK hot_title.txt OUT.PAK: the files read under
+                 the title picture side by side at UQM.PAK's end - after
+                 every mkpack.py
+  research92/    (28 Dec) RESEARCH-92's tests: toscache.c (when TOS writes),
+                 m.s / b.c (mixing loops timed)
   modtest/       (stage 73) run.sh MOD RATE HALF [SECS]: amod.s's CPU in Hatari
                  (modtest.s), OUT.wav; gen_amodtab.py: amod_tab.i. (stage 76)
                  env AMODDIR: another folder with amod.s + amod_tab.i (the
@@ -65,6 +76,11 @@ tools/
                  HATARI_ACSI_BUSY=n,us: after every nth write the drive is
                  busy saving, a command then loses it ("a write lost");
                  HATARI_ACSI_WRLOG=1
+                 (stage 92) acsi-model-6.patch: HATARI_ACSI_ODD=90 (loads that
+                 go on a little later are quick too), HATARI_ACSI_GLITCH=n
+                 [,us] (an end signal in every nth read that is none:
+                 "status 255"); the CPU no longer slowed while the drive is
+                 only busy saving
   autoplay/st_dhark.txt  (stage 91) a session as DharkStar plays it: menus,
                  the whole intro, two talks. paths.sh's script now
   autoplay/paths.sh  (stage 90) PRG [SCRIPT]: that model with Pack, Modules

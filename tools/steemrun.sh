@@ -24,7 +24,7 @@ STEEM=$(readlink -f ${STEEM:-/home/claude/ctools/steem/Steem.SSE.4.2.1.Linux64})
 GAME=$(readlink -f ${GAME:-$D/../game}); DISP=${DISP:-:99}
 G=$O/g; rm -rf $G; mkdir -p $G/SAVE $G/TEAMS $G/AUTO
 cp ${PRG:-$GAME/UQM.PRG} $G/UQM.PRG
-for p in UQM.PAK MUSIC.PAK MUSIC3DO.PAK MAINMENU.PAK SURF.PAK; do [ -f $GAME/$p ] && ln -s $(readlink -f $GAME/$p) $G/$p; done
+for p in UQM.PAK MUSIC.PAK MUSIC3DO.PAK MAINMENU.PAK SURF.PAK MODULES.PAK; do [ -f $GAME/$p ] && ln -s $(readlink -f $GAME/$p) $G/$p; done
 cp $GAME/TEAMS/* $G/TEAMS/ 2>/dev/null
 [ -n "$SPEECH" ] && [ -d $GAME/SPEECH ] && ln -s $(readlink -f $GAME/SPEECH) $G/SPEECH
 cp $D/icdrun/ZRUN.PRG $G/AUTO/

@@ -1,0 +1,18 @@
+--- a/src/hdc.c
++++ b/src/hdc.c
+@@ -1178,6 +1178,15 @@
+ 					nAcsiT0 = CyclesGlobalClockCounter
+ 						+ (Uint64)(5100 + (seed >> 16) % 1300) * 8;
+ 			}
++			else if (on)
++			{	/* research, 28 Dec: HATARI_ACSI_ODD=c: c % of the others
++				 * are quick too (2.4-3.6 ms) */
++				static int c = -1;
++				if (c < 0)
++					c = (e = getenv("HATARI_ACSI_ODD")) ? atoi(e) : 0;
++				if (((seed >> 9) % 100) < (Uint32)c)
++					nAcsiT0 = CyclesGlobalClockCounter + (Uint64)(2400 + (seed >> 16) % 1200) * 8;
++			}
+ 			next = lba + AcsiBus.data_len / 512;
+ 			tnext = AcsiBus.target;
+ 			end = nAcsiT0 + (Uint64)AcsiBus.data_len * nAcsiNsB / 125;

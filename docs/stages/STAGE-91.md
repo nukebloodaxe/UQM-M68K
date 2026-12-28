@@ -1,5 +1,9 @@
 # Stage 91
 
+**Corrected 28 Dec 2026:** the explanation given here for the lost disk writes
+is wrong or not enough: the holes are back in DharkStar's stage 91 logs. See
+RESEARCH-92.
+
 ## Status entry
 
 - **Stage 91 (27 Dec 2026): the intro held in the slow mode by its own band

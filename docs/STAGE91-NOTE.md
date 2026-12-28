@@ -1,5 +1,9 @@
 # UQM -> Atari STE: stage 91 note (27 Dec 2026)
 
+**Corrected 28 Dec 2026:** the explanation given here for the lost disk writes
+is wrong or not enough: the holes are back in DharkStar's stage 91 logs. See
+RESEARCH-92.
+
 **Copy UQM.PRG** from the tar's `game/` folder. UQM.PAK is stage 83's.
 
 ## Why the Pack run was so bad

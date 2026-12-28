@@ -35,6 +35,8 @@ patch -p1 < $D/acsi-model.patch	# (stage 85) env HATARI_ACSI=us,ns a byte[,n]: r
 patch -p1 < $D/acsi-model-2.patch	# (stage 89) the drive's answer spread, its INT on time
 patch -p1 < $D/acsi-model-3.patch	# (stage 90) HATARI_ACSI_SEQ, _SWALLOW, the DMA counter moves
 patch -p1 < $D/acsi-model-4.patch	# (stage 91) HATARI_ACSI_MIX, _BUSY, _WRLOG
+patch -p1 < $D/acsi-model-5.patch	# (28 Dec) HATARI_ACSI_ODD
+patch -p1 < $D/acsi-model-6.patch	# (stage 92) ODD: only reads that go on from one of the last four within 200 ms; HATARI_ACSI_GLITCH=n[,us]
 mkdir -p b; cd b
 cmake .. -DCMAKE_BUILD_TYPE=Release > cmake.log
 make -j$(nproc) hatari > make.log
