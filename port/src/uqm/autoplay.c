@@ -874,6 +874,16 @@ next_command (void)
 			autoplay_vtime = 1;
 			ap_frames = 0;	/* frames count from here on both builds */
 		}
+#ifdef __ATARI__
+		else if (!strcmp (w[0], "tunes"))
+		{	/* (stage 93) tunes [MAXSECS [MINSECS]]: every module played once
+			 * to its real end - vtime's sessions take a tune's length from
+			 * VLEN.TXT and never ask the sound code */
+			extern void asnd_tunes_test (long lo, long hi);
+			asnd_tunes_test (nw > 2 ? atoi (w[2]) : 0, nw > 1 ? atoi (w[1])
+					: 9999);
+		}
+#endif
 		else if (!strcmp (w[0], "dump") && nw > 1)
 			dump (w[1]);
 		else if (!strcmp (w[0], "meleedump"))

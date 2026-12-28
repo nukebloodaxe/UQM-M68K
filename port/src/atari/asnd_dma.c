@@ -377,7 +377,8 @@ static long st_pos, st_end, st_loop, st_fpos = -1;
 static unsigned long st_base;
 static int st_looping;
 static int mplay, mloop;
-static unsigned long mend;
+static unsigned long mend, mlast, mstart;
+static long mlen, mlog_n;	/* (stage 93: for the log) mlast: a tune played once is over by then */
 
 /* speech stream (stage 16): clips of one race's pack, a list of segments
  * given by the track player (atrack.c); read by main code, added to the
@@ -4080,7 +4081,10 @@ st_mix (long max)
 	asnd_mod_ticks += TICKS_200 - t0;
 	if (st_looping)
 		st_pos = 0;
-	else if (st_pos >= st_end)
+	else if (st_end - st_pos < 16)
+		/* (stage 93) not "none left": pieces are whole longs (tiles: 16
+		 * bytes), and a tune 2 bytes longer than those never ended - 15 of
+		 * the modules, since stage 73. A battle waits for the winner's */
 		st_eof = 1;
 }
 
@@ -4285,6 +4289,16 @@ play:
 	return 1;
 }
 
+static void
+set_mlast (void)
+{
+	unsigned long s = st_looping ? 0 : (unsigned long) st_end
+			/ ((unsigned long) snd_rate * (snd_st ? 2 : 1) / 10);	/* 0.1 s */
+	mstart = TICKS_200;
+	mlen = s;
+	mlast = mstart + s * 25 + 600;
+}
+
 void
 asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 {
@@ -4308,7 +4322,10 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 	if (h & TUNE_MOD)
 	{	/* (stage 73) a module */
 		if (sring && asnd_on && mod_start ((h & 0xffff) - 1, loop))
+		{
 			mend = 0;
+			set_mlast ();
+		}
 		return;
 	}
 	asnd_ahead_drop ();	/* (stage 87) */
@@ -4389,6 +4406,7 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 	}
 	st_primed = 1;
 	mend = 0;
+	set_mlast ();
 }
 
 void
@@ -4414,13 +4432,39 @@ asnd_music_playing (void)
 	extern int atari_bench, atari_bench_cpu2;
 	if (mplay && !mloop && (!atari_bench || atari_bench_cpu2))
 	{
-		if (mend ? (long) (TICKS_200 - mend) >= 0 : !st_on)
+		/* (stage 93) or its length and a quarter, and 3 s, are over: a
+		 * battle must not hang on it whatever the sound does */
+		if (mend ? (long) (TICKS_200 - mend) >= 0 : !st_on
+				|| (long) (TICKS_200 - mlast) >= 0)
+		{
+			if (!mend && st_on)
+			{
+				log_add (log_Warning, "sound: a tune played once was not over"
+						" in its time (%ld of %ld): stopped", st_pos, st_end);
+				st_on = 0;
+			}
+			if (mlog_n++ < 30)
+				log_add (log_Info, "sound: a tune played once (%ld.%ld s, %s)"
+						" over after %lu.%lu s", mlen / 10, mlen % 10,
+						st_mod ? st_tile ? "tiles" : "live" : "pack",
+						(TICKS_200 - mstart) / 200,
+						(TICKS_200 - mstart) % 200 / 20);
 			mplay = 0;
+		}
 	}
 	return mplay;
 }
 
-void asnd_music_pause (int on) { st_pause = on; }
+void
+asnd_music_pause (int on)
+{
+	static unsigned long at;
+	if (on && !st_pause)
+		at = TICKS_200;
+	else if (!on && st_pause)
+		mlast += TICKS_200 - at;	/* (stage 93) */
+	st_pause = on;
+}
 
 /* v: 0..256, 256 = full (asound.c scales UQM's volume: NORMAL_VOLUME and
  * the music volume option at 100 % give 256) */
@@ -4449,4 +4493,52 @@ asnd_music_volume (int v)
 	cur = v;
 	st_gain = v;
 	st_usevol = 1;
+}
+
+/* (stage 93, test: autoplay's "tunes") every module of lo..hi seconds played
+ * once, from MODULES.PAK or MUSIC.PAK as the setup says: does
+ * asnd_music_playing () say 0 when it should? Stage 92's tile sets played
+ * once never ended, and a battle waits for the winner's tune */
+void
+asnd_tunes_test (long lo, long hi)
+{
+	extern volatile unsigned long asnd_starved;
+	long i, n = 0, bad = 0;
+	int k = atari_musmode ? -1 : 0;
+	long cnt = k < 0 ? mpk.n : pack[0].n;
+	for (i = 0; i < cnt; i++)
+	{
+		struct tune *t = (k < 0 ? mpk.t : pack[0].t) + i;
+		unsigned long t0, want, got, sv, u;
+		if (k < 0 ? (mpk_find (t->hash ^ TILE_HX6) < 0)
+				!= (mpk_find (t->hash ^ TILE_HX12) < 0) : t->loop == FXENT)
+			continue;	/* (a tile set itself; an effect) */
+		want = (k < 0 ? t->loop : t->once) / (k < 0 ? 125
+				: (unsigned long) snd_rate * (snd_st ? 2 : 1) / 100);	/* 10 ms */
+		if ((long) want < lo * 100 || (long) want > hi * 100)
+			continue;
+		sv = asnd_starved;
+		asnd_music_play (NULL, (k < 0 ? TUNE_MOD : 0) + i + 1, 0);
+		t0 = TICKS_200;
+		do
+		{	/* a poll a frame, as a battle's */
+			u = TICKS_200;
+			while (TICKS_200 - u < 4)
+				;
+			asnd_poll ();
+			got = (TICKS_200 - t0) / 2;
+		} while (asnd_music_playing () && got < want + want / 50 + 300);
+		n++;
+		if (asnd_music_playing () || got + 100 + want / 50 < want
+				|| asnd_starved - sv > 2)
+			bad++;
+		log_add (log_Info, "TUNE %ld %08lx %s: %lu.%02lu s, ended after"
+				" %lu.%02lu, starved %lu, pos %ld of %ld%s", i, t->hash,
+				st_tile ? mod_half ? "tiles 6" : "tiles 12" : st_mod
+				? "module" : "-", want / 100, want % 100, got / 100, got % 100,
+				asnd_starved - sv, st_pos, st_end, asnd_music_playing ()
+				? " NEVER ENDS" : "");
+		asnd_music_stop ();
+	}
+	log_add (log_Info, "TUNES: %ld played once, %ld bad", n, bad);
 }
