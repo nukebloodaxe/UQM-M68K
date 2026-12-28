@@ -79,6 +79,9 @@
   | late splits | 14, 5 -> 2, 1 | 15, 1 -> 0, 0 | 13, 17 -> 1, 0 |
   | a talk's frame, ms | 40.9 -> 38.6 | 69.2 -> 37.1 | 55.9 -> 37.3 |
 
+  (Corrected in stage 93: borders lost were lucky here. Eight more runs of 92
+  and 93: 16-27, against 24-42 with 91.)
+
   Pack with the 6258 Hz mono packs: 223, 157 late colours, 35.6 ms a frame.
 
   **Two faults of stage 91 with Modules, found on the way** (both memory):

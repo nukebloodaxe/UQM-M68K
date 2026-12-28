@@ -83,6 +83,10 @@ tools/
                  only busy saving
   autoplay/st_dhark.txt  (stage 91) a session as DharkStar plays it: menus,
                  the whole intro, two talks. paths.sh's script now
+  autoplay/fullsuite.sh  (stage 93) NEW.PRG [OLD.PRG]: **what a release has to
+                 pass**: tunes.sh, rt_battle (real clock), every vtime
+                 session with Modules against Pack; ~1 h
+  autoplay/tunes.sh  (stage 93) PRG: every tune played once to its real end
   autoplay/paths.sh  (stage 90) PRG [SCRIPT]: that model with Pack, Modules
                  and 6 kHz, each one's costs. Old and new PRG before every
                  release

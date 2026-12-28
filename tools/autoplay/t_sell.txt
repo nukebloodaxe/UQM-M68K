@@ -25,6 +25,6 @@ press select
 until DoTalkSegue
 until DoCommunication
 shot pre
-talk 3 0,2
+talk 8 0,2,last
 dump sold
 quit

@@ -25,8 +25,10 @@ On the model of his STE, stage 91 -> 92, same session:
 | | Pack | Modules | Modules 6 kHz |
 |---|---|---|---|
 | late colour changes | ~730 -> ~180 | ~550 -> ~105 | ~690 -> ~130 |
-| bottom border lost (frames) | ~38 -> ~12 | ~28 -> ~8 | ~33 -> ~6 |
+| bottom border lost (frames) | ~38 -> ~20 | ~28 -> ~20 | ~33 -> ~20 |
 | one picture in a conversation | 41 -> 39 ms | 69 -> 37 ms | 56 -> 37 ms |
+
+(The border line was corrected with stage 93: more runs gave more.)
 
 His own machine had about 2700 late colours where the model had 700, so the
 real figures will differ.
