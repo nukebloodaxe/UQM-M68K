@@ -957,6 +957,14 @@ init_zoqfot_comm (void)
 	zoqfot_desc.uninit_encounter_func = uninit_zoqfot;
 
 	zoqfot_desc.AlienTextWidth = (SIS_TEXT_WIDTH >> 1) - TEXT_X_OFFS;
+#ifdef __ATARI__
+	/* (stage 94b) known before the first of them speaks: the bands' pens
+	 * for the text are kept free when the conversation starts (their
+	 * subtitles were see-through: white's pen had a colour of the
+	 * picture in most bands) */
+	zoqfot_desc.AlienTextFColor = ZOQ_FG_COLOR;
+	zoqfot_desc.AlienTextBColor = ZOQ_BG_COLOR;
+#endif
 
 	if (CheckAlliance (ZOQFOTPIK_SHIP) == GOOD_GUY
 			|| LOBYTE (GLOBAL (CurrentActivity)) == WON_LAST_BATTLE)

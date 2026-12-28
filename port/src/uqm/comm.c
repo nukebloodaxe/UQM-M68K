@@ -154,6 +154,19 @@ ste_resp_bottom (void)
 	return (COORD) (b < SIS_SCREEN_HEIGHT ? b : SIS_SCREEN_HEIGHT);
 }
 #define RESP_BOTTOM ste_resp_bottom ()
+#define ALIEN_TEXT_H (LOGIC_SIS_HEIGHT - SLIDER_Y - SLIDER_HEIGHT + 2)
+		/* (stage 94b) the rows of the alien's window, 107 in both layouts:
+		 * the subtitles' cache and the talk's summary are over it (the
+		 * answers' area below happens to be as high at 240 lines only) */
+/* (stage 94b) a page about its middle, moved up if its last line's tails
+ * would be below the window (the Yehat's pages of 6 lines; the original
+ * cuts them): y before its first line, a third of the leading for tails */
+static COORD
+ste_sub_fit (COORD y, SIZE leading, int lines)
+{
+	int over = y + leading * lines + leading / 3 - (ALIEN_TEXT_H - 1);
+	return over > 0 ? y - over : y;
+}
 #define RESP_TIGHT(l) (STE_L200 ? (l) - 1 : (l))
 		/* (stage 94) the player's lines, a row closer at 200 lines */
 /* (stage 19) The cache frame has a margin of STE_TC_XO pixels on its left
@@ -302,7 +315,7 @@ ste_cache_context (FRAME *f, const char *name)
 	CONTEXT cx = CreateContext (name);
 	Color back = BUILD_COLOR (MAKE_RGB15 (0x00, 0x00, 0x10), 0x00);
 	*f = CaptureDrawable (CreateDrawable (WANT_PIXMAP, SIS_SCREEN_WIDTH
-			+ STE_TC_XO, SIS_SCREEN_HEIGHT - SLIDER_Y - SLIDER_HEIGHT + 2, 1));
+			+ STE_TC_XO, ALIEN_TEXT_H, 1));
 	if (!cx || !*f)
 		return cx;
 	SetContext (cx);
@@ -334,6 +347,8 @@ ste_page_begin (STE_PAGE *g, const TEXT *t)
 			g->t.baseline.y -= (g->leading * num_lines);
 		else if (CommData.AlienTextValign == VALIGN_MIDDLE)
 			g->t.baseline.y -= ((g->leading * num_lines) / 2);
+		g->t.baseline.y = ste_sub_fit (g->t.baseline.y, g->leading,
+				num_lines);
 		if (g->t.baseline.y < 0)
 			g->t.baseline.y = 0;
 	}
@@ -577,6 +592,10 @@ add_text (int status, TEXT *pTextIn)
 			pText->baseline.y -= (leading * num_lines);
 		else if (CommData.AlienTextValign == VALIGN_MIDDLE)
 			pText->baseline.y -= ((leading * num_lines) / 2);
+#ifdef __ATARI__
+		pText->baseline.y = ste_sub_fit (pText->baseline.y, leading,
+				num_lines);
+#endif
 		if (pText->baseline.y < 0)
 			pText->baseline.y = 0;
 	}
@@ -875,6 +894,41 @@ RefreshResponses (ENCOUNTER_STATE *pES)
 	UnbatchGraphics ();
 }
 
+#ifdef __ATARI__
+/* the last baseline of answer i, not the last one, as RefreshResponses put
+ * them (the next one starts a line below) */
+static COORD
+ste_response_end (ENCOUNTER_STATE *pES, int i)
+{
+	SIZE leading;
+	if (i + 1 >= pES->num_responses)
+		return 0;
+	GetContextFontLeading (&leading);
+	return pES->response_list[i + 1].response_text.baseline.y
+			- RESP_TIGHT (leading);
+}
+#endif
+
+#ifdef __ATARI__
+/* the lines add_text makes of an answer (the player's font set) */
+static int
+ste_player_lines (const UNICODE *s)
+{
+	TEXT t;
+	const char *q = s;
+	BOOLEAN eol;
+	int n = 0;
+	do
+	{
+		t.pStr = q;
+		eol = getLineWithinWidth (&t, &q, (SIZE) (SIS_SCREEN_WIDTH - 8
+				- (TEXT_X_OFFS << 2)), (COUNT)~0);
+		n++;
+	} while (!eol && n < 20);
+	return n;
+}
+#endif
+
 static void
 FeedbackPlayerPhrase (UNICODE *pStr)
 {
@@ -893,10 +947,35 @@ FeedbackPlayerPhrase (UNICODE *pStr)
 
 		ct.pStr = GAME_STRING (FEEDBACK_STRING_BASE);
 				// "(In response to your statement)"
-		SetContextForeGroundColor (COMM_RESPONSE_INTRO_TEXT_COLOR);
-		font_DrawText (&ct);
-
-		ct.baseline.y += 16;
+#ifdef __ATARI__
+		if (STE_L200)
+		{	/* (stage 94b) as many lines as the statement has: 4 below the
+			 * title's place, a longer one (names in it: the Yehat's oath)
+			 * moves up with its title, the title goes before a line does */
+			SIZE leading;
+			COORD y;
+			GetContextFontLeading (&leading);
+			leading = RESP_TIGHT (leading);
+			y = SIS_SCREEN_HEIGHT - 4
+					- (ste_player_lines (pStr) - 1) * leading;
+			if (y > ct.baseline.y + 16)
+				y = ct.baseline.y + 16;
+			if (ct.baseline.y > y - leading)
+				ct.baseline.y = y - leading;
+			if (ct.baseline.y >= SLIDER_Y + SLIDER_HEIGHT + 8)
+			{
+				SetContextForeGroundColor (COMM_RESPONSE_INTRO_TEXT_COLOR);
+				font_DrawText (&ct);
+			}
+			ct.baseline.y = y - leading;	/* (add_text goes a line down first) */
+		}
+		else
+#endif
+		{
+			SetContextForeGroundColor (COMM_RESPONSE_INTRO_TEXT_COLOR);
+			font_DrawText (&ct);
+			ct.baseline.y += 16;
+		}
 		SetContextForeGroundColor (COMM_FEEDBACK_TEXT_COLOR);
 		ct.pStr = pStr;
 		add_text (-4, &ct);
@@ -1035,9 +1114,155 @@ typedef struct talking_state
 
 } TALKING_STATE;
 
+#ifdef STE_TALKCHK
+/* (stage 94b) A test build (OPT="-O2 -DSTE_TALKCHK", tools/autoplay/
+ * talkchk.sh). TALKCHK.TST: at a race's first conversation every phrase of
+ * its script is drawn page by page through the subtitles' own code into
+ * their cache; TALKCHK.TXT gets the ink's box and a checksum of each, and
+ * the lines the phrase takes as the player's answer. WINCRC.TST: a checksum
+ * of the alien's window (the screen's rows 0 - 116) every 4th talk frame.
+ * The two layouts' files must be the same. */
+#include <stdio.h>
+extern int SplitSubPages (UNICODE *text, UNICODE *pages[], long timestamp[],
+		int size);
+extern unsigned long atari_tchk_ink (FRAME f, int box[4]);
+extern unsigned long atari_tchk_win (int rows);
+extern int atari_flag_present (const char *);
+
+static void
+ste_talkchk_page (FILE *o, int i, int p, char who, UNICODE *s)
+{
+	TEXT t = SubtitleText;
+	int box[4], n;
+	unsigned long c;
+	TEXT u;
+	t.baseline = CommData.AlienTextBaseline;
+	t.align = CommData.AlienTextAlign;
+	t.pStr = s;
+	t.CharCount = (COUNT)~0;
+	ste_pg_cur = 0;
+	ste_page_begin (&ste_pg[0], &t);
+	for (n = 0; ste_pg[0].st == 1; n++)
+		ste_page_line (&ste_pg[0]);
+	c = atari_tchk_ink (ste_pg[0].f, box);
+	fprintf (o, "A %d.%d%c lines %d box %d %d %d %d crc %08lx\r\n", i, p, who,
+			n, box[0], box[1], box[2], box[3], c);
+	(void) u;
+}
+
+static void
+ste_talkchk (void)
+{
+	static UNICODE *done[40];
+	UNICODE *pg[64];
+	long ts[64];
+	FILE *o;
+	int i, n, p, k;
+	CONTEXT old;
+	const char *res = (const char *) CommData.ConversationPhrasesRes;
+	if (!atari_flag_present ("TALKCHK.TST"))
+		return;
+	for (i = 0; i < 40 && done[i]; i++)
+		if (!strcmp (done[i], res))
+			return;
+	done[i] = HMalloc (strlen (res) + 1);
+	strcpy (done[i], res);
+	o = fopen ("TALKCHK.TXT", "ab");
+	n = GetStringTableCount (CommData.ConversationPhrases);
+	{
+		SIZE pl, al;
+		old = SetContext (SpaceContext);
+		SetContextFont (CommData.AlienFont);
+		GetContextFontLeading (&al);
+		SetContextFont (ste_PlayerFont);
+		GetContextFontLeading (&pl);
+		SetContext (old);
+		fprintf (o, "R %s phrases %d base %d %d width %d valign %d"
+				" leading %d player's %d\r\n", res, n,
+				CommData.AlienTextBaseline.x, CommData.AlienTextBaseline.y,
+				CommData.AlienTextWidth, CommData.AlienTextValign, al, pl);
+	}
+	for (i = 0; i < n; i++)
+	{
+		STRING st = SetAbsStringTableIndex (CommData.ConversationPhrases, i);
+		UNICODE *s = (UNICODE *) GetStringAddress (st);
+		TEXT t;
+		const char *q;
+		BOOLEAN eol;
+		if (!s || !*s)
+			continue;
+		/* as the player's answer */
+		old = SetContext (SpaceContext);
+		SetContextFont (ste_PlayerFont);
+		q = s;
+		for (k = 0, eol = FALSE; !eol && k < 99; k++)
+		{
+			t.pStr = q;
+			eol = getLineWithinWidth (&t, &q, (SIZE) (SIS_SCREEN_WIDTH - 8
+					- (TEXT_X_OFFS << 2)), (COUNT)~0);
+		}
+		SetContext (old);
+		fprintf (o, "P %d answer lines %d clip %d %.60s\r\n", i, k,
+				GetStringSoundClip (st) != 0, s);
+		p = SplitSubPages (s, pg, ts, 64);
+		for (k = 0; k < p; k++)
+		{
+			if (strstr (res, "zoqfot"))
+			{	/* (zoqfotc.c: Zoq's and Pik's places) */
+				POINT b = CommData.AlienTextBaseline;
+				CommData.AlienTextBaseline.y = 24;
+				CommData.AlienTextBaseline.x = TEXT_X_OFFS
+						+ ((SIS_TEXT_WIDTH >> 1) >> 1);
+				ste_talkchk_page (o, i, k, 'z', pg[k]);
+				CommData.AlienTextBaseline.x = SIS_SCREEN_WIDTH
+						- (TEXT_X_OFFS + ((SIS_TEXT_WIDTH >> 1) >> 1));
+				ste_talkchk_page (o, i, k, 'k', pg[k]);
+				CommData.AlienTextBaseline = b;
+			}
+			else
+				ste_talkchk_page (o, i, k, ' ', pg[k]);
+			HFree (pg[k]);
+		}
+	}
+	fclose (o);
+	ste_pg[0].st = 0;
+	ste_pg[0].str = 0;
+	last_subtitle = 0;
+}
+
+static void
+ste_wincrc (int what)
+{
+	static signed char on = -1;
+	static unsigned long buf[256];
+	static int n, k;
+	FILE *o;
+	if (on < 0)
+		on = atari_flag_present ("WINCRC.TST") != 0;
+	if (!on || (what && (++k & 3)))
+		return;
+	if (what)
+		buf[n++] = atari_tchk_win (117);
+	if (n == 256 || (!what && n))
+	{
+		o = fopen ("WINCRC.TXT", "ab");
+		if (!what)
+			fprintf (o, "%s\r\n", (char *) CommData.ConversationPhrasesRes);
+		for (what = 0; what < n; what++)
+			fprintf (o, "%08lx\r\n", buf[what]);
+		fclose (o);
+		n = 0;
+	}
+}
+#endif
+
 static BOOLEAN
 DoTalkSegue (TALKING_STATE *pTS)
 {
+#ifdef STE_TALKCHK
+	ste_wincrc (1);
+#endif
+
 	bool left = false;
 	bool right = false;
 	COUNT curTrack;
@@ -1293,7 +1518,7 @@ static BOOLEAN
 DoConvSummary (SUMMARY_STATE *pSS)
 {
 #define DELTA_Y_SUMMARY 8
-#define MAX_SUMM_ROWS ((SIS_SCREEN_HEIGHT - SLIDER_Y - SLIDER_HEIGHT) \
+#define MAX_SUMM_ROWS ((ALIEN_TEXT_H - 2) \
 			/ DELTA_Y_SUMMARY) - 1
 
 	if (!pSS->Initialized)
@@ -1331,7 +1556,7 @@ DoConvSummary (SUMMARY_STATE *pSS)
 		r.corner.x = 0;
 		r.corner.y = 0;
 		r.extent.width = SIS_SCREEN_WIDTH;
-		r.extent.height = SIS_SCREEN_HEIGHT - SLIDER_Y - SLIDER_HEIGHT + 2;
+		r.extent.height = ALIEN_TEXT_H;
 
 		SetContext (AnimContext);
 		SetContextForeGroundColor (COMM_HISTORY_BACKGROUND_COLOR);
@@ -1512,6 +1737,98 @@ SelectReplay (ENCOUNTER_STATE *pES)
 	TalkSegue (0);
 }
 
+/* the highlight goes to another answer */
+static void
+MoveResponse (ENCOUNTER_STATE *pES, BYTE response)
+{
+	COORD y;
+
+	BatchGraphics ();
+	add_text (-2,
+			&pES->response_list[pES->cur_response].response_text);
+
+	pES->cur_response = response;
+
+	y = add_text (-1,
+			&pES->response_list[pES->cur_response].response_text);
+	if (response < pES->top_response)
+	{
+		pES->top_response = 0;
+		RefreshResponses (pES);
+#ifdef __ATARI__
+		/* (stage 94b) up in a scrolled list went to the list's top
+		 * even when this answer is below the area from there (6
+		 * lines at 200 lines): then it is the top one */
+		if (y = ste_response_end (pES, response), y > RESP_BOTTOM)
+		{
+			pES->top_response = response;
+			RefreshResponses (pES);
+		}
+#endif
+	}
+	else if (y > RESP_BOTTOM)
+	{
+		pES->top_response = response;
+		RefreshResponses (pES);
+	}
+	UnbatchGraphics ();
+}
+
+#ifdef STE_TALKCHK
+/* (stage 94b) each list of answers, down to its last one and up again: L
+ * lines for an answer not whole in the area while highlighted, and one
+ * line a list (answers, text lines, the bad ones) */
+static void
+ste_listchk (ENCOUNTER_STATE *pES)
+{
+	extern int atari_flag_present (const char *);
+	FILE *o;
+	int i, k, bad = 0, n = pES->num_responses, lines = 0;
+	SIZE leading;
+	if (!atari_flag_present ("WINCRC.TST")
+			|| !(o = fopen ("LISTCHK.TXT", "ab")))
+		return;
+	GetContextFontLeading (&leading);
+	leading = RESP_TIGHT (leading);
+	for (k = 0; k < n * 2; k++)
+	{
+		TEXT t;
+		const char *q;
+		BOOLEAN eol = FALSE;
+		int c = 0, y;
+		i = k < n ? k : n * 2 - 1 - k;
+		if (i != pES->cur_response)
+			MoveResponse (pES, i);
+		q = pES->response_list[i].response_text.pStr;
+		while (!eol && c < 50)
+		{
+			t.pStr = q;
+			eol = getLineWithinWidth (&t, &q, (SIZE) (SIS_SCREEN_WIDTH - 8
+					- (TEXT_X_OFFS << 2)), (COUNT)~0);
+			c++;
+		}
+		if (k < n)
+		{
+			lines += c;
+			fprintf (o, "L answer lines %d\r\n", c);
+		}
+		y = pES->response_list[i].response_text.baseline.y;
+		if (i < pES->top_response || y < SLIDER_Y + SLIDER_HEIGHT + 8
+				|| y + (c - 1) * leading + 2 >= SIS_SCREEN_HEIGHT)
+		{
+			fprintf (o, "L bad %d of %d top %d y %d lines %d %.40s\r\n", i,
+					n, pES->top_response, y, c,
+					pES->response_list[i].response_text.pStr);
+			bad++;
+		}
+	}
+	fprintf (o, "L list %d lines %d bad %d\r\n", n, lines, bad);
+	fclose (o);
+	pES->cur_response = pES->top_response = 0;
+	RefreshResponses (pES);
+}
+#endif
+
 static void
 PlayerResponseInput (ENCOUNTER_STATE *pES)
 {
@@ -1521,6 +1838,9 @@ PlayerResponseInput (ENCOUNTER_STATE *pES)
 	{
 		pES->top_response = 0;
 		RefreshResponses (pES);
+#ifdef STE_TALKCHK
+		ste_listchk (pES);
+#endif
 	}
 
 	if (PulsedInputState.menu[KEY_MENU_SELECT])
@@ -1552,29 +1872,7 @@ PlayerResponseInput (ENCOUNTER_STATE *pES)
 			response = (BYTE)((BYTE)(response + 1) % pES->num_responses);
 
 		if (response != pES->cur_response)
-		{
-			COORD y;
-
-			BatchGraphics ();
-			add_text (-2,
-					&pES->response_list[pES->cur_response].response_text);
-
-			pES->cur_response = response;
-
-			y = add_text (-1,
-					&pES->response_list[pES->cur_response].response_text);
-			if (response < pES->top_response)
-			{
-				pES->top_response = 0;
-				RefreshResponses (pES);
-			}
-			else if (y > RESP_BOTTOM)
-			{
-				pES->top_response = response;
-				RefreshResponses (pES);
-			}
-			UnbatchGraphics ();
-		}
+			MoveResponse (pES, response);
 
 		UpdateCommGraphics ();
 
@@ -1765,14 +2063,14 @@ HailAlien (void)
 #ifdef __ATARI__
 	TextCacheFrame = CaptureDrawable (
 			CreateDrawable (WANT_PIXMAP, SIS_SCREEN_WIDTH + STE_TC_XO,
-			SIS_SCREEN_HEIGHT - SLIDER_Y - SLIDER_HEIGHT + 2, 1));
+			ALIEN_TEXT_H, 1));
 	SetContext (TextCacheContext);
 	SetContextFGFrame (TextCacheFrame);
 	SetContextOrigin (MAKE_POINT (STE_TC_XO, 0));
 #else
 	TextCacheFrame = CaptureDrawable (
 			CreateDrawable (WANT_PIXMAP, SIS_SCREEN_WIDTH,
-			SIS_SCREEN_HEIGHT - SLIDER_Y - SLIDER_HEIGHT + 2, 1));
+			ALIEN_TEXT_H, 1));
 	SetContext (TextCacheContext);
 	SetContextFGFrame (TextCacheFrame);
 #endif
@@ -1792,6 +2090,14 @@ HailAlien (void)
 		ste_pg[0].f = TextCacheFrame;
 		ste_pg[0].cx = TextCacheContext;
 	}
+#ifdef STE_TALKCHK
+	{
+		extern CONTEXT SpaceContext;
+		CONTEXT cur = SetContext (TextCacheContext);
+		ste_talkchk ();
+		SetContext (cur);
+	}
+#endif
 #endif
 
 	CT ("text cache");
@@ -1913,6 +2219,9 @@ HailAlien (void)
 	DestroyFont (CommData.AlienFont);
 	DestroyDrawable (ReleaseDrawable (CommData.AlienFrame));
 
+#ifdef STE_TALKCHK
+	ste_wincrc (0);
+#endif
 	DestroyContext (TextCacheContext);
 #ifdef __ATARI__
 	{	/* (stage 86) the spare page's */
@@ -2010,6 +2319,18 @@ InitCommunication (CONVERSATION which_comm)
 	}
 	else
 	{
+#ifdef STE_TALKCHK
+		{	/* (no session meets the rebels, the Spathi's Safe Ones) */
+			extern int atari_flag_present (const char *);
+			if (which_comm == SPATHI_CONVERSATION
+					&& atari_flag_present ("SAFEONE.TST"))
+				SET_GAME_STATE (GLOBAL_FLAGS_AND_DATA,
+						GET_GAME_STATE (GLOBAL_FLAGS_AND_DATA) | (1 << 7));
+			if (which_comm == YEHAT_CONVERSATION
+					&& atari_flag_present ("REBEL.TST"))
+				which_comm = YEHAT_REBEL_CONVERSATION;
+		}
+#endif
 		if (which_comm == YEHAT_REBEL_CONVERSATION)
 		{
 			status = YEHAT_REBEL_SHIP;

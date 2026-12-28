@@ -3103,7 +3103,7 @@ static short hwb_bmin_keep;
 
 /* n bands from line[b] with colours col[b] (faded here); restore >= 0:
  * from that line on the shadow's colours again. No split may fall on
- * lines 196-202 (the bottom border's Timer B). */
+ * lines 196-202 (the bottom border's Timer B; none at 200 lines). */
 int atari_vofs_lines;	/* (stage 40) buffer line shown on display line 0 */
 int atari_hz60;		/* (stage 40) 60 Hz frames (224 lines) */
 int atari_layout200;	/* (stage 94) the screens laid out in 320 x 200 */
@@ -3184,6 +3184,13 @@ hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
 			if (prev && prev->line == 0)
 				e = prev, cnt--;
 		}
+		else if (atari_lines200)
+		{	/* (stage 94b) no border, no Timer B for it: 196 - 199 like
+			 * any line (at 195 the intro's slides, their last band from
+			 * 196, had one line in its colours), nothing from 200 */
+			if (e->line >= 200)
+				break;
+		}
 		else if (e->line >= 196 && e->line <= 202)	/* (the border's lines) */
 			e->line = e->line < 200 ? 195 : 203;
 		if (prev && e->line && e->line <= prev->line)
@@ -3198,12 +3205,14 @@ hwb_push (int owner, int n, const short *line, Color (*col)[16], int fade,
 		prev = e++;
 		cnt++;
 	}
+	if (restore >= 0 && atari_lines200 && restore - atari_vofs_lines >= 200)
+		restore = -1;
 	if (restore >= 0)
 	{
 		restore -= atari_vofs_lines;
 		if (restore < 2)
 			restore = 0;	/* (hmm: the shadow's colours from the top) */
-		else if (restore >= 196 && restore <= 202)
+		else if (!atari_lines200 && restore >= 196 && restore <= 202)
 			restore = restore < 200 ? 195 : 203;
 		e->line = restore;
 		e->off = ((long) restore * 160) | 0x80000000L;	/* the shadow */
@@ -12601,3 +12610,59 @@ atari_snap_init (void)
 	if (!fs_mem)	/* (stage 53) */
 		fs_mem = malloc (FS_MAXU * 160L);
 }
+
+#ifdef STE_TALKCHK
+/* (stage 94b, comm.c's test build) the box of a colour-keyed canvas's
+ * drawn pixels (x0, y0, x1, y1: the canvas's; -1: none) and their checksum */
+unsigned long
+atari_tchk_ink (FRAME f, int box[4])
+{
+	Canvas *c = frame_canvas (f);
+	unsigned long s = 0;
+	int x, y, i;
+	box[0] = box[1] = 9999;
+	box[2] = box[3] = -1;
+	if (!c || !c->pl)
+		return 0;
+	for (y = 0; y < c->h; y++)
+		for (x = 0; x < c->wpl; x++)
+		{
+			const unsigned short *p = c->pl + ((long) y * c->wpl + x) * 4;
+			unsigned short d = 0;
+			for (i = 0; i < 4; i++)
+				d |= p[i] ^ (((c->pkey - 1) >> i) & 1 ? 0xffff : 0);
+			if (x * 16 + 16 > c->w)	/* (the last group's padding) */
+				d &= 0xffff << (x * 16 + 16 - c->w);
+			if (!d)
+				continue;
+			for (i = 0; i < 4; i++)
+				s = ((s << 5) | (s >> 27)) + p[i];
+			s = ((s << 5) | (s >> 27)) + y * 32 + x;
+			for (i = 0; i < 16; i++)
+				if (d & (0x8000 >> i))
+				{
+					if (x * 16 + i < box[0]) box[0] = x * 16 + i;
+					if (x * 16 + i > box[2]) box[2] = x * 16 + i;
+				}
+			if (y < box[1]) box[1] = y;
+			box[3] = y;
+		}
+	return s;
+}
+
+/* the screen's rows 0 .. rows - 1, x 0 - 255 */
+unsigned long
+atari_tchk_win (int rows)
+{
+	unsigned long s = 0;
+	int x, y;
+	for (y = 0; y < rows; y++)
+	{
+		const unsigned long *p = (const unsigned long *)
+				(mainc->pl + (long) y * mainc->wpl * 4);
+		for (x = 0; x < 32; x++)
+			s = ((s << 1) | (s >> 31)) + *p++;
+	}
+	return s;
+}
+#endif

@@ -439,7 +439,10 @@ GetTimeStamps (UNICODE *TimeStamps, long *time_stamps, int max)
 	return num;
 }
 
-static int
+#ifndef STE_TALKCHK	/* (comm.c's test build calls it) */
+static
+#endif
+int
 SplitSubPages (UNICODE *text, UNICODE *pages[], long timestamp[], int size)
 {
 	int lead_ellips = 0;
