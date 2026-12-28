@@ -92,7 +92,8 @@ Display: four choices; the change shows at once, so you can compare.
   50Hz 240  all 240 lines (overscan: the bottom border is opened).
   60Hz 224  224 of the 240 lines at 60 Hz (overscan); each screen keeps
             its important lines.
-  50Hz 200  200 lines, no overscan - the plain picture TOS itself shows.
+  50Hz 200  the 320 x 200 layout, no overscan - the plain picture TOS
+            itself shows, with every screen made to fit it.
   60Hz 200  the same at 60 Hz.
   Without a saved choice the game starts at your desktop's rate: 50Hz
   240 on a 50 Hz desktop, 60Hz 224 on a 60 Hz one (US machines).
@@ -101,20 +102,19 @@ Display: four choices; the change shows at once, so you can compare.
   do not mind; some (and some scalers and LCD TVs) show it unsteady,
   with streaks, a jittery picture or a few seconds of black now and
   then. The 200-line choices never switch: if the picture is not
-  steady, pick one of them. They leave out 40 of the 240 lines (each
-  screen keeps its important part).
-  Why some edges look cut at 200 lines: The Ur-Quan Masters is drawn
-  for a 320 x 240 screen, and a plain STE picture has 200 lines, so 40
-  lines are left out on every screen (the top of the starship's
-  screens with the ship's name, the top and bottom of conversations
-  and pictures, ...). That is expected, not a fault of your monitor.
-  The conversations' subtitles and answers are kept inside the 200
-  lines. A layout made for 320 x 200 is planned.
+  steady, pick one of them. Nothing is cut off any more: every screen is
+  laid out for the 200 lines. The game itself is the same: a saved game
+  works with every choice.
+  What is different at 200 lines: in a battle the view zooms out a
+  little earlier; a conversation shows six lines of your answers at a
+  time (the arrow means there are more); the load and save screens list
+  three games a page; the Starmap's cursor moves a little further per
+  step up or down.
 
 IF THE PICTURE IS UNSTABLE OR BLACK
 -----------------------------------
 Hold Alternate while the game starts (from the desktop until the
-spinning sigil shows): it then uses the safe 200-line picture at your
+spinning sigil shows): it then uses the 200-line layout at your
 desktop's rate for that run. Go to Setup -> Atari STE Options ->
 Display, pick the choice that looks best, and leave Setup: the choice
 is saved in UQM.CFG.

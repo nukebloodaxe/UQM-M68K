@@ -1,0 +1,51 @@
+# t_l200melee: (stage 94) pictures for the 200-line layout: the main menu, Super
+# Melee's menu and ship picker, a battle every 2 s; no oracle needed
+until DoRestart
+seed 777
+vtime
+trace
+shot menu0
+press down
+press down
+wait 2
+shot menu1
+press select
+until DoMelee
+press down
+press down
+press down
+wait 2
+shot mm1
+press select
+wait 5
+press down
+wait 2
+shot mm2
+press up
+press up
+press up
+press up
+press select
+until DoBattle
+wait 48
+shot b1
+wait 48
+shot b2
+wait 48
+shot b3
+wait 48
+shot b4
+wait 48
+shot b5
+wait 96
+shot b6
+wait 96
+shot b7
+wait 96
+shot b8
+wait 200
+shot b9
+until DoGetMelee 40000
+wait 5
+shot pick
+quit

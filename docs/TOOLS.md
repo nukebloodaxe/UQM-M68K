@@ -86,6 +86,13 @@ tools/
   autoplay/fullsuite.sh  (stage 93) NEW.PRG [OLD.PRG]: **what a release has to
                  pass**: tunes.sh, rt_battle (real clock), every vtime
                  session with Modules against Pack; ~1 h
+  autoplay/l200.sh  (stage 94) PRG [NAME...]: every vtime session at 240 lines
+                 and in the 320 x 200 layout - the same game state (the
+                 battle's zoom left out; s08_autopilot differs: its Starmap
+                 cursor steps are pixels). Shots in R/NAME.200. ~20 min
+  autoplay/t_l200melee, t_l200base, t_l200switch  (stage 94) pictures of the
+                 menus, a battle, the starbase; Setup from 240 to 200 lines
+                 and back while the game runs
   autoplay/tunes.sh  (stage 93) PRG: every tune played once to its real end
   autoplay/paths.sh  (stage 90) PRG [SCRIPT]: that model with Pack, Modules
                  and 6 kHz, each one's costs. Old and new PRG before every

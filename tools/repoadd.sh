@@ -34,7 +34,7 @@ rm -rf tools tc assets eval docs
 (cd $R && tar cf - --exclude __pycache__ --exclude '*.log' --exclude '*.pyc' \
   --exclude tc/build --exclude tc/lib --exclude '*.o' tools tc assets eval) | tar xf -
 mkdir -p docs; cp $R/HANDOFF.md $R/STAGE*-NOTE.md $R/UQM-STE-EVALUATION.md docs/
-[ -d $R/docs ] && cp -r $R/docs/stages $R/docs/TOOLS.md $R/docs/RESEARCH*.md docs/
+[ -d $R/docs ] && cp -r $R/docs/stages $R/docs/TOOLS.md $R/docs/RESEARCH*.md $R/docs/LAYOUT*.md docs/
 cp $R/README-REPO.md README.md
 # (stage 55) the players' README of the game folder
 mkdir -p game; cp $R/game/README.TXT game/
