@@ -276,6 +276,11 @@ atari_scan_ani_c (const char *l, char *name, int *a, int *b, int *c, int *d)
 #ifdef __ATARI__
 extern int atari_noanib;
 int atari_cel_stub_n;	/* the first n frames of the next .ani: stubs */
+/* (stage 95) >= 0: only this frame of the next .ani, the others stand-ins
+ * (setupmenu.c: a page's background when the page is opened) */
+int atari_cel_only = -1;
+#define CEL_STUB(i) ((i) < atari_cel_stub_n \
+		|| (atari_cel_only >= 0 && (i) != atari_cel_only))
 #endif
 #ifdef __ATARI__
 /* fgets on a memory buffer: through '\n', at most size - 1 characters */
@@ -525,7 +530,7 @@ _GetCelData (uio_Stream *fp, DWORD length)
 #ifdef __ATARI__
 		{
 			const char *e = atari_scan_ani (line, (bun || bstr >= 0)
-					&& !atari_noanib && cel_index >= atari_cel_stub_n ? NULL
+					&& !atari_noanib && !CEL_STUB (cel_index) ? NULL
 					: &filename[n], &ani[cel_index].transparent_color,
 					&ani[cel_index].colormap_index, &ani[cel_index].hotspot_x,
 					&ani[cel_index].hotspot_y);
@@ -537,7 +542,7 @@ _GetCelData (uio_Stream *fp, DWORD length)
 				apos = (e - atxt) + 1;
 			}
 		}
-		if (cel_index < atari_cel_stub_n)
+		if (CEL_STUB (cel_index))
 		{	/* (stage 24) a frame that is never drawn (the 3DO menu's
 			 * pictures under the PC's text menus): 1 x 1, no file read */
 			if (bun && bat + 4 <= bsz)

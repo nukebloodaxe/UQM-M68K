@@ -454,6 +454,7 @@ atari_shutdown (void)
 	}
 	{ extern void atari_video_total (void); atari_video_total (); }
 	{ extern void asnd_exit (void); asnd_exit (); }
+	{ extern void log_burst_end (void); log_burst_end (); }	/* (stage 95) */
 	hw_border (0);
 	hw_crash_off ();	/* (stage 55) TOS's exception vectors back */
 	hw_exit ();

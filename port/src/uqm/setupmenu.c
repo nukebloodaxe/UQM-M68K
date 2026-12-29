@@ -247,6 +247,49 @@ menu_defs[] =
 	{NULL, 0}
 };
 
+#ifdef __ATARI__
+/* (stage 95) the pages' backgrounds, each read when its page is opened: all
+ * four at the first Setup were 500 KB - most of its wait, a third of the
+ * heap (DharkStar: "out of memory: planar 320x240" at a run's second visit),
+ * and ~370 band colours late on his STE, all over the main menu's picture
+ * (the reads take the bus from cb_split) */
+#define STE_NBG 4
+static FRAME ste_bg[STE_NBG];
+
+static FRAME
+ste_setup_bg (int i)
+{
+	extern int atari_cel_only;
+	if (!ste_bg[i])
+	{
+		atari_cel_only = i;
+		ste_bg[i] = SetAbsFrameIndex (CaptureDrawable (LoadGraphic (
+				MENUBKG_PMAP_ANIM)), i);
+		atari_cel_only = -1;
+	}
+	return ste_bg[i];
+}
+
+static void
+ste_setup_bg_free (void)
+{
+	int i;
+	for (i = 0; i < STE_NBG; i++)
+		if (ste_bg[i])
+		{
+			DestroyDrawable (ReleaseDrawable (ste_bg[i]));
+			ste_bg[i] = NULL;
+		}
+}
+
+/* restart.c: 1 = Setup opens without reading a picture */
+int
+SetupMenu_ready (void)
+{
+	return ste_bg[0] != NULL;
+}
+#endif
+
 // Start with reasonable gamma bounds. These will get updated
 // as we find out the actual bounds.
 static float minGamma = 0.4f;
@@ -582,6 +625,15 @@ DoSetupMenu (SETUP_MENU_STATE *pInputState)
 		redraw = 0;
 		drawn_menu = next;
 		atari_prof_mark2 ();
+#endif
+#ifdef __ATARI__
+		{	/* (stage 95) the page's background, if not seen yet */
+			int k;
+			for (k = 0; k < MENU_COUNT; k++)
+				if (next == (WIDGET *) &menus[k] && !menus[k].bgStamp.frame)
+					menus[k].bgStamp.frame = ste_setup_bg (
+							menu_defs[k].bgIndex);
+		}
 #endif
 	BatchGraphics ();
 	(*next->draw)(next, 0, 0);
@@ -929,7 +981,9 @@ count_widgets (WIDGET **widgets)
 }
 
 static stringbank *bank = NULL;
+#ifndef __ATARI__
 static FRAME setup_frame = NULL;
+#endif
 
 #ifdef __ATARI__
 /* (stage 83) SplitString's answers kept with the string table (both stay
@@ -1034,10 +1088,12 @@ init_widgets (void)
 	sm_cur = 0;
 #endif
 	
+#ifndef __ATARI__
 	if (setup_frame == NULL)
 	{
 		setup_frame = CaptureDrawable (LoadGraphic (MENUBKG_PMAP_ANIM));
 	}
+#endif
 
 	count = GetStringTableCount (SetupTab);
 
@@ -1077,7 +1133,12 @@ init_widgets (void)
 #endif
 		menus[i].bgStamp.origin.x = 0;
 		menus[i].bgStamp.origin.y = 0;
+#ifdef __ATARI__
+		menus[i].bgStamp.frame = ste_bg[menu_defs[i].bgIndex];
+				/* (NULL: ste_setup_bg when the page is drawn) */
+#else
 		menus[i].bgStamp.frame = SetAbsFrameIndex (setup_frame, menu_defs[i].bgIndex);
+#endif
 		menus[i].num_children = count_widgets (menu_defs[i].widgets);
 		menus[i].child = menu_defs[i].widgets;
 		menus[i].highlighted = 0;
@@ -1566,11 +1627,15 @@ clean_up_widgets (void)
 		StringBank_Free (bank);
 		bank = NULL;
 	}
+#ifdef __ATARI__
+	ste_setup_bg_free ();
+#else
 	if (setup_frame)
 	{
 		DestroyDrawable (ReleaseDrawable (setup_frame));
 		setup_frame = NULL;
 	}
+#endif
 #ifdef __ATARI__
 keep:
 	;
@@ -1593,11 +1658,15 @@ SetupMenu_release (void)
 		StringBank_Free (bank);
 		bank = NULL;
 	}
+#ifdef __ATARI__
+	ste_setup_bg_free ();
+#else
 	if (setup_frame)
 	{	/* (and its pictures) */
 		DestroyDrawable (ReleaseDrawable (setup_frame));
 		setup_frame = NULL;
 	}
+#endif
 }
 #endif
 

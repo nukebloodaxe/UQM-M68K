@@ -100,6 +100,18 @@ hw_init:
 	move.w	sr,-(sp)
 	move.w	#$2700,sr
 	; save state
+	; (stage 95) the YM2149 quiet: the desktop's last key click leaves its
+	; tone on under a volume of 0 (nothing of the game's uses the chip)
+	move.b	#7,$ffff8800.w
+	move.b	$ffff8800.w,d0
+	or.b	#$3f,d0			; tones and noises off, the ports as they are
+	move.b	d0,$ffff8802.w
+	move.b	#8,$ffff8800.w
+	clr.b	$ffff8802.w
+	move.b	#9,$ffff8800.w
+	clr.b	$ffff8802.w
+	move.b	#10,$ffff8800.w
+	clr.b	$ffff8802.w
 	move.l	$70.w,old_vbl
 	move.l	$118.w,old_acia
 	move.l	$120.w,old_tb
@@ -1344,7 +1356,7 @@ CB_SIZE	equ	40
 ; the handler's .nch (the usual re-arm), .last and .tmo.
 CB_CHAIN	macro
 	tst.b	cb_chain
-	beq	.nch
+	beq	.nc0			; (stage 95: no chain; .nch: one's end)
 	tst.b	hw_cb_nochain		; (NOCHAIN.TST: stage 70's way)
 	bne	.nch
 	tst.b	cb_tob
@@ -1656,6 +1668,7 @@ cb_split:
 	; hand-over (bit 15, cb_tob) nor past the display's last line. A
 	; chained split is armed after its write (.npr), as before stage 70.
 	CB_CHAIN			; (stage 71) the chain: macro below
+.nc0:
 .nch:	tst.w	d7			; (stage 70) on time and armed at the
 	bne.s	.npr			; start: the next made ready only
 	tst.b	cb_pre
@@ -1955,7 +1968,22 @@ cb_split2:
 	subq.w	#1,cb_left
 	beq	.last
 	CB_CHAIN			; (stage 71)
-.nch:	moveq	#0,d0
+.nch:	; (stage 95) a chain's end (a gap over CB_CHAIN_GAP): stage 91's fix,
+	; never made here - the arm comes after line L's DE end, the count a
+	; line longer than meant, the split late, "a slowed CPU", and chained
+	; on for as long as the table stayed (an intro slide's band one line
+	; late for 12 s). Two lines less, on this path only: the usual one
+	; has not a cycle to spare (24 more: 19 late in Hatari, 73 in Steem)
+	move.w	CB_NEXT(a3),d0
+	bmi.s	.nc0
+	lea	CB_SIZE(a3),a3
+	move.l	a3,cb_ptr
+	cmp.w	#4,d0
+	blo	.nbd
+	subq.w	#2,d0
+	addq.l	#1,hw_cb_early
+	bra	.nbd
+.nc0:	moveq	#0,d0
 	move.w	CB_NEXT(a3),d0
 	lea	CB_SIZE(a3),a3
 	move.l	a3,cb_ptr

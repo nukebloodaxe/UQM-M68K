@@ -411,6 +411,98 @@ asnd_spk_add:
 ; the sum cannot leave a byte (music at its comm level + speech, no effect
 ; sounding: asnd_dma.c decides). rep 1 or 2; tab = 0: full volume (rep 1
 ; only). ~21 cycles a byte (mono, full volume) instead of ~80.
+; (stage 95) speech at half the ring's rate, smoothed: of each sample's two
+; bytes the first is the middle between the sample before and this one. Each
+; twice the same (asnd_spk_fast) mirrors the voice at 6258 Hz - f: a fizz at
+; 4.5 - 6.3 kHz 17 dB under it, crackle in a small loudspeaker. 66 cycles a
+; sample, was 46 (1.6 % of the CPU).
+; void asnd_spk_dbl (signed char *d, const signed char *s, long n,
+;		const signed char *tab)   n samples, 2 n bytes, plain adds
+	xdef	asnd_spk_dbl
+SPKDBL	macro
+	move.b	(a1)+,d2
+	move.b	(a2,d2.w),d3
+	move.b	d3,d0
+	asr.b	#1,d0
+	add.b	d0,d1
+	add.b	d1,(a0)+
+	add.b	d3,(a0)+
+	move.b	d0,d1
+	endm
+asnd_spk_dbl:
+	movem.l	d2-d5/a2,-(sp)
+	move.l	24(sp),a0
+	move.l	28(sp),a1
+	move.l	32(sp),d4
+	move.l	36(sp),a2
+	move.b	spk_prev,d1		; half the sample before
+	moveq	#0,d2
+	moveq	#3,d5
+	and.w	d4,d5
+	lsr.l	#2,d4
+	bra.s	.1e
+.1:	SPKDBL
+.1e:	dbf	d5,.1
+	bra.s	.4e
+.4:	rept	4
+	SPKDBL
+	endr
+.4e:	dbf	d4,.4
+	move.b	d1,spk_prev
+	movem.l	(sp)+,d2-d5/a2
+	rts
+
+; (stage 95) the same for music at half the rate, on the bytes made (each
+; sample twice): four samples at a time, 158 cycles for 8 bytes (3 %).
+; Bytes' middles in one long: (a & b) + ((a ^ b) >> 1), signs turned over.
+; void asnd_smooth (signed char *d, long n)   n a multiple of 8
+	xdef	asnd_smooth
+SMOOTH	macro
+	movep.l	1(a0),d0		; the samples
+	eor.l	d6,d0
+	move.l	d0,d1
+	move.b	d3,d1
+	move.b	d0,d3
+	ror.l	#8,d1			; and each one's before
+	move.l	d0,d2
+	and.l	d1,d0
+	eor.l	d1,d2
+	lsr.l	#1,d2
+	and.l	d7,d2
+	add.l	d2,d0
+	eor.l	d6,d0
+	movep.l	d0,0(a0)
+	addq.l	#8,a0
+	endm
+asnd_smooth:
+	movem.l	d2-d7,-(sp)
+	move.l	28(sp),a0
+	move.l	32(sp),d4
+	lsr.l	#3,d4
+	move.b	smo_prev,d3
+	move.l	#$80808080,d6
+	move.l	#$7f7f7f7f,d7
+	moveq	#3,d5
+	and.w	d4,d5
+	lsr.l	#2,d4
+	bra	.1e
+.1:	SMOOTH
+.1e:	dbf	d5,.1
+	bra	.4e
+.4:	rept	4
+	SMOOTH
+	endr
+.4e:	dbf	d4,.4
+	move.b	d3,smo_prev
+	movem.l	(sp)+,d2-d7
+	rts
+
+	section	.bss,bss
+spk_prev:	ds.b	1
+smo_prev:	ds.b	1
+	even
+	section	.text,code
+
 asnd_spk_fast:
 	movem.l	d2-d3/a2,-(sp)
 	move.l	16(sp),a0

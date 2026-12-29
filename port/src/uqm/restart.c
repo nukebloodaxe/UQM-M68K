@@ -226,6 +226,16 @@ DoRestart (MENU_STATE *pMS)
 				Flash_setState(pMS->flashContext, FlashState_fadeIn,
 						(3 * ONE_SECOND) / 16);
 				l200_was = STE_L200;
+#ifdef __ATARI__
+				{	/* (stage 95) the first time a picture is read: to
+					 * black before it, no bands on the screen whose
+					 * colours a slow drive's DMA makes late */
+					extern int SetupMenu_ready (void);
+					extern void atari_pic_palette_leave (void);
+					if (!SetupMenu_ready ())
+						atari_pic_palette_leave ();
+				}
+#endif
 				SetupMenu ();
 #ifdef __ATARI__
 				TimeIn = GetTimeCounter ();	/* the return's cost */

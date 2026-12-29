@@ -102,7 +102,8 @@ held_flush (void)
 		fwrite (msgBuf, 1, held_n, streamOut);
 		fflush (streamOut);
 		hw_rd_busy = 0;
-		burst_wr = LOG_HZ;
+		if (burst_on)
+			burst_wr = LOG_HZ;	/* (supervisor mode only) */
 	}
 	held_n = 0;
 }
@@ -121,6 +122,17 @@ log_idle (void)
 	if (held_n && !held_on && LOG_HZ - burst_last >= 400
 			&& LOG_HZ - burst_wr >= 12000)
 		held_flush ();
+}
+
+/* (stage 95) the game goes back to user mode (amain.c atari_shutdown): the
+ * held lines now, and from here on a write a line - held_flush reads the
+ * 200 Hz counter, which bus errors in user mode. Stages 91-94 did that in
+ * the exit handler: two bombs and Pterm (-1) at every quit */
+void
+log_burst_end (void)
+{
+	held_flush ();
+	held_on = burst_on = 0;
 }
 
 /* (stage 57) the held lines now (Alt+Help's mark in a conversation) */

@@ -66,6 +66,10 @@ extern void asnd_saddsat (signed char *d, const signed char *fx, long n,
 		const short *tab);
 extern void asnd_spk_add (signed char *d, const signed char *s, long n,
 		long rep, const signed char *tab);
+extern void asnd_spk_dbl (signed char *d, const signed char *s, long n,
+		const signed char *tab);	/* (stage 95) */
+extern void asnd_smooth (signed char *d, long n);
+static unsigned char no_smooth;		/* NOSMOOTH.TST: each sample twice */
 extern void asnd_spk_fast (signed char *d, const signed char *s, long n,
 		long rep, const signed char *tab);
 extern void asnd_dma_on (void *start, void *end, int mode);
@@ -78,6 +82,8 @@ extern volatile unsigned long hw_shown, hw_cb_active;
 /* (stage 88) atari_beam_win's */
 unsigned long bw_waits, bw_starts, cb_wp0;
 static unsigned long bw_ln[4], bw_lw[4];
+static long (*bw_log)[4];	/* (stage 95) LOADLOG.TST: the loads over bands */
+static int bw_logn;
 extern volatile unsigned long hw_cb_wpo;
 /* (stage 89) bw_note's, bw_aim's */
 static short bw_lo[3] = {110 * 8, 115 * 8, 18 * 8},
@@ -579,8 +585,13 @@ fill (signed char *d, long n)
 			 * byte and no effect was mixed in, plain adds */
 			if (!had_fx && rep <= 2 && (58L * (st_usevol ? st_gain : 256)
 					+ 96L * sp_gain) <= 126L * 256)
-				asnd_spk_fast (dd, vring + r, run, rep,
+			{
+				if (rep == 2 && !snd_st && !no_smooth)
+					asnd_spk_dbl (dd, vring + r, run, sp_vol);
+				else
+					asnd_spk_fast (dd, vring + r, run, rep,
 						rep == 1 && sp_gain >= 256 ? NULL : sp_vol);
+			}
 			else
 				asnd_spk_add (dd, vring + r, run, rep, sp_vol);
 			r = (r + run) & (VRING - 1);
@@ -1026,6 +1037,11 @@ asnd_init (void)
 		else
 			set_rate (12517, 0);	/* (stage 73) the modules only */
 	}
+	no_smooth = atari_test_flag ("NOSMOOTH.TST");
+	if (atari_test_flag ("BWALL.TST"))
+		bw_max = 100000L;
+	if (atari_test_flag ("LOADLOG.TST"))
+		bw_log = malloc (200 * sizeof *bw_log);
 	if (atari_test_flag ("SNDCAP.TST"))
 	{	/* test: keep what goes to the DMA ring, written at exit */
 		cap_max = 400000L;
@@ -1474,6 +1490,10 @@ asnd_exit (void)
 						bw_szl[2] / (bw_szn[2] + !bw_szn[2]), bw_szn[2],
 						bw_szl[3] / (bw_szn[3] + !bw_szn[3]), bw_szn[3]);
 			}
+			while (bw_log && bw_logn > 0)
+				bw_logn--, log_add (log_Info, "load: at %ld, %ld bytes, %ld late"
+						" colours, VBL %ld", bw_log[bw_logn][0], bw_log[bw_logn][1],
+						bw_log[bw_logn][2], bw_log[bw_logn][3]);
 			log_add (log_Info, "disk: UQM.PAK reads with bands on display (and"
 					" their colours in late): talks %lu (%lu), else up to 2 KB"
 					" %lu (%lu), 8 KB %lu (%lu), more %lu (%lu)", bw_ln[0],
@@ -2839,6 +2859,11 @@ atari_pk_dread (struct adisk_file *f, unsigned long off, void *buf, long n)
 		int i = talk ? 0 : n <= 2048 ? 1 : n <= 8192 ? 2 : 3;
 		bw_ln[i]++;
 		bw_lw[i] += hw_cb_wpo - wp0;
+		if (bw_log && bw_logn < 200)
+		{
+			long *q = bw_log[bw_logn++];
+			q[0] = off, q[1] = n, q[2] = hw_cb_wpo - wp0, q[3] = hw_vbl_count;
+		}
 	}
 	pk_own_n++;
 	pk_own_kb += (unsigned long) n;	/* (bytes: >> 10 in the log) */
@@ -4072,6 +4097,8 @@ st_mix (long max)
 			amod_mixh ((signed char *) sring + w, k);
 		else
 			amod_mix ((signed char *) sring + w, k);
+		if (mod_half && !snd_st && !no_smooth && !((w | k) & 7))
+			asnd_smooth (sring + w, k);	/* (stage 95) */
 		w = (w + k) & (SRING - 1);
 		st_w = w;
 		st_pos += k;
