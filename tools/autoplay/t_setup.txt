@@ -1,13 +1,53 @@
-# t_setup (stage 27): Setup -> PC/3DO Compatibility Options (Battle Speed,
-# Lander Speed) - shots to look at; STE only (the PC has neither option).
+# t_setup (stage 95): Setup and each of its pages opened, twice, and the main
+# menu after each: the same pictures as stage 94b's (backgrounds read a page at
+# a time now)
 until DoRestart
-seed 1
+seed 31
+wait 20
 press down
+wait 5
 press down
+wait 5
 press down
+wait 10
 press select
 wait 60
+shot p0
 press select
 wait 60
-shot setup
+shot p1
+press cancel
+wait 40
+press down
+wait 5
+press select
+wait 60
+shot p2
+press cancel
+wait 40
+press down
+wait 5
+press select
+wait 60
+shot p3
+press cancel
+wait 40
+press down
+wait 5
+press select
+wait 60
+shot p4
+press cancel
+wait 40
+press cancel
+wait 60
+shot menu
+press select
+wait 60
+shot q0
+press cancel
+wait 60
+press up
+wait 30
+shot menub
 quit

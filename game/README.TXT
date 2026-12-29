@@ -118,6 +118,8 @@ spinning sigil shows): it then uses the 200-line layout at your
 desktop's rate for that run. Go to Setup -> Atari STE Options ->
 Display, pick the choice that looks best, and leave Setup: the choice
 is saved in UQM.CFG.
+SNDTEST.PRG (in this folder) plays fixed sounds without the game: if
+the game's sound crackles, it tells whether the machine does it too.
 DISPTEST.PRG (in this folder) shows a test pattern with the game's own
 display code: F1-F4 switch between the four Display choices at once,
 Left / Right move the bottom-border switch a little (for the overscan

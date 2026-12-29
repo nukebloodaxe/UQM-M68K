@@ -93,6 +93,16 @@ tools/
   autoplay/t_l200melee, t_l200base, t_l200switch  (stage 94) pictures of the
                  menus, a battle, the starbase; Setup from 240 to 200 lines
                  and back while the game runs
+  autoplay/quitchk.sh  (stage 95) PRG [GAME]: the main menu's Quit to the
+                 desktop - must end with Pterm (0). 1 min
+  autoplay/st_dhark2.txt  (stage 95) with dharkstar.sh: the menus as DharkStar
+                 uses them (Setup twice, a game left for the menu);
+                 LOADLOG.TST lists each load's late colours
+  autoplay/t_setup.txt  (stage 95) every Setup page and the menu after it
+  recsnd.sh      (stage 95) SCRIPT OUT [FLAGS]: a session with Hatari's own
+                 recording of the DMA sound (OUT/h/hatari.wav);
+                 sndclick.py REC.wav: its level, clipping, clicks, holes
+  sndtest/       (stage 95) SNDTEST.PRG: fixed sounds by the DMA chip alone
   autoplay/talkchk.sh  (stage 94b) OUTDIR [CRC]: every subtitle page of all 27
                  scripts at 240 and 200 lines, the same pixels, none cut
                  (talkcmp.py); CRC: the real talks' windows and lists of

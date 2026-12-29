@@ -1,0 +1,68 @@
+# st_dhark2 (stage 95): st_dhark's menus as DharkStar's logs have them: Setup
+# and its pages opened and left before the game, then New Game, the intro cut,
+# into flight, back to the main menu by the game menu's Quit, Setup again, and
+# Quit. ~90 % of the late colours of his stage 94b logs come here.
+until DoRestart
+seed 12345
+wait 200
+press down
+wait 30
+press down
+wait 30
+press down
+wait 60
+press select
+wait 90
+press select
+wait 90
+press down
+wait 20
+press down
+wait 40
+press cancel
+wait 60
+press cancel
+wait 90
+press down
+wait 30
+press down
+wait 60
+press select
+until DoPresentation
+press cancel
+until DoIpFlight
+wait 100
+press cancel
+until DoSolarSysMenu
+wait 5
+press down
+wait 3
+press down
+wait 5
+press select
+until DoGameOptions
+wait 5
+press down
+press down
+press select
+wait 20
+shot conf
+press left
+wait 5
+press select
+until DoRestart 4000
+wait 200
+shot menu2
+press down
+wait 30
+press down
+wait 30
+press down
+wait 60
+press select
+wait 90
+shot setup2
+press cancel
+wait 100
+shot menu3
+quit
