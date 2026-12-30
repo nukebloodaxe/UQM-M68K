@@ -367,8 +367,7 @@ DrawControls (COUNT which_side, BOOLEAN HiLite)
 
 #ifdef __ATARI__
 static int repair_on;	/* RepairMeleeFrame: its clip and origin */
-static RECT repair_clip;
-static POINT repair_org;
+static RECT repair_clip;	/* (in the melee screen's coordinates) */
 #endif
 
 static void
@@ -394,8 +393,9 @@ DrawTeams (void)
 				RECT b;
 				GetShipBox (&b, side, GetShipRow (index),
 						GetShipColumn (index));
-				b.corner.x += repair_org.x;
-				b.corner.y += repair_org.y;
+				/* (stage 97) the context's own coordinates, as the repair's
+				 * rectangle was given: with the origin added (stage 13) the
+				 * ships behind the ship picker stayed black */
 				if (b.corner.x >= repair_clip.corner.x + repair_clip.extent.width
 						|| b.corner.y >= repair_clip.corner.y
 						+ repair_clip.extent.height
@@ -447,7 +447,8 @@ RepairMeleeFrame (const RECT *pRect)
 #ifdef __ATARI__
 	repair_on = 1;
 	repair_clip = r;
-	repair_org = MAKE_POINT (-r.corner.x + SAFE_X, -r.corner.y + SAFE_Y);
+	repair_clip.corner.x -= SAFE_X;
+	repair_clip.corner.y -= SAFE_Y;
 	DrawTeams ();
 	repair_on = 0;
 #else
@@ -931,7 +932,7 @@ DrawMeleeShipStrings (MELEE_STATE *pMS, MeleeShip NewStarShip)
 	GetContextClipRect (&OldRect);
 	r = OldRect;
 	r.corner.x += ((SAFE_X << 1) - 32) + MENU_X_OFFS;
-	r.corner.y += 76;
+	r.corner.y += STE_L200 ? 76 - 18 : 76;	/* (stage 97) with the buttons */
 	r.extent.height = SHIP_INFO_HEIGHT;
 	SetContextClipRect (&r);
 	BatchGraphics ();

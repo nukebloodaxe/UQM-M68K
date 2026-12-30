@@ -74,6 +74,20 @@ process_image (FRAME FramePtr, TFB_Canvas img[], AniData *ani, int cel_ct)
 	{	// enforce -1 to mean 'no transparency'
 		TFB_DrawCanvas_SetTransparentIndex (img[cel_ct], -1, FALSE);
 		// set transparent_color == -2 to use PNG tRNS transparency
+#ifdef __ATARI__
+		/* (stage 97) the PC's collision test takes index 0 as empty even
+		 * where a picture has no transparent index. Of the pictures that
+		 * can collide only the Orz marine's two at the near zoom
+		 * (turret-big 20 and 21, 3 x 4) have such pixels: two corners,
+		 * with which it hit or missed where the PC's did not */
+		if (cel_ct == 20 || cel_ct == 21)
+		{
+			EXTENT e;
+			TFB_DrawCanvas_GetExtent (img[cel_ct], &e);
+			if (e.width == 3 && e.height == 4)
+				TFB_DrawCanvas_SetTransparentIndex (img[cel_ct], 0, FALSE);
+		}
+#endif
 	}
 	
 	hx = ani[cel_ct].hotspot_x;
