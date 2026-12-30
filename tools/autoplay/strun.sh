@@ -19,6 +19,7 @@ for p in UQM.PAK MUSIC.PAK MUSIC3DO.PAK MAINMENU.PAK SURF.PAK MODULES.PAK; do [ 
 cp $GAME/TEAMS/* $G/TEAMS/ 2>/dev/null
 [ -n "$SPEECH" ] && [ -d $GAME/SPEECH ] && ln -s $GAME/SPEECH $G/SPEECH
 [ -n "$SAVES" ] && cp $SAVES/* $G/SAVE/
+[ -n "$MELEECFG" ] && cp $MELEECFG $G/MELEE.CFG	# (stage 97) both teams
 [ -n "$CFG" ] && cp $CFG $G/UQM.CFG
 cp ${VLEN:-$D/VLEN.TXT} $G/VLEN.TXT 2>/dev/null
 for f in $FLAGS; do touch $G/$f; done

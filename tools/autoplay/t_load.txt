@@ -1,0 +1,42 @@
+# t_load (stage 97): Super Melee's list of saved teams opened and left, and a
+# team loaded on both sides: the ships and buttons behind it must come back
+until DoRestart
+seed 777
+vtime
+trace
+press down
+press down
+press select
+until DoMelee
+wait 10
+press down
+wait 5
+press select
+wait 15
+shot l1
+press cancel
+wait 10
+shot l2
+press select
+wait 10
+press down
+press down
+wait 5
+press select
+wait 15
+shot l3
+press up
+wait 3
+press up
+wait 5
+press select
+wait 15
+shot l4
+press down
+press down
+press down
+wait 5
+press select
+wait 15
+shot l5
+quit

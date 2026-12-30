@@ -93,6 +93,11 @@ tools/
   autoplay/t_l200melee, t_l200base, t_l200switch  (stage 94) pictures of the
                  menus, a battle, the starbase; Setup from 240 to 200 lines
                  and back while the game runs
+  autoplay/allships.sh  (stage 97) PRG OUTDIR [SHIP...]: each of the 25 ship
+                 types by keys v the computer, with the PC original (OPP=n:
+                 v another type); allships.py: its shots side by side. 12 min
+  autoplay/t_pick.txt, t_load.txt  (stage 97) Super Melee's team editor, its
+                 list of teams; MELEECFG= (strun.sh, oracle.sh): both teams
   autoplay/tprofcmp.py  (stage 96) DIR: after l200.sh, how long each screen
                  took at 240 and at 200 lines (UQM.LOG's tprof lines); the
                  dumps do not see time

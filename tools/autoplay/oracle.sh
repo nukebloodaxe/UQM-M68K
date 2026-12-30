@@ -14,6 +14,7 @@ CONTENT=${CONTENT:-/home/claude/oracle/content}
 H=$O/home; rm -rf $H; mkdir -p $H/.uqm/save
 [ -n "$CFG" ] && cp $CFG $H/.uqm/uqm.cfg
 [ -n "$SAVES" ] && cp $SAVES/* $H/.uqm/save/
+[ -n "$MELEECFG" ] && cp $MELEECFG $H/.uqm/melee.cfg	# (stage 97)
 cd $O; rm -f dumps.txt *.bmp
 [ -n "$VLEN" ] && cp $VLEN $O/VLEN.TXT
 HOME=$H SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy UQM_AUTOPLAY=$S \
