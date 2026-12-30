@@ -62,7 +62,7 @@ DrawModuleStrings (MENU_STATE *pMS, BYTE NewModule)
 	r.corner.x = s.origin.x - 1;
 	r.corner.y = s.origin.y - RADAR_GAP;
 	r.extent.width = RADAR_WIDTH + 2;
-	r.extent.height = RADAR_GAP;
+	r.extent.height = RADAR_GAP + RADAR_NAME_ROWS;
 	BatchGraphics ();
 	SetContextForeGroundColor (
 			BUILD_COLOR (MAKE_RGB15 (0x0A, 0x0A, 0x0A), 0x08));
@@ -70,8 +70,9 @@ DrawModuleStrings (MENU_STATE *pMS, BYTE NewModule)
 	if (NewModule >= EMPTY_SLOT)
 	{
 		r.corner = s.origin;
+		r.corner.y += RADAR_NAME_ROWS;	/* (as the pictures) */
 		r.extent.width = RADAR_WIDTH;
-		r.extent.height = RADAR_HEIGHT;
+		r.extent.height = RADAR_HEIGHT - RADAR_NAME_ROWS;
 		SetContextForeGroundColor (
 				BUILD_COLOR (MAKE_RGB15 (0x00, 0x00, 0x00), 0x00));
 		DrawFilledRectangle (&r);
@@ -100,6 +101,12 @@ DrawModuleStrings (MENU_STATE *pMS, BYTE NewModule)
 			p.corner.y--;
 			p.extent.width += 2;
 			p.extent.height += 2;
+			/* (stage 96) not below or beside the radar's place: a black
+			 * dash stayed on the panel's edge */
+			if (p.corner.y + p.extent.height > s.origin.y + RADAR_HEIGHT)
+				p.extent.height = s.origin.y + RADAR_HEIGHT - p.corner.y;
+			if (p.corner.x + p.extent.width > s.origin.x + RADAR_WIDTH)
+				p.extent.width = s.origin.x + RADAR_WIDTH - p.corner.x;
 			SetContextForeGroundColor (BLACK_COLOR);
 			DrawFilledRectangle (&p);
 		}

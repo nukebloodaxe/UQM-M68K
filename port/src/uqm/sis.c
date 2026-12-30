@@ -18,6 +18,7 @@
  */
 
 #include "sis.h"
+#include "ste200.h"
 
 #include "colors.h"
 #include "races.h"
@@ -1869,6 +1870,9 @@ SetFlashRect (const RECT *pRect)
  			temp_r.corner.y = RADAR_Y - clip_r.corner.y;
  			temp_r.extent.width = RADAR_WIDTH;
  			temp_r.extent.height = RADAR_HEIGHT;
+			/* (stage 96) not the name's second line */
+			temp_r.corner.y += RADAR_NAME_ROWS;
+			temp_r.extent.height -= RADAR_NAME_ROWS;
  			SetContext (OldContext);
 		}
 	}

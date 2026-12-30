@@ -25,6 +25,9 @@ extern COORD ste_cut_y (const unsigned char *cut, COORD y);
 /* DrawStamp without the rows (at 240 lines: DrawStamp) */
 extern void ste_cut_stamp (STAMP *s, const unsigned char *cut);
 
+/* (stage 96) the same, for one drawn again and again in new colours */
+extern void ste_cut_cycle (STAMP *s, const unsigned char *cut);
+
 /* DrawStamp of the part that lands in dst, dy lines lower */
 extern void ste_part_stamp (STAMP *s, const RECT *dst, COORD dy);
 
@@ -32,6 +35,9 @@ extern void ste_part_stamp (STAMP *s, const RECT *dst, COORD dy);
  * lines above it: at 200 lines 6 lines lower (the date's box is there) and
  * its last 6 left out */
 extern void ste_radar_stamp (STAMP *s);
+/* (stage 96) the rows of the radar's place under the name, not the picture:
+ * grey, and out of the selection's flash */
+#define RADAR_NAME_ROWS (STE_L200 ? 6 : 0)
 
 extern STE_CUT ste_cut_samatra;	/* its panel in the last battle, the
 			 * upper half of the status window: every sixth row */

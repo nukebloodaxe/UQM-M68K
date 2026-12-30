@@ -118,7 +118,7 @@ animatePowerLines (MENU_STATE *pMS)
 		NextTime = Now + (ONE_SECOND / HANGAR_ANIM_RATE);
 
 		SetColorMap (GetColorMapAddress (ColorMap));
-		ste_cut_stamp (&s, ste_cut_hangar);
+		ste_cut_cycle (&s, ste_cut_hangar);
 		// Advance colomap cycle
 		ColorMap = SetRelColorMapIndex (ColorMap, 1);
 	}

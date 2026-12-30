@@ -67,6 +67,28 @@ ste_cut_stamp (STAMP *s, const unsigned char *cut)
 	SetContextClipRect (&all);
 }
 
+/* (stage 96) the same for a picture that comes again and again with other
+ * colours: by agfx.c's list of its pixels once that can be made (the 240
+ * lines' way), as strips until then */
+void
+ste_cut_cycle (STAMP *s, const unsigned char *cut)
+{
+#ifdef __ATARI__
+	extern const unsigned char *atari_sparse_cut;
+	extern int atari_sparse_did;
+	if (STE_L200)
+	{
+		atari_sparse_did = 0;
+		atari_sparse_cut = cut;
+		DrawStamp (s);
+		atari_sparse_cut = NULL;
+		if (atari_sparse_did)
+			return;
+	}
+#endif
+	ste_cut_stamp (s, cut);
+}
+
 /* s with only the part of it that lands in dst, moved dy lines down (dst:
  * the context's, after the move) */
 void
@@ -117,7 +139,19 @@ ste_radar_stamp (STAMP *s)
 	r.corner.y = s->origin.y - RADAR_GAP;
 	r.extent.width = RADAR_WIDTH + 2;
 	r.extent.height = RADAR_HEIGHT + RADAR_GAP;
-	ste_part_stamp (s, &r, 6);
+	{	/* (stage 96) the name's 11 rows in grey: only the upper
+		 * RADAR_GAP of them are above the radar's place, where the
+		 * callers clear; the name is letters with holes between, so the
+		 * second line of the last one stayed under the next */
+		RECT g = r;
+		Color old;
+		g.extent.height = RADAR_GAP + RADAR_NAME_ROWS;
+		old = SetContextForeGroundColor (
+				BUILD_COLOR (MAKE_RGB15 (0x0A, 0x0A, 0x0A), 0x08));
+		DrawFilledRectangle (&g);
+		SetContextForeGroundColor (old);
+	}
+	ste_part_stamp (s, &r, RADAR_NAME_ROWS);
 }
 
 /* the struts' rows every other one, the gaps round the landers' row (28);

@@ -6119,10 +6119,21 @@ extern void asparse (void *base, const unsigned short *list, long n,
 
 #define SPARSE_MIN 4096
 #define SPARSE_MAX 2048
+
+/* (stage 96) The 200-line layout leaves out rows of such a picture (ste200.c
+ * ste_cut_stamp: drawn in clipped strips, so never sparse - the shipyard
+ * stood still ~0.3 s at each colour step). ste_cut_cycle sets the rows here
+ * around one DrawStamp: the list is made without them, or nothing is drawn
+ * and atari_sparse_did stays 0. */
+const unsigned char *atari_sparse_cut;
+int atari_sparse_did;
+static const unsigned char *sparse_lcut;	/* the last list's */
+
 static int
 sparse_stamp (Canvas *c, TFB_ColorMap *cmap, int x, int y, int x0, int y0,
-		int x1, int y1)
+		int x1, int y1, int oy)
 {
+	const unsigned char *cut = atari_sparse_cut;
 	const unsigned char *pens;
 	const unsigned short *e;
 	int n;
@@ -6136,9 +6147,22 @@ sparse_stamp (Canvas *c, TFB_ColorMap *cmap, int x, int y, int x0, int y0,
 	if (!c->sp_state && (!c->cache || c->cache_cmap == cmap->ste_serial
 			|| c->cache_cmapidx != cmap->index))
 		return 0;	/* not (yet) a colour cycle */
-	if (x < x0 || y < y0 || x + c->w > x1 || y + c->h > y1)
-		return 0;	/* clipped: the blit */
-	if (!c->sp_state || c->sp_x != x || c->sp_y != y)
+	{
+		int top = y, bot = y + c->h;
+		if (cut)
+		{	/* (rows of the stamp's origin oy, 0 up) */
+			const unsigned char *q;
+			for (q = cut; *q != 255 && oy + *q < bot; q++)
+			{
+				if (oy + *q < y)
+					top--;
+			}
+			bot -= q - cut;
+		}
+		if (x < x0 || top < y0 || x + c->w > x1 || bot > y1)
+			return 0;	/* clipped: the blit */
+	}
+	if (!c->sp_state || c->sp_x != x || c->sp_y != y || sparse_lcut != cut)
 	{
 		long k, np = MUL16 (c->w, c->h), cnt = 0;
 		const unsigned char *s = c->idx;
@@ -6163,6 +6187,23 @@ sparse_stamp (Canvas *c, TFB_ColorMap *cmap, int x, int y, int x0, int y0,
 		o = c->sparse = malloc (2 + ni * 4L + cnt * 4);
 		if (!o)
 			return 0;
+		if (cut)
+		{	/* the pixels of the rows left in only */
+			const unsigned char *q = cut;
+			memset (cntof, 0, sizeof cntof);
+			ni = 0;
+			for (py = 0; py < c->h; py++)
+			{
+				while (*q != 255 && oy + *q < y + py)
+					q++;
+				if (*q != 255 && oy + *q == y + py)
+					continue;
+				for (px = 0; px < c->w; px++)
+					if (s[(long) MUL16 (py, c->w) + px] != tr
+							&& !cntof[s[(long) MUL16 (py, c->w) + px]]++)
+						ni++;
+			}
+		}
 		*o++ = ni;
 		for (k = 0; k < 256; k++)
 			if (cntof[k])
@@ -6172,14 +6213,29 @@ sparse_stamp (Canvas *c, TFB_ColorMap *cmap, int x, int y, int x0, int y0,
 				at[k] = o;
 				o += cntof[k] * 2;
 			}
+		int up = 0;	/* rows left out so far */
+		const unsigned char *q = cut;
 		for (py = 0; py < c->h; py++)
+		{
+			if (cut)
+			{
+				while (*q != 255 && oy + *q < y + py)
+					q++, up++;
+				if (*q != 255 && oy + *q == y + py)
+				{
+					s += c->w;
+					continue;
+				}
+			}
 			for (px = 0; px < c->w; px++, s++)
 				if (*s != tr)
 				{
 					int tx = x + px;
-					*at[*s]++ = MUL16 (y + py, 160) + ((tx >> 4) << 3);
+					*at[*s]++ = MUL16 (y + py - up, 160) + ((tx >> 4) << 3);
 					*at[*s]++ = 0x8000 >> (tx & 15);
 				}
+		}
+		sparse_lcut = cut;
 		c->sp_state = 1;
 		c->sp_x = x;
 		c->sp_y = y;
@@ -6703,15 +6759,21 @@ atari_stamp (TFB_Image *img, int x, int y, TFB_ColorMap *cmap,
 				&& (src->sp_state == 1 || (src->cache
 				&& src->cache_cmap != cmap->ste_serial))
 				&& src->trans >= 0 && !src->spal && mainc->wpl == 20
-				&& !mainc->mask && sparse_stamp (src, cmap, x - sx, y - sy,
-				x, y, x + w, y + h))
+				&& !mainc->mask && (atari_sparse_cut
+				? sparse_stamp (src, cmap, x - sx, y - sy, x0, y0, x1, y1,
+					y - sy + img->NormalHs.y)
+				: sparse_stamp (src, cmap, x - sx, y - sy,
+					x, y, x + w, y + h, 0)))
 		{
+			atari_sparse_did = 1;
 			OVL_TOUCH (mainc);	/* (stage 76: the sparse way is not composed) */
 			if (mark_rows)
 				mark (x, y, w, h);
 			pal_push ();
 			goto out;
 		}
+		if (atari_sparse_cut)
+			goto out;	/* (stage 96: the caller's strips then) */
 		if (bsrc)
 			sx += src->bc_xo;	/* (the banded version's left margin) */
 		src = bsrc ? bsrc : planar_of (src, cmap);
@@ -6750,7 +6812,8 @@ atari_stamp_lean (TFB_Image *img, int x, int y, DrawMode mode,
 			return 0;
 	}
 	if (mode.kind != DRAW_REPLACE || arena_rec || atari_probe || cb.draw
-			|| ovl_cap || ovl_on || mainc->mask)
+			|| ovl_cap || ovl_on || mainc->mask
+			|| atari_sparse_cut)	/* (stage 96: atari_stamp's part) */
 		return 0;
 	if (src->kind == CV_IDX)
 	{
