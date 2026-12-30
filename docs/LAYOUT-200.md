@@ -56,3 +56,7 @@ Pictures that are too tall lose rows as they are drawn (ste200.c).
   and the talks' pixels, 240 against 200.** introcmp.py: the slides.
 - Over the alien's window: ALIEN_TEXT_H (comm.c), never SIS_SCREEN_HEIGHT.
 - Bands of colours may start on lines 196-199 here (no bottom border).
+- **A picture drawn again and again: ste_cut_cycle, not ste_cut_stamp (stage
+  96), and tprofcmp.py for the time each screen takes.**
+- The names over the radar's place: RADAR_NAME_ROWS of them are in it; what
+  clears, frames or flashes that place starts below them.

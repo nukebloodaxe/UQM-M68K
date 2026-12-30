@@ -93,6 +93,11 @@ tools/
   autoplay/t_l200melee, t_l200base, t_l200switch  (stage 94) pictures of the
                  menus, a battle, the starbase; Setup from 240 to 200 lines
                  and back while the game runs
+  autoplay/tprofcmp.py  (stage 96) DIR: after l200.sh, how long each screen
+                 took at 240 and at 200 lines (UQM.LOG's tprof lines); the
+                 dumps do not see time
+  autoplay/t_modules.txt  (stage 96) shots of the outfit's list of modules and
+                 of the shipyard (SAVES=an s03 save)
   autoplay/quitchk.sh  (stage 95) PRG [GAME]: the main menu's Quit to the
                  desktop - must end with Pterm (0). 1 min
   autoplay/st_dhark2.txt  (stage 95) with dharkstar.sh: the menus as DharkStar
