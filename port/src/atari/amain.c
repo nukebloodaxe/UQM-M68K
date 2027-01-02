@@ -245,7 +245,9 @@ atari_preflight (void)
 	Fclose ((short) fh);
 	/* memory: a 4 MB STE has ~2.7 MB free once the program is loaded
 	 * (its code and BSS are ~1.4 MB); the game is tested with that. A
-	 * 2 MB machine has ~0.6 MB: it would fail at once. */
+	 * 2 MB machine has ~0.6 MB: it would fail at once. (Stage 98: the
+	 * warning from 2.42 MB down, was 2.5: a plain 4 MB STE with a hard disk
+	 * driver has 2.52, and the program grows) */
 	free_mem = (long) Malloc (-1L);
 	if (free_mem < 1800000L)
 	{
@@ -258,7 +260,7 @@ atari_preflight (void)
 		pf_wait ();
 		return 1;
 	}
-	if (free_mem < 2500000L && !atari_flag_present ("LOWMEM.TST"))
+	if (free_mem < 2420000L && !atari_flag_present ("LOWMEM.TST"))
 	{
 		char b[16];
 		int k;
@@ -305,8 +307,9 @@ atari_crash (void)
 	extern volatile long hw_crash_pc, hw_crash_addr, hw_crash_regs[16];
 	static const char *const what[] = { "", "", "bus error",
 			"address error", "illegal instruction", "division by zero",
-			"", "", "privilege violation" };
-	const char *w = (hw_crash_vec >= 2 && hw_crash_vec <= 8
+			"", "", "privilege violation",
+			"ended by hand (Control + Alt + Undo held)" };	/* (stage 98) */
+	const char *w = (hw_crash_vec >= 2 && hw_crash_vec <= 9
 			&& what[hw_crash_vec][0]) ? what[hw_crash_vec] : "exception";
 	long tb = (long) _base->p_tbase;
 	long pc = hw_crash_pc;
@@ -321,6 +324,28 @@ atari_crash (void)
 				i < 8 ? 'd' : 'a', i & 7, (i & 7) + 3, hw_crash_regs[i],
 				hw_crash_regs[i + 1], hw_crash_regs[i + 2],
 				hw_crash_regs[i + 3]);
+	{	/* (stage 98) who called: the stack's words that point into the
+		 * program, as offsets (tools/addr2sym.sh) */
+		const unsigned long *q = (const unsigned long *)
+				(hw_crash_regs[15] & ~1UL);
+		const unsigned short *w2 = (const unsigned short *) q;
+		char b[200];
+		int n = 0, k;
+		b[0] = 0;
+		for (k = 0; k < 400 && n < 14 && (unsigned long) (w2 + k + 2)
+				< 0x3f0000UL; k++)
+		{
+			unsigned long v = (unsigned long) w2[k] << 16 | w2[k + 1];
+			if (v > (unsigned long) tb && v < (unsigned long) tb
+					+ _base->p_tlen && !(v & 1))
+			{
+				snprintf (b + strlen (b), sizeof b - strlen (b), " %lx",
+						v - tb);
+				n++, k++;
+			}
+		}
+		log_add (log_Fatal, "crash: the stack points into the text at%s", b);
+	}
 	/* (overrides a fatal text from before: this is what ended it) */
 	snprintf (m, sizeof atari_fatal_msg, "The game stopped: %s\r\n"
 			" at text + %lx. UQM.LOG (next to\r\n UQM.PRG) has the "

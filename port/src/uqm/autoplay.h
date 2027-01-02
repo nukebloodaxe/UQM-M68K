@@ -28,6 +28,8 @@
 #include "libs/timelib.h"
 
 extern int autoplay_on;		/* a script is loaded and running */
+extern int autoplay_real;	/* (stage 98) the real controls for now */
+void autoplay_sel (const char *menu, int state);
 extern int autoplay_vtime;	/* virtual time on */
 extern int autoplay_wanted;	/* 1 until the script was looked for, then autoplay_on */
 

@@ -258,14 +258,14 @@ UpdateInputState (void)
 		 * this frame's states would come out exactly the same */
 		extern int atari_input_quiet (void);
 		static int quiet_frames, still_frames;
-		int q = autoplay_on ? 0 : atari_input_quiet ();
+		int q = autoplay_on && !autoplay_real ? 0 : atari_input_quiet ();
 		static signed char stillap = -1;
 		if (stillap < 0)
 		{
 			extern int atari_flag_present (const char *);
 			stillap = atari_flag_present ("STILLAP.TST");
 		}
-		if (autoplay_on && stillap)
+		if (autoplay_on && !autoplay_real && stillap)
 		{	/* (stage 53) STILLAP.TST: the still frames' shortcut under
 			 * autoplay too, where it set no control differently from
 			 * the last frame (so the sessions check it) */

@@ -103,6 +103,8 @@
 #include "libs/gfxlib.h"
 
 int autoplay_on;
+int autoplay_real;	/* (stage 98) "real SECS": the player's controls, until */
+static DWORD c_until;
 int autoplay_vtime;
 int autoplay_ip_direct;	/* (stage 31) ipgo ... direct: no steering around */
 int autoplay_wanted = 1;
@@ -114,7 +116,7 @@ static TimeCount vclock;
 static long vswitches;	/* TaskSwitch calls since the last sleep */
 
 /* the running command */
-enum { C_NONE, C_KEYS, C_UNTIL, C_UNTILNOT, C_IPGO, C_TALK, C_LAND,
+enum { C_NONE, C_REAL, C_KEYS, C_UNTIL, C_UNTILNOT, C_IPGO, C_TALK, C_LAND,
 		C_FIGHT, C_HSGO, C_TYPE };
 /* (stage 33) "type WORD...": characters for a text entry (the input
  * layer's character queue; '_' = a space), in one frame */
@@ -892,6 +894,27 @@ next_command (void)
 			autoplay_platform_shot (w[1]);
 		else if (!strcmp (w[0], "quit"))
 			ap_quit (0);
+		else if (!strcmp (w[0], "hang"))
+		{	/* (stage 98) for ever: Control + Alt + Undo held gets out */
+			out ("## hanging\n");
+#ifdef __ATARI__
+			out_flush ();
+#endif
+			for (;;)
+				;
+		}
+		else if (!strcmp (w[0], "real") && nw > 1)
+		{	/* (stage 98) for so many seconds of the clock the real
+			 * keyboard and sticks play (tests of the input itself) */
+			c_type = C_REAL;
+			c_until = GetTimeCounter () + atol (w[1]) * ONE_SECOND;
+			autoplay_real = 1;
+			out ("## real controls for %s s\n", w[1]);
+#ifdef __ATARI__
+			out_flush ();
+#endif
+			return;
+		}
 		else if (!strcmp (w[0], "wait") && nw > 1)
 		{
 			c_type = C_KEYS;
@@ -1286,6 +1309,15 @@ hs_steer (void)
 	return k;
 }
 
+/* (stage 98) a menu's selection moved ("real" only) */
+void
+autoplay_sel (const char *menu, int state)
+{
+	if (autoplay_real)
+		out ("## %s: %d at %lu ms\n", menu, state, (unsigned long)
+				GetTimeCounter () * 1000 / ONE_SECOND);
+}
+
 void
 autoplay_input (void)
 {
@@ -1310,6 +1342,14 @@ autoplay_input (void)
 				set_controls ();
 				return;
 			}
+		}
+		if (c_type == C_REAL)
+		{
+			if (GetTimeCounter () < c_until)
+				return;
+			autoplay_real = 0;
+			c_type = C_NONE;
+			continue;
 		}
 		if (c_type == C_UNTIL || c_type == C_UNTILNOT)
 		{
@@ -1719,6 +1759,17 @@ autoplay_time (TimeCount real)
 {
 	if (!autoplay_vtime)
 		return real;
+	if (autoplay_real)
+	{	/* the clock itself, on from where the virtual one stood */
+		static TimeCount r0;
+		static int had;
+		if (had != autoplay_real)
+		{
+			had = autoplay_real;
+			r0 = real - vclock;
+		}
+		return real - r0;
+	}
 #ifndef __ATARI__
 	{	/* only the game thread runs on virtual time */
 		extern unsigned long SDL_ThreadID (void);
@@ -1733,7 +1784,7 @@ autoplay_time (TimeCount real)
 int
 autoplay_sleep (TimeCount until)
 {
-	if (!autoplay_vtime)
+	if (!autoplay_vtime || autoplay_real)
 		return 0;
 #ifndef __ATARI__
 	{

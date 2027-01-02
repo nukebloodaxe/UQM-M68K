@@ -318,7 +318,7 @@ extern void atile_mix (signed char *d, long n), atile_mixh (signed char *d,
 		long n);
 static unsigned char st_tile;	/* what plays is a tile set */
 static unsigned char *tl_ch[TILE_CH];
-static unsigned long tl_n, tl_lost_n, tl_lost_t;
+static unsigned long tl_n, tl_lost_n, tl_lost_t, tl_stream_n;
 static unsigned char tl_lost, tl_deny;	/* asnd_tiles_drop */
 static long tl_i;	/* the module they stand for */
 static int tl_loop;
@@ -1392,8 +1392,9 @@ asnd_exit (void)
 			log_add (log_Info, "sound: module files read ahead %lu, in part %lu",
 				mp_hits, mp_part);
 		if (tl_n || tl_lost_n)
-			log_add (log_Info, "sound: %lu of the modules as tiles, %lu tunes"
-					" stopped for memory", tl_n, tl_lost_n);
+			log_add (log_Info, "sound: %lu of the modules as tiles, %lu from"
+					" the sound pack for want of room, %lu tunes"
+					" stopped for memory", tl_n, tl_stream_n, tl_lost_n);
 		log_add (log_Info, "sound: modules played %lu (failed %lu), %lu.%lu"
 					" s of sound mixed in %lu ms: %lu %% of the CPU while one"
 					" plays%s", asnd_mod_n, asnd_mod_fail, secs10 / 10,
@@ -1415,6 +1416,17 @@ asnd_exit (void)
 					" and sticks let go, the IKBD asked for the sticks);"
 					" bytes read by the band chain %lu", hw_acia_ovr,
 					hw_acia_cpoll);
+			{	/* (stage 98) */
+				extern unsigned long hw_acia_stuck, hw_joy_asked,
+						hw_joy0_mouse;
+				extern volatile unsigned char hw_joy0_ok;
+				log_add (log_Info, "input: the ACIAs' line found low with no"
+						" interrupt %lu times (served by hand); a held stick"
+						" asked about %lu times; the mouse port: %lu times two"
+						" opposite contacts (a mouse), now taken for %s",
+						hw_acia_stuck, hw_joy_asked, hw_joy0_mouse,
+						hw_joy0_ok ? "no stick" : "a stick");
+			}
 		}
 		{	/* (stage 71) chained splits: a slowed CPU seen */
 			extern unsigned long hw_cb_chained, hw_cb_chfr, hw_cb_chlate;
@@ -3718,6 +3730,29 @@ mpk_find (unsigned long hd)
  * its entry: a talk's tune 340 KB (230 at half rate; its pictures, bands and
  * held speech take ~250), any other 430 (an orbit and a landing: s01_luna
  * ran out of memory with 230) */
+/* (stage 98) The module itself mixed live is the last choice now: the STE
+ * takes the nearest sample where libopenmpt and mktiles.py interpolate, and
+ * what that adds to the tune - tones folded back from above, in no key -
+ * stands only 11-19 dB under it (tiles and the pack: 30 and more):
+ * DharkStar's "crackling and interference", with Modules in the whole intro,
+ * whose tiles do not fit, and worse at 6 kHz. So a tune whose tiles do not
+ * fit is streamed from MUSIC.PAK if it is there (STREAM_IT). With Modules
+ * the half rate's tiles come after the pack. TILEOLD.TST: as before. */
+#define STREAM_IT (-1L)
+static struct tune *pack_search (int k, unsigned long h, int fx);
+static signed char tile_old = -1;
+static long
+mod_in_pack (long i)	/* its handle in a sound pack, or 0 */
+{
+	int k;
+	for (k = 0; k < NPACK; k++)
+	{
+		struct tune *t = pack_search (k, mpk.t[i].hash, 0);
+		if (t)
+			return ((long) k << 16) + (t - pack[k].t) + 1;
+	}
+	return 0;
+}
 static long
 tile_pick (long i)
 {
@@ -3728,21 +3763,30 @@ tile_pick (long i)
 	int k;
 	if (off < 0)
 		off = atari_flag_present ("NOTILES.TST") != 0;
-	if (off || tl_deny)
+	if (tile_old < 0)
+		tile_old = atari_flag_present ("TILEOLD.TST") != 0;
+	if (off)
 		return i;
+	if (tl_deny)
+		return tile_old || !mod_in_pack (i) ? i : STREAM_IT;
 	fr = atari_heap_free (NULL);
 	for (k = atari_musmode == 1 && snd_rate > 9000 ? 0 : 1; k < 2; k++)
 	{
-		long n;
+		long n, keep;
+		if (k && atari_musmode == 1 && !tile_old && mod_in_pack (i))
+			return STREAM_IT;
 		v = mpk_find (mpk.t[i].hash ^ (k ? TILE_HX6 : TILE_HX12));
 		if (v < 0)
 			continue;
 		n = fr - (long) mpk.t[v].total;
-		if (n >= (long) mpk.t[v].once * 1024L || (n >= 128 * 1024L
+		keep = (long) mpk.t[v].once;
+		if (!k && keep == 340 && !tile_old)
+			keep = 300;	/* (a talk takes ~250) */
+		if (n >= keep * 1024L || (n >= 128 * 1024L
 				&& mpk.t[v].total <= 2 * mpk.t[i].total))
 			return v;
 	}
-	return i;
+	return tile_old || !mod_in_pack (i) ? i : STREAM_IT;
 }
 
 /* memory ran out (amain.c atari_squeeze, the last thing it asks): the tiles
@@ -3775,7 +3819,8 @@ tile_back (void)
 		return;
 	tl_lost = 0;
 	tl_deny = 1;
-	mod_start (tl_i, tl_loop);
+	asnd_music_play (NULL, TUNE_MOD + tl_i + 1, tl_loop);	/* (stage 98:
+				 * from the pack, if it is there; was mod_start) */
 	tl_deny = 0;
 }
 
@@ -3927,8 +3972,12 @@ asnd_music_ahead (unsigned long h)
 	extern int atari_flag_present (const char *);
 	static signed char off = -1;
 	long i = (long) (h & 0xffff) - 1, big;
+	static unsigned char old_ahead;	/* AHEADOLD.TST: the fault, to hear it */
 	if (off < 0)
+	{
 		off = atari_flag_present ("NOMODAHEAD.TST") != 0;
+		old_ahead = atari_flag_present ("AHEADOLD.TST") != 0;
+	}
 	asnd_ahead_drop ();
 	if (off || ar_nobg || !(h & TUNE_MOD) || !sring || !asnd_on || !mpk.df
 			|| !mpk.df->n || i < 0 || i >= mpk.n)
@@ -3936,6 +3985,8 @@ asnd_music_ahead (unsigned long h)
 	{	/* (stage 86) the tune that plays gives its memory back before this
 		 * one starts: what is free now is the least */
 		long v = tile_pick (i);
+		if (v == STREAM_IT)
+			return;
 		mp_i = i;
 		mp_v = v;
 		mp_n = (long) mpk.t[v].total;
@@ -3957,9 +4008,24 @@ asnd_music_ahead (unsigned long h)
 	if (mp_tile && !hw_cb_active)
 	{	/* (stage 92) no picture's bands to disturb now, and there will be
 		 * when the tune starts: all of it at once (~30 ms a block) */
-		while (mp_got < mp_n)
+		for (;;)
 		{
-			long m = mp_n - mp_got > TILE_BLK ? TILE_BLK : mp_n - mp_got;
+			long m;
+			/* (stage 98) The poll below may have begun the next block by
+			 * itself (hold_bg): landed here, before the sums. It landed
+			 * inside atari_pk_dread - the block was read twice, mp_got moved
+			 * on twice, and the block after it never read: from stage 92
+			 * on 32 KB of every set read ahead were whatever had been in
+			 * that memory, heard each time one of its tiles came round
+			 * (DharkStar: crackling with Modules, worse at 6 kHz, none with
+			 * the Pack) */
+			if (!old_ahead)
+				ar_settle ();
+			if (mp_got >= mp_n)
+				break;
+			m = TILE_BLK - (mp_got & (TILE_BLK - 1));
+			if (m > mp_n - mp_got)
+				m = mp_n - mp_got;
 			if (atari_pk_dread (mpk.df, mpk.t[i].off + mp_got, mp_at (mp_got),
 					m) != m)
 				break;
@@ -4163,10 +4229,49 @@ tile_start (long v, int ahead)
 	}
 	st_tile = 1;
 	mod_half = snd_rate > 9000 && !*(unsigned short *) (tl_ch[0] + 4);
+	if (atari_flag_present ("TILECHK.TST"))
+	{	/* (stage 98) every byte against GEMDOS's */
+		unsigned char *b = malloc (1024);
+		long o, j, bad = 0, runs = 0, prev = -2;
+		for (o = 0; b && o < n; o += 1024)
+		{
+			long m = n - o < 1024 ? n - o : 1024;
+			const unsigned char *q = tl_ch[o >> 15] + (o & (TILE_BLK - 1));
+			Fseek (t->off + o, mpk.fh, 0);
+			Fread (mpk.fh, m, b);
+			for (j = 0; j < m; j++)
+				if (b[j] != q[j])
+				{
+					if (o + j != prev + 1 && runs++ < 12)
+						log_add (log_Info, "TILECHK: tune %ld: differs from"
+								" %ld on (block %ld + %ld): %02x, the pack %02x",
+								v, o + j, (o + j) >> 15, (o + j) & 32767, q[j],
+								b[j]);
+					prev = o + j;
+					bad++;
+				}
+		}
+		free (b);
+		log_add (log_Info, "TILECHK: tune %ld, %ld bytes (%s): %ld differ in"
+				" %ld places", v, n, ahead ? "ahead" : "now", bad, runs);
+	}
 	mod_eager = 0;
 	if (tl_n++ < 3)
-		log_add (log_Info, "sound: tune %ld: %ld KB of tiles at %d Hz", v,
-				n >> 10, *(unsigned short *) (tl_ch[0] + 4) ? 12517 : 6258);
+	{	/* (stage 98) their bytes' sum as longs: tools/tilesum.py has what it
+		 * should be - did the disk's reads bring them whole? */
+		unsigned long sum = 0;
+		long o;
+		for (o = 0; o < n; o += TILE_BLK)
+		{
+			const unsigned long *q = (const unsigned long *) tl_ch[o >> 15];
+			long c = (n - o > TILE_BLK ? TILE_BLK : n - o) >> 4;
+			for (; c > 0; c--, q += 4)
+				sum += q[0] + q[1] + q[2] + q[3];
+		}
+		log_add (log_Info, "sound: tune %ld: %ld KB of tiles at %d Hz, sum"
+				" %08lx", v, n >> 10, *(unsigned short *) (tl_ch[0] + 4)
+				? 12517 : 6258, sum);
+	}
 	asnd_mod_n++;
 	return 1;
 }
@@ -4184,7 +4289,7 @@ mod_start (long i, int loop)
 	tl_i = i;
 	tl_loop = loop;
 	v = mp_buf && mp_i == i ? mp_v : tile_pick (i);
-	if (v != i)
+	if (v != i && v >= 0)
 	{	/* (stage 92) compiled: its tiles, no replay */
 		if (tile_start (v, mp_buf && mp_i == i))
 		{
@@ -4346,6 +4451,20 @@ asnd_music_play (const unsigned char *m, unsigned long l, int loop)
 	mend = TICKS_200 + 3 * 200;
 	free (st_hold);		/* (stage 74) the last tune's */
 	st_hold = NULL;
+	if (h & TUNE_MOD && !(mp_buf && mp_i == i) && i >= 0 && i < mpk.n)
+	{	/* (stage 98) its memory back first: what is free decides */
+		if (st_mod || mod_file)
+			mod_free ();
+		if (tile_pick (i) == STREAM_IT)
+		{
+			if (tl_stream_n++ < 6)
+				log_add (log_Info, "sound: tune %ld: no room for its tiles -"
+						" from the sound pack", i);
+			h = mod_in_pack (i) | (h & TUNE_SELFLOOP);
+			k = (h >> 16) & 0xff;
+			i = (h & 0xffff) - 1;
+		}
+	}
 	if (h & TUNE_MOD)
 	{	/* (stage 73) a module */
 		if (sring && asnd_on && mod_start ((h & 0xffff) - 1, loop))

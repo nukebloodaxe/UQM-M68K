@@ -183,6 +183,15 @@ auto_sticks_update (void)
 				m &= ~templ_sticks (o);
 		}
 	auto_sticks = m;
+	{	/* (stage 98) a player's own choice of the mouse port: a stick for
+		 * sure (hw.s joy_port0) */
+		extern volatile unsigned char joy0_force;
+		int f = 0;
+		for (p = 0; p < 2; p++)
+			if (PlayerControls[p] == CONTROL_TEMPLATE_JOY_2)
+				f = 1;
+		joy0_force = f;
+	}
 }
 
 static int
@@ -313,6 +322,7 @@ poll_chars (void)
  * GEMDOS write) */
 extern int atari_flag_present (const char *);
 static int inplog;
+static int ovr_test;	/* (stage 98) */
 
 static void
 inp_log (void)
@@ -350,6 +360,22 @@ TFB_ProcessEvents (void)
 	static long seen = -1;
 	extern void hw_acia_resync (void);
 	int i, t;
+	if (ovr_test)
+	{	/* (stage 98) ACIAOVR.TST: interrupts held for 5 ms ten times a
+		 * second, as a bad disk driver might: bytes are lost */
+		static unsigned long last;
+		unsigned long now = *(volatile unsigned long *) 0x4baL;
+		if (now - last >= 20)
+		{
+			last = now;
+			__asm__ volatile ("move.w %%sr,-(%%sp)\n\tmove.w #0x2700,%%sr\n\t"
+					"move.w #4000,%%d0\n1:\tdbra %%d0,1b\n\ttst.w %0\n\t"
+					"beq.s 2f\n\tmove.b #0xbf,0xfffffa0d.w\n2:\t"	/* ACIAEDGE.TST:
+					 * and the interrupt they asked for is lost */
+					"move.w (%%sp)+,%%sr"
+					: : "d" ((short) (ovr_test == 2)) : "d0", "cc", "memory");
+		}
+	}
 	hw_acia_resync ();	/* (stage 72) after an ACIA overrun */
 	poll_chars ();
 	/* the controls only change when the IKBD sent something: set_ctl is
@@ -481,6 +507,12 @@ TFB_InitInput (int driver, int flags)
 {
 	int i;
 	(void) driver; (void) flags;
+	{
+		extern volatile unsigned char hw_nostkask;
+		hw_nostkask = atari_flag_present ("NOSTKASK.TST") != 0;
+		ovr_test = atari_flag_present ("ACIAEDGE.TST") ? 2
+				: atari_flag_present ("ACIAOVR.TST") != 0;
+	}
 	inplog = atari_flag_present ("INPLOG.TST");
 	for (i = 0; i < 6; i++)
 	{

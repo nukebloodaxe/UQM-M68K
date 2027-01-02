@@ -491,6 +491,7 @@ ExitStarBase:
 		if (NewState != pMS->CurState)
 		{
 			DrawBaseStateStrings (pMS->CurState, NewState);
+			autoplay_sel ("starbase", NewState);
 			pMS->CurState = NewState;
 		}
 

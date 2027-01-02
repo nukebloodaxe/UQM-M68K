@@ -160,6 +160,7 @@ hw_init:
 .c:	clr.l	(a0)+
 	dbf	d0,.c
 	clr.w	joy_state
+	move.b	#1,hw_joy0_ok		; (stage 98)
 	clr.w	kbd_head
 	clr.w	kbd_tail
 	; install handlers
@@ -873,8 +874,30 @@ vbl:
 	lsr.w	#1,d0
 	dbra	d1,.nm1
 .nm2:	addq.l	#1,(a0)
-.nm:	movem.l	(sp)+,d0-d7/a0-a1
-	tst.b	hw_lean
+.nm:
+	; (stage 98) the ACIAs' interrupt line (GPIP 4) low with nobody at it:
+	; the MFP wants an edge, so none would ever come again, keys and sticks
+	; stay as they were. The ACIA's handler runs at IPL 5: this one never
+	; stands over it, and an interrupt just coming is taken by the nops
+	btst	#4,$fffffa01.w
+	bne.s	.acl
+	nop
+	nop
+	btst	#4,$fffffa01.w
+	bne.s	.acl
+	move.w	sr,-(sp)
+	move.w	#$2600,sr		; (no MFP interrupt inside)
+	bsr	acia_drain
+	move.w	(sp)+,sr
+	addq.l	#1,hw_acia_stuck
+	addq.l	#1,hw_input_seq
+.acl:	movem.l	(sp)+,d0-d7/a0-a1
+	; (stage 98) Control + Alt + Undo held for 4 s: the game did not take
+	; it (ainput.c quits at once), so it hangs: out through the crash
+	; handler, which logs where (on the stack: SR, PC, as for it)
+	tst.b	kbd_state+$61
+	bne	.undo
+.nhang:	tst.b	hw_lean
 	beq.s	.tos
 	; lean (battle): TOS's VBL work (floppy, cursor, VBL queue) only
 	; every 8th frame; its frame counters still move
@@ -886,6 +909,18 @@ vbl:
 .tos8:	move.b	#6,vbl_div		; (7 skipped, then TOS)
 .tos:	move.l	old_vbl,-(sp)
 	rts
+
+.undo:	tst.b	kbd_state+$1d
+	beq.s	.un
+	tst.b	kbd_state+$38
+	beq.s	.un
+	addq.w	#1,hang_n
+	cmp.w	#200,hang_n
+	blo	.nhang
+	move.w	#9,hw_crash_vec
+	bra	cr_g1
+.un:	clr.w	hang_n
+	bra	.nhang
 
 ; (stage 57) d1 = which register (1 res, 2 sync, 3 line offset, 4 fine
 ; scroll), d0 = the value found: kept for UQM.LOG (the last one)
@@ -2485,17 +2520,25 @@ acia_drain:
 	move.b	MIDI+2.w,d0
 .kb:	move.b	ACIA.w,d0
 	bpl	.done			; no interrupt request
-	btst	#0,d0
-	beq	.done			; receive register empty
+	; (stage 98) the overrun first: it may stand there with the register
+	; empty (read already; TOS's handler knows that too). Left alone - as
+	; until now - the ACIA holds its interrupt line low for good, the MFP
+	; sees no new edge, and keyboard and sticks are dead as they last were
 	btst	#5,d0			; (stage 72) overrun: bytes were lost
 	bne	.ovr
+	btst	#0,d0
+	beq	.done			; receive register empty
 	move.b	ACIA+2.w,d0
 	addq.l	#1,hw_input_seq		; anything from the IKBD: inputs may change
 	move.b	pkt_left,d1
 	bne	.inpkt
 	cmp.b	#$f6,d0
 	bhs.s	.header
-	; plain key: d0 bit7 = break
+	tst.b	pkt_lost		; (stage 98) the first byte after an
+	beq.s	.key			; overrun may be a packet's second, its
+	sf	pkt_lost		; header lost: not a key
+	bra	.again
+.key:	; plain key: d0 bit7 = break
 	moveq	#$7f,d1
 	and.w	d0,d1
 	lea	kbd_state,a0
@@ -2517,6 +2560,7 @@ acia_drain:
 .brk:	clr.b	(a0,d1.w)
 	bra	.again
 .header:
+	sf	pkt_lost
 	move.b	d0,pkt_type
 	cmp.b	#$fe,d0
 	blo.s	.other
@@ -2550,20 +2594,19 @@ acia_drain:
 	move.b	pkt_type,d1
 	cmp.b	#$fe,d1
 	bne.s	.j1
-	move.b	d0,joy_state		; joystick 0
-	or.b	d0,joy_latch
+	bsr	joy_port0		; joystick 0
 	bra	.again
 .j1:	cmp.b	#$ff,d1
 	bne.s	.j2
-.j1s:	move.b	d0,joy_state+1		; joystick 1
+.j1s:	move.l	HZ200T.w,joy_heard	; (stage 98) when, for hw_acia_resync
+	move.b	d0,joy_state+1		; joystick 1
 	or.b	d0,joy_latch+1
 	bra	.again
 .j2:	cmp.b	#$fd,d1			; (stage 72) both sticks (interrogate's
 	bne	.again			; answer): joystick 0, then 1
 	tst.b	pkt_left
 	beq.s	.j1s
-	move.b	d0,joy_state
-	or.b	d0,joy_latch
+	bsr	joy_port0
 	bra	.again
 	; (stage 72) Overrun: a byte came before the last was read, so at
 	; least one is gone - a joystick packet's header (its direction then
@@ -2574,6 +2617,7 @@ acia_drain:
 	addq.l	#1,hw_acia_ovr
 	addq.l	#1,hw_input_seq
 	clr.b	pkt_left
+	st	pkt_lost
 	clr.b	joy_state
 	clr.b	joy_state+1
 	lea	kbd_state,a0
@@ -2587,14 +2631,92 @@ acia_drain:
 	sf	acia_busy
 	rts
 
+; (stage 98) The mouse port's lines (d0) as a stick, d0 / d1 / a0 free.
+; The mouse reporting is off and the IKBD in joystick mode, so what is in
+; port 0 is reported as a stick - a mouse too: each step of its balls'
+; wheels opens or closes an "up / down" or "left / right" contact, and where
+; it comes to rest one or two often stay closed: a direction held for ever
+; (DharkStar, stage 94b: the starbase menu's selector ran round, no stopping
+; it). A stick never closes two opposite contacts; a turning mouse does at
+; every fourth step. So: opposite contacts = a mouse, its directions count
+; no more; and a direction counts only from a port that has shown itself a
+; stick: a clean push (60 ms and more, then back to the middle) or the fire
+; button in the middle position - once; three times if a mouse was there.
+; A player who chose the mouse port in Setup has it at once (joy0_force).
+; The fire button (the left mouse button) always counts.
+JOY0_PUSH	equ	12		; 200 Hz ticks
+	xdef	joy0_force,hw_joy0_mouse,hw_joy0_ok
+joy_port0:
+	moveq	#3,d1
+	and.w	d0,d1
+	subq.w	#3,d1
+	beq.s	.mouse
+	moveq	#12,d1
+	and.w	d0,d1
+	cmp.w	#12,d1
+	beq.s	.mouse
+	moveq	#15,d1
+	and.w	d0,d1
+	bne.s	.dir
+	tst.b	d0			; the middle: with fire, or the end of a
+	bmi.s	.good			; push?
+	tst.b	joy0_raw
+	beq.s	.set
+	move.l	HZ200T.w,d1
+	sub.l	joy0_t,d1
+	cmp.l	#JOY0_PUSH,d1
+	blo.s	.set
+.good:	tst.b	hw_joy0_ok
+	beq.s	.set
+	subq.b	#1,hw_joy0_ok
+	bra.s	.set
+.dir:	tst.b	joy0_raw		; (a push's begin; joy0_raw: directions)
+	bne.s	.set
+	move.l	HZ200T.w,joy0_t
+.set:	moveq	#15,d1
+	and.b	d0,d1
+	move.b	d1,joy0_raw
+	tst.b	hw_joy0_ok		; 0: a stick
+	beq.s	.take
+	tst.b	joy0_force
+	bne.s	.take
+.fire:	and.b	#$80,d0
+.take:	move.b	d0,joy_state
+	or.b	d0,joy_latch
+	rts
+.mouse:	addq.l	#1,hw_joy0_mouse
+	move.b	#3,hw_joy0_ok
+	move.b	#15,joy0_raw
+	move.l	HZ200T.w,joy0_t		; (no push's end from here)
+	bra.s	.fire
+
 ; (stage 72) after an overrun: the IKBD asked for both sticks (its $FD
 ; answer sets joy_state) - from the input pump, as the send may wait for
 ; the ACIA's last byte out (~1.3 ms)
+; (stage 98) Also, so that no lost byte can leave a direction held for good:
+; a stick held for half a second without a word is asked about, every half
+; second (an answer is three bytes). NOSTKASK.TST: not.
 	xdef	hw_acia_resync,hw_acia_ovr,hw_nopoll_acia,hw_acia_cpoll,hw_cb_mghist,cb_chain_mg
+	xdef	hw_acia_stuck,hw_joy_asked,hw_nostkask
+HZ200T	equ	$4ba
+JOY_ASK	equ	100
 hw_acia_resync:
 	tst.b	acia_resync
+	bne.s	.ask
+	move.b	joy_state+1,-(sp)
+	tst.b	(sp)+
 	beq.s	.x
-	sf	acia_resync
+	tst.b	hw_nostkask
+	bne.s	.x
+	move.l	d0,-(sp)
+	move.l	HZ200T.w,d0
+	sub.l	joy_heard,d0
+	cmp.l	#JOY_ASK,d0
+	movem.l	(sp)+,d0		; (the flags kept)
+	blo.s	.x
+	addq.l	#1,hw_joy_asked
+.ask:	sf	acia_resync
+	move.l	HZ200T.w,joy_heard
 	move.l	d0,-(sp)
 	moveq	#$16,d0			; joystick interrogate
 	bsr	ikbd_send
@@ -2847,6 +2969,18 @@ hw_nopoll_acia:	ds.b	1		; (stage 72) NOACIAPOLL.TST
 	even
 hw_cb_mghist:	ds.l	6		; (stage 72) first-look margins
 acia_resync:	ds.b	1		; (stage 72) ask the IKBD for the sticks
+pkt_lost:	ds.b	1		; (stage 98) the next byte may be half a packet
+joy0_raw:	ds.b	1		; (stage 98) the mouse port's directions
+joy0_force:	ds.b	1		; 1: chosen in Setup, a stick for sure
+hw_joy0_ok:	ds.b	1		; clean pushes wanted before it is one
+hw_nostkask:	ds.b	1
+	even
+joy0_t:		ds.l	1
+hang_n:		ds.w	1		; frames Control + Alt + Undo is held
+joy_heard:	ds.l	1		; the joystick port's last word
+hw_joy0_mouse:	ds.l	1		; opposite contacts seen
+hw_acia_stuck:	ds.l	1		; the line low with no interrupt
+hw_joy_asked:	ds.l	1
 	even
 hw_acia_ovr:	ds.l	1		; (stage 72) ACIA overruns
 hw_acia_cpoll:	ds.l	1		; (stage 72) bytes the band chain read
