@@ -93,6 +93,15 @@ tools/
   autoplay/t_l200melee, t_l200base, t_l200switch  (stage 94) pictures of the
                  menus, a battle, the starbase; Setup from 240 to 200 lines
                  and back while the game runs
+  autoplay/tilechk.sh  (stage 98) PRG: with Modules and 6 kHz on DharkStar's
+                 model, every tile set in memory against the file. 1 min
+  autoplay/joytest.sh  (stage 98) PRG: the starbase's menu under IKBD packets
+                 from both ports (mkjoy.py, rt_sbmenu.txt): steps, a mouse,
+                 lost bytes, a lost interrupt. 3 min
+  tilesum.py     (stage 98) MODULES.PAK UQM.LOG...: did a tester's tile sets
+                 come whole off his disk?
+  hatari-slow    (stage 98) HATARI_JOYRAW=file (both ports' contacts, two bytes
+                 a frame), HATARI_DMARAW=file (every byte the DAC gets)
   autoplay/allships.sh  (stage 97) PRG OUTDIR [SHIP...]: each of the 25 ship
                  types by keys v the computer, with the PC original (OPP=n:
                  v another type); allships.py: its shots side by side. 12 min

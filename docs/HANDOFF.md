@@ -31,7 +31,7 @@ line to the index below, replace "Where things stand" and "Next".)
    stage-6 music/effects balance (cap.wav).
 Goal now: something **playable** first (Super Melee), then grow.
 
-## Where things stand (after stage 97)
+## Where things stand (after stage 98)
 - **Playable from start to end** on a 4 MB STE (Hatari, TOS 1.62 US): Super
   Melee (36.2 fps seeded benchmark - stage 57: 36.4 before its per-frame display checks - 24 fps real play), the whole adventure,
   the ending, outtakes and credits. 3DO music and speech as optional packs,
@@ -629,8 +629,26 @@ Goal now: something **playable** first (Super Melee), then grow.
   picker had been (RepairMeleeFrame's shortcut of 12 Nov); all 25 ship types
   flown beside the PC original, 104 fights the same (the Orz's marine was not:
   fixed); the ship's panel at 200 lines (STAGE-97). **UQM.PRG only.**
+- **Stage 98** (2 Jan 2027): DharkStar on 97. **The modules' crackle was ours,
+  since stage 92**: 32 KB of every tile set read ahead by own ACSI reads were
+  never read (asnd_music_ahead: two reads moved one counter), and played as
+  noise up to 5 times the music. Tunes whose tiles do not fit (the intro) come
+  from MUSIC.PAK now, not mixed live. The starbase selector that ran by itself:
+  a mouse in its port counted as a stick (hw.s joy_port0). A keyboard that
+  died after a lost byte recovers (the VBL). Control + Alt + Undo held 4 s ends a
+  hung game and logs where. His freeze at 6 kHz: not reproduced (STAGE-98).
+  **UQM.PRG only.**
 - Not yet: DarkLord's log; real hardware's border constants,
   BLiTTER self-test, disk timing; a real Mega STE.
+
+## Next (after stage 98)
+Copy **UQM.PRG** (UQM.PAK and MODULES.PAK: stage 92's). DharkStar: Modules and 6
+kHz again, the starbase with the stick and the mouse plugged in; a freeze:
+Control + Alt + Undo held 4 s, then UQM.LOG. In his log: "sum" lines (tools/tilesum.py
+MODULES.PAK UQM.LOG), the "input:" lines. SNDTEST is answered: his machine plays
+cleanly. **Before a release also: autoplay/tilechk.sh and joytest.sh** (they need
+hatari-slow; tilechk an ACSI image, mkacsi.py --sector 8192) - the suites run from
+Hatari's GEMDOS drive and never see what own reads bring.
 
 ## Next (after stage 97)
 As after stage 95, below. **After a change of battles or of Super Melee:
@@ -648,6 +666,11 @@ quitchk.sh PRG, and st_dhark2.txt on the model.** STAGE-95 "Next" says what each
 answer means.
 
 ## Next (after stage 94b)
+**DharkStar on 94b at 50Hz 200 (29 Dec): "fantastic", "never been this good",
+a slight flicker here and there - docs/LOGS-94b.md** (mostly title / menus /
+intro; one "out of memory: planar 320x240" to look into; his 6 kHz log is
+missing, that file was the Pack log again).
+
 As after stage 94, below. **After touching comm.c, the bands or the layout:
 talkchk.sh OUTDIR CRC, and look at a talk of each race with BANDS=1.**
 
@@ -1010,6 +1033,7 @@ byte for byte with the program's size (UQM.LOG "start:").
 | 54 | 8 Dec | David's items: a sale's start behind black with "Preparing to offload minerals" (the bands black, the message in a pen the panel does not use on its lines, the reveal at once; NOSALEBK, SALESHOT); the main menu's transition all black (the flash ended before the picture's leave; MENUSHOT); MAINMENU.PAK, the optional main-menu tune (mkmenumus.py); arows_put by runs (-11 ms a big transition); UQM.PRG only |
 | 55 | 8 Dec | release preparation: the start-up guard (monitor, _MCH, UQM.PAK, memory - messages on TOS's screen; MEDRES, LOWMEM, ANYMACH); low resolution set and put back; a Mega STE at 8 MHz, cache off (hw_mste_speed); the crash handler (hw.s cr_*, amain.c atari_crash: machine restored, UQM.LOG, the screen; CRASHT); fatal reasons on the screen (atari_set_fatal); UQM.PAK / sound packs checked against their indexes; SAVE / TEAMS made; game/README.TXT, COPYING; tools/hprobe.sh; UQM.PRG only |
 | 56 | 9 Dec | two-player Super Melee with joysticks: set 0 "Keys+sticks" (the arrows + every stick the other human player does not use: `auto_sticks`), a stick's pull-back also "down" (the ship picker), the six sets named on Setup -> Controls Setup (blank before), Edit Controls hidden; real IKBD joystick packets in Hatari (tools/joy/fakejoy.so, hplay.sh JOY=1); INPLOG, HUM2; UQM.PRG only |
+| 98 | 2 Jan | the modules' crackle (asnd_music_ahead: a block of each tile set never read, since 92), want of room = MUSIC.PAK's stream (tile_pick STREAM_IT, mod_in_pack); a mouse told from a stick (joy_port0), the ACIA's overrun and lost edge (acia_drain, the VBL), sticks asked ($16); Control + Alt + Undo held (cr_g1, vector 9), the stack's text addresses in a crash's log; tilechk.sh, joytest.sh, tilesum.py, hatari-slow joyraw / dmaraw, autoplay "real" / "hang"; UQM.PRG only |
 | 94 | 28 Dec | the 320 x 200 layout behind 50Hz 200 / 60Hz 200 (ste200.c, units.h LOGIC_*, process.c ste_fit_prims, agame.s afit, agfx.c atari_layout200); docs/LAYOUT-200.md, l200.sh, t_l200*.txt; UQM.PRG only |
 | 97 | 31 Dec | Super Melee's grid after the ship picker (melee.c DrawTeams' repair), its panel at 200 lines, the Orz marine's collision shape (gfxload.c); every ship type beside the original: allships.sh / .py, t_pick, t_load; UQM.PRG only |
 | 96 | 30 Dec | the shipyard's power lines quick at 200 lines (ste200.c ste_cut_cycle, agfx.c atari_sparse_cut), the modules' and ships' names cleared and out of the flash (RADAR_NAME_ROWS); tprofcmp.py, t_modules.txt; UQM.PRG only |
@@ -1182,7 +1206,7 @@ stage's repository forward (PREV = its folder: the stage tar holds
 UQM-M68K-stageNN.tar.gz - unpack it; SINCE = the last stage's port/ tip,
 stage 42: ad60062, stage 43: 671c948, stage 44: c72515e,
 stage 45: b68801b, stage 46: a6b8398, stage 47: c113dfb, stage 48: 0864161,
-stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b, stage 78: 912c233, stage 79: ba24348, stage 80: e691cfd, stage 81: 08fac9b, stage 82: 73b3df6, stage 83: a617e9b, stage 84: aa2cdbe, stage 85: c340cd7, stage 86: 7852384, stage 87: 9865cd4, stage 88: 264392b, stage 89: 2919a0f, stage 90: 522eb8f, stage 91: fed1d8a, stage 92: 5f038f1, stage 93: 363e7f5, stage 94: 91efe8d, stage 94b: 3bc5d71, stage 95: ba5bafe, stage 96: d8ae29b, stage 97: 9c4f80f), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
+stage 49: 0d92dd7, stage 50: 6380852, stage 51: d36024b, stage 52: 550abd5, stage 53: 4db9f58, stage 54: 8911217, stage 55: 52fa7e5, stage 56: ab8c8cc, stage 57: be67193, stage 58: 32d7e56, stage 59b: 6a73a23, stage 60: edded37, stage 61: 1b3037f, stage 62: bf3b735, stage 62b: 0e6139b, stage 63: b1a6e7f, stage 64: fb67e11, stage 65: 68564f8, stage 66: eefbe2d, stage 67: 5c1b94f, stage 68: 7bd4881, stage 69: c2a73b5, stage 70: 060a6fa, stage 71: 590e48e, stage 72: 9403f77, stage 73: ba4553a, stage 74: f890e31, stage 75: 773caa7, stage 76: 3923a7c, stage 77: 6577f8b, stage 78: 912c233, stage 79: ba24348, stage 80: e691cfd, stage 81: 08fac9b, stage 82: 73b3df6, stage 83: a617e9b, stage 84: aa2cdbe, stage 85: c340cd7, stage 86: 7852384, stage 87: 9865cd4, stage 88: 264392b, stage 89: 2919a0f, stage 90: 522eb8f, stage 91: fed1d8a, stage 92: 5f038f1, stage 93: 363e7f5, stage 94: 91efe8d, stage 94b: 3bc5d71, stage 95: ba5bafe, stage 96: d8ae29b, stage 97: 9c4f80f, stage 98: 9931ded), then `tar czf UQM-M68K-stageNN.tar.gz -C /tmp
 UQM-M68K`, sent on its own and put in the stage tar for the next one.)
 (stage 31: `tools/mkrepo.sh /tmp/UQM-M68K` = the GitHub repository; new
 files: `python3 -I tools/gplhdr.py . --check` lists any without the GPL
@@ -1271,6 +1295,18 @@ UQM changes outside atari/ are all `#ifdef __ATARI__` or ATARI_ALIGN2 (stage
 `git log -p` in port/).
 
 ## Hard-won facts
+- (Stage 98) **Compare the bytes, not the symptoms**: a tester's "crackling"
+  passed stage 95's hunt for gaps, clipping and clicks; the DAC's bytes against the
+  pack's (HATARI_DMARAW) and the memory against the file (TILECHK.TST) named it in
+  minutes. And check on the tester's path: own ACSI reads, not the GEMDOS drive.
+- (Stage 98) **With $12 and $14 the IKBD reports a mouse in port 0 as a stick**,
+  and where it rests a contact or two may stay closed. Opposite contacts at once
+  tell it from a stick.
+- (Stage 98) **The ACIAs' MFP interrupt is an edge**: whatever leaves the line low
+  (an overrun not read, an edge lost) ends keyboard and sticks for good, as they
+  last were. GPIP 4 low in the VBL = nobody is coming.
+- (Stage 98) **The live mixer's nearest sample costs more than it looks**: what
+  folds back stands 11-19 dB under the tune.
 - (Stage 77) **Look for what the data repeats before tuning the loop**:
   86 % of the module voices play at their instrument's own volume (a
   scaled copy drops the table look-up: -35 % for a pair), 56-73 % of a

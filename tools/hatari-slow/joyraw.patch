@@ -1,0 +1,40 @@
+--- a/src/joy.c	2027-01-02 17:01:59.643164711 +1300
++++ b/src/joy.c	2027-01-02 17:01:59.644524363 +1300
+@@ -234,6 +234,37 @@
+ Uint8 Joy_GetStickData(int nStJoyId)
+ {
+ 	Uint8 nData = 0;
++	/* (UQM-M68K stage 98) env HATARI_JOYRAW=file: once the file is there,
++	 * two bytes a look (one a VBL) - the mouse port's lines, the joystick
++	 * port's - and its last two for ever. A mouse left in port 0 holds up +
++	 * down or left + right at once as it turns, which no stick of Hatari's
++	 * own can */
++	{
++		static const char *jr;
++		static int jr0;
++		static unsigned char *jb;
++		static long jn, ji;
++		if (!jr0)
++		{
++			jr0 = 1;
++			jr = getenv("HATARI_JOYRAW");
++		}
++		if (jr && nStJoyId < 2)
++		{
++			if (!jb)
++			{
++				FILE *f = fopen(jr, "rb");
++				if (!f)
++					return 0;
++				jb = malloc(1 << 20);
++				jn = fread(jb, 2, 1 << 19, f);
++				fclose(f);
++			}
++			if (ji < jn - 1 && nStJoyId == 1)
++				return jb[2 * ji++ + 1];
++			return jn ? jb[2 * ji + nStJoyId] : 0;
++		}
++	}
+ 	JOYREADING JoyReading;
+ 
+ 	/* Are we emulating the joystick via the keyboard? */

@@ -37,6 +37,7 @@ patch -p1 < $D/acsi-model-3.patch	# (stage 90) HATARI_ACSI_SEQ, _SWALLOW, the DM
 patch -p1 < $D/acsi-model-4.patch	# (stage 91) HATARI_ACSI_MIX, _BUSY, _WRLOG
 patch -p1 < $D/acsi-model-5.patch	# (28 Dec) HATARI_ACSI_ODD
 patch -N -r - -p1 < $D/acsi-model-6.patch || true	# (stage 92) ODD: only reads that go on from one of the last four within 200 ms; HATARI_ACSI_GLITCH=n[,us]
+patch -p1 < $D/joyraw.patch	# (stage 98) HATARI_JOYRAW=file: both ports' raw lines (a mouse in port 0)
 mkdir -p b; cd b
 cmake .. -DCMAKE_BUILD_TYPE=Release > cmake.log
 make -j$(nproc) hatari > make.log

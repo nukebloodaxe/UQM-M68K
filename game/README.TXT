@@ -64,7 +64,9 @@ the game makes them if they are missing.
 CONTROLS
 --------
 Menus: arrow keys or either joystick; Return or Space selects; Esc
-backs out. Ctrl+Alt+Undo quits to the desktop at once.
+backs out. Ctrl+Alt+Undo quits to the desktop at once. If the game ever
+hangs, hold these three keys for 4 seconds: it ends, and UQM.LOG says
+where it was stuck.
 Flying: arrow keys, Ctrl or Return fires, Right Shift is the special;
 or a joystick: fire = weapon, pull back = special (and "down" in the
 Super Melee ship picker).
@@ -80,8 +82,10 @@ Super Melee, two players (set both sides to Human in Super Melee):
   WASD keys, Arrow keys, Joystick (the joystick port: the top player's
   default), Mouse port, Any stick (either port).
 In the adventure the bottom player's controls fly the flagship: with
-"Keys+sticks" the keys and both joysticks. If a mouse is plugged in,
-leave it still while flying (the mouse port is read as a joystick).
+"Keys+sticks" the keys and both joysticks. A mouse may stay
+plugged in (from stage 98 on): the game tells it from a stick. So a stick
+in the mouse port counts after its first push and release, or after its
+fire button (at once if Setup gives a player "Mouse port").
 
 OPTIONS (Setup -> Atari STE Options)
 ------------------------------------

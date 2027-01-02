@@ -1,0 +1,26 @@
+--- a/src/dmaSnd.c	2027-01-02 16:55:00.413932602 +1300
++++ b/src/dmaSnd.c	2027-01-02 16:55:00.415138630 +1300
+@@ -399,6 +399,23 @@
+ 	sample = dma.FIFO[ dma.FIFO_Pos ];			/* Get oldest byte from the FIFO */
+ 	dma.FIFO_Pos = (dma.FIFO_Pos+1) & DMASND_FIFO_SIZE_MASK;/* Pos to be pulled on next call */
+ 	dma.FIFO_NbBytes--;					/* One byte less in the FIFO */
++	/* (UQM-M68K stage 98) env HATARI_DMARAW=file: every byte the DAC gets,
++	 * as it is - Hatari's own recording is filtered and resampled */
++	{
++		static FILE *raw;
++		static int raw0;
++		if (!raw0)
++		{
++			const char *fn = getenv("HATARI_DMARAW");
++			raw0 = 1;
++			if (fn)
++				raw = fopen(fn, "wb");
++			if (raw)
++				setvbuf(raw, NULL, _IOFBF, 1 << 16);
++		}
++		if (raw)
++			fputc((Uint8)sample, raw);
++	}
+ 
+ 	return sample;
+ }
